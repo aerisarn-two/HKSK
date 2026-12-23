@@ -147,7 +147,7 @@ public class SpeedLadderTests
 
         // The equal-duration segment: the model is the identity and the shipped
         // table agrees to better than a hundredth of a percent.
-        float shipped = cache.SpeedData!.Sample("SphereCenturion", 0, 0f, 324.5f);
+        float shipped = cache.SpeedData!.SampleForward("SphereCenturion", 0, 0f, 324.5f);
         Assert.Equal(324.4792f, shipped, 3);
         Assert.InRange(MathF.Abs(ladder.Evaluate(324.5f) - shipped) / shipped, 0f, 0.0002f);
     }

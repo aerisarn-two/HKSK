@@ -105,12 +105,6 @@ public class SpeedDataTests
     /// <summary>
     /// Sampling reproduces the engine's lookup, boundaries included.
     /// </summary>
-    /// <remarks>
-    /// The two boundaries were read out of the query at RVA 0xbc0e30 rather than
-    /// assumed, and neither is what a reader would guess: below the first point it
-    /// interpolates from the origin, and above the last it passes the request
-    /// through instead of clamping.
-    /// </remarks>
     [Fact]
     public void SamplingMatchesTheEngineAtBothBoundaries()
     {
@@ -120,17 +114,46 @@ public class SpeedDataTests
             Points = [new SpeedPoint(10f, 100f), new SpeedPoint(20f, 200f)],
         };
 
-        Assert.Equal(150f, record.Sample(15f));     // interpolated between the two
-        Assert.Equal(100f, record.Sample(10f));     // exactly on a point
-        Assert.Equal(200f, record.Sample(20f));
+        Assert.Equal(15f, record.Sample(150f));
+        Assert.Equal(10f, record.Sample(100f));
+        Assert.Equal(20f, record.Sample(200f));
 
-        // Below the first point: the segment runs from (0,0), so half way to the
-        // first point at x=10 gives half its y.
-        Assert.Equal(50f, record.Sample(5f));
+        Assert.Equal(5f, record.Sample(50f));    // interpolate from the origin
         Assert.Equal(0f, record.Sample(0f));
+        Assert.Equal(201f, record.Sample(201f)); // past the final Y, pass through
+        Assert.Equal(150f, record.SampleForward(15f));
+    }
 
-        // Above the last point: the request comes back untouched, not 200.
-        Assert.Equal(999f, record.Sample(999f));
+    [Fact]
+    public void RuntimeSearchKeepsFileOrderAndStopsAtTheMatchingMidpoint()
+    {
+        var record = new SpeedRecord { Points = [new(1, 5), new(2, 5), new(3, 5), new(4, 5), new(5, 6)] };
+        // Midpoint 2 matches. Its segment has zero width, so the lower X wins.
+        Assert.Equal(2f, record.Sample(5f));
+
+        record.Points = [new(1, 1), new(2, 8), new(3, 4), new(4, 10), new(5, 12)];
+        Assert.Equal(3.5f, record.Sample(7f));
+        Assert.Equal(8f, record.SampleForward(2f));
+    }
+
+    [Fact]
+    public void RuntimeUsesTheSinglePrecisionSpacingAtOneAsItsThreshold()
+    {
+        var record = new SpeedRecord { Points = [new(10, 1), new(20, MathF.BitIncrement(1f))] };
+        Assert.Equal(10f, record.Sample(record.Points[1].Y));
+        record.Points[1] = new(20, MathF.BitIncrement(record.Points[1].Y));
+        Assert.Equal(20f, record.Sample(record.Points[1].Y));
+    }
+
+    [CorpusFact]
+    public void ForwardHeadingReplaysTheObservedSkyrim17104ModifierOutput()
+    {
+        var file = SpeedDataFile.Load(Corpus.SpeedData);
+        const float direction = 0.99648553f, goal = 47.662605f;
+        Assert.Equal(76.343407f, file.Sample("DefaultFemale", 0, direction, goal));
+        var points = file.Block("DefaultFemale")!.Entry(0)!.Records[0].Points;
+        points[3] = points[3] with { X = 70 };
+        Assert.Equal(70.80129f, file.Sample("DefaultFemale", 0, direction, goal));
     }
 
     /// <summary>
@@ -143,15 +166,15 @@ public class SpeedDataTests
         {
             Records =
             [
-                new SpeedRecord { Direction = 0.00f, Points = [new SpeedPoint(10f, 1f)] },
-                new SpeedRecord { Direction = 0.05f, Points = [new SpeedPoint(10f, 2f)] },
-                new SpeedRecord { Direction = 0.10f, Points = [new SpeedPoint(10f, 3f)] },
+                new SpeedRecord { Direction = 0.00f, Points = [new SpeedPoint(1f, 10f)] },
+                new SpeedRecord { Direction = 0.05f, Points = [new SpeedPoint(2f, 10f)] },
+                new SpeedRecord { Direction = 0.10f, Points = [new SpeedPoint(3f, 10f)] },
             ],
         };
 
         Assert.Equal(1f, entry.Sample(0.00f, 10f));   // exact
         Assert.Equal(2f, entry.Sample(0.05f, 10f));   // exact
-        Assert.Equal(2f, entry.Sample(0.03f, 10f));   // ceiling, not nearest (0.00)
+        Assert.Equal(2f, entry.Sample(0.01f, 10f));   // ceiling, not nearest (0.00)
         Assert.Equal(3f, entry.Sample(0.07f, 10f));   // ceiling
 
         // Past the last heading the compass comes round to the front.

@@ -29,20 +29,18 @@ public sealed class SpeedSamplerEngineTests
         string project = cache.LocateSpeedProjects().First(p => p.Name == "DeerProject").ProjectFile!;
         SpeedProjectBlock block = Assert.IsType<SpeedProjectBlock>(speeds.Block("DeerProject"));
 
-        // Walking. iState is 20, the table maps a goal of 50 down to 8.5, and that
-        // lands between the two walk rungs so both carry weight.
+        // State 20: goal 50 lies between Y=40.249 and 58.591, with X=154 and 160.5.
         (string[] walking, float sampledWalking) = Run(project, block, 50f);
         Assert.Equal(["WalkSlowForwardL", "WalkForwardL"], walking);
-        Assert.Equal(8.523f, sampledWalking, 0.01f);
+        Assert.Equal(157.455f, sampledWalking, 0.01f);
 
         // At 100 iState becomes 21 and the block changes: a different ladder entirely.
         Assert.Equal(["SlowRunForwardL"], Run(project, block, 100f).Clips);
 
-        // The deer's run ladder is knotted at 416.5 and 833. A goal of 450 samples
-        // to 431.9, which is just past the first knot, so two rungs blend.
+        // The run ladder is knotted at 416.5 and 833. The inverse lookup blends both.
         (string[] crossing, float sampledCrossing) = Run(project, block, 450f);
         Assert.Equal(["SlowRunForwardL", "RunForwardL"], crossing);
-        Assert.InRange(sampledCrossing, 416.5f, 833f);
+        Assert.Equal(476.280f, sampledCrossing, 0.01f);
 
         // Past the last point of the curve the query returns the goal unchanged --
         // the same as having no database -- and the top rung carries it alone.
@@ -147,13 +145,10 @@ public sealed class SpeedSamplerEngineTests
 
         Assert.Equal(49, reached + passedThrough);
 
-        // At a speed the creatures actually reach, the join lands for all but two.
-        // The two are a project whose graph computes an iState the block has no
-        // entry for, and one with no sampler at all.
-        Assert.Equal(47, Driven(cache, speeds, 200f));
-
-        // At 600 most are above the top of their own curve, so the query passes the
-        // goal through -- not a gap in the engine but the documented behaviour.
+        // Count non-identity outputs at each goal. Coverage depends on the
+        // recorded Y range, not on how far the tool swept X.
+        Assert.Equal(47, Driven(cache, speeds, 50f));
+        Assert.Equal(41, Driven(cache, speeds, 200f));
         Assert.Equal(20, Driven(cache, speeds, 600f));
     }
 }

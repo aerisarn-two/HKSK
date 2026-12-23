@@ -380,19 +380,14 @@ public sealed class SpeedDataRebuildTests
     }
 
     /// <summary>
-    /// The written file, read the way the game reads it, against the shipped one.
+    /// Compare the thinned forward sweep against the shipped points at the same X.
     /// </summary>
     /// <remarks>
-    /// The curve scores above ask the model at the shipped goal speeds. The file is a
-    /// different thing -- thinned points the game interpolates between, and a pass
-    /// through above the last one -- and two faults were invisible to the model and
-    /// plain here: headings multiplied rather than accumulated, so 12 of every 19
-    /// records could not be found by heading at all, and records that stopped at the
-    /// ladder's top rung, so faster requests came back unchanged (77.1% before).
-    /// Blocks the engine never asks for are not written and not scored.
+    /// This scores the reconstruction, not the inverse runtime query. Blocks the
+    /// engine never asks for are not written and not scored.
     /// </remarks>
     [MastersFact]
-    public void TheWrittenFileReadsBackAsTheGameReadsIt()
+    public void TheWrittenFileReproducesTheShippedForwardSweep()
     {
         SkyrimCache cache = SkyrimCache.Load(Corpus.Root!);
         SpeedDataFile written = SpeedDataFile.Parse(Infer(cache, Masters.Read()).File.Write());
@@ -416,7 +411,7 @@ public sealed class SpeedDataRebuildTests
                     foreach (SpeedPoint point in record.Points)
                     {
                         points++;
-                        float y = ours.Sample(point.X);
+                        float y = ours.SampleForward(point.X);
                         bool ok = point.Y <= 0f ? MathF.Abs(y) <= 1f : Math.Abs(y - point.Y) / point.Y <= Tolerance;
                         if (ok) { held++; blockHeld++; } else whole = false;
                         blockPoints++;
@@ -429,8 +424,8 @@ public sealed class SpeedDataRebuildTests
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "rebuild-readback.txt"),
             $"unasked {unasked}\nrecords {records}\nrecordsHeld {recordsHeld}\npoints {points}\nheld {held}\n\n" + string.Join("\n", perBlock));
 
-        // 84.0% of the shipped points on the 76 blocks, read through the game's own
-        // lookup. 79.5% before the horse's and the werewolf's motion was read at their
+        // 84.0% of the shipped points on the 76 blocks, evaluated forward.
+        // 79.5% before the horse's and the werewolf's motion was read at their
         // caches' own numbers (ActorProject.MotionOf), which took them from 0 and 26 of
         // their points to 289 and 217, and 82.3% before every sweep reached 324.5
         // (SweepFloor), which a slow creature's doubled speed fell short of. Three choices made for the

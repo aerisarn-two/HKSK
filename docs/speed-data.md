@@ -3,7 +3,8 @@
 What the file is for, what the engine does with it, how every part of it is
 recovered from the other assets, and how to author the movement-type records the
 engine pairs it with. The measurements behind each statement, and the dead ends,
-are in `docs/speed-data-research.md`; this document states the results.
+are in `docs/speed-data-research.md`. The 1.7.104 loader and gameplay checks
+in §4.2 supersede the earlier inference that the loader swapped the two floats.
 
 Section numbers are stable: code comments and the other documents cite them.
 
@@ -19,20 +20,19 @@ controller moves the actor's capsule at the request.
 The **animations** say how fast the creature actually moves. A locomotion clip
 carries root motion, a travel over a duration, and the behaviour graph blends such
 clips on a *speed ladder*: a parametric blend whose arms sit at the movement type's
-speeds and whose parameter is the requested speed.
+speeds and whose parameter selects the blend between them.
 
 When the two agree, the feet and the capsule travel together. They drift: an
 animator retimes a clip and nobody revisits the record; a blend between two clips
 of different duration is not linear in speed. The chicken's run is recorded as
 251.94 and the clip delivers 403.
 
-**This file is the measured relation between the two.** For every locomotion
-state, every heading and every requested speed it records the speed the animation
-will deliver. The engine reads it every frame through `BSSpeedSamplerModifier`,
-feeds the answer back into the graph as the ladder's parameter, and keeps a copy on
-the actor. For a correctly authored creature the table is the identity; its
-departure from `y = x` is the animator's error, plus one term that is not an error
-at all (§6).
+**The file records the forward relationship; the game looks it up in reverse.**
+For each state and heading the authoring tool sweeps a ladder input `x` and
+records the animation speed `y` it produces. Given a desired speed `y`,
+`BSSpeedSamplerModifier` looks up the `x` to feed the ladder. This compensates
+for differences between the movement record and the clips, including the
+nonlinear speed of a blend between clips of different durations (§6).
 
 ## 1. On-disk format
 
@@ -55,7 +55,7 @@ it byte-exact.
     I1  version == 1
     I3  n_records == 19 on every well-formed entry
     I4  direction[i] is the float ACCUMULATION of +0.05f, i = 0..18  (bit-exact;
-        0.05f * i differs from it from i = 7 and the game's lookup then misses)
+        0.05f * i differs from it from i = 7 and can change a ceiling lookup)
     I5  the last direction is 0.90; 0.95 never appears
     I6  x is a multiple of 0.5
     I7  x is non-decreasing within a record
@@ -104,18 +104,22 @@ The graph's `Direction` variable, a fraction of a turn: 0 ahead, 0.25 right, 0.5
 behind, 0.75 left. The 19 records sample every 0.05; the graph's compass blends sit
 every 0.125, so 15 of 19 records are a blend of two adjacent arms.
 
-### 3.3 x and y — one axis
+### 3.3 x and y — two uses of the same speed scale
 
-`x` is the requested speed, `y` the delivered speed, both in game units per second on
-the movement type's scale. `x` is not a time or an index.
+| Stored float | Authoring sweep | Runtime query |
+| --- | --- | --- |
+| `x` at `+0` | Ladder input | Result: `speedOut`, the blend parameter |
+| `y` at `+4` | Speed from animation root motion | Search key: desired speed `goalSpeed` |
+
+Both use the movement type's scale in game units per second. The returned `x`
+is not a measurement of the actor's world velocity.
 
 ## 4. The engine side
 
-Everything below was read out of `SkyrimSE.exe` 1.6.1170, unwrapped with Steamless
-for reading only (§11), by the recipes in `docs/reverse-engineering.md`. Addresses
-are image-base `0x140000000` virtual addresses; RVAs are given where the research
-log uses them. The trail is stated so that each conclusion can be re-derived from a
-local copy.
+Unless marked **1.7.104**, the addresses below are from `SkyrimSE.exe`
+1.6.1170 (§11). Virtual addresses assume image base `0x140000000`; RVAs are
+relative to the module base. The runtime lookup described here was verified
+on Steam x64 1.7.104.0.
 
 ### 4.1 The gate
 
@@ -125,6 +129,10 @@ the other 21 `b*:Animation` settings, and its value byte is **1**; the same offs
 reads 0 for the debug settings (`bDrawAnimPoseInVDB`, `bUseSPUGenerate`) and 1 for
 the functional ones (`bFootIK`, `bAnimInterpEnable`), which is the check that the
 offset is right. No shipped INI names it, so the compiled default applies.
+
+**1.7.104:** the query checks this byte (AE ID 385983, RVA `0x20c5ca8`)
+after looking up the project. A disabled sampler passes `goalSpeed` through
+even when the merged file has loaded.
 
 ### 4.2 The query
 
@@ -145,15 +153,39 @@ The singleton `0x1431bd160` is written at start-up and shutdown and read here an
 nowhere else. Its class, `BSSpeedSamplerDBManager` (vftable `0x141988548`), has two
 slots -- a destructor `0x140bc1420` and the query `0x140bc0e30` (RVA `0xbc0e30`) --
 over the interface `BSISpeedSamplerDB` (vftable `0x141988530`, slot 1 pure). The
-query is three binary searches and a lerp: the entry by exact key (no match returns
-`goalSpeed`); the record by direction, exact or the first above, wrapping to
-record 0 past the last; the point by the first `x` at or above the request,
-interpolating from `(0, 0)` below the first and returning the request unchanged
-above the last; then `t = (x_hi - g)/(x_hi - x_lo)`, `y = (1-t) y_hi + t y_lo`,
-skipped when the two `x` are within `FLT_EPSILON`. Nothing between the `movss` at
-`0x140b9f04e` and the subtraction inside the query touches `goalSpeed`: there is no
-offset. In memory a point is `{y, x}` (the search reads `+4`, the result `+0`); on
-disk `x` comes first in all 1,634 records, so the loader swaps.
+query searches the second float of a point and interpolates the first.
+Those offsets alone do not establish which float was first on disk.
+
+**1.7.104:** `Update` (AE ID 63306, RVA `0xbbba20`) calls manager slot 1
+(ID 63823, RVA `0xbdd870`). The project reader (§4.3) loads `{x, y}` in
+file order. The query therefore maps **desired speed Y → blend input X**:
+
+1. Find the project and the exact `iState` key. A miss or empty table
+   returns `goalSpeed`.
+2. Select one heading: exact match or the next higher direction, wrapping
+   to record 0 past the last. There is no blending between records.
+3. Binary-search the points by `y` in their original order. Start with
+   inclusive bounds `0` and `count - 1`, round the midpoint down and stop
+   on equality. Otherwise use the insertion index. Do not sort by `y` or
+   select the first equal value: some records have reversals or plateaus.
+4. An index past the end returns `goalSpeed` unchanged. Otherwise `hi` is
+   the selected point and `lo` its predecessor, or `(0, 0)` at index zero.
+
+       width = y_hi - y_lo
+       t = abs(width) > FLT_EPSILON ? (y_hi - goalSpeed) / width : 1
+       speedOut = (1 - t) * x_hi + t * x_lo
+
+The arithmetic is single precision. `FLT_EPSILON` is `2^-23`, not .NET's
+`float.Epsilon`. A degenerate segment returns `x_lo`. No sweep offset is
+applied at runtime.
+
+**Gameplay check.** For `DefaultFemale`, state 0, direction `0.99648553`
+wraps to forward. A goal of `47.662605` produced `76.343407` at modifier
+`+0x5C`. Changing point 3's `x` from `76` to `70` with `y` unchanged
+produced `70.80129` for the same goal. The inverse lookup reproduced all
+2,440 original results in the preview trace and 2,186 results after loading
+the edited file in a fresh session. These checks cover the modifier output;
+whether the active ladder consumes it is a separate question (§5.1).
 
 ### 4.3 The load path
 
@@ -172,11 +204,16 @@ The merged file is read **ungated** inside the manager's constructor, at RVA
     140bc0c71  call  0x140bc1480            ; an entry already loaded?
     140bc0cc0  call  0x14018a900            ; else "%s%s%s/%s%s" -> MESHES/SPEEDDATA/<...>.SPD
 
-so the gate controls the lazy `.SPD` load and the game ships no `.SPD`. The manager's
+This shows a gate on the lazy `.SPD` load; the game ships no `.SPD`. The manager's
 storage `0x14315c9d0` is created in the same start-up routine as the animation text
 data managers (`0x140541b80`) and referenced from exactly nine places: four start-up
 and shutdown, five its own constructor and destructors, and `0x140bb0e2b`, the one
 caller of the gated loader.
+
+**1.7.104:** the manager constructor (AE ID 63820, RVA `0xbdd260`)
+calls the project reader (ID 65209, RVA `0xc42590`) at RVA `0xbdd525`.
+The first four-byte read targets the start of the point and the next
+targets `+4`. There is **no swap** between disk and memory.
 
 ### 4.4 Nothing writes a table
 
@@ -323,9 +360,10 @@ exactly straight; the curvature is the duration mismatch and nothing else. A pos
 that carries only part of its root motion in the ladder — a blend with a standing
 idle — delivers that share of it (the daedra's half).
 
-`SpeedLadder.Evaluate(x)` is this law, and is the runtime's own response to about
-0.003%. Bit-exact reproduction of the shipped floats is unreachable: the cache holds
-root motion at six significant digits.
+`SpeedLadder.Evaluate(x)` models this **forward** response. Reconstructing the
+shipped points from root motion loses precision because the animation cache
+stores six significant digits. Replaying a query from the stored speed points
+does not have that limitation.
 
 ### 6.1 Two things the shipped file has that the engine does not
 
@@ -335,9 +373,10 @@ tool that wrote it, constant within a block and slightly different between block
 The query applies none. `SpeedLadder.Tabulate` keeps it for reading the shipped
 file; the generator does not use it.
 
-**A sweep that stops at 324.5** on 74 of 86 entries, below the run speed of 47 of
-them. Above its last point a record hands the request back, so the shipped sampler
-switches off for those creatures at speed.
+**A sweep that stops at x = 324.5** on 74 of 86 entries, below the run speed of
+47 of them. This is a limit on the authored blend input. For a monotone curve,
+the runtime passes requests through above the last **y**, which can differ
+substantially from 324.5.
 
 ### 6.3 A cache numbered against another character
 
@@ -546,7 +585,7 @@ for the engine that reads it, not to reproduce the shipped file:
         for each value s the graph can put iState at:                /* §3.1 */
             arms = the compass the graph plays at s                  /* §5.3 */
             for d in the 19 headings:
-                for (x = 0; x <= max(top rung, 2 x fastest MOVT speed); x += 0.5):
+                for (x = 0; x <= max(324.5, top rung, 2 x fastest MOVT speed); x += 0.5):
                     y = §6 at x, times the pose's root-motion share
                 thin at 0.5 units                                    /* the game's own greedy pass */
             emit { key = s, 19 records }
@@ -557,15 +596,12 @@ for the engine that reads it, not to reproduce the shipped file:
   (`FirstPerson`'s stances, the draugr skeleton's weapons, the attack states, the
   netch's sprint, the sphere's ranged stance, the horker's swim, the horse's
   sprint, fall and swim);
-- **the curve** is §6 at the goal speed, no offset;
-- **the sweep starts at zero** on every heading, because below the first point the
-  query reads from the origin, and **ends past everything the game can ask** — the
-  whole ladder (the humanoids' top rung is the run at ten times speed, 3,510) and
-  twice the fastest speed the type names, for `SpeedMult` -- and never short of
-  324.5, where the shipped sweeps stop, since a slow creature's doubled speed falls
-  below it and a request past the end comes back unchanged where the shipped table
-  answers the speed the creature can reach; beyond the top rung the curve is flat and
-  costs one point;
+- **the curve** is §6 at the ladder input `x`, no offset;
+- **the sweep starts at x = 0** on every heading. It covers the whole ladder,
+  at least twice the fastest speed the type names and at least 324.5. Extending
+  the sweep past the top rung adds a flat tail; it does not extend the range
+  of reachable `y` values. Check the resulting `y` range and any reversals
+  when evaluating runtime coverage;
 - **thinning** is the shipped file's own greedy pass, at 0.5 units rather than its 2.
 
 **Driving the graph into a state** (`WayInto`, `TaggedAt`) is how a key with no
@@ -591,10 +627,11 @@ Six writable keys get no block: the rider's mounted states and the first-person
 camera carry no root motion, and the horse's swim clip records no travel. An
 absent block is the game's own answer there, the request unchanged.
 
-Read back through the game's lookup, the result holds 14,215 of the 16,930 shipped
-points on the shared blocks (84.0%). Each engine-side choice costs against that
-measure — the offset 171 points, the zero start 99, measured before the horse was
-read at its own numbers (§6.3) — and is kept, because the engine is the measure. 62,526 points, 523 KB, about five seconds.
+Evaluated **forward** at the shipped `x` values, the result holds 14,215 of the
+16,930 shipped points on the shared blocks (84.0%). This measures reconstruction
+of the authored sweep, not agreement with the runtime query. Before the horse
+correction (§6.3), omitting the offset cost 171 matches and starting at zero
+cost 99. The generator produces 62,526 points, 523 KB, in about five seconds.
 
 ## 9. Open
 
@@ -615,17 +652,27 @@ reproduce them.
 
 ## 11. Method
 
-The engine side was read from the retail executable unwrapped with Steamless for
-reading only, by the recipes in `docs/reverse-engineering.md`: from a path literal to
+The original 1.6.1170 analysis followed `docs/reverse-engineering.md`: from a path literal to
 its loader, from a class name to its virtual table, from a variable name to its slot
 in the engine's string table and the code that takes it. The unwrapped binary is not
 redistributable and is not in this repository; `tools/exe-re` holds the helpers.
 
+On 1.7.104, the reader and query were checked against disassembly and Ghidra.
+WineDbg verified the call sites, the inputs at modifier offsets `+0x50`,
+`+0x54`, `+0x58` and the stored result at `+0x5C`. A separate SKSE probe
+recorded the original and effective results during preview, undo and cold
+load. `SpeedDataTests` includes a replay of the example in §4.2 against the
+shipped cache.
+
 ## 12. Tooling
 
-- `HKSK.Cache.SpeedDataFile` — read, write, and `Sample(project, state, direction,
-  goalSpeed)`, the query as the engine makes it (§4.2), returning `goalSpeed` for an
-  absent project, state or curve.
+- `HKSK.Cache.SpeedDataFile.Sample(project, state, direction, goalSpeed)` —
+  runtime lookup **Y → X** (§4.2), assuming the sampler is enabled. Missing
+  projects, states and curves pass the goal through.
+- `SampleForward(project, state, direction, blendInput)` — the previous
+  `Sample` calculation **X → Y** for comparing authored curves. Both methods
+  are also available on `SpeedEntry` and `SpeedRecord`. File order and
+  serialization are unchanged.
 - `HKSK.Behavior.StateKeys` — the values a graph can put `iState` at, and by what.
 - `HKSK.Speed.SpeedSampler`, `SpeedLadder`, `Compass` — a project's ladders and the
   curve law.

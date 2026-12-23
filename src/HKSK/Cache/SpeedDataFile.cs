@@ -5,12 +5,12 @@ using System.Text;
 namespace HKSK.Cache;
 
 /// <summary>
-/// One sampled point: the speed the game asked for, and the speed it gets.
+/// One point of the authored sweep: ladder input <c>X</c> and resulting
+/// root-motion speed <c>Y</c>.
 /// </summary>
 /// <remarks>
-/// Both are game units/s on the same axis, the one RACE <c>MOVT</c> is written
-/// in. For a correctly authored creature they are the same number; the file
-/// exists because they drift. See <c>docs/speed-data.md</c> §0.
+/// Both use the movement type's speed scale. The engine looks up a desired
+/// <c>Y</c> to find the <c>X</c> to feed the blend. See <c>docs/speed-data.md</c> §4.2.
 /// </remarks>
 public readonly record struct SpeedPoint(float X, float Y)
 {
@@ -19,13 +19,12 @@ public readonly record struct SpeedPoint(float X, float Y)
 }
 
 /// <summary>
-/// The response curve for one heading: <c>(goal speed -&gt; delivered speed)</c>.
+/// The response curve for one heading, stored in sweep order.
 /// </summary>
 /// <remarks>
 /// <see cref="Direction"/> is a compass in [0,1]: 0.00 ahead, 0.25 right, 0.50
 /// behind, 0.75 left. An entry carries 19 of these, 0.00 to 0.90 in steps of
-/// 0.05; there is no record past 0.90, so a heading in [0.95, 1.0) resolves
-/// against the last one.
+/// 0.05; a heading past the last stored direction wraps to the forward record.
 ///
 /// The points are the breakpoints of a piecewise curve, not a dense sampling --
 /// a median record keeps about 11 of some 650 swept positions -- and the
@@ -40,47 +39,45 @@ public sealed class SpeedRecord
     public List<SpeedPoint> Points { get; set; } = [];
 
     /// <summary>
-    /// Reads the curve at a requested speed, as the engine does.
+    /// Returns the blend input X for a desired speed Y, as Skyrim 1.7.104 does.
     /// </summary>
     /// <remarks>
-    /// Read out of the query at RVA 0xbc0e30, not guessed. Two boundaries are not
-    /// what a reader would assume:
-    ///
-    /// <list type="bullet">
-    /// <item><b>Below the first point it interpolates from the origin</b>, not from
-    /// the first point. The engine leaves the lower value at zero when the bracketing
-    /// index is 0, so the segment runs from (0,0) to the first stored point. Most
-    /// entries store a point at x = 0 and never notice; the two whose sweep starts
-    /// above zero do.</item>
-    /// <item><b>Above the last point it returns <paramref name="goalSpeed"/>
-    /// unchanged</b>, not the last y. The binary search runs off the end, the query
-    /// bails, and `speedOut` keeps the value it came in with — the same as having no
-    /// database at all. It does not clamp.</item>
-    /// </list>
-    ///
-    /// Between the bracketing points it is a plain lerp, guarded by FLT_EPSILON on
-    /// the span.
+    /// The query at RVA 0xbdd870 searches the second float in file order, even
+    /// where Y is not monotone. An insertion at zero interpolates from the
+    /// origin; an empty curve or insertion past the end passes the goal through.
+    /// Use <see cref="SampleForward"/> to evaluate the authored sweep instead.
     /// </remarks>
     public float Sample(float goalSpeed)
     {
-        if (Points.Count == 0) return goalSpeed;
+        int i = SpeedLookup.Search(Points, goalSpeed, static p => p.Y);
+        if (i == Points.Count) return goalSpeed;
 
-        // The first point whose x is at or above the request: the engine's search
-        // yields an exact hit or the insertion point.
-        int i = 0;
-        while (i < Points.Count && Points[i].X < goalSpeed) i++;
-
-        if (i >= Points.Count) return goalSpeed;   // past the end: pass through
-
+        SpeedPoint lo = i == 0 ? default : Points[i - 1];
         SpeedPoint hi = Points[i];
-        float loX = i == 0 ? 0f : Points[i - 1].X;  // below the first point: from the origin
-        float loY = i == 0 ? 0f : Points[i - 1].Y;
+        float span = hi.Y - lo.Y;
+        // FLT_EPSILON is the spacing at 1, not .NET's smallest positive float.
+        const float epsilon = 1.1920929e-7f;
+        float t = MathF.Abs(span) > epsilon ? (hi.Y - goalSpeed) / span : 1f;
+        return (1f - t) * hi.X + t * lo.X;
+    }
 
-        float span = hi.X - loX;
+    /// <summary>
+    /// Evaluates the authored sweep X → Y, preserving the original forward
+    /// interpolation and pass-through beyond the final X for rebuild comparisons.
+    /// </summary>
+    public float SampleForward(float blendInput)
+    {
+        int i = 0;
+        while (i < Points.Count && Points[i].X < blendInput) i++;
+        if (i == Points.Count) return blendInput;
+
+        SpeedPoint lo = i == 0 ? default : Points[i - 1];
+        SpeedPoint hi = Points[i];
+        float span = hi.X - lo.X;
         if (Math.Abs(span) <= float.Epsilon) return hi.Y;
 
-        float t = (hi.X - goalSpeed) / span;
-        return (1f - t) * hi.Y + t * loY;
+        float t = (hi.X - blendInput) / span;
+        return (1f - t) * hi.Y + t * lo.Y;
     }
 
     /// <summary>The 19 direction values an entry's records carry, in order.</summary>
@@ -111,7 +108,7 @@ public sealed class SpeedRecord
     /// <para>
     /// Measured, not assumed (<c>docs/speed-data.md</c> §9): run over the 225
     /// records whose curve the rebuild reproduces to within 0.001 units it gives
-    /// every one's retained goal speeds exactly, and it falls away as the curve it
+    /// every one's retained blend inputs exactly, and it falls away as the curve it
     /// is fed does.
     /// Douglas-Peucker and relative tolerances match none; 1.99 and 2.01 match
     /// barely half of what 2 does.
@@ -189,30 +186,43 @@ public sealed class SpeedEntry
     public bool IsEmpty => Records.Count == 0;
 
     /// <summary>
-    /// Picks the curve for a heading and reads it, as the engine does.
+    /// Picks one heading and returns the blend input for the requested speed.
     /// </summary>
     /// <remarks>
-    /// Read out of the query at RVA 0xbc0e30. The engine takes the record with an
-    /// exact match, else the **first record above** the requested heading — a
-    /// ceiling, not the nearest. And because the heading is a compass, a request
-    /// past the last record **wraps to record 0**: a heading in [0.95, 1.0) reads
-    /// the forward curve, not the 0.90 one.
-    ///
-    /// The records are not blended. One is chosen and read.
-    ///
+    /// Selects the exact heading or the next higher one, wrapping to record
+    /// zero past the last heading. Adjacent records are never blended.
     /// Returns <paramref name="goalSpeed"/> unchanged when the entry is empty.
     /// </remarks>
-    public float Sample(float direction, float goalSpeed)
+    public float Sample(float direction, float goalSpeed) =>
+        RecordFor(direction)?.Sample(goalSpeed) ?? goalSpeed;
+
+    /// <summary>Evaluates X → Y for the same heading selection as <see cref="Sample"/>.</summary>
+    public float SampleForward(float direction, float blendInput) =>
+        RecordFor(direction)?.SampleForward(blendInput) ?? blendInput;
+
+    private SpeedRecord? RecordFor(float direction)
     {
-        if (Records.Count == 0) return goalSpeed;
+        if (Records.Count == 0) return null;
+        int i = SpeedLookup.Search(Records, direction, static r => r.Direction);
+        return Records[i == Records.Count ? 0 : i];
+    }
+}
 
-        int i = 0;
-        while (i < Records.Count && Records[i].Direction < direction) i++;
-
-        // Past the last heading the compass wraps round to the first.
-        if (i >= Records.Count) i = 0;
-
-        return Records[i].Sample(goalSpeed);
+internal static class SpeedLookup
+{
+    // An exact hit stops at the current midpoint, not the start of a plateau.
+    internal static int Search<T>(List<T> rows, float key, Func<T, float> value)
+    {
+        int lo = 0, hi = rows.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            float v = value(rows[mid]);
+            if (v < key) lo = mid + 1;
+            else if (v > key) hi = mid - 1;
+            else return mid;
+        }
+        return lo;
     }
 }
 
@@ -239,12 +249,11 @@ public sealed class SpeedProjectBlock
 /// </summary>
 /// <remarks>
 /// A binary file despite the name -- an ASCII dirlist, then 32-bit words from
-/// byte 1943 on. It answers <c>(state, direction, goal speed) -&gt; speed</c> for
-/// every actor, which is how the engine finds out what a creature will actually
-/// do when it is asked to move at a given speed.
+/// byte 1943 on in the shipped file. It maps a project's state, direction and
+/// desired speed to the blend parameter for a locomotion ladder.
 ///
-/// The gate <c>bUseSpeedSampler:Animation</c> defaults to 1, so this data is live
-/// for every actor whose behaviour graph carries <c>BSSpeedSamplerModifier</c>.
+/// <c>bUseSpeedSampler:Animation</c> defaults to 1. Sampling here assumes the
+/// gate is enabled; a disabled sampler passes the goal through.
 ///
 /// Read-then-write is byte-exact, as with the other two cache files. The format
 /// and everything known about the contents are in <c>docs/speed-data.md</c>.
@@ -281,16 +290,18 @@ public sealed class SpeedDataFile
     }
 
     /// <summary>
-    /// Answers the query the engine makes, for one project.
+    /// Returns the engine's blend input X for a desired speed Y.
     /// </summary>
     /// <remarks>
     /// Returns <paramref name="goalSpeed"/> unchanged when the project or the
-    /// state is absent, which is the engine's own behaviour with no database:
-    /// the modifier passes the request through and the gait blend is indexed by
-    /// the requested speed rather than the achievable one.
+    /// state is absent. This is the modifier's output, not measured actor motion.
     /// </remarks>
     public float Sample(string projectName, uint state, float direction, float goalSpeed) =>
         Block(projectName)?.Entry(state)?.Sample(direction, goalSpeed) ?? goalSpeed;
+
+    /// <summary>Evaluates the authored sweep X → Y for a project, state and heading.</summary>
+    public float SampleForward(string projectName, uint state, float direction, float blendInput) =>
+        Block(projectName)?.Entry(state)?.SampleForward(direction, blendInput) ?? blendInput;
 
     /// <summary>Strips <c>Data\&lt;name&gt;.spd</c> down to the project stem.</summary>
     public static string StemOf(string listing)
