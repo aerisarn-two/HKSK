@@ -227,7 +227,7 @@ habits -- the 0.0404 lag and the 324.5 sweep (§6.1) -- are not the engine's.
 
 ### 4.5 The graph names the movement type, and the game reads the answer back
 
-**The name table.** The engine keeps one lazily-built table of 189 `BSFixedString`s
+**The name table.** The engine keeps a lazily-built table of `BSFixedString`s
 at `0x1420f6370`, filled by `0x14021f300` in a fixed order, and reaches each by
 slot. The slots this document needs, read off the filler's `lea 0x<slot>(%rbx)` /
 `lea <string>(%rip)` pairs:
@@ -236,7 +236,9 @@ slot. The slots this document needs, read off the filler's `lea 0x<slot>(%rbx)` 
     +0x518  Direction      +0x520  SpeedSampled +0x528  HorseSpeedSampled
     +0x568  bAnimationDriven               +0x570  bAllowRotation
 
-A user of a name is `call <accessor>` followed by `lea 0x<slot>(%rax)`. `Speed`,
+A common access is `call <accessor>` followed by `lea 0x<slot>(%rax)`.
+Other names can have independent globals; see [animation variables](animation-variables.md).
+`Speed`,
 `TurnDelta` and `Direction` are taken at `0x140669b4b`, `0x14069db8a`/`0x14069df48`/
 `0x14069e011` and `0x1407b2000`/`0x1407b21f0`/`0x1407b2400` -- actor-to-graph
 channels. `SpeedSampled` and `HorseSpeedSampled` are taken at one site each,

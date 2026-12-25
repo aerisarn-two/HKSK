@@ -1,5 +1,9 @@
 # Animation event handlers: functor census
 
+The addresses below are the original 1.6.1170 VAs. The [1.7.104 check](animation-events.md#1-how-a-handler-runs)
+matched all 93 classes against the stock actor **and** player files. Use the
+tag on the left of the response mapping, not a class name from this census.
+
 Step 1 and 2 of the event investigation (`docs/animation-variables.md` §4): every
 `<Name>Handler` registered for `IHandlerFunctor<Actor, BSFixedStringCI>`, its functor
 (slot 1 of its vftable) and what the functor calls, from `index.py summary`. Input,

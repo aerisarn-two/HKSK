@@ -65,28 +65,31 @@ Measured over the 46 creatures (`docs/creature-patterns-research.md`):
 
 ### 1.2 The engine contract is small and named
 
-- **Variables the engine writes** and a graph must declare to receive: `Speed`,
-  `Direction`, `TurnDelta`, `iSyncIdleLocomotion`, `iSyncTurnState`,
-  `iSyncForwardState`, `iSyncStrafeState`, `iSyncSprintState`, `iGetUpType`,
-  `staggerMagnitude`, `staggerDirection`, `TargetLocation`, `bHeadTracking`, and the
-  set-up constants (`docs/animation-variables.md` §2). **Variables the engine reads**:
-  `iState`, `SpeedSampled`, `bAnimationDriven`, `bAllowRotation`, `IsAttackReady`,
-  `IsStaggering`, `IsRecoiling`, `IsAttacking`, `IsBashing`, `IsBleedingOut`,
-  `bEquipOK`, `bForceIdleStop` (§3). Five are declared by all 46 creatures
-  (`bAnimationDriven`, `iState`, `IsAttackReady`, `iSyncIdleLocomotion`, `Direction`),
-  another six by 44 or more; 385 of the 495 names in the corpus are private.
-- **Events the engine sends** are almost all the idle records' events, not literals:
+- **Variables.** Choose inputs, shared state and outputs by function; see
+  [the 1.7.104 access and SYNC tables](animation-variables.md). Following
+  character-rooted references, all 46 stock creature projects declare
+  `bAnimationDriven`, `iState`, `IsAttackReady`, `iSyncIdleLocomotion` and
+  `Direction`. `iGetUpType` occurs in 45; `Speed`, `TurnDelta`,
+  `staggerMagnitude`, `bAllowRotation` and `bEquipOk` in 44. Frequency is
+  not ownership. `IsAttacking` has a wrapper read at `+7ddb5a`; do not
+  infer equivalent getters for `IsStaggering`, `IsRecoiling`, `IsBashing`
+  or `IsBleedingOut` from their names or occurrence in stock graphs.
+- **Events sent to the graph** often come from records. Check the selected
+  IDLE and its event, the action and the target graph, for example
   `moveStart`, `moveStop`, `turnLeft`, `turnRight`, `turnStop`, `staggerStart`,
   `recoilStart`, `bleedOutStart`, `DeathAnimation`, `IdleStop`, the `cannedTurn*`
   family, `weaponDraw` / `weaponSheathe`, and `attackStart_<name>` from the race's
-  attack data. The executable holds none of the movement names as strings
-  (`docs/reverse-engineering.md` §4). **Events the engine listens for** are the 93
-  handlers behind `actorresponse.txt` (`docs/animation-events.md`): `HitFrame`,
-  `preHitFrame`, `weaponSwing`, `attackStop`, `staggerStop`, `recoilStop`,
-  `GetUpStart`/`End`, `AddCharacterControllerToWorld`, `Ragdoll`, `KillActor`...
+  attack data. Some names also appear in code: 1.7.104 compares
+  `recoilStart` at `+6e24a9`. A comparison is not proof of dispatch.
+  **Outgoing tags** include `HitFrame`, `preHitFrame`, `weaponSwing`,
+  `attackStop`, `staggerStop`, `recoilStop`, `GetUpStart`, `GetUpEnd`,
+  `RemoveCharacterControllerFromWorld` and `KillActor`. Use the
+  [response table](animation-events.md) for the actor and player mappings.
+  Audio has a separate route.
 - **Names match by spelling, not by case.** A name sent to a graph is interned
   through the case-insensitive string pool and matched by pointer
-  (`docs/animation-events.md` §1). `IdleStop` and `idleStop` are one event.
+  (`docs/animation-events.md` §1). `IdleStop` and `idleStop` match the same
+  interned name but can have different authored IDs. Preserve both IDs.
 - **Blend durations** are a graph convention worth keeping: `blendDefault` 0.2,
   `blendFast` 0.1, `blendSlow` 0.5.
 
@@ -145,14 +148,16 @@ Measured over the 46 creatures (`docs/creature-patterns-research.md`):
 
 ### 1.5 Paired animations, if the creature is to be kill-moved or mounted
 
-The victim half is one state per shared animation: a `BSSynchronizedClipGenerator`
+For a typical creature kill-move the victim half uses a `BSSynchronizedClipGenerator`
 with prefix `2_`, `lead = true`, `reorient = true`, the clip's triggers all
 `2_`-prefixed (`2_KillMoveStart`, `2_DeathEmote`, `2_KillActor`, `2_KillMoveEnd`,
 `2_PairEnd`), entered by the kill-move's name without `pa_`
 (`docs/creature-patterns-research.md` §3.4). The engine derives the partner's name by
 toggling the prefix and starts the pair only if each graph declares its form; the
-side an idle is played on is the action's source actor -- the killer for kill-moves,
-the mount for mounts (`docs/paired-animations.md`).
+side an idle is played on is the action's source actor. For mounts check
+the [combined skeleton and both child slots](paired-animations.md#mount-and-dismount-steam-171040).
+The horse uses `pa_HorseEnter` / `pa_HorseExit` but still selects `2_`
+tracks. Do not copy the victim event sequence onto a mount.
 
 ### 1.6 Water: a plan for the fish, a module for everyone else
 

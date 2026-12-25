@@ -225,14 +225,14 @@ clips for the animation data manager.
 
 ### 3.10 From an animation variable's name to the code that uses it
 
-A graph variable's name is not a literal with a global of its own. The engine keeps one
-lazily-built table of 189 `BSFixedString`s -- bone names, event names and variable names
-together -- and reaches each by a fixed offset into it:
+One common path uses a lazily-built table of `BSFixedString`s -- bone names,
+event names and variable names together -- reached by offset. For the
+original 1.6.1170 table-based examples:
 
 1. find the name's bytes in the file and turn the offset into an address (`pe.off2va`);
-2. the address has **no data pointers**: it is loaded with `lea`, once, by the function
-   that fills the table (`0x14021f300`). Grepping `text.asm` for the address gives that one
-   site, and the neighbouring stores give the whole table in order -- each entry is
+2. check for data pointers **and** RIP-relative references. Find the `lea` in
+   the function that fills the table (`0x14021f300`). The neighbouring stores
+   give the offsets; a typical entry is
    `lea 0x<slot>(%rbx),%rcx; lea <string>(%rip),%rdx; call <BSFixedString assign>`;
 3. the slot is the name's identity from then on. `bAnimationDriven` is `+0x568`,
    `bAllowRotation` `+0x570`, `Direction` `+0x518`, `IsSprinting` `+0x350`;
@@ -242,8 +242,17 @@ together -- and reaches each by a fixed offset into it:
 5. grep for exactly that pairing. Searching the slot's absolute address finds nothing, and
    searching `0x568(%r` alone finds 74 unrelated structure fields.
 
-Whether a hit reads or writes the variable is settled by the argument, not the vtable slot:
-a getter is handed a **pointer to a local** that the caller reads afterwards.
+Check receiver, arguments and subsequent use. A scalar getter takes an
+output pointer that the caller reads afterwards. A setter alone does
+not establish how often it runs.
+
+**Counterexample on Steam 1.7.104.** The literal `bIsSynced` (RVA
+`0x1804388`) is loaded at both `+225ae4` (table slot `+578`) and
+`+9024d` (separate global `+32047c0`). Following the latter finds a
+fourth bool read at `+54b6c0` missed by a scan of the table accessor.
+Also check temporary interned strings and names composed from records.
+For exact matches enforce both string boundaries: a suffix search for
+`IdleStop` also finds `bForceIdleStop`. See [the live check](animation-variables.md#3-graph--engine-what-the-animation-tells-the-game).
 
 ## 4. Worked examples
 

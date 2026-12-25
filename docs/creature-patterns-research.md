@@ -120,8 +120,10 @@ them declare `iState` anyway.
 
 ### 2.3 The engine contract, as the creatures actually declare it
 
-495 distinct variable names appear across the 46 creatures; 385 of them in fewer
-than eight projects. The shared core is small:
+The original survey counted 495 variable spellings across 46 creatures;
+385 occurred in fewer than eight projects. The 1.7.104 character-rooted
+survey counted 484 case-folded names in 75 reachable files. Rarity is
+not evidence that a symbol is private. Original counts:
 
 | declared by | variables |
 | ---: | --- |
@@ -131,14 +133,13 @@ than eight projects. The shared core is small:
 | 30–37 | `IsAttacking`, `TargetLocation`, `IsBashing`, `SpeedSampled`, `bIsSynced`, `camerafromx/y/z` |
 | 23–29 | `bHeadTracking`, `bHeadTrackingOn`, `FootIKEnable`, `blendDefault`, `blendFast`, `blendSlow`, `iCombatStance`, `fMinSpeed`, the 22 foot-IK gains |
 
-The first three rows are the engine's side of `docs/animation-variables.md` §2–3,
-and their initial values are uniform: everything zero except `bEquipOK` (1 in 48
+Check engine access separately in [animation variables](animation-variables.md).
+Initial values in the survey were generally zero except `bEquipOK` (1 in 48
 of 55 files), `iSyncTurnState` (1) and `IsAttackReady` (1 in 23). The blend
 durations are the graph's own convention and worth keeping: `blendDefault` 0.2,
 `blendFast` 0.1, `blendSlow` 0.5 in the great majority.
 
-The events the graphs *declare* follow the same shape -- a core the engine sends
-or a clip fires in every creature, then a long per-family tail:
+The events the graphs *declare* follow the same frequency pattern:
 
 | declared by | events |
 | ---: | --- |
@@ -149,9 +150,9 @@ or a clip fires in every creature, then a long per-family tail:
 | 20–29 | `recoilLargeStart`, `bleedOutStart/Stop`, `HeadTrackingOn/Off`, `IdleStop`, `aggroWarningStart/Stop`, `combatStanceStart/Stop`, `SprintStart/Stop`, `swimStart/Stop`, `weapEquip/Unequip`, `FootLeft/Right/Front/Back` |
 | 16 | `cannedTurnLeft90`, `cannedTurnLeft180`, `cannedTurnRight90`, `cannedTurnRight180`, `cannedTurnStop`, `cannedTurnMove`, `clipEnd` |
 
-Which of them the engine originates is in `docs/animation-events.md`; the point
-here is only that **a generated creature declaring this core and nothing else has
-every hook the game will ever pull**, and adds names only for its own modules.
+Check the chosen RACE, IDLE, actions, participating graphs, annotations
+and [event routes](animation-events.md). A declaration does not prove a
+dispatch, and the common names alone do not guarantee a working creature.
 
 ### 2.4 The sync-mode machines
 
@@ -166,17 +167,14 @@ it). Read against the engine's list, the creatures' sync variables split cleanly
 | `currentDefaultState` | 8 | 8 | the same machine under the `MT_State` / `Weap_*_State` naming, ids up to 999 and 1000 for kill-move and summon on the draugr | an expression in 4 (`ReanimateSetCurrentDefaultState`, resetting it on a get-up: draugr ×2, falmer, troll) |
 | `iCombatStance` | 6 | 13 | the chaurus family's idle, turn and default machines, 0 non-combat, 1 melee, 2 spit | the draw/sheathe expressions in 3 |
 | `iAttackState` | 2 | 6 | the vampire lord's and werewolf's combat/non-combat pairs | expressions |
-| `iSyncIdleLocomotion` | 2 | 2 | 0 standing, 1 moving (falmer, riekling) | the engine, at bind time |
-| `iSyncSprintState` | 1 | 4 | the horse's locomotion, jump, fall and land: 0 plain, 1 sprint | the engine, every frame |
+| `iSyncIdleLocomotion` | 2 | 2 | 0 standing, 1 moving (falmer, riekling) | engine integer setter |
+| `iSyncSprintState` | 1 | 4 | the horse's locomotion, jump, fall and land: 0 plain, 1 sprint | engine bool setter; INT32 declaration |
 | `iState` | 1 | 2 | the benthic lurker's walk/run machines, ids 0 and 1 | see below |
 | `currentState`, `iSyncWard`, `iCamera_Sync`, `iRightHandType` | 1 each | | the dragon priest, the vampire lord's camera, the wisp's idle by hand type | |
 
-Only the last four rows touch anything the engine writes, and they use it as
-the doc says: `iSyncSprintState` and `iSyncIdleLocomotion` with the engine's
-ids. Everything above them is the graph's own bookkeeping, and the pattern is
-one machine per creature holding the combat mode so that a stagger or a get-up
-returns it to the right stance. A generated creature needs exactly one such
-variable, initial value 0, on its base machine.
+These setters do not establish write frequency. A common pattern is a
+base machine storing combat mode so a stagger or get-up returns to the
+right stance. Match the state IDs and initial value to the actual users.
 
 The benthic lurker is the one to copy with care: its walk and run compasses are
 states 0 and 1 of a machine synced on **`iState` itself**, and its movement

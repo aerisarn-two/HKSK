@@ -4,7 +4,9 @@ Step 3 and 4 of the event investigation (`docs/animation-variables.md` §4,
 `docs/animation-events-census.md`). Every one of the 93 `<Name>Handler` functors was
 read in the unwrapped executable, and this says, per event, what the game does when a
 clip fires it. Addresses are given so any claim can be re-read with
-`tools/exe-re/index.py <exe> text.asm dump <address>`.
+`tools/exe-re/index.py <exe> text.asm dump <address>`. Original VAs refer
+to 1.6.1170. The separately marked 1.7.104 RVAs use the Steam x64 image
+identified in [animation-variables.md](animation-variables.md).
 
 ## 1. How a handler runs
 
@@ -18,8 +20,8 @@ ones that read it are marked below. The return value is almost always `true`; th
 that can return `false` (HitFrame, the spell casts and fires, the chair exit) do so to
 say the event did not apply, and nothing acts on it.
 
-**A clip does not send a handler's name.** The factory registers each handler under
-its class name (`0x1407bafd0(manager, "WeaponRightSwingHandler", creator)` in the
+**A clip sends a tag.** The factory registers each handler under
+a key (`0x1407bafd0(manager, "WeaponRightSwingHandler", creator)` in the
 initialiser at `0x1407b3ee0`), and the translation from what a clip fires to that key
 is a data file: `meshes/responses/actorresponse.txt` in `Skyrim - Animations.bsa`, 88 lines of `name : Handler`,
 read by `0x1407b2860` with `" : "` as the separator. The player character reads
@@ -29,10 +31,30 @@ the engine's string table are these two files. Lookup is case-insensitive. The
 headings below keep the class names, because that is how the executable and the
 census name them; the table gives the name a clip fires. Several handlers have two
 names, two handlers are registered under an older name (`StopHorseCameraHandler`,
-`RemoveCharacterControllerHandler`), and the player file's nine entries are the only
-route to the player-only handlers. The last two columns count trigger sites in the
+`RemoveCharacterControllerHandler`), and the player file has **13 routes**:
+four overrides of actor tags and nine additional tags, plus the fallback
+directive. The last two columns count trigger sites in the
 shipped behaviours and annotations in the shipped animations, from a corpus that
 holds every behaviour file but only 1,308 of the character's clips.
+
+**Stock 1.7.104 cross-check.** The 88 actor and 13 player associations
+resolve to the same 93 RTTI classes after applying the two aliases below.
+The SHA-256 hashes of `actorresponse.txt` and `playercharacterresponse.txt` are
+`656ddb7a58475aa80c4860da7c1e5bdb2d25edc7a941b99805c16a198660983d` and
+`e6614c99751b575155c5ae34c4ccc1d19653b2fc98f81a7ea139b3bcea3ac82e`.
+Use the winning files for a modded install. Slot 1 locates the functor;
+it does not prove execution on an actor.
+
+| Clip tag | Response key | RTTI class | Slot 1 RVA |
+|---|---|---|---|
+| `preHitFrame` | `AnticipateAttackHandler` | `AnticipateAttackHandler` | `+7ccd50` |
+| `HitFrame` | `HitFrameHandler` | `HitFrameHandler` | `+7cccc0` |
+| `StopHorseCamera` | `StopHorseCameraHandler` | `StopMountCameraHandler` | `+7ce260` |
+| `RemoveCharacterControllerFromWorld` | `RemoveCharacterControllerHandler` | `RagdollStartHandler` | `+7ce940` |
+
+`idleChairSitting`, `idleBedSleeping`, `idleChairGetUp` and `idleBedGetUp`
+have player overrides. `idleSleepGetUp` falls back to the actor file.
+`GraphDeleting` is a player tag for `AnimatedCameraEndHandler`.
 
 **The other direction: how a name reaches the graph.** The engine's way in is the
 holder's `NotifyAnimationGraph` (slot 1 of `IAnimationGraphManagerHolder`'s vftable,
@@ -95,7 +117,8 @@ toggling the prefix (`docs/paired-animations.md`, "How the partner is addressed"
 | summonStop | EndSummonAnimation | actor | 6 | 0 |
 | VampireFeedEnd | VampireFeedEnd | actor | 0 | 0 |
 | idleChairSitting, idleBedSleeping | ChairEnter, BedEnter; the Player pair in the player file | both | 9, 0 | 0 |
-| idleChairGetUp, idleBedGetUp, idleSleepGetUp | ChairFurnitureExit, BedFurnitureExit; PlayerFurnitureExit | both | 3, 10, 0 | 0 |
+| idleChairGetUp, idleBedGetUp | ChairFurnitureExit, BedFurnitureExit; PlayerFurnitureExit | both | 3, 10 | 0 |
+| idleSleepGetUp | BedFurnitureExit | actor | 0 | 0 |
 | PickNewIdle | PickNewIdle | actor | 27 | 0 |
 | IdleDialogueLock, IdleDialogueUnlock | IdleDialogueEnter, IdleDialogueExit | actor | 0 | 0 |
 | ActivationDone | ActionActivateDone | actor | 5 | 0 |
@@ -125,12 +148,25 @@ toggling the prefix (`docs/paired-animations.md`, "How the partner is addressed"
 | CameraOverrideStart, CameraOverrideStop | CameraOverrideStart, CameraOverrideStop | actor | 0 | 0 |
 | CameraShake | CameraShake | actor | 0 | 118 |
 
-The flight, mount, cart and bumper names with no vanilla sender are sent by the
-engine or by graphs the corpus does not hold; a zero here is a lower bound, not an
-absence. What a clip sends that is in neither file (`NPCKillMoveStart`,
-`NPCPairedStop`, `PairEnd`, `IdleStop`, `CastOKStart`, `SoundPlay.*`, the feet) never
-reaches a handler: it is the graph's own transition event, or is read by another
-system.
+A zero is a lower bound, not proof of absence. A name missing from both
+files has no direct route through those stock tables. Check prefix handling,
+other systems, scripts and plugins separately.
+
+**Other paths on 1.7.104.** `SoundPlay`, `SoundPlayAt`, `SoundStop`,
+`SoundRelease` and `SoundAnimationEnd` have their own comparisons at
+`+1f5043`…`+1f5067`. Preserve the suffix in `SoundPlay.<descriptor>`.
+Check the winning descriptor, animation annotation or behaviour trigger,
+cache timing, event receipt and audible result separately. A cloned
+annotation trigger does not by itself mean two playbacks.
+
+`PairEnd` is an engine notification at `+54f33f`, with a conditional
+`PairedStop` path at `+54f370`. The latter also has a `pairedStop` response.
+In live HorseProject mount and dismount tests `PairEnd` #35 returned
+`MountBehavior` to 27 **11 updates before** the synchronized horse node
+deactivated in each action. Neither this event nor mounted idle alone
+permits unilateral graph replacement. Check both partners, blends and
+the mounted interaction. `pa_` selects the partner event spelling;
+`2_` is a separate synchronized track prefix.
 
 Many handlers begin with a call to `0x1406d1ee0`, a check on which thread the event
 arrived on. On the wrong thread the same work is queued on the task list at
@@ -218,8 +254,8 @@ non-null only for a `WEAP`), and if it has a sound descriptor at `+0x1D8` play i
 the actor's position attached to the actor's 3D (`0x140551af0`). Then they call actor
 virtual `0xEF` (`0x1406b7900`; the player's override adds the control state), which
 evaluates the swing's perk entry points against the current attack data and the
-weapon in hand. A clip without a swing event makes no sound and never enters state
-2, so its HitFrame refuses to land.
+weapon in hand. Omitting the swing skips this route to the weapon sound
+and state 2. A separate `SoundPlay` cue is independent.
 
 **HitFrame** (`0x1407b81b0`; reads the payload). If the actor's virtual `0x99` says
 no (`0x140674ed0`, called with 0), it resolves the hit: `0x1406b9460(actor, isLeft,
@@ -231,7 +267,11 @@ takes the weapon in the named hand, breaks invisibility and ethereal form
 (`0x1406c6d90`), evaluates perk entry points (`0x140385f30`) and applies the hit to
 each actor the swing has collected (`0x1406ba870`, twice). Afterwards the handler
 moves attack state 2 to 3 (hit) and returns `true`, or returns `false` if the state
-was not swing. That last check is why HitFrame after a missing swing does nothing.
+was not swing. **1.7.104:** the conditional hit-resolution call at `+7cccfa`
+precedes the state check at `+7ccd0c`. The payload comparison against `Left`
+is at `+7ccced`. The state check governs the 2 → 3 update and return
+value; neither the return value nor the event receipt proves or rules out
+damage. Verify the target and damage separately.
 
 **AnticipateAttack** (`0x1407b8240`; a clip fires it as `preHitFrame`; reads the
 payload as HitFrame does) records the
@@ -247,9 +287,9 @@ exists so the input system can queue the next attack while it is open. A clip wi
 window cannot chain.
 
 **AttackStop** (`0x1407b7b40`) releases the high process's current attack data
-(`+0x258`, a `BGSAttackData`, via `0x1406ee160`) and sets attack state 0. Every attack
-clip ends with it; without it the actor is still "attacking" for the AI and the next
-attack's data is never re-read.
+(`+0x258`, a `BGSAttackData`, via `0x1406ee160`) and sets attack state 0.
+Check the branch's exit path as well as the clip annotations: the graph
+can supply the stop, and `bashStop` shares the handler.
 
 **RecoilStop** (`0x1407b7b80`) clears bits 10–11 of state word 2.
 **StaggeredStop** (`0x1407b8280`) clears bit 13. Both are state-only: the engine set
@@ -573,14 +613,13 @@ response file routes them to handlers.
 
 ## 11. Authoring consequences
 
-- **State is set by the clip, not the engine, for every "Stop" event.** RecoilStop,
-  StaggeredStop, AttackStop, DeathStop, PairedStop, BowZoomStop, FlightActionEnd:
-  the engine sets the state on the way in and waits for the clip to say it is over.
-  A new creature's recoil, stagger, attack and death clips must carry them, or the
-  actor is stuck in that state for the AI.
+- **Check the exit path.** Tags such as `recoilStop`, `staggerStop`,
+  `attackStop`, `DeathStop`, `pairedStop`, `BowZoomStop` and `FlightActionEnd`
+  can release gameplay state. Check which clip or graph supplies each tag.
 - **The hit is a state machine.** swing (2) → HitFrame (3) → AttackWinStart (4) →
-  AttackWinEnd (5) → AttackStop (0), and HitFrame refuses to land unless the state is
-  swing. Order matters and each step is a separate annotation.
+  AttackWinEnd (5) → AttackStop (0) is the conventional sequence with
+  a combo window. Check graph triggers as well as track annotations. See
+  §3 for the distinction between state progression and damage.
 - **Bows are their own machine.** ArrowAttach (9) → BowDrawn (10) → BowRelease (11)
   → ArrowRelease (12) → AttackWinStart (13) → AttackWinEnd (14), and ArrowRelease
   refuses below 9. A new ranged creature that is not a bow or crossbow by weapon type
@@ -589,7 +628,7 @@ response file routes them to handlers.
   `AnimObjLoad.<editorId>` and `AnimObjDraw.<editorId>`, `CameraShake.<number>`,
   `StartAnimatedCamera.<name>`, `FlightActionGrab.<bone>` and
   `FlightActionRelease.<bone>`, and `HitFrame.Left` / `preHitFrame.Left` for the off
-  hand. Nothing else reads its payload.
+  hand. These examples concern the response handlers, not other consumers.
 - **The names come from the response files.** A new creature fires the left column
   of `actorresponse.txt`, not the handler's class name; `RagdollStart` and
   `StopMountCamera` reach nothing. A mod may ship its own response file to add

@@ -1,11 +1,12 @@
 # Paired animations
 
-A paired animation drives **two skeletons from one file**. Skyrim's killmoves,
-mounts and executions are all of them, and HKSK currently exports every one of
-them wrongly — silently, which is worse than failing.
+A combined paired animation drives **two actors from one file**. Use the
+track order in that file and the two participating rigs, not either
+project's skeleton alone. Some `Paired_*` files use a different convention.
 
-Everything below was measured against the shipped game: 302 animations that a
-project lists or that live under `SharedKillMoves`, read through HKX2.
+The original survey covers 302 animations listed by a project or under
+`SharedKillMoves`, read through HKX2. Original executable VAs are for
+1.6.1170. The horse cross-check below is for Steam 1.7.104.0.
 
 ## What is in the file
 
@@ -62,19 +63,21 @@ to be rebuilt from somewhere else.
 
 ## How the game reaches one
 
-Not through a file path anywhere in Havok, and not from a record: **no IDLE
-record in any master names a paired animation** — all 4,343 were checked.
+The original search of 4,343 master IDLE records found no direct paired
+animation path. An action can select an event instead.
 
-They come from the animation cache. A paired animation is listed in the
-character file of **each** participant, and 164 of the 283 listed files are named
-by two projects or more:
+Follow the synchronized generator to its child clip and resolve its asset
+against the character's ordered slots. Multiple projects can name one
+file: 164 of the 283 listed files in the original sample were named by
+two projects or more:
 
 ```
 ..\SharedKillMoves\Human&Bear\Paired_1HMKillMoveBearA.hkx
       <- BearProject, DefaultMale, DefaultFemale
 ```
 
-So the file list is what says who is in it. The path is relative to the project
+The file list identifies potential users, not necessarily both roles.
+The path is relative to the project
 folder, and `..\SharedKillMoves\<A>&<B>\` reaches sideways out of one actor's
 folder into the shared one. A human-on-human killmove has no partner project and
 lives in the human's own `Animations\` folder instead.
@@ -123,8 +126,8 @@ places, and they are the three kinds of paired idle the game has:
 | `ActorMediator`'s virtual at slot 1 (`0x1406cd390`) -- the general "play this idle on that actor with this target" route scripts and packages use | the actor the idle is played on | the mounts and the werewolf's spirit extraction; both directions occur (below) |
 | `SummonCreatureEffect`'s virtual at slot 4 (`0x1405d4b90` → `0x1406c5ae0`) | whichever actor the effect names; not read | the summon entrances |
 
-Read against the graphs, each shipped pair says which side it is started from by
-which form each graph declares:
+The following are candidate roles from the original survey. Declarations
+alone do not identify the source actor; check the action and active edges.
 
 | pair | `pa_` form declared by | bare form declared by | so the idle is played on |
 | --- | --- | --- | --- |
@@ -134,14 +137,40 @@ which form each graph declares:
 | `Ground_Mount_Dragon` | the humanoid | the dragon | the rider |
 | `ExtractWerewolfSpirit` | the humanoid | the wolf | the humanoid |
 
-The humanoid also declares `pa_HorseEnter` and `pa_HorseExit` states of its own,
-with the horse's flags (`2_`, lead). No horse declares the bare form, so a pair
-started on the rider could never pass the declaration check; those states are dead
-in the shipped game and the mount is always started on the horse. For a generated
-creature the rule is therefore: declare the bare kill-move names, since kill-moves
-are started on the killer; and for a pair of its own, declare the form that matches
-the side the action will be played on, and make sure the partner's graph declares
-the other.
+### Mount and dismount: Steam 1.7.104.0
+
+`HorseBehavior` declares **both** `HorseEnter` / `HorseExit` (#59 / #56)
+and `pa_HorseEnter` / `pa_HorseExit` (#60 / #58). In the live mount test
+the horse entered `MountBehavior` 37 / 38 on the latter two IDs. It led
+with prefix `2_` and no root motion; the rider used the bare names with
+root motion. `pa_` changes the event spelling. `2_` selects tracks.
+Neither tells you the order of the bones or the action's source by itself.
+
+The two actions use **separate** files in `meshes/actors/SharedKillMoves/Human&Horse/`.
+Each file is shared by horse and rider. The following are child clip
+slots, **not** synchronized binding IDs:
+
+| File | HorseProject | DefaultMale / DefaultFemale | FirstPerson |
+|---|---:|---:|---:|
+| `Paired_Mount.hkx` | 29 | 1294 | 739 |
+| `Paired_Dismount.hkx` | 28 | 1277 | 725 |
+
+Both bind to `PairedRoot` with an empty transform map and **159** named
+tracks. Zero-based roots are `PairedRoot` 0, `2_` 2 and `NPC` 55. Of 100
+non-structural unprefixed tracks, 99 match either third-person rider rig
+and one is `SaddleBone`. Of 56 partner tracks, 51 match the 53-bone
+horse rig after stripping `2_`. The other five are `Horse`,
+`HorseFrontLPlatform`, `HorseFrontRLegPlatform`, `HorseLPlatform` and
+`HorseRPlatform`. The horse rig's `NPC Root [Root]` and `SaddleBone` do
+not occur on that side. These are name matches, not proof of parenting.
+Preserve the extra tracks and check the reconstructed hierarchy and pose.
+Concatenating the rigs or exporting as an ordinary horse clip loses data.
+
+The first- and third-person player graphs used the same file in one
+scene with the horse, not a third actor. `PairEnd` returned the horse to
+state 27 eleven updates before its synchronized node stopped in both
+actions. Check both partners, blends and the mounted interaction before
+replacing a graph. The female slots above were verified offline only.
 
 ## Which half is which
 
@@ -169,10 +198,10 @@ superset of the partner's Havok rig**. The draugr's is 129 bones against a
 in the Havok rig. The rig is not the full skeleton, and for these the mesh is
 what the animation was authored against.
 
-## What HKSK does with one today
+## Why a single-rig export fails
 
-`AnimationExchange.Export` rigs every animation to `project.SkeletonPath`, which
-is one skeleton. Exporting `Paired_1HMKillMoveBearA` from `BearProject` produces
+The old single-rig path used only `project.SkeletonPath`. Exporting
+`Paired_1HMKillMoveBearA` from `BearProject` that way produced
 an FBX that:
 
 - carries **76 bones** — the bear's, and only the bear's;
@@ -189,7 +218,7 @@ The combined skeleton is rebuilt, because nothing ships it. All of it happens
 here, in Havok: the rig a paired animation is rigged to is the one in the Havok
 project, and a skeleton mesh is somebody else's business.
 
-**The animation decides the bone order, and the hierarchy.** Its annotation tracks
+**The animation decides the bone order.** Its annotation tracks
 name every bone in the order the binding expects, so that order is the bone order
 and track-to-bone is the identity. The order is per-file and not tree order:
 `Human&Draugr` lists the partner first, `Human&Dragon` second, and in the bear
