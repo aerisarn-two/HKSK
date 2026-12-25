@@ -23,7 +23,7 @@
     find Havok's spline codec without configuration.
   -->
   <ItemGroup>
-    <PackageReference Include="Mopper.Native" Version="2.1.0" />
+    <PackageReference Include="Mopper.Native" Version="2.1.1" />
   </ItemGroup>
 
   <ItemGroup>

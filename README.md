@@ -480,7 +480,8 @@ HKSK_CORPUS=~/path/to/extracted/meshes dotnet test   # includes the corpus tests
 
 ## Installing
 
-Published to GitHub Packages. Add the feed and a PAT with `read:packages`:
+For versions with all dependencies on NuGet.org use `dotnet add package HKSK`.
+For GitHub Packages add the feed and a PAT with `read:packages`:
 
 ```xml
 <packageSources>
@@ -491,6 +492,14 @@ Published to GitHub Packages. Add the feed and a PAT with `read:packages`:
 ```bash
 dotnet add package HKSK
 ```
+
+## Releasing
+
+To publish the tested GitHub package to NuGet.org on tag pushes, register
+a Trusted Publishing policy for `aerisarn-two/HKSK`, workflow `release.yml`,
+environment `nuget`, allowing new packages and versions of `HKSK`.
+The default NuGet profile is `aerisarn`. Set the Actions repository variable
+`NUGET_USER` to override it or to enable a fork with its own policy.
 
 ## Licence
 
