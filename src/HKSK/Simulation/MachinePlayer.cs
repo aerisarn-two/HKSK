@@ -17,6 +17,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ClipSeek[] Seeks { get; init; } = [];
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
+    public ModifierEvent[] ModifierEvents { get; init; } = [];
     /// <summary>Effect deltas, oldest first, before retirement.</summary>
     public float[] EffectSteps { get; init; } = [];
     public string[] Activated { get; init; } = [];
@@ -44,6 +45,7 @@ public sealed class MachinePlayer
     private readonly List<ClipSeek> seeks = [];
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
+    private readonly List<ModifierEvent> modifierEvents = [];
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
@@ -169,9 +171,11 @@ public sealed class MachinePlayer
         for (int i = 0; i < batch.Length; i++)
         {
             int id = queue.Dequeue();
+            bool rebuild = player.DispatchModifiers(id, modifierEvents);
             var edge = Runtime.Dispatch(id);
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name);
             Apply(edge);
+            if (rebuild) player.RebuildModifiers(edge != null);
         }
         return batch;
     }
@@ -185,6 +189,7 @@ public sealed class MachinePlayer
         seeks.Clear();
         timers.Clear();
         writes.Clear();
+        modifierEvents.Clear();
         foreach (int id in external)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(id);
@@ -201,12 +206,12 @@ public sealed class MachinePlayer
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
-        if (initiated != null || after.Any(e => e.TargetState != null))
+        if (initiated != null || after.Any(e => e.TargetState != null) || modifierEvents.Any(e => e.WasActive != e.Active))
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
-            Timers = timers.ToArray(), Writes = writes.ToArray(),
+            Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
             DestinationElapsed = player.DestinationClock?.Elapsed,
             DestinationEchoes = player.DestinationClock?.Echoes.ToArray() ?? []

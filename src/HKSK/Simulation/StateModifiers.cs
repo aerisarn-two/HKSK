@@ -7,11 +7,14 @@ public readonly record struct TimerUpdate(string Modifier, float Delta, float El
     int? Alarm, bool Suppressed);
 public enum ModifierPass { Activate, Update, Deactivate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
+public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
 
 /// <summary>One activation of a state-local modifier generator. The saved nodes are immutable.</summary>
 internal sealed class StateModifiers
 {
     private readonly List<Action<ModifierPass, float, bool>> actions = [];
+    private readonly hkbEventDrivenModifier? gate;
+    private bool active = true, requested = true;
     public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
@@ -49,6 +52,7 @@ internal sealed class StateModifiers
                 float elapsed = 0;
                 actions.Add((pass, delta, suppressed) =>
                 {
+                    if (pass == ModifierPass.Activate) elapsed = 0;
                     if (pass != ModifierPass.Update) return;
                     float at = threshold == -1 ? alarm : words.Real(threshold);
                     if (!float.IsFinite(at)) throw new InvalidDataException($"Invalid alarm on {node.m_name}.");
@@ -107,11 +111,40 @@ internal sealed class StateModifiers
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
         }
-        Add(wrapper.m_modifier);
+        if (wrapper.m_modifier is hkbEventDrivenModifier driven)
+        {
+            if (!driven.m_enable || driven.m_modifier == null || driven.m_variableBindingSet?.m_bindings.Count > 0 ||
+                driven.m_activateEventId < -1 || driven.m_deactivateEventId < -1)
+                throw new NotSupportedException($"Expected an enabled, unbound event gate: {driven.m_name}.");
+            gate = driven;
+            Nodes.Add(driven);
+            active = requested = driven.m_activeByDefault;
+            Add(driven.m_modifier);
+        }
+        else Add(wrapper.m_modifier);
+    }
+
+    // B09B60 changes membership, but AF10B0 applies it only after dispatch
+    // to the old active list (including the state machine) has completed.
+    public bool Receive(int id, List<ModifierEvent> trace)
+    {
+        if (gate == null) return false;
+        if (id == (active ? gate.m_deactivateEventId : gate.m_activateEventId)) requested = !active;
+        trace.Add(new(gate.m_name, id, active, requested));
+        return active != requested;
+    }
+
+    public void Rebuild(bool entering)
+    {
+        if (requested == active || entering != requested) return;
+        if (entering) active = true;
+        Run(entering ? ModifierPass.Activate : ModifierPass.Deactivate);
+        active = requested;
     }
 
     public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
     {
+        if (!active) return;
         foreach (var action in actions) action(pass, dt, suppressed);
     }
 }

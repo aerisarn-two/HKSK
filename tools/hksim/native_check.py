@@ -65,6 +65,11 @@ class Native:
         for slot, function in ((5, 0xacbc60), (6, 0xacc300)):
             if pe.qword(base + 0x19c09f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbBehaviorGraph", slot))
+        if base + 0x19e0040 not in pe.rtti_vftables("hkbEventDrivenModifier"):
+            raise ValueError("hkbEventDrivenModifier")
+        for slot, function in ((4, 0xb09ac0), (6, 0xb09b60), (9, 0xb09ad0)):
+            if pe.qword(base + 0x19e0040 + 8 * slot) != base + function:
+                raise ValueError(("hkbEventDrivenModifier", slot))
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940)):
             if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbStateMachine", slot))
@@ -150,6 +155,7 @@ class Native:
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
+                           (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
                            (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
             if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
@@ -162,7 +168,7 @@ class Native:
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xaff000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x3260000, 0x3261000), (0xaab000, 0xaac000),
-                       (0xb0a000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xb09000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),

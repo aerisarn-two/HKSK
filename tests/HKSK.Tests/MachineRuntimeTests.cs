@@ -94,6 +94,42 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void RepeatedGateEventsRearmTheTimerWithoutRewindingTheClip()
+    {
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "loop" },
+            m_modifier = new hkbEventDrivenModifier
+            {
+                m_enable = true, m_name = "window", m_activateEventId = 7, m_deactivateEventId = 7,
+                m_modifier = new hkbTimerModifier
+                {
+                    m_enable = true, m_name = "timeout", m_alarmTimeSeconds = .125f, m_alarmEvent = new() { m_id = 7 }
+                }
+            }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: [new("7", 0)]), int.Parse);
+        var open = player.Step(.125f, []);
+        Assert.Empty(open.Timers);
+        Assert.Equal(7, Assert.Single(open.After).EventId);
+        Assert.Equal(.125f, Assert.Single(player.Step(.125f, []).Timers).Elapsed);
+        var restart = player.Step(.125f, [7, 7]);
+        Assert.Equal([false, true], restart.ModifierEvents.Select(e => e.Active));
+        Assert.Equal(.125f, Assert.Single(restart.Timers).Elapsed);
+        Assert.Equal(.375f, restart.DestinationElapsed);
+        var close = player.Step(.125f, []);
+        Assert.Equal(7, Assert.Single(close.Timers).Alarm);
+        Assert.False(Assert.Single(close.ModifierEvents).Active);
+        Assert.Empty(player.Step(.125f, []).Timers);
+    }
+
+    [Fact]
     public void OutgoingLatchClearsTheWordAfterBothActiveBranchesHaveWrittenIt()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

@@ -19,16 +19,24 @@ internal static class NativeComparison
         };
         float at = spec.GetProperty("alarm").GetSingle();
         int signal = index == 0 ? spec.GetProperty("event").GetInt32() : 60 + index;
-        if (spec.TryGetProperty("single", out var single) && single.GetBoolean())
-            return new hkbModifierGenerator
-            {
-                m_generator = child, m_modifier = new hkbTimerModifier
+        hkbModifierGenerator Wrapped(hkbModifier modifier)
+        {
+            if (spec.TryGetProperty("gate", out var gate))
+                modifier = new hkbEventDrivenModifier
                 {
-                    m_name = index.ToString(), m_enable = true, m_alarmTimeSeconds = at,
-                    m_alarmEvent = new() { m_id = signal },
-                    m_variableBindingSet = spec.GetProperty("bound").GetBoolean() ? Binding("alarmTimeSeconds") : null
-                }
-            };
+                    m_enable = true, m_modifier = modifier, m_name = index.ToString(),
+                    m_activateEventId = gate[0].GetInt32(), m_deactivateEventId = gate[1].GetInt32(),
+                    m_activeByDefault = gate[2].GetBoolean()
+                };
+            return new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
+        }
+        if (spec.TryGetProperty("single", out var single) && single.GetBoolean())
+            return Wrapped(new hkbTimerModifier
+            {
+                m_name = index.ToString(), m_enable = true, m_alarmTimeSeconds = at,
+                m_alarmEvent = new() { m_id = signal },
+                m_variableBindingSet = spec.GetProperty("bound").GetBoolean() ? Binding("alarmTimeSeconds") : null
+            });
         int slot = spec.GetProperty("slot").GetInt32();
         bool invert = index % 2 != 0 && !(spec.TryGetProperty("same", out var same) && same.GetBoolean());
         var latch = new BSIsActiveModifier
@@ -48,14 +56,11 @@ internal static class NativeComparison
         };
         timer.m_enable = true;
         timer.m_name = index.ToString();
-        return new hkbModifierGenerator
+        return Wrapped(new hkbModifierList
         {
-            m_generator = child, m_modifier = new hkbModifierList
-            {
-                m_enable = true,
-                m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
-            }
-        };
+            m_enable = true,
+            m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
+        });
     }
 
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
@@ -197,18 +202,28 @@ internal static class NativeComparison
                     var expected = row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
                         (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
-                    foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
-                    foreach (var e in result.After)
-                        if (e.TargetState is int target) elapsed[target] = 0;
+                    var received = expected[4].EnumerateArray().Select(v =>
+                        new ModifierEvent(v[0].ToString(), v[1].GetInt32(), v[2].GetInt32() != 0, v[3].GetInt32() != 0));
+                    if (!spec.TryGetProperty("gate", out _))
+                    {
+                        foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
+                        foreach (var e in result.After)
+                            if (e.TargetState is int target) elapsed[target] = 0;
+                        if (!elapsed.SequenceEqual(expected[5].Deserialize<float[]>()!))
+                            throw new InvalidDataException($"Graph step {i}, modifiers {spec}: final timer clocks {expected[5]}.");
+                    }
                     if (!result.Timers.Select(t => (t.Modifier, t.Delta, t.Reset)).SequenceEqual(updatesExpected) ||
-                        !elapsed.SequenceEqual(expected[1].Deserialize<float[]>()!) ||
+                        !result.Timers.Select(t => t.Elapsed).SequenceEqual(expected[1].Deserialize<float[]>()!) ||
+                        !result.ModifierEvents.SequenceEqual(received) ||
                         (!trees && variables.Word(0) != expected[2].GetInt32()) ||
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
-                            JsonSerializer.Serialize(new { result.Timers, elapsed, word = variables.Word(0), result.Writes }));
+                            JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
                     check("58510 modifier graph", result.Seeks.Length, seekRow.GetArrayLength(), 0);
-                    foreach (var t in result.Timers)
-                        check("59311 timer", t.Elapsed, expected[1][int.Parse(t.Modifier)].GetSingle(), 0);
+                    for (int j = 0; j < result.ModifierEvents.Length; j++)
+                        check("59713 gate dispatch", result.ModifierEvents[j].EventId, expected[4][j][1].GetInt32(), 0);
+                    for (int j = 0; j < result.Timers.Length; j++)
+                        check("59311 timer", result.Timers[j].Elapsed, expected[1][j].GetSingle(), 0);
                     for (int j = 0; j < result.Writes.Length; j++)
                         check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
                     if (!trees) continue;
@@ -955,7 +970,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 135 : 130) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 136 : 131) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

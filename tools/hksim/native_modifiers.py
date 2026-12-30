@@ -35,17 +35,39 @@ def member_roles(native, pe):
 
 
 class Probe:
-    def __init__(self, native, words, timers):
+    def __init__(self, native, words, timers, gates):
         self.native, self.words, self.timers = native, words, timers
-        self.updates, self.writes = [], []
+        self.updates, self.writes, self.elapsed = [], [], []
+        self.gates, self.events = gates, []
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xb18fa0, 0xbbbd30)]
+        for rva in (0xb190a2, 0xb190b2, 0xbbbe31, 0xbbbe41):
+            at = native.base + rva
+            self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.store, begin=at, end=at))
         if words:
             self.hooks.append(native.u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=words, end=words+3))
+        if gates:
+            at = native.base + 0xb09b60
+            self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.event, begin=at, end=at))
+            at = native.base + 0xb09bbb
+            self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.event_end, begin=at, end=at))
+
+    def event(self, u, address, size, data):
+        gate = u.reg_read(x.UC_X86_REG_RCX)
+        event, = struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))
+        self.events.append((self.gates.index(gate), event, u.mem_read(gate+0x61, 1)[0]))
+
+    def event_end(self, u, address, size, data):
+        i, event, before = self.events[-1]
+        self.events[-1] = (i, event, before, u.mem_read(self.gates[i]+0x61, 1)[0])
 
     def write(self, u, access, address, size, value, data):
         assert address == self.words and size == 4
         self.writes.append(value)
+
+    def store(self, u, address, size, data):
+        # A second-pass activation can zero the timer before the end of the frame.
+        self.elapsed.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM6) & 0xffffffff))[0])
 
     def observe(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RCX)
@@ -55,16 +77,19 @@ class Probe:
 
     def begin(self, value):
         self.updates.clear()
+        self.elapsed.clear()
         self.writes.clear()
+        self.events.clear()
         if self.words:
             self.native.movement.put(self.words, "I", value)
 
     def snapshot(self):
         read = self.native.u.mem_read
-        elapsed = [struct.unpack("<f", read(t + (0x6c if self.words and i else 0x68), 4))[0]
-                   for i, t in enumerate(self.timers)]
+        assert len(self.elapsed) == len(self.updates)
         word = struct.unpack("<I", read(self.words, 4))[0] if self.words else None
-        return [self.updates.copy(), elapsed, word, self.writes.copy()]
+        final = [struct.unpack("<f", read(t + (0x6c if self.words and i else 0x68), 4))[0]
+                 for i, t in enumerate(self.timers)]
+        return [self.updates.copy(), self.elapsed.copy(), word, self.writes.copy(), self.events.copy(), final]
 
     def close(self):
         for hook in self.hooks:
@@ -75,7 +100,7 @@ def wrap(native, graph, states, spec):
     from native_blender import bind_reals
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
-    wrappers, timers, fields = [], [], []
+    wrappers, timers, fields, gates = [], [], [], []
     for i, state in enumerate(states):
         root = 0x134010 + i*0x400
         group, timer, latch = root+0x100, root+0x200, root+0x300
@@ -88,8 +113,19 @@ def wrap(native, graph, states, spec):
             put(node + 0x28, "B", 1)
             put(node + 0x48, "B", 1)
         put(timer + 0x50, "f4xi", spec["alarm"], spec["event"] if i == 0 else 60+i)
+        child = timer if spec.get("single") else group
+        if "gate" in spec:
+            on, off, initial = spec["gate"]
+            gate = root + 0x380
+            gates.append(gate)
+            native.u.mem_write(gate, bytes(104))
+            put(gate, "Q", native.base + 0x19e0040)
+            put(gate + 0x28, "B", 1)
+            put(gate + 0x48, "B", 1)
+            put(gate + 0x50, "QiiB", child, on, off, initial)
+            child = gate
+        put(root + 0x48, "QQ", child, state)
         if spec.get("single"):
-            put(root + 0x48, "QQ", timer, state)
             put(timer, "Q", native.base + 0x19e1ef0)
             if spec["bound"]:
                 # Read the same REAL as the first blender's blendParameter.
@@ -100,7 +136,6 @@ def wrap(native, graph, states, spec):
                 offset, kind, output = native.modifier_roles["alarmTimeSeconds"]
                 put(latch + 16, "iiiibBBBB", offset+1, 0, 0, 0, -1, 0, kind, 4, output)
             continue
-        put(root + 0x48, "QQ", group, state)
         put(group + 0x50, "QII", group + 96, 2, 2)
         put(group + 96, "QQ", *([timer, latch] if spec["reverse"] else [latch, timer]))
         slot = spec.get("slot", 0)
@@ -109,7 +144,7 @@ def wrap(native, graph, states, spec):
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
     if not fields:
-        return wrappers, Probe(native, None, timers)
+        return wrappers, Probe(native, None, timers, gates)
     arena = 0x13f300
     words, _ = bind_reals(put, graph, [f[0] for f in fields], [[f[1]] for f in fields], arena)
     put(words, "I", 0)
@@ -118,7 +153,7 @@ def wrap(native, graph, states, spec):
         bindings = arena + 1024 + j*256
         put(bindings + 0x24, "B", output)
         put(bindings + 64 + 0x1c, "ibBBBB", 0, -1, 0, kind, 0, output)
-    return wrappers, Probe(native, words, timers)
+    return wrappers, Probe(native, words, timers, gates)
 
 
 def vectors(native):
@@ -151,3 +186,20 @@ def vectors(native):
         for flag in ([0, 2] if blend == 17 else [0]):
             yield graph_steps(native, [(0, 5), (.08, 10)], frames, [0, .2, .125, .25],
                               seconds=.2, flags=[flag]*4, mode=mode, sync=shapes, tree=tree, modifiers=spec)
+    # A gate can rebuild between two events of one FIFO pass, even at effect age zero.
+    for (on, off), initial, mode, fade, reverse in itertools.product(
+            ((7, 8), (7, 7), (1, 8), (7, 1), (7, 60), (7, -1), (-1, 8)),
+            (False, True), (0, 2, 3), (None, 0, 2), (False, True)):
+        spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, gate=[on, off, initial])
+        sequence = [[], [7], [8, 7], [1, 7], [8], [7, 1, 8], [7, 7], [], [8, 7], [], [], [], [8], [7]]
+        frames = [(events, .0625, i % 2) for i, events in enumerate(sequence)]
+        yield graph_steps(native, [(0, 7), (.125, 8)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                          sync=shapes, modifiers=spec)
+    for mode, initial, fade, bound in itertools.product((0, 2, 3), (False, True), (0, 2), (False, True)):
+        tree = dict(groups=[[1, 2]], states=[0, -1, 3, 0], blendFlags=17, initial=[.5])
+        spec = dict(single=True, bound=bound, alarm=.125, event=60, gate=[7, 8, initial])
+        sequence = [[], [7], [1, 8, 7], [], [8, 1, 7], [8, 7], [], [], [8], [7], [], []]
+        frames = [(events, .0625, [[.5, 0, .25, 1, .125, .4][i % 6]]) for i, events in enumerate(sequence)]
+        yield graph_steps(native, [(0, 7), (.125, 8)], frames, [0, .2, .125, .25],
+                          seconds=.25, flags=[fade]*4, mode=mode, sync=shapes, modifiers=spec, tree=tree)

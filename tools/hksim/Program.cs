@@ -307,6 +307,7 @@ try
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
+                        modifierEvents = step?.ModifierEvents,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,

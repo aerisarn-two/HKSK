@@ -143,6 +143,39 @@ public sealed class MotionPlayer
     }
     internal bool SharesModifiers(StateModifiers group) =>
         layers.Any(l => l.Modifiers?.Nodes.Overlaps(group.Nodes) == true);
+
+    private void Suppression(Span<bool> suppressed)
+    {
+        bool inherited = true;
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            var (from, to) = layers[i].Fade?.EventMask(DefaultEvents) ?? (true, true);
+            suppressed[i] = !inherited || !to;
+            inherited &= from;
+        }
+    }
+
+    internal bool DispatchModifiers(int id, List<ModifierEvent> trace)
+    {
+        Span<bool> suppressed = stackalloc bool[layers.Count];
+        Suppression(suppressed);
+        bool changed = false;
+        for (int i = layers.Count - 1; i >= 0; i--)
+            if (!suppressed[i] && layers[i].Modifiers is { } group)
+                changed |= group.Receive(id, trace);
+        return changed;
+    }
+
+    internal void RebuildModifiers(bool transitioned)
+    {
+        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(true);
+        if (!transitioned)
+        {
+            foreach (var layer in layers) layer.Tree?.RefreshSync();
+            RefreshSync([]);
+        }
+        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(false);
+    }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip || l.Tree?.Clips.Contains(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
@@ -550,13 +583,7 @@ public sealed class MotionPlayer
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
         Span<bool> suppressed = stackalloc bool[layers.Count];
-        bool inherited = true;
-        for (int i = layers.Count - 1; i >= 0; i--)
-        {
-            var (from, to) = layers[i].Fade?.EventMask(DefaultEvents) ?? (true, true);
-            suppressed[i] = !inherited || !to;
-            inherited &= from;
-        }
+        Suppression(suppressed);
         // 59950 enumerates the destination before the source. 58329
         // consumes that active list in order, even on the retirement step.
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)

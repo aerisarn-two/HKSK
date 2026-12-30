@@ -309,6 +309,10 @@ queue after that child's cues, before the next branch updates.
 deactivation, even when the new branch writes to the same word. The
 [native comparison](../tools/hksim/README.md#state-local-modifiers)
 includes this one-step conflict and a same-step consumer.
+An outer `hkbEventDrivenModifier` can gate the modifier or its list.
+`MachineFrame.ModifierEvents` shows which branches received each event
+and whether it changed membership. Gate changes trigger an active-list
+rebuild between events, including repeated events in the same pass.
 
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
