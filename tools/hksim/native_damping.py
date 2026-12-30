@@ -30,18 +30,14 @@ class DampingProbe(ScalarProbe):
     def wrap_leaf(self, native, node, spec, i):
         if "reverse" not in spec:
             return node
-        # A second filter reads and overwrites the same word. Leave the
-        # unbound list itself to B13750, including on a gate reopen.
+        # Leave the unbound list itself to B13750, including on a gate reopen.
         put = native.movement.put
         group = JOB+512+768*i
         other = group+128
         native.u.mem_write(group, bytes(768))
-        put(other, "Q", native.base+self.vtable)
         put(other+0x30, "Q", 1)
         put(other+0x48, "B", 1)
-        put(other+0x50, "fffBB", .5, 0, 0, 1, 0)
-        self.bind(native, other, other+192, [(3, "rawValue"), (3, "dampedValue")])
-        self.names[other] = f"feedback{i}"
+        self.second(native, other, i)
         put(group, "Q", native.base+0x19e0e00)
         put(group+0x28, "B", 1)
         put(group+0x30, "Q", 1)
@@ -49,6 +45,13 @@ class DampingProbe(ScalarProbe):
         pair = (other, node) if spec["reverse"] else (node, other)
         put(group+0x50, "QIIQQ", group+96, 2, 2, *pair)
         return group
+
+    def second(self, native, other, i):
+        put = native.movement.put
+        put(other, "Q", native.base+self.vtable)
+        put(other+0x50, "fffBB", .5, 0, 0, 1, 0)
+        self.bind(native, other, other+192, [(3, "rawValue"), (3, "dampedValue")])
+        self.names[other] = f"feedback{i}"
 
     def __init__(self, native, graph, states, spec, clips):
         super().__init__(native, graph, states, spec, clips)

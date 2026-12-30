@@ -765,12 +765,22 @@ public sealed class MotionPlayer
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
-            if (l.Nested != null || l.Tree != null)
+            var pose = l.Tree?.Current.Pose ?? (l.Nested != null ? nestedPose : null);
+            if (pose != null || l.Modifiers?.ChangesPose == true)
             {
-                var pose = l.Tree?.Current.Pose ?? nestedPose!;
+                // Modify a private child output before the transition consumes
+                // it. Snapshots can be repeated without mutating a tree pose.
+                var child = pose?.Local;
+                if (l.Modifiers?.ChangesPose == true)
+                {
+                    child = child?.ToArray() ?? new BoneTransform[Rig.Count];
+                    if (pose == null) l.Clock!.Sample(child, 1);
+                    l.Modifiers.Modify(child);
+                }
                 for (int j = 0; j < local.Length; j++)
-                    local[j] = l.Weight == 1 ? pose.Local[j] : MotionClip.Blend(local[j], pose.Local[j], (float)l.Weight);
-                clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
+                    local[j] = l.Weight == 1 ? child![j] : MotionClip.Blend(local[j], child![j], (float)l.Weight);
+                if (pose != null) clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
+                else clocks.Add(new(l.Clip.Name, l.Clock!.Local, l.Share, l.Speed));
                 continue;
             }
             double time = l.Clock?.Local ?? l.Clip.Local(l.Time);

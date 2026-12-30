@@ -12,6 +12,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public SpeedProjectBlock? Speeds { get; } = speeds;
     public List<SpeedWrite> SpeedWrites { get; } = [];
     public List<DampingWrite> DampingWrites { get; } = [];
+    public List<TwistSample> Twists { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
     private readonly Dictionary<hkbModifier, float> samples = new(ReferenceEqualityComparer.Instance);
 
@@ -37,9 +38,9 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     private readonly HashSet<hkbModifier> skipped = new(ReferenceEqualityComparer.Instance);
 
     // 58340 creates the clone maps. The base copy clears userData, then
-    // B13445, B09A9E and B070EA set bit 0 before even the first update.
+    // B13445, B09A9E, B070EA and B194A8 set bit 0 before even the first update.
     public bool SkipUpdate(hkbModifier node) => cloneModifiers
-        ? node is hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier
+        ? node is hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier
         : (node.m_userData & 1) != 0 || skipped.Contains(node);
 
     public bool SkipGenerate(hkbModifier node) => !cloneModifiers && (node.m_userData & 2) != 0;
@@ -88,7 +89,7 @@ internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,
         {
             if (!live) Lifetime(true, false);
             // AD21E0 sets bit 0; ACBF23 skips future updates and input copies.
-            if (pass == ModifierPass.Update && node is (hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier))
+            if (pass == ModifierPass.Update && node is (hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier))
                 context!.DefaultUpdate(node);
             action?.Invoke(pass, delta, suppressed, true);
         }

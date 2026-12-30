@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKSK.Engine;
 using HKSK.Simulation;
 using HKFBX.Model;
@@ -604,6 +605,48 @@ public sealed class MachineRuntimeTests
         Assert.Equal([.25, .25, .5], step.Pose.Clocks.Select(c => c.Local));
         Assert.Equal([.25f, .5f, .25f], player.Collect(0).Select(c => c.Motion.LocalTime));
         Assert.Equal([.125f, .25f, .125f], player.Step(.125f, []).ClipUpdates.Select(c => c.Delta));
+    }
+
+    [Fact]
+    public void ModelTwistTurnsTheHeadAroundWorldUpInAnIdentityModelWithoutAccumulatingSnapshots()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [
+            new Bone("spine", -1, BoneTransform.Identity), new Bone("neck", 0, BoneTransform.Identity),
+            new Bone("head", 1, BoneTransform.Identity), new Bone("nose", 2, BoneTransform.Identity)] };
+        var spine = BoneTransform.Identity with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2) };
+        var nose = BoneTransform.Identity with { Translation = Vector3.UnitX };
+        var machine = Machine();
+        machine.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "look" },
+            m_modifier = new hkbTwistModifier
+            {
+                m_name = "yaw", m_enable = true, m_axisOfRotation = Vector4.UnitZ,
+                m_startBoneIndex = 1, m_endBoneIndex = 2, m_isAdditive = true,
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "twistAngle", m_variableIndex = 0, m_bitIndex = -1 }]
+                }
+            }
+        };
+        var words = Variables.Of(("angle", 90f));
+        var player = new MachinePlayer(machine, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 4, FrameCount = 2, FrameDuration = 1,
+            Transforms = [spine, BoneTransform.Identity, BoneTransform.Identity, nose,
+                          spine, BoneTransform.Identity, BoneTransform.Identity, nose]
+        }), int.Parse);
+        var frame = player.Step(1f / 30, []);
+        Assert.Equal(90f, Assert.Single(frame.Twists).Degrees);
+        Assert.True(Vector3.Distance(Vector3.UnitY, frame.Pose.Model[3].Translation) < 1e-6f);
+        Assert.Equal(BoneTransform.Identity, frame.Pose.Extracted);
+        words.Set(0, -90f);
+        Assert.Equal(frame.Pose.Local, player.Snapshot().Local);
+        var skipped = player.Step(1f / 30, [], generateModifiers: false);
+        Assert.Empty(skipped.Twists);
+        Assert.Equal(Vector3.UnitX, skipped.Pose.Model[3].Translation);
+        Assert.True(Vector3.Distance(-Vector3.UnitY, player.Step(1f / 30, []).Pose.Model[3].Translation) < 1e-6f);
     }
 
     [Fact]

@@ -66,6 +66,7 @@ class Native:
             ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
             ("BSSpeedSamplerModifier", 0x1a04d08, 0xad20d0, 0xbbba20, 0xad20e0),
             ("hkbDampingModifier", 0x19df728, 0xb07130, 0xad21e0, 0xad20e0),
+            ("hkbTwistModifier", 0x19e21d8, 0xb194d0, 0xad21e0, 0xb195a0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
@@ -77,6 +78,7 @@ class Native:
             raise ValueError("BSSpeedSamplerDBManager")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
+                                      (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
                                       (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
                                       (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
@@ -170,6 +172,8 @@ class Native:
                            (0xc417a0, 0xacd1d0), (0xacd3f4, 0xacf480), (0xacf984, 0xadba30),
                            (0xb03e71, 0xaeef80), (0xaef019, 0xadba30), (0xaef0c8, 0xadba30),
                            (0xb0719e, 0xb07090), (0xb071f3, 0xb277c0), (0xb137fe, 0xaeef80),
+                           (0xb19518, 0xbf2560), (0xb196de, 0xb19440), (0xb19763, 0xb297b0),
+                           (0xb2982f, 0xaece40), (0xb29a82, 0xaa46d0),
                            (0xbb82fe, 0xbb8370), (0xbb8380, 0xadbd30), (0xbb8340, 0xbbea80),
                            (0xbbba0e, 0xbbbae0), (0xbbbaf0, 0xadbd30), (0xbdd8d4, 0xbddec0),
                            (0xbddee0, 0xce25f0), (0xbddb21, 0xbde200),
@@ -232,7 +236,7 @@ class Native:
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
                        (0xb07000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
-                       (0xae2000, 0xae5000),
+                       (0xae2000, 0xae6000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbbe000, 0xbbf000),
@@ -260,7 +264,7 @@ class Native:
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
                        (0xaa6000, 0xaa8000), (0xad7000, 0xad8000), (0xadc000, 0xadd000),
-                       (0xbf1000, 0xbf2000), (0x183d000, 0x183e000),
+                       (0xbf1000, 0xbf3000), (0x183d000, 0x183e000),
                        (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
                        (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
                        (0x17c8000, 0x17c9000), (0x325a000, 0x325b000), (0x20bc000, 0x20bd000)]:
@@ -450,6 +454,9 @@ if __name__ == "__main__":
     result["speed"] = speeds(native, args.stock)
     from native_damping import vectors as damping
     result["machineDamping"] = list(damping(native, args.stock))
+    import native_twist
+    result["twists"] = list(native_twist.vectors(native, args.stock))
+    result["machineTwists"] = list(native_twist.machines(native))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

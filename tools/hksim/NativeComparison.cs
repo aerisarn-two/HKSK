@@ -74,7 +74,18 @@ internal static class NativeComparison
                 m_dampedValue = spec.TryGetProperty("stock", out _) ? 0 : 11
             };
             if (!spec.TryGetProperty("reverse", out var reverseList)) return Wrapped(leaf);
-            var feedback = new hkbDampingModifier
+            hkbModifier feedback = spec.TryGetProperty("twist", out _) ? new hkbTwistModifier
+            {
+                m_enable = true, m_userData = 1, m_name = $"twist{index}", m_isAdditive = true,
+                m_axisOfRotation = index % 2 == 0 ? Vector4.UnitZ : -Vector4.UnitZ,
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = 1,
+                    m_bindings = [
+                        new() { m_memberPath = "twistAngle", m_variableIndex = 3, m_bitIndex = -1 },
+                        new() { m_memberPath = "enable", m_variableIndex = 4, m_bitIndex = -1 }]
+                }
+            } : new hkbDampingModifier
             {
                 m_enable = true, m_enableScalarDamping = true, m_name = $"feedback{index}",
                 m_kP = .5f, m_userData = 1, m_variableBindingSet = new()
@@ -590,9 +601,19 @@ internal static class NativeComparison
                         result.DampingWritesBeforeGenerate != observed[4].GetInt32())
                         throw new InvalidDataException($"Damping frame {i}, {spec}, {frame}: native {observed}, managed " +
                             JsonSerializer.Serialize(new { player.InitialDampingWrites, result.DampingWrites, result.DampingWritesBeforeGenerate }));
-                    check("65198 damping graph", samples.Length, observed[0].GetArrayLength(), 0);
+                    bool twist = spec.TryGetProperty("twist", out _);
+                    if (twist)
+                    {
+                        if (!result.Twists.Select(t => (t.Modifier, BitConverter.SingleToInt32Bits(t.Degrees)))
+                            .SequenceEqual(observed[6].EnumerateArray().Select(v => (v[0].GetString()!, v[1].GetInt32()))))
+                            throw new InvalidDataException($"Twist order/angle mismatch: {spec}, {frame}, {observed}");
+                        var q = observed[7];
+                        var expectedPose = new Quaternion(q[0].GetSingle(), q[1].GetSingle(), q[2].GetSingle(), q[3].GetSingle());
+                        check("65198 twist pose", (result.Pose.Local[0].Rotation - expectedPose).Length(), 0, 0);
+                    }
+                    else check("65198 damping graph", samples.Length, observed[0].GetArrayLength(), 0);
                     for (int j = 0; j < expected.Length; j++)
-                        check("59309 damping writes", Bits(result.DampingWrites[j]), expected[j], 0);
+                        check(twist ? "59309 twist feedback" : "59309 damping writes", Bits(result.DampingWrites[j]), expected[j], 0);
                     for (int j = 0; j < samples.Length; j++)
                     {
                         var v = observed[0][j];
@@ -1192,6 +1213,7 @@ internal static class NativeComparison
         var speed = data.GetProperty("speed");
         Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
         Graphs(data.GetProperty("machineDamping"), rig, Check);
+        Graphs(data.GetProperty("machineTwists"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -1288,6 +1310,31 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{path} validity of bone {i}");
                 if (pose.Has(i)) Match(pose.Local[i], native.Local[i], "pose");
             }
+        }
+        foreach (var row in data.GetProperty("twists").EnumerateArray())
+        {
+            var parents = row.GetProperty("parents").Deserialize<int[]>()!;
+            var skeleton = new Skeleton { Name = "twist", Bones = parents.Select((p, i) =>
+                new Bone($"bone{i}", p, BoneTransform.Identity)).ToArray() };
+            var a = row.GetProperty("axis");
+            var op = new Twist(skeleton, new()
+            {
+                m_axisOfRotation = new(a[0].GetSingle(), a[1].GetSingle(), a[2].GetSingle(), 0),
+                m_startBoneIndex = row.GetProperty("start").GetInt16(), m_endBoneIndex = row.GetProperty("end").GetInt16(),
+                m_setAngleMethod = row.GetProperty("ramp").GetSByte(), m_rotationAxisCoordinates = row.GetProperty("local").GetSByte(),
+                m_isAdditive = row.GetProperty("additive").GetInt32() != 0
+            });
+            if (!op.Chain.SequenceEqual(row.GetProperty("chain").Deserialize<int[]>()) ||
+                !op.Ancestors.SequenceEqual(row.GetProperty("ancestors").Deserialize<int[]>()))
+                throw new InvalidDataException($"Twist chain mismatch: {row}");
+            Check("59914 twist chain", op.Chain.Length, row.GetProperty("chain").GetArrayLength());
+            static Quaternion Rotation(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle());
+            var bones = row.GetProperty("rotations").EnumerateArray().Select(v =>
+                BoneTransform.Identity with { Rotation = Rotation(v) }).ToArray();
+            op.Apply(bones, row.GetProperty("degrees").GetSingle());
+            int j = 0;
+            foreach (int i in op.Chain)
+                Check("60075 twist rotation", (bones[i].Rotation - Rotation(row.GetProperty("result")[j++])).Length(), 0);
         }
         foreach (var row in data.GetProperty("clips").EnumerateArray())
         {
@@ -1604,7 +1651,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 200 : 190) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 204 : 194) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

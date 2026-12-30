@@ -448,6 +448,23 @@ the movement visitor never advance the filter. During a fade the
 destination writes first, then the still-active source. `DampingWrites`
 preserves both results even when the bindings target the same word.
 
+**Twist is local to the generated branch.** `Twist` resolves the chain
+from the skeleton's parent indices, not a contiguous range. AE 64132
+walks from the end towards the start, stopping at bone zero even if the
+start is on another branch, and prepends the requested start. A negative
+index disables the operation. For a model-space axis, accumulate the
+ancestors above the start, rotate the axis into the parent frame, then
+include each modified rotation before processing the next bone. In
+additive mode the new quaternion multiplies the old one on the left.
+
+Linear mode divides the total radians evenly. In ramped mode start with
+`angle * (1/n) * (2/n)` and **divide the running value** by `i + 0.5`
+before each bone (`B29992`, zero-based `i`). Four bones at 45 degrees
+receive 11.25, 7.5, 3 and about 0.857 degrees. `MachinePlayer` captures
+each angle in modifier order and applies it to the child pose before
+transition blending. Repeated snapshots neither advance the filter nor
+accumulate extra rotation. Only complete skeletal poses are supported.
+
 **`BSInterpValueModifier` runs at update.** `BB8320` stores the mapped
 modifier step and calls `BBEA80`. The order of float32 operations matters:
 

@@ -1,3 +1,4 @@
+using HKFBX.Model;
 using HKSK.Engine;
 using HKX2;
 
@@ -29,6 +30,8 @@ internal sealed class StateModifiers
 {
     private readonly List<Action<ModifierPass, float, bool>> leaves = [];
     private readonly List<ModifierLifetime> generators = [];
+    private readonly List<(Twist Operation, float Angle)> twists = [];
+    public bool ChangesPose => twists.Count != 0;
     private readonly List<Action<int>> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
     private readonly ModifierLifetime? outer;
@@ -37,7 +40,7 @@ internal sealed class StateModifiers
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
         List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
-        List<ModifierEnable> enables, ModifierContext? context = null)
+        List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null)
     {
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
@@ -127,6 +130,21 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbTwistModifier twist when context != null && rig != null:
+                {
+                    if (context.SkipGenerate(twist))
+                        throw new NotSupportedException($"Unsupported twist skip flag on {node.m_name}.");
+                    var operation = new Twist(rig, twist);
+                    int angle = Binding("twistAngle", VariableType.VARIABLE_TYPE_REAL);
+                    actions += (pass, _, _, _) =>
+                    {
+                        if (pass != ModifierPass.Generate) return;
+                        float degrees = angle < 0 ? twist.m_twistAngle : words.Real(angle);
+                        twists.Add((operation, degrees));
+                        context.Twists.Add(new(node.m_name, degrees));
+                    };
+                    break;
+                }
                 case hkbDampingModifier damping when context != null:
                 {
                     if (damping.m_enableVectorDamping || !damping.m_enableScalarDamping ||
@@ -392,7 +410,8 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
-            if (!bound && node.m_enable && context?.SkipUpdate(node) != true && node is not hkbDampingModifier)
+            bool generates = node is hkbDampingModifier or hkbTwistModifier;
+            if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
                 return;
@@ -407,7 +426,7 @@ internal sealed class StateModifiers
             }
             Func<bool>? read = bound ? () => property ?? words.Bool(enable) : null;
             var lifetime = new ModifierLifetime(node, read, enables, context, actions);
-            if (node is hkbDampingModifier) generators.Add(lifetime);
+            if (generates) generators.Add(lifetime);
             if (container)
             {
                 control = lifetime;
@@ -446,12 +465,18 @@ internal sealed class StateModifiers
         outer = control;
         if (generators.Count != 0 && (outer != null || Nodes.Any(n =>
             n is (hkbModifierList or hkbEventDrivenModifier) && context!.SkipGenerate(n))))
-            throw new NotSupportedException($"Unsupported dynamic damping container on {wrapper.m_name}.");
+            throw new NotSupportedException($"Unsupported dynamic generation container on {wrapper.m_name}.");
     }
 
     public void Generate()
     {
+        twists.Clear();
         if (active) foreach (var leaf in generators) leaf.Run(ModifierPass.Generate, 0, false);
+    }
+
+    public void Modify(Span<BoneTransform> pose)
+    {
+        foreach (var (operation, angle) in twists) operation.Apply(pose, angle);
     }
 
     // B09B60 changes membership, but AF10B0 applies it only after dispatch
@@ -475,6 +500,7 @@ internal sealed class StateModifiers
 
     public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
     {
+        if (pass == ModifierPass.Update) twists.Clear();
         if (pass == ModifierPass.Activate && outer != null)
         {
             outer.Run(pass, dt, suppressed);

@@ -31,7 +31,9 @@ def allocator(native):
             # the AA3A10 header. Keep the 144-byte effect allocator distinct.
             prediction = (length in range(20, 144, 4) and
                           int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") == native.base+0xaa3a28)
-            if prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            twist = length == 144 and int.from_bytes(u.mem_read(
+                u.reg_read(x.UC_X86_REG_RSP), 8), "little") == native.base+0xb196ca
+            if twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -216,6 +218,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             from native_speed import SpeedProbe as ScalarProbe
         elif "interp" in modifiers:
             from native_interp import InterpProbe as ScalarProbe
+        elif "twist" in modifiers:
+            from native_twist import TwistProbe as ScalarProbe
         else:
             from native_damping import DampingProbe as ScalarProbe
         if tree:

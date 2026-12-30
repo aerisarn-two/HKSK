@@ -129,7 +129,7 @@ The state generator can be an `hkbModifierGenerator` around a direct clip
 or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`
 or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
@@ -187,6 +187,11 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   `kD` are fixed. The output must be bound. The replay supports leaf
   `enable`, fixed lists and event gates, but rejects graph-controlled
   container enables around damping and vector damping.
+* `machine.twists` lists the `twistAngle` in degrees at each actual
+  current-pose call. Use a stored angle or graph REAL, fixed axis and
+  bone indices, and a dense pose. The same container restrictions as
+  damping apply. The trace's model transforms include the twist. The
+  root trajectory and movement request do not inherit bone rotations.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -476,6 +481,8 @@ also require Python `lz4`. No game code is shipped.
 | 63243 `BB8310`, 63244 `BB8320` → 63349 `BBEA80` | [Value interpolation](native_interp.py) with `--stock`: 148 schedules, 2,896 steps, 4,512 exact results and deltas, 5,924 ordered writes plus 116 at initialization. 504 ladder entries, maximum weight error 1.20e−7. |
 | 65198 `C41730` → 58343 `ACD1D0` → 58376 `ACF480` → 59566 `B03D40` | [Current-pose generation](native_damping.py) after 58510. With `--stock`: 219 schedules, 4,682 steps, 6,622 ordered writes plus 187 at initialization. |
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
+| 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
+| 65198 → 59309 → 59918 | 32 schedules, 512 pose comparisons (peak error 6.67e−8), 744 exact feedback writes, 440 exact angle copies. Damping and twist in either list order, gate changes, prediction and interrupted fades. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -684,6 +691,14 @@ stock cases reuse gains and binding layouts from all 43 saved instances
 in 38 graphs, with synthetic inputs on isolated wrappers. The schedule
 is explicit; game-side job frequency and controller response are outside
 the test.
+
+The twist fixture uses opposite Z axes on successive states, so moving
+the operation after the transition would change the observed pose.
+It checks the order and float bits of `twistAngle` at `B196F0`, including
+16 frames with three simultaneous calls. The multi-bone fixture checks
+that all bytes outside the selected rotations remain intact on a fully
+populated output. It tests linear and ramped allocation, model and local
+axes, and additive and replacement rotations.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

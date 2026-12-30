@@ -27,6 +27,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierEdge[] Edges { get; init; } = [];
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
+    public TwistSample[] Twists { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -136,7 +137,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables, modifierContext);
+        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables, modifierContext, player.Rig);
         if (player.SharesModifiers(group))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
@@ -271,6 +272,7 @@ public sealed class MachinePlayer
         modifierContext.Edges.Clear();
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
+        modifierContext.Twists.Clear();
         modifierContext.InterpolationWrites.Clear();
         enables.Clear();
         expressions.Clear();
@@ -298,11 +300,12 @@ public sealed class MachinePlayer
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
-        if (initiated != null || after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
-            modifierEvents.Any(e => e.WasActive != e.Active))
-            pose = player.Snapshot(pose.Crossings);
         int beforeGenerate = modifierContext.DampingWrites.Count;
         if (generateModifiers) player.GenerateModifiers();
+        if (modifierContext.Twists.Count != 0 || initiated != null ||
+            after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
+            modifierEvents.Any(e => e.WasActive != e.Active))
+            pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
@@ -311,6 +314,7 @@ public sealed class MachinePlayer
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
+            Twists = modifierContext.Twists.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
