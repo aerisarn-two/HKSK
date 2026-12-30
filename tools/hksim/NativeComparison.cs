@@ -27,6 +27,30 @@ internal static class NativeComparison
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
             };
             var nodes = Enumerable.Range(0, 4).Select(_ => new hkbClipGenerator()).ToArray();
+            var variables = Variables.Empty;
+            hkbGenerator[] states = nodes;
+            bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
+            if (trees)
+            {
+                var groups = tree.GetProperty("groups").Deserialize<int[][]>()!;
+                variables = Variables.Of(tree.GetProperty("initial").EnumerateArray()
+                    .Select((value, j) => ($"v{j}", value.GetSingle())).ToArray());
+                var blends = groups.Select((_, j) => new hkbBlenderGenerator
+                {
+                    m_name = $"group{j}", m_flags = tree.GetProperty("blendFlags").GetInt16(),
+                    m_indexOfSyncMasterChild = -1,
+                    m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter", m_variableIndex = j }]
+                    }
+                }).ToArray();
+                hkbGenerator Node(int id) => id < 0 ? blends[-1-id] : nodes[id];
+                for (int j = 0; j < groups.Length; j++)
+                    blends[j].m_children = groups[j].Select((child, k) => new hkbBlenderGeneratorChild
+                        { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
+                states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
+            }
             MotionClip Resolve(hkbClipGenerator node)
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
@@ -50,7 +74,7 @@ internal static class NativeComparison
                 m_maxSimultaneousTransitions = test.GetProperty("capacity").GetSByte(),
                 m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
                 {
-                    m_stateId = i, m_enable = true, m_generator = nodes[starts == null ? 0 : i],
+                    m_stateId = i, m_enable = true, m_generator = states[starts == null ? 0 : i],
                     m_transitions = new() { m_transitions = new List<hkbStateMachineTransitionInfo>
                         { new() { m_toStateId = (i + 1) % 4, m_eventId = 1, m_transition = Effect(i) } } },
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
@@ -58,15 +82,18 @@ internal static class NativeComparison
             };
             if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
-            var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
+            var player = new MachinePlayer(graph, variables, Resolve, int.Parse);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
+                if (trees)
+                    for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
                 var row = test.GetProperty("rows")[i++];
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
-                var clocks = result.Pose.Clocks.Reverse().Select(c => (int.Parse(c.Clip), (float)c.Local)).ToArray();
+                var clocks = trees ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
+                    result.Pose.Clocks.Reverse().Select(c => (int.Parse(c.Clip), (float)c.Local)).ToArray();
                 bool clock = clocks.SequenceEqual(row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle())));
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
@@ -84,7 +111,7 @@ internal static class NativeComparison
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
                 bool exit = exited.SequenceEqual(row[7].Deserialize<int[]>()!);
                 if (!(enter && exit && state && clock && queued && before && after && order && targets && ages && clipSteps && effectSteps))
-                    throw new InvalidDataException($"Graph step {i}, capacity {graph.m_maxSimultaneousTransitions}, " +
+                    throw new InvalidDataException($"Graph step {i}, tree {(trees ? tree.ToString() : "-")}, capacity {graph.m_maxSimultaneousTransitions}, " +
                         $"reentry {test.GetProperty("reentry")}, flags {test.GetProperty("flags")}, cues {test.GetProperty("cues")}, " +
                         $"loop {test.GetProperty("loop")}, rate {test.GetProperty("rate")}, " +
                         $"markers {test.GetProperty("markers")}, sync {sync}, frame {frame}: native {row}, managed " +
@@ -92,6 +119,23 @@ internal static class NativeComparison
                             clocks.Select(c => new[] { c.Item1, c.Item2 }), result.Queued, result.Before.Select(e => e.EventId),
                             result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets,
                             player.Runtime.ActiveAges, deltas, result.EffectSteps }));
+                if (trees)
+                {
+                    check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
+                    var entries = player.Collect(.025f);
+                    if (entries.Length != row[13].GetArrayLength())
+                        throw new InvalidDataException($"Graph step {i}, tree {tree}: unexpected entry count.");
+                    for (int j = 0; j < entries.Length; j++)
+                    {
+                        var entry = entries[j];
+                        var expected = row[13][j];
+                        if (entry.Motion.Rate != expected[0].GetSingle() || entry.Motion.LocalTime != expected[3].GetSingle())
+                            throw new InvalidDataException($"Graph step {i}, tree {tree}: mismatch at entry {j}.");
+                        check("65237 machine tree pose", entry.PoseWeight, expected[1].GetSingle(), 0);
+                        check("65237 machine tree motion", entry.Motion.Weight, expected[2].GetSingle(), 0);
+                    }
+                    continue;
+                }
                 if (starts == null && seconds > 0)
                 {
                     var echoes = row[14].EnumerateArray().Select(e =>
@@ -99,7 +143,7 @@ internal static class NativeComparison
                     if (result.DestinationElapsed != row[13].GetSingle() || !result.DestinationEchoes.SequenceEqual(echoes))
                         throw new InvalidDataException($"Shared control step {i}, mode {test.GetProperty("reentry")}, " +
                             $"native {row}, managed {result.DestinationElapsed}, {JsonSerializer.Serialize(result.DestinationEchoes)}");
-                    check("59490 graph control", result.DestinationElapsed, row[13].GetSingle(), 0);
+                    check("59490 graph control", result.DestinationElapsed.Value, row[13].GetSingle(), 0);
                     check("59490 graph echoes", result.DestinationEchoes.Length, row[14].GetArrayLength(), 0);
                 }
                 check("58383 clip deltas", clipSteps ? 1 : 0, 1, 0);
@@ -410,6 +454,7 @@ internal static class NativeComparison
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         Graphs(data.GetProperty("graphs"), rig, Check);
+        Graphs(data.GetProperty("machineTrees"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
@@ -814,7 +859,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 125 : 120) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 128 : 123) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

@@ -56,7 +56,7 @@ try
     BlenderPlayer? savedBlender = null;
     Variables? words = null;
     Dictionary<int, int[]> events = [];
-    if (plan.VariableFrames != null)
+    if (plan.VariableFrames != null && plan.Events == null)
     {
         if (project == null || !plan.Subtree || plan.Machine != null || plan.Events != null ||
             plan.Mix != null || plan.Blend != null || plan.Capacity != null || plan.Changes.Length != 0 ||
@@ -76,9 +76,21 @@ try
             plan.Controls.Count != 0 || plan.Inputs.Count != 0 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
-        machine = project.Machine(plan.Machine, plan.Variables, clips);
-        if (!clips.ContainsKey(plan.Initial))
-            throw new InvalidDataException($"Expected initial clip {plan.Initial}, machine selected {clips.Keys.Single()}.");
+        (machine, words) = project.Machine(plan.Machine, plan.Variables, clips);
+        if (plan.Initial != machine.InitialGenerator)
+            throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
+        if (plan.VariableFrames != null)
+            foreach (var (frame, values) in plan.VariableFrames)
+            {
+                if (frame < 0 || frame >= plan.Frames || values == null)
+                    throw new InvalidDataException($"Invalid variable frame {frame}.");
+                foreach (var (key, value) in values)
+                {
+                    int index = words.IndexOf(key);
+                    if (index < 0 || words.TypeOf(index) != HKX2.VariableType.VARIABLE_TYPE_REAL || !float.IsFinite(value))
+                        throw new InvalidDataException($"Expected a graph REAL input: {key}.");
+                }
+            }
         events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
     }
     else if (plan.Subtree)
@@ -106,7 +118,7 @@ try
     int[] supports = Indices(plan.Supports);
     if (supports.Length > 0 && plan.ContactZ == null)
         throw new InvalidDataException("Provide contactZ in asset units.");
-    var required = savedBlender != null ? clips.Keys : plan.Changes.Select(c => c.To).Prepend(plan.Initial);
+    var required = savedBlender != null || machine != null ? clips.Keys : plan.Changes.Select(c => c.To).Prepend(plan.Initial);
     if (plan.Blend != null) required = required.Append(plan.Blend.Other);
     if (plan.Mix is { } group)
     {
@@ -158,7 +170,7 @@ try
         return fade;
     }
     var changes = plan.Changes.Select(c => new { c.Frame, c.To, c.TargetState, Fade = Resolve(c) }).ToArray();
-    var first = savedBlender != null ? clips.Values.First() : clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
+    var first = savedBlender != null || machine != null ? clips.Values.First() : clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
     bool nativeClocks = plan.NativeClocks ?? (plan.Blend == null && (changes.Length == 0 || plan.Agent != null));
     if (nativeClocks && plan.Blend != null)
         throw new NotSupportedException("Continuous blend playback requires analytical clocks.");
@@ -180,7 +192,7 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips or blender trees");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -302,6 +314,8 @@ try
                     root = Matrix(pose.Root), model = pose.Model.Select(Matrix).ToArray()
                 });
             if (frame == plan.Frames) break;
+            if (plan.VariableFrames?.TryGetValue(frame, out var writes) == true)
+                foreach (var (key, value) in writes) words!.Set(key, value);
             if (machine != null)
             {
                 float dt = 1f / plan.Hz;
@@ -341,8 +355,6 @@ try
                         e.LocalTime, e.Rate, e.Weight, resolved = e.Cache != null })
                 };
             }
-            if (plan.VariableFrames?.TryGetValue(frame, out var writes) == true)
-                foreach (var (key, value) in writes) words!.Set(key, value);
             pose = step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
                 mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
             measure.Add(pose);

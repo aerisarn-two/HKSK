@@ -342,9 +342,10 @@ if __name__ == "__main__":
     if args.stock:
         from native_stock import stock
         result["stock"] = stock(native, args.stock)
-    from native_machine import vectors as machines, graph_vectors
+    from native_machine import vectors as machines, graph_vectors, tree_machine_vectors
     result["machines"] = list(machines(native))
     result["graphs"] = list(graph_vectors(native))
+    result["machineTrees"] = list(tree_machine_vectors(native))
     from native_blender import vectors as blenders
     result["blenders"] = list(blenders(native))
     from native_tree import vectors as trees

@@ -8,6 +8,20 @@ from native_machine import graph_nodes, HEAP, STUB, QUEUE
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 
+def blender_node(native, node, children, flags, world):
+    put = native.movement.put
+    n = len(children)
+    assert 2 <= n <= 3
+    put(node, "Q", native.base + 0x19de110)
+    put(node + 0x28, "B", 1)
+    put(node + 0x50, "ffhH", -1, 1, -1, flags)
+    put(node + 0x60, "QIIQIIQII", node+256, n, n, node+288, 0, n, node+320, 0, n)
+    for j, child in enumerate(children):
+        desc = node + 384 + 128*j
+        put(node + 256 + j*8, "Q", desc)
+        put(desc + 0x30, "Q8xff", child, j, world[j])
+
+
 def tree_steps(native, specs, groups, flags, initial, frames):
     t = Tracks(native, [IDENTITY])
     graph, root = 0x131000, 0x138000
@@ -27,16 +41,8 @@ def tree_steps(native, specs, groups, flags, initial, frames):
     assert len(groups) == len(flags) <= 3
     for i, (node, children) in enumerate(zip(blends, groups)):
         n = len(children)
-        assert 2 <= n <= 3
-        put(node, "Q", native.base + 0x19de110)
-        put(node + 0x28, "B", 1)
-        put(node + 0x50, "ffhH", -1, 1, -1, flags[i])
-        put(node + 0x60, "QIIQIIQII", node+256, n, n, node+288, 0, n, node+320, 0, n)
         world.append([.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
-        for j, child in enumerate(children):
-            desc = node + 384 + 128*j
-            put(node + 256 + j*8, "Q", desc)
-            put(desc + 0x30, "Q8xff", nodes[child], j, world[i][j])
+        blender_node(native, node, [nodes[child] for child in children], flags[i], world[i])
     fields = [[0x4c] for _ in blends] + [[0x60, 0x64] if i % 2 else [0x64, 0x60] for i in range(len(clips))]
     words, count = bind_reals(put, graph, [*blends, *clips], fields)
 

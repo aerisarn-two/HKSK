@@ -291,6 +291,10 @@ For synchronized cyclic clip transitions use
 [`MachinePlayer`](../tools/hksim/README.md#single-machine-event-replay).
 It passes the graph's resolved effect delta to the machine separately from
 the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
+States can also own disjoint blender trees with independent transitions.
+`MachinePlayer.ActiveClocks` follows the active-record order (destination
+first, file order within each tree). `PoseFrame.Clocks` instead follows
+pose composition from source to destination.
 
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position

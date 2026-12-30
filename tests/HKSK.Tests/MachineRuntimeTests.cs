@@ -66,6 +66,50 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void RetiringBlenderUpdatesOldLeavesWithoutActivatingNewOnes()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
+        var vars = Variables.Of(("steer", 0));
+        graph.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_name = "steering", m_flags = 17, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter", m_variableIndex = 0 }]
+            },
+            m_children = [
+                new() { m_weight = 0, m_worldFromModelWeight = .5f, m_generator = new hkbClipGenerator { m_name = "left" } },
+                new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "right" } }
+            ]
+        };
+        graph.m_states[1].m_generator!.m_name = "stop";
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            var pose = BoneTransform.Identity with { Translation = new(g.m_name == "left" ? 6 : 0, 0, 0) };
+            return new(g.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1, Transforms = [pose, pose]
+            }, cues: g.m_name == "left" ? [new("7", .2)] : []);
+        }
+        var player = new MachinePlayer(graph, vars, Resolve, int.Parse);
+        var entry = player.Step(.125f, [1], .125f);
+        Assert.Equal(3, entry.Pose.Local[0].Translation.X);
+        Assert.Equal(["stop", "left"], entry.Entries.Select(e => e.Clip));
+        Assert.Equal([.5f, .25f], entry.Entries.Select(e => e.Motion.Weight));
+        vars.Set("steer", 1);
+        var last = player.Step(.125f, []);
+        Assert.Equal(["stop", "left"], last.ClipUpdates.Select(u => u.Clip));
+        Assert.Contains(last.After, e => e.EventId == 7);
+        Assert.Empty(last.Activated);
+        Assert.Equal(["left"], last.Deactivated);
+        Assert.Equal("stop", Assert.Single(last.Pose.Clocks).Clip);
+        Assert.Equal(0, last.Pose.Local[0].Translation.X);
+    }
+
+    [Fact]
     public void InterruptedSyncUsesThePreviousEffectAsAClock()
     {
         var player = Interrupted(2, false);

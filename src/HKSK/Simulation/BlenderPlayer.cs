@@ -102,6 +102,11 @@ public sealed class BlenderPlayer
     public IReadOnlyList<int> VariableIndices { get; }
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
+    internal Skeleton Rig => rig;
+    internal GraphClock Sync => root.Sync;
+    internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
+    internal MotionClip ClipAt(int index) => leaves[index].Clip;
+    internal BoneTransform LastDelta { get; private set; }
 
     public BlenderPlayer(BlenderChild[] children, int flags = 0, float parameter = 0,
         int master = -1, float minimum = -1, float maximum = 1, float threshold = 0)
@@ -181,11 +186,13 @@ public sealed class BlenderPlayer
             throw new ArgumentException("Supply saved blender controls through graph variables.");
         if (weights != null || parameter != null)
             root.Inputs = Inputs with { Keys = weights?.ToArray() ?? Inputs.Keys, Parameter = parameter ?? Inputs.Parameter };
-        return Current = Evaluate(dt);
+        return Evaluate(dt);
     }
 
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
-    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset)
+    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset) => Collect(cache, offset, 1, 1);
+
+    internal PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float poseWeight, float motionWeight)
     {
         if (!float.IsFinite(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
         List<PlayingClip> playing = [];
@@ -205,7 +212,7 @@ public sealed class BlenderPlayer
                 }
             }
         }
-        Visit(root, 1, 1);
+        Visit(root, poseWeight, motionWeight);
         return playing.ToArray();
     }
 
@@ -304,7 +311,23 @@ public sealed class BlenderPlayer
             GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, false));
     }
 
-    private BlenderFrame Evaluate(float dt)
+    internal void RefreshSync()
+    {
+        // A graph rebuild on event dispatch recomputes sync without an update.
+        foreach (var node in active) node.Step = 0;
+        Rebuild(root, [], []);
+    }
+
+    internal void Deactivate()
+    {
+        List<BlenderOperation> order = [];
+        foreach (var node in active) node.Copy(order);
+    }
+
+    private BlenderFrame Evaluate(float dt) => Advance(dt, dt, null, null, false);
+
+    internal BlenderFrame Advance(float dt, float frameTime, List<Crossing>? graphEvents,
+        List<ClipUpdate>? updates, bool retiring)
     {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
@@ -321,13 +344,17 @@ public sealed class BlenderPlayer
             }
             var c = (Leaf)node;
             order.Add(new(BlenderAction.Update, c.Index, c.Step));
+            updates?.Add(new(c.Name, c.Step));
             double before = c.Clock.Local;
             long cycles = c.Clock.Cycles;
             c.Clock.Advance(c.Step, c.Rate, events);
             double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
             c.Delta = c.Clip.Delta(before, after);
-            c.Speed = (after - before) / dt;
+            c.Speed = (after - before) / frameTime;
         }
+        graphEvents?.AddRange(events);
+        // AF2690 removes this whole branch before the next membership rebuild.
+        if (retiring) return Current;
         List<Node> next = [];
         Rebuild(root, next, order);
         foreach (var node in active) node.Active = false;
@@ -345,7 +372,8 @@ public sealed class BlenderPlayer
         if (pose.Valid?.Contains(false) == true)
             throw new NotSupportedException("A material replay needs a fully populated pose.");
         trajectory = MotionClip.Matrix(delta) * trajectory;
-        time += dt;
+        LastDelta = delta;
+        time += frameTime;
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
         int[] Changed(BlenderAction action) => order.Where(o => o.Action == action && o.Index >= 0)
@@ -355,7 +383,7 @@ public sealed class BlenderPlayer
         var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
             (n as Branch)?.Weights ?? [], (n as Branch)?.Inputs)).ToArray();
-        return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
+        return Current = new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
             Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),
             Steps(BlenderAction.Update), Steps(BlenderAction.Seek), root.Sync.Frequency, root.Sync.Local,

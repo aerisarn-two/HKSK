@@ -4,7 +4,7 @@ import random
 import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
-from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER
+from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 SM, EVENT, STATES, TABLE = 0x138000, 0x138110, 0x138200, 0x138300
 HEAP, STUB = 0x800000, 0x120300
@@ -53,8 +53,9 @@ def allocator(native):
     u.hook_add(UC_HOOK_CODE, allocate, begin=STUB, end=STUB + 24)
 
 
-def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, change=99, sync_start=None):
-    t = Tracks(native, [IDENTITY])
+def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, change=99, sync_start=None,
+            tracks=None):
+    t = tracks or Tracks(native, [IDENTITY])
     put, u = t.put, native.u
     t.graph([SM, *CLONES])
     put(STUB + 48, "B", 0)
@@ -154,12 +155,13 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0):
+                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None):
     """65200 -> 58510. One shared clip or four distinct clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
-    machine(native, edges, [], seconds=seconds, capacity=capacity)
+    tracks = Tracks(native, [IDENTITY])
+    machine(native, edges, [], seconds=seconds, capacity=capacity, tracks=tracks)
     u, put = native.u, native.movement.put
     graph, clip = 0x131000, 0x13c010
     put(CONTEXT + 8, "Q", 0)
@@ -180,17 +182,35 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             put(template + 0x48, "BB", reentry, mode)
             put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
     clips = [clip + (i*0x210 if starts else 0) for i in range(4)]
-    for i, node in enumerate(clips):
+    words = None
+    states = clips
+    if tree:
+        from native_tree import blender_node
+        from native_blender import bind_reals
+        put(SM + 0x7c, "i", -1)
+        nodes = [0x13a910, 0x13ac20][:len(tree["groups"])]
+        for node, group in zip(nodes, tree["groups"]):
+            blender_node(native, node, [clips[i] if i >= 0 else nodes[-1-i] for i in group],
+                         tree["blendFlags"], [.7, 1])
+        states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
+        words, _ = bind_reals(put, graph, nodes, [[0x4c]]*len(nodes), 0x138800)
+        put(words, f"{len(nodes)}f", *tree["initial"])
+    for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
-    graph_nodes(native, graph, [clip, SM], clips, starts, loop, sync or
+    graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
                 [(duration, rate, list(enumerate(markers)))]*4, cues, bool(seconds))
     put(CONTEXT + 8, "Q", graph)
-    native.call(0xae7b20, clip, CONTEXT)
+    if states[0] in clips:
+        native.call(0xae7b20, states[0], CONTEXT)
+    else:
+        native.call(0xadba30, states[0], CONTEXT)
+        native.call(0xb018b0, states[0], CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
-    return machine_frames(native, graph, clips, frames, starts, seconds) | dict(
+    return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
-        seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry)
+        seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
+        tree=tree)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -244,7 +264,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
             put(array + 64 + j*32, "f4xI", time, event + (i if distinct and j < len(cues) else 0))
 
 
-def machine_frames(native, graph, clips, frames, starts, seconds):
+def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -269,7 +289,9 @@ def machine_frames(native, graph, clips, frames, starts, seconds):
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0)]
-    for events, dt in frames:
+    for events, dt, *inputs in frames:
+        if words:
+            put(words, f"{len(inputs[0])}f", *inputs[0])
         passes.clear()
         activated.clear()
         deactivated.clear()
@@ -301,6 +323,15 @@ def machine_frames(native, graph, clips, frames, starts, seconds):
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
         row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
                updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
+        if words:
+            # The visitor's output aliases the state notification arrays.
+            saved = bytes(u.mem_read(OUTPUT, 512))
+            put(CONTEXT + 8, "Q", graph)
+            n = tracks.visit(SM, .025, 0x134000)
+            put(CONTEXT + 8, "Q", 0)
+            assert 0 < n <= 4
+            row.append([struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(n)])
+            u.mem_write(OUTPUT, saved)
         if starts is None and seconds:
             data, count = struct.unpack("<QI", u.mem_read(clip + 0xe0, 12))
             assert 0 <= count <= 2
@@ -310,6 +341,29 @@ def machine_frames(native, graph, clips, frames, starts, seconds):
     for hook in hooks:
         u.hook_del(hook)
     return dict(rows=rows)
+
+
+def tree_machine_vectors(native):
+    layouts = [
+        ([[1, 2]], [0, -1, 3, 0]),
+        ([[0, 1], [2, 3]], [-1, -2, -1, -2]),
+        ([[1, -2], [2, 3]], [0, -1, 0, -1])
+    ]
+    for (groups, states), dt, blend, mode, markers, schedule in itertools.product(
+            layouts, (1/30, .1), (16, 17), (1, 2, 3), (False, True), ((3,), (3, 12), (2, 4), ())):
+        if len(groups) > 1 and schedule == (2, 4):
+            continue  # would share a live generator
+        specs = [(d, r, [(0, .1), (1, d*.8)] if markers else [])
+                 for d, r in ((1, 1), (1.2, .75), (2, 1.25), (1.375, .9))]
+        # In the cue-driven case keep leaf zero live until retirement to avoid
+        # re-firing its entry cue into a still active, shared generator.
+        control = [0, .25, 1, .6, 0, .75, .9, 1, 0] if schedule else [.5, .25, 0, .6, 0, .75, .9, 1, 0]
+        frames = [([1] if i in schedule else [], dt,
+                   [control[(i+j*3) % len(control)] for j in range(len(groups))])
+                  for i in range(22 if schedule else 8)]
+        tree = dict(groups=groups, states=states, blendFlags=blend, initial=[.5]*len(groups))
+        yield graph_steps(native, [(0, 5 if schedule else 1), (.08, 10), (.37, 15)], frames, [0, .125, .2, 0],
+                          seconds=.2, mode=mode, sync=specs, flags=[0]*4, tree=tree)
 
 
 def graph_vectors(native):

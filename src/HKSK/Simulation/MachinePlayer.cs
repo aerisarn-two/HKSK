@@ -17,12 +17,13 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public float[] EffectSteps { get; init; } = [];
     public string[] Activated { get; init; } = [];
     public string[] Deactivated { get; init; } = [];
-    public float DestinationElapsed { get; init; }
+    /// <summary>Only a direct destination has one elapsed clip clock.</summary>
+    public float? DestinationElapsed { get; init; }
     public PoseEcho[] DestinationEchoes { get; init; } = [];
 }
 
 /// <summary>
-/// Single-machine, direct clip children. AE 58510 consumes two snapshots of
+/// Single machine with direct clips or blender trees. AE 58510 consumes two snapshots of
 /// the same FIFO, one on each side of the child-first graph update. No event
 /// remapping across files, world listeners or additional game-side pumps.
 /// </summary>
@@ -30,6 +31,8 @@ public sealed class MachinePlayer
 {
     private readonly Dictionary<int, hkbStateMachineStateInfo> states;
     private readonly Func<hkbClipGenerator, MotionClip> resolve;
+    private readonly Func<hkbClipGenerator, MotionClip> resolveLeaf;
+    private readonly Variables variables;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
     private readonly Func<string, int> eventIndex;
     private readonly Queue<int> queue = [];
@@ -38,30 +41,51 @@ public sealed class MachinePlayer
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
+    public string InitialGenerator { get; }
     public PoseFrame Snapshot() => player.Snapshot();
 
     public MachinePlayer(hkbStateMachine machine, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
-        TransitionEvents defaultEvents = TransitionEvents.Default)
+        TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null)
     {
         this.resolve = resolve;
+        this.resolveLeaf = resolveLeaf ?? resolve;
+        this.variables = variables;
         this.eventIndex = eventIndex;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true);
-        player = new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
-        {
-            DefaultEvents = defaultEvents,
-            ActivationChanged = (clip, entering) => (entering ? activated : deactivated).Add(clip.Name)
-        };
+        var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
+        InitialGenerator = first.m_name;
+        player = first is hkbBlenderGenerator group ?
+            new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
+            new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
+                { DefaultEvents = defaultEvents };
+        player.ActivationChanged = (clip, entering) => (entering ? activated : deactivated).Add(clip.Name);
         EnqueueNotifications();
     }
+
+    /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
+    public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
+
+    /// <summary>Inspect the currently published entries outside the two event passes.</summary>
+    public PlayingClip[] Collect(float offset) => player.Collect(c => c.Cache, offset);
 
     private MotionClip Clip(hkbStateMachineStateInfo state)
     {
         if (state.m_generator is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
+        if (clip.m_variableBindingSet?.m_bindings.Count > 0)
+            throw new NotSupportedException($"Unsupported binding on direct state clip {clip.m_name}.");
+        return Resolve(clip, resolve);
+    }
+
+    private BlenderPlayer Tree(hkbBlenderGenerator group) =>
+        BlenderPlayer.FromGenerator(group, variables, c => Resolve(c, resolveLeaf));
+
+    private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
+    {
         if (clips.TryGetValue(clip, out var cached)) return cached;
-        var resolved = resolve(clip);
+        var resolved = read(clip);
         if (clips.ContainsValue(resolved))
             throw new NotSupportedException("Distinct generators need distinct clip instances.");
         clips.Add(clip, resolved);
@@ -77,24 +101,31 @@ public sealed class MachinePlayer
     {
         EnqueueNotifications();
         if (edge == null) return;
-        var target = Clip(states[edge.m_toStateId]);
         var fade = edge.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
+        var state = states[edge.m_toStateId];
+        if (state.m_generator is hkbBlenderGenerator group)
+        {
+            player.Transition(Tree(group), fade, edge.m_toStateId);
+            peak = Math.Max(peak, Runtime.ActiveCount);
+            return;
+        }
+        var target = Clip(state);
         bool same = player.Destination == target;
-        if (player.ActiveTransitions > 0 && player.IsActive(target))
+        if ((!same || player.ActiveTransitions > 0) && player.IsActive(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
         // B1BB97 copies the child's sync record. Blend re-entry resets the
         // control after that child computed its sync time. Explicit reset
         // instead reactivates the child during enumeration (B1B81D).
         if (same && fade != null && fade.Reentry != Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock.Local);
+            sharedClock = GraphClock.From(target, player.DestinationClock!.Local);
         // A cut between states that keep the very same generator active
         // does not activate a new clip or rewind the control.
         if (fade != null || !same)
             player.Transition(target, fade, targetState: edge.m_toStateId);
         if (same && fade?.Reentry == Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock.Local);
+            sharedClock = GraphClock.From(target, player.DestinationClock!.Local);
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
 
@@ -123,9 +154,9 @@ public sealed class MachinePlayer
             queue.Enqueue(id);
         }
         var before = DispatchBatch();
-        var entries = predictionOffset is float offset ? player.Collect(c => c.Cache, offset) : [];
+        var entries = predictionOffset is float offset ? Collect(offset) : [];
         var effectSteps = new float[Runtime.ActiveCount];
-        var updates = new ClipUpdate[player.ActiveTransitions + 1];
+        List<ClipUpdate> updates = [];
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock);
         sharedClock = null;
         foreach (var cue in pose.Crossings)
@@ -144,10 +175,10 @@ public sealed class MachinePlayer
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
-            ClipUpdates = updates, EffectSteps = effectSteps,
+            ClipUpdates = updates.ToArray(), EffectSteps = effectSteps,
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
-            DestinationElapsed = player.DestinationClock.Elapsed,
-            DestinationEchoes = player.DestinationClock.Echoes.ToArray()
+            DestinationElapsed = player.DestinationClock?.Elapsed,
+            DestinationEchoes = player.DestinationClock?.Echoes.ToArray() ?? []
         };
     }
 }

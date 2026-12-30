@@ -7,9 +7,9 @@ from native_machine import graph_nodes, HEAP, STUB, QUEUE
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 
-def bind_reals(put, graph, nodes, fields):
+def bind_reals(put, graph, nodes, fields, arena=0x139000):
     """Resolved graph-local REAL input bindings in variable index order."""
-    variables, words, infos = 0x139000, 0x139100, 0x139200
+    variables, words, infos = arena, arena+256, arena+512
     count = sum(map(len, fields))
     assert len(nodes) == len(fields) and count <= 32
     put(graph + 0xd8, "Q", variables)
@@ -17,7 +17,7 @@ def bind_reals(put, graph, nodes, fields):
     put(graph + 0x620, "QII", infos, count, count)
     index = 0
     for i, (node, offsets) in enumerate(zip(nodes, fields)):
-        bindings = 0x139400 + i*256
+        bindings = arena + 1024 + i*256
         put(node + 16, "Q", bindings)
         put(bindings + 16, "QIIi", bindings + 64, len(offsets), len(offsets), -1)
         for j, offset in enumerate(offsets):

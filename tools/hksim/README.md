@@ -43,11 +43,16 @@ serialized defaults need not match runtime values.
 
 `events` selects persistent playback. Use `{}` to rely on generated events
 alone. Frame N inputs are appended in order before step N→N+1. Repeats
-are significant. `initial` checks the machine's selected clip; it cannot
-force entry. `variables` initializes declared graph words. The adapter loads
-clips on entry and requires direct, unbound clip generators, one phase
-and no directed overrides. Unsupported active paths
-stop the run before report creation.
+are significant. `initial` checks the name of the selected state generator;
+it cannot force entry. `variables` initializes declared graph words.
+`variableFrames` can change REAL words before the first event pass of a
+step. Conditions see the new words immediately; a playing clip still uses
+its previously published control until its update. The adapter loads each
+state on entry. Use direct unbound clips or [live blender trees](#live-blender-replay),
+one phase and no directed overrides. Trees may synchronize their own
+children. Use independent transitions between disjoint trees, without
+a destination start fraction. Unsupported active paths stop the run before
+report creation. `machine.destinationElapsed` is null for a blender.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
@@ -65,6 +70,14 @@ only external event, `IdleStop` at frame 132, interrupts `JoinPostures`
 with `ShiftWeight` on row 133. Two effects and three movement entries
 are live. `pcStanding` on row 168 has no local target. This is an offline
 integration case; the native graph comparison below uses a synthetic graph.
+
+The [historical swimming case](cases/swim-events.json) runs the saved
+`SwimCycle` machine with external `SwimYaw` and `SwimClock` inputs.
+`pcPrepared` selects `TreadWater` on row 31. `moveStart` selects
+`SwimForward` on row 43, then `moveBackward` interrupts it with
+`SwimReverse` on row 45. Six clips contribute across three synchronized
+blenders and two independent effects. `moveStop` returns to `TreadWater`
+on row 66. This tests scheduling and pose generation, not water physics.
 
 ### Input before assembly
 
@@ -275,6 +288,7 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 240 additional machine sequences with live blenders, 4,272 exact steps including 7,920 clip deltas, 1,344 effect deltas, 2,220 activations and 2,124 deactivations. 7,536 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 5.97e−8. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -316,6 +330,15 @@ active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+
+The machine-tree fixture alternates between direct clips, sibling blenders
+and nested groups. It changes parameters during fades and at retirement.
+All old leaves run before `AF2690`, including those under a retiring branch.
+Only surviving branches rebuild their new membership. A departing leaf
+can fire one last event, but its replacement in a retired group never
+activates. The fixture compares both event passes, active records, leaf
+lifetimes and update order. It also calls `65237` on the machine **after**
+each step, separately from the pre-update collection used by `agent`.
 
 The blender fixture runs the same scheduler with two to four clips and
 externally supplied parameters or ordinary weights. The bound cases

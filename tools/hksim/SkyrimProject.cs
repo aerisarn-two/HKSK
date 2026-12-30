@@ -73,10 +73,13 @@ internal sealed class SkyrimProject
         return clip;
     }
 
-    public MachinePlayer Machine(string name, Dictionary<string, float> initial, Dictionary<string, MotionClip> clips)
+    public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, float> initial,
+        Dictionary<string, MotionClip> clips)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
-        return new(machine, InitialWords(initial), g => DirectClip(g, clips), EventId, DefaultEvents);
+        var variables = InitialWords(initial);
+        return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
+            g => DirectClip(g, clips, liveInputs: true)), variables);
     }
 
     public Fade Effect(string name)

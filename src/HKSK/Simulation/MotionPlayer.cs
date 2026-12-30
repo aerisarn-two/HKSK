@@ -89,10 +89,12 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
 /// </summary>
 public sealed class MotionPlayer
 {
-    private sealed class Layer(MotionClip clip, double time)
+    private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null)
     {
-        public readonly MotionClip Clip = clip;
-        public double Time = time, Weight, Share, Speed, Before, Rate = clip.Rate;
+        public readonly MotionClip? Leaf = clip;
+        public readonly BlenderPlayer? Tree = tree;
+        public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
+        public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Age;
         public Fade? Fade;
         public PhaseMap? Link;
@@ -112,10 +114,22 @@ public sealed class MotionPlayer
     public double Time { get; private set; }
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
     public int ActiveTransitions => layers.Count - 1;
-    internal MotionClip Destination => layers[^1].Clip;
-    internal ClipClock DestinationClock => layers[^1].Clock!;
-    internal Action<MotionClip, bool>? ActivationChanged { get; init; }
-    internal bool IsActive(MotionClip clip) => layers.Any(l => l.Clip == clip);
+    internal MotionClip? Destination => layers[^1].Leaf;
+    internal ClipClock? DestinationClock => layers[^1].Clock;
+    internal IEnumerable<(string Clip, float Local)> ActiveClocks
+    {
+        get
+        {
+            for (int i = layers.Count - 1; i >= 0; i--)
+                if (layers[i].Tree is { } tree)
+                {
+                    foreach (var c in tree.Current.Pose.Clocks) yield return (c.Clip, (float)c.Local);
+                }
+                else yield return (layers[i].Clip.Name, layers[i].Clock!.Local);
+        }
+    }
+    internal Action<MotionClip, bool>? ActivationChanged { get; set; }
+    internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip || l.Tree?.Clips.Contains(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
@@ -127,6 +141,15 @@ public sealed class MotionPlayer
         limit = capacity;
         this.nativeClocks = nativeClocks;
         layers.Add(Create(initial, start));
+    }
+
+    internal MotionPlayer(BlenderPlayer initial, int capacity)
+    {
+        if (capacity is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(capacity));
+        Rig = initial.Rig;
+        limit = capacity;
+        nativeClocks = true;
+        layers.Add(new(null, 0, initial));
     }
 
     private Layer Create(MotionClip clip, double? start)
@@ -153,7 +176,7 @@ public sealed class MotionPlayer
     {
         if (!nativeClocks || !float.IsFinite(offset))
             throw new InvalidOperationException("Expected native clocks and a finite prediction offset.");
-        var result = new PlayingClip[layers.Count];
+        List<PlayingClip> result = [];
         float pose = 1, motion = 1;
         for (int i = layers.Count - 1; i >= 0; i--)
         {
@@ -161,12 +184,13 @@ public sealed class MotionPlayer
             var fade = l.Fade;
             float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
-            result[layers.Count - 1 - i] = new(l.Clip.Name, pose * w,
-                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m));
+            if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
+            else result.Add(new(l.Clip.Name, pose * w,
+                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m)));
             pose *= 1 - w;
             motion *= 1 - m;
         }
-        return result;
+        return result.ToArray();
     }
 
     /// <summary>A two-child blend, useful for testing one interval of a speed ladder.</summary>
@@ -222,7 +246,7 @@ public sealed class MotionPlayer
             !Enum.IsDefined(fade.Root) || !Enum.IsDefined(fade.Reentry) || !Enum.IsDefined(fade.Events))
             throw new ArgumentException("Invalid blending effect.");
         Layer previous = layers[^1];
-        if (nativeClocks && layers.Count == 1 && destination == previous.Clip && entry == null && markers == null)
+        if (nativeClocks && layers.Count == 1 && destination == previous.Leaf && entry == null && markers == null)
         {
             // B1B875/B1BB43: one child, no destination seek, even with flag 2.
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
@@ -237,11 +261,13 @@ public sealed class MotionPlayer
         var next = Create(destination, entry);
         next.Fade = fade;
         next.TargetState = targetState;
-        var active = layers.FindLast(l => l.Clip == destination);
+        var active = layers.FindLast(l => l.Leaf == destination);
         if (nativeClocks && active != null)
             throw new NotSupportedException("Native effects require distinct active generators.");
         if (fade.Timing != Timing.Independent)
         {
+            if (previous.Tree != null)
+                throw new NotSupportedException("Synchronized transitions from blenders are not supported.");
             if (!previous.Clip.Loop || !destination.Loop)
                 throw new NotSupportedException("Sync requires two cyclic clips.");
             IEnumerable<SyncPoint> Points(MotionClip c) => fade.Timing == Timing.Markers
@@ -273,6 +299,26 @@ public sealed class MotionPlayer
         }
         if (active != null && fade.Reentry == Reentry.Reset)
             active.Time = next.Time;
+        Append(next);
+    }
+
+    internal void Transition(BlenderPlayer tree, Fade? fade, int targetState)
+    {
+        if (tree.Rig != Rig || tree.Clips.Any(IsActive))
+            throw new NotSupportedException("Expected disjoint generators on the same rig.");
+        if (fade != null && (fade.Timing != Timing.Independent || fade.StartFraction != 0 ||
+            !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
+            throw new NotSupportedException("Blender destinations require an independent effect with no start fraction.");
+        if (fade == null)
+        {
+            Deactivate(layers.Count);
+            layers.Clear();
+        }
+        Append(new(null, 0, tree) { Fade = fade, TargetState = targetState });
+    }
+
+    private void Append(Layer next)
+    {
         // AF7408: retire before the new effect reads the previous stack's clock.
         if (ActiveTransitions == limit)
         {
@@ -281,15 +327,25 @@ public sealed class MotionPlayer
                 while (count < ActiveTransitions && layers[count + 1].TargetState == id) count++;
             Retire(count);
         }
+        foreach (var l in layers) l.Tree?.RefreshSync();
         layers.Add(next);
-        ActivationChanged?.Invoke(destination, true);
+        if (next.Tree is { } tree)
+        {
+            foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
+        }
+        else ActivationChanged?.Invoke(next.Clip, true);
         if (nativeClocks) RefreshSync([]);
     }
 
     private void Deactivate(int count)
     {
-        if (ActivationChanged == null) return;
-        for (int i = count - 1; i >= 0; i--) ActivationChanged(layers[i].Clip, false);
+        for (int i = count - 1; i >= 0; i--)
+            if (layers[i].Tree is { } tree)
+            {
+                tree.Deactivate();
+                foreach (int j in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(j), false);
+            }
+            else ActivationChanged?.Invoke(layers[i].Clip, false);
     }
 
     private void Retire(int count)
@@ -402,7 +458,7 @@ public sealed class MotionPlayer
 
     public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
 
-    internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, Span<ClipUpdate> updates = default,
+    internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
@@ -419,6 +475,16 @@ public sealed class MotionPlayer
         }
         clipSteps[0] = propagated;
         Weights(effectSteps);
+        Span<ActiveEffect> effects = stackalloc ActiveEffect[ActiveTransitions];
+        for (int i = 1; i < layers.Count; i++)
+        {
+            var l = layers[i];
+            // Predict the prefix that AF2690 will remove before the active-list
+            // rebuild. Keep the start-of-step age for analytical phase mapping.
+            if (l.FixedWeight == null) l.Remaining = (float)l.Fade!.Seconds - l.Age - effectSteps[i - 1];
+            effects[i - 1] = new(l.TargetState, l.FixedWeight == null && l.Remaining <= 0);
+        }
+        int retire = RetiredPrefix(effects);
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
         Span<bool> suppressed = stackalloc bool[layers.Count];
@@ -439,16 +505,28 @@ public sealed class MotionPlayer
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
-                var info = sharedClock ?? GraphClock.From(layer.Clip, clock.Local);
+                var info = sharedClock ?? layer.Tree?.Sync ?? GraphClock.From(layer.Clip, clock.Local);
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
-            if (!updates.IsEmpty) updates[layers.Count - 1 - i] = new(layer.Clip.Name, step);
-            clock.Advance(step, (float)layer.Rate, events);
+            if (layer.Tree is { } tree)
+            {
+                var current = tree.Advance(step, (float)dt, events, updates, i < retire);
+                if (i >= retire)
+                {
+                    foreach (int j in current.Activated) ActivationChanged?.Invoke(tree.ClipAt(j), true);
+                    foreach (int j in current.Deactivated) ActivationChanged?.Invoke(tree.ClipAt(j), false);
+                }
+            }
+            else
+            {
+                updates?.Add(new(layer.Clip.Name, step));
+                clock.Advance(step, (float)layer.Rate, events);
+                layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
+            }
             if (suppressed[i])
                 for (int j = firstEvent; j < events.Count; j++)
                     events[j] = events[j] with { Suppressed = true };
-            layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
         {
@@ -457,11 +535,16 @@ public sealed class MotionPlayer
             Advance(i, end, dt);
             i = end;
         }
-        Span<ActiveEffect> effects = stackalloc ActiveEffect[ActiveTransitions];
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
+            if (l.Fade != null && l.FixedWeight == null) l.Age += effectSteps[i - 1];
+            if (l.Tree is { } tree)
+            {
+                if (i >= retire) delta = MotionClip.Blend(delta, tree.LastDelta, (float)l.Weight);
+                continue;
+            }
             var clip = l.Clip;
             l.Speed = (l.Time - l.Before) / dt;
             if (l.Clock == null && clip.Cues.Count > 0)
@@ -478,18 +561,9 @@ public sealed class MotionPlayer
                     }
             }
             delta = MotionClip.Blend(delta, clip.Delta(l.Before, l.Time), (float)l.Weight);
-            if (l.FixedWeight == null && l.Fade != null)
-            {
-                // UpdateSync (59962, END_MODE_NONE) refreshes remaining time
-                // before Update (59961) advances the two float fields.
-                l.Remaining = (float)l.Fade.Seconds - l.Age - effectSteps[i - 1];
-                l.Age += effectSteps[i - 1];
-                effects[i - 1] = new(l.TargetState, l.Remaining <= 0);
-            }
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
-        int retire = RetiredPrefix(effects);
         if (retire > 0) Retire(retire);
         RefreshSync(effectSteps[retire..]);
         Time += dt;
@@ -502,29 +576,39 @@ public sealed class MotionPlayer
     {
         Weights([]);
         var local = new BoneTransform[Rig.Count];
-        var clocks = new ClockSample[layers.Count];
+        List<ClockSample> clocks = [];
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
+            if (l.Tree is { } tree)
+            {
+                var pose = tree.Current.Pose;
+                for (int j = 0; j < local.Length; j++)
+                    local[j] = l.Weight == 1 ? pose.Local[j] : MotionClip.Blend(local[j], pose.Local[j], (float)l.Weight);
+                clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
+                continue;
+            }
             double time = l.Clock?.Local ?? l.Clip.Local(l.Time);
             if (l.Clock != null) l.Clock.Sample(local, (float)l.Weight);
             else l.Clip.Sample(time, local, (float)l.Weight, resolved: true);
-            clocks[i] = new(l.Clip.Name, time, l.Share, l.Speed);
+            clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
-        var frame = Frame(Rig, Time, local, root, clocks, events);
+        var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
         if (!nativeClocks) return frame;
-        var world = layers[0].Clock!.Extracted;
-        var motion = world;
+        static BoneTransform World(Layer l) => l.Tree?.Current.Pose.WorldFromIdentity ?? l.Clock!.Extracted;
+        static BoneTransform Extracted(Layer l) => l.Tree?.Current.Pose.Extracted ?? l.Clock!.Extracted;
+        var world = World(layers[0]);
+        var motion = Extracted(layers[0]);
         foreach (var l in layers.Skip(1))
         {
-            var delta = l.Clock!.Extracted;
+            var delta = World(l);
             world = l.Fade!.Root switch
             {
                 RootSource.From => world,
                 RootSource.To => delta,
                 _ => MotionClip.Blend(world, delta, (float)l.Weight)
             };
-            motion = MotionClip.Blend(motion, delta, (float)l.Weight);
+            motion = MotionClip.Blend(motion, Extracted(l), (float)l.Weight);
         }
         return frame with { WorldFromIdentity = world, Extracted = motion };
     }

@@ -1,0 +1,23 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "machine": "SwimCycle",
+  "initial": "Act_Swim_Enter_RM",
+  "variables": { "Speed": 0, "SwimYaw": 0, "SwimClock": 1 },
+  "events": {
+    "42": ["moveStart"],
+    "44": ["moveBackward"],
+    "65": ["moveStop"]
+  },
+  "variableFrames": {
+    "40": { "SwimYaw": 30 },
+    "42": { "SwimYaw": 45 },
+    "44": { "SwimYaw": -45, "SwimClock": 1.2 },
+    "48": { "SwimYaw": -90 },
+    "65": { "SwimYaw": -30 },
+    "70": { "SwimYaw": 0 }
+  },
+  "changes": [],
+  "frames": 80,
+  "trace": true,
+  "agent": {}
+}
