@@ -489,6 +489,8 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
+    from native_modifiers import branch_vectors
+    result["machineBranches"] = list(branch_vectors(native))
     from native_modifiers import enable_vectors, container_vectors
     result["machineEnables"] = list(enable_vectors(native))
     result["machineContainers"] = list(container_vectors(native))

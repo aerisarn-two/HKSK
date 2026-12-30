@@ -608,6 +608,44 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SiblingGatesSwitchDriveAndTimerInTheSameEventPass()
+    {
+        static hkbModifier Drive(float force) => new hkbPoweredRagdollControlsModifier
+        {
+            m_enable = true, m_controlData = new() { m_maxForce = force }
+        };
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "rest" },
+            m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
+                new hkbEventDrivenModifier { m_enable = true, m_activeByDefault = true, m_name = "free",
+                    m_activateEventId = -1, m_deactivateEventId = 70, m_modifier = Drive(0) },
+                new hkbEventDrivenModifier { m_enable = true, m_name = "matching",
+                    m_activateEventId = 70, m_deactivateEventId = -1,
+                    m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
+                        Drive(200), new hkbTimerModifier { m_enable = true, m_alarmTimeSeconds = .125f,
+                            m_alarmEvent = new() { m_id = 13 } }
+                    ] } }
+            ] }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBoneCount: 1);
+        var free = player.Step(.125f, []);
+        Assert.Empty(free.Timers);
+        Assert.Equal(0, Assert.Single(free.Drives).Powered![0]!.MaxForce);
+        var switched = player.Step(.125f, [70]);
+        Assert.Equal(["free", "matching"], switched.ModifierEvents.Select(e => e.Modifier));
+        Assert.Equal(200, Assert.Single(switched.Drives).Powered![0]!.MaxForce);
+        Assert.Null(Assert.Single(switched.Timers).Alarm);
+        Assert.Equal(13, Assert.Single(player.Step(.125f, [70]).After).EventId);
+    }
+
+    [Fact]
     public void ContactCallbacksUseBodyIdentityAndOnlyReachTheExistingClone()
     {
         var graph = Machine(new Edge { m_eventId = 11, m_toStateId = 1 });

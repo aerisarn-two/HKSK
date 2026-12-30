@@ -377,7 +377,12 @@ queue after that child's cues, before the next branch updates.
 deactivation, even when the new branch writes to the same word. The
 [native comparison](../tools/hksim/README.md#state-local-modifiers)
 includes this one-step conflict and a same-step consumer.
-An outer `hkbEventDrivenModifier` can gate the modifier or its list.
+An `hkbEventDrivenModifier` can gate a modifier or a list. Fixed gates
+can also be siblings within a list. `B09AC0` restores the default bit
+on entry; `B09B60` changes it on receipt of the matching event.
+Each gate sees its active children's handlers first. The rebuild adds
+new active records before retiring outgoing records, so two gates can
+exchange control on a single event. Generation follows list order.
 `MachineFrame.ModifierEvents` shows which branches received each event
 and whether it changed membership. Gate changes trigger an active-list
 rebuild between events, including repeated events in the same pass.

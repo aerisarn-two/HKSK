@@ -241,7 +241,9 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   history. Use graph-local names. See [expression semantics](../../docs/behavior-engine.md#skyrim-expression-semantics).
 * `machine.modifierEvents` records each event received by a state-local
   `hkbEventDrivenModifier`, including its active bit before and after the
-  handler. One gate can surround the modifier or its whole list.
+  handler. A gate can surround the modifier or its whole list. Lists
+  can contain multiple fixed-enabled gates, including under another
+  gate. Their children write to the same wrapper output in list order.
   A closed gate listens for activation; an open one listens for
   deactivation. Equal IDs toggle. `-1` disables that direction. Reopening
   starts the timer at zero without restarting the underlying animation.
@@ -617,6 +619,7 @@ also require Python `lz4`. No game code is shipped.
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
+| 59713 → 59319 | [Sibling gates](native_modifiers.py): 112 schedules, 2,016 exact steps, 9,388 deliveries, 1,152 timer updates and 2,206 BOOL writes. Includes an outer gate, simultaneous switches, timer events, cuts, fades and synchronized entry. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |

@@ -62,6 +62,74 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 
 internal delegate void ModifierAction(ModifierPass pass, float delta, bool suppressed, bool publish);
 
+/// <summary>Ordered actions below one gate. Child gates occupy their
+/// list slot in every pass, including generation on the shared wrapper output.</summary>
+internal sealed class ModifierScope(hkbEventDrivenModifier? gate = null)
+{
+    public List<Action<ModifierPass, float, bool>> Leaves { get; } = [];
+    public List<Action<int, List<ModifierEvent>>> OnEvent { get; } = [];
+    public List<Action> Generators { get; } = [];
+    private readonly List<ModifierScope> children = [];
+    private bool active = true, requested = true;
+    public ModifierLifetime? Control { get; set; }
+    public bool Changed => active != requested || active && children.Any(c => c.Changed);
+    public void Reset() => requested = gate?.m_activeByDefault ?? true;
+
+    public void Include(ModifierScope child)
+    {
+        children.Add(child);
+        Leaves.Add(child.Run);
+        OnEvent.Add(child.Receive);
+        if (child.Generators.Count != 0) Generators.Add(child.Generate);
+    }
+
+    public void Run(ModifierPass pass, float dt, bool suppressed)
+    {
+        if (pass == ModifierPass.Activate)
+        {
+            Reset();
+            Control?.Run(pass, dt, suppressed);
+            requested &= Control?.Enabled ?? true;
+            active = requested;
+        }
+        if (active) foreach (var action in Leaves) action(pass, dt, suppressed);
+        if (pass != ModifierPass.Activate && Control != null)
+        {
+            Control.Run(pass, dt, suppressed);
+            requested &= Control.Enabled;
+        }
+    }
+
+    public void Generate()
+    {
+        if (active) foreach (var action in Generators) action();
+    }
+
+    public void Receive(int id, List<ModifierEvent> trace)
+    {
+        if (active) foreach (var action in OnEvent) action(id, trace);
+        Control?.Receive();
+        if (gate == null || Control is { Enabled: false }) return;
+        if (id == (active ? gate.m_deactivateEventId : gate.m_activateEventId)) requested = !active;
+        trace.Add(new(gate.m_name, id, active, requested));
+    }
+
+    public void Rebuild(bool entering)
+    {
+        // AF10B0 adds new children before removing old active records.
+        if (active == requested)
+        {
+            if (active) foreach (var child in children) child.Rebuild(entering);
+        }
+        else if (entering == requested)
+        {
+            foreach (var action in Leaves)
+                action(entering ? ModifierPass.Activate : ModifierPass.Deactivate, 0, false);
+            active = requested;
+        }
+    }
+}
+
 /// <summary>One active record. The graph word, copied enable member (+48)
 /// and activation bit (+88) can all change at different times.</summary>
 internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,

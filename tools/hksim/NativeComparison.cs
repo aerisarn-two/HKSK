@@ -24,7 +24,8 @@ internal static class NativeComparison
             if (spec.TryGetProperty("gate", out var gate))
                 modifier = new hkbEventDrivenModifier
                 {
-                    m_enable = true, m_modifier = modifier, m_name = index.ToString(),
+                    m_enable = true, m_modifier = modifier,
+                    m_name = (spec.TryGetProperty("branches", out _) ? 3*index : index).ToString(),
                     m_activateEventId = gate[0].GetInt32(), m_deactivateEventId = gate[1].GetInt32(),
                     m_activeByDefault = gate[2].GetBoolean()
                 };
@@ -207,6 +208,15 @@ internal static class NativeComparison
             m_enable = true, m_name = $"list{index}",
             m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
         };
+        if (spec.TryGetProperty("branches", out var branches))
+            for (int j = 0; j < 2; j++)
+                list.m_modifiers[j] = new hkbEventDrivenModifier
+                {
+                    m_enable = true, m_modifier = list.m_modifiers[j],
+                    m_name = ((spec.TryGetProperty("gate", out _) ? 3*index+1 : 2*index) + j).ToString(),
+                    m_activateEventId = branches[j][0].GetInt32(), m_deactivateEventId = branches[j][1].GetInt32(),
+                    m_activeByDefault = branches[j][2].GetBoolean()
+                };
         if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
         var wrapped = Wrapped(list);
         if (spec.TryGetProperty("enable", out var targets))
@@ -816,7 +826,7 @@ internal static class NativeComparison
                         }
                         Verify(result.Enables, expected[6]);
                     }
-                    else if (!nested && !spec.TryGetProperty("gate", out _))
+                    else if (!nested && !spec.TryGetProperty("gate", out _) && !spec.TryGetProperty("branches", out _))
                     {
                         foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
                         foreach (var e in result.After)
@@ -831,7 +841,8 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = container && clone ? "58510 cloned containers" :
+                    string metric = spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
+                        container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
                         enables || spec.TryGetProperty("disabled", out _) ? "58510 enable graph" : "58510 modifier graph";
@@ -1539,6 +1550,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("machineBranches"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
         Graphs(data.GetProperty("machineContainers"), rig, Check);
         Graphs(data.GetProperty("machineSignals"), rig, Check);
@@ -2112,7 +2124,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 239 : 229) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 240 : 230) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

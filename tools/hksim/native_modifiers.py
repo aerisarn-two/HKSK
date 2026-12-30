@@ -272,7 +272,19 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 put(latch + 16, "iiiibBBBB", offset+1, 0, 0, 0, -1, 0, kind, 4, output)
             continue
         put(group + 0x50, "QII", group + 96, 2, 2)
-        put(group + 96, "QQ", *([timer, latch] if spec["reverse"] else [latch, timer]))
+        children = [timer, latch] if spec["reverse"] else [latch, timer]
+        if "branches" in spec:
+            for j, config in enumerate(spec["branches"]):
+                inner = root + 0x80 + 0x100*j
+                gates.append(inner)
+                native.u.mem_write(inner, bytes(104))
+                put(inner, "Q", native.base+0x19e0040)
+                put(inner+40, "B", 1)
+                put(inner+48, "Q", 1)
+                put(inner+72, "B", 1)
+                put(inner+80, "QiiB", children[j], *config)
+                children[j] = inner
+        put(group + 96, "QQ", *children)
         slot = spec.get("slot", 0)
         put(latch + 0x51 + 2*slot, "B", i % 2 if not spec.get("same") else 0)
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
@@ -382,6 +394,26 @@ def container_vectors(native):
         zero, preset, cloned = replay(False, 0), replay(False, 1), replay(True, 2*initial + int(alternate))
         assert zero["rows"] != preset["rows"] == cloned["rows"]
         yield from (zero, preset, cloned)
+
+
+def branch_vectors(native):
+    shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
+              (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
+    for pair, outer, reverse, fade, mode in itertools.product(
+            (([-1, 7, True], [7, -1, False]), ([7, 8, False], [8, 7, True]),
+             ([7, 7, True], [7, 7, True]), ([8, 60, True], [60, 8, False])),
+            (False, True), (False, True), (None, 0, 2), (1, 2, 3)):
+        if fade is None and mode != 1:
+            continue
+        spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, branches=pair)
+        if outer:
+            spec["gate"] = [9, 10, True]
+        steps = [[], [], [], [7], [8, 7], [10, 7], [9], [1, 7], [8], [7, 8, 7],
+                 [9, 7], [], [10], [9, 8], [7], [], [], []]
+        frames = [(events, .0625, i % 2) for i, events in enumerate(steps)]
+        yield graph_steps(native, [(0, 5), (.31, 7)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                          sync=shapes, modifiers=spec)
 
 
 def vectors(native):
