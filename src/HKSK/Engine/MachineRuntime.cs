@@ -263,10 +263,10 @@ public sealed class MachineRuntime
     {
         if (active.Any(p => (((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_flags & 2) != 0))
             throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
-        return Update(dt, dt);
+        return Update(dt, []);
     }
 
-    internal Edge? Update(float dt, float effectStep)
+    internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps)
     {
         if (!float.IsFinite(dt) || dt <= 0) throw new ArgumentOutOfRangeException(nameof(dt));
         TimeInState += dt;
@@ -275,6 +275,7 @@ public sealed class MachineRuntime
         {
             var p = active[i];
             int target = p.Edge.m_toStateId;
+            float effectStep = effectSteps.IsEmpty ? dt : effectSteps[i];
             float remaining = ((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_duration - p.Age - effectStep;
             p.Age += effectStep;
             bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);

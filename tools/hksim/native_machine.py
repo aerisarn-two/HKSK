@@ -154,7 +154,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0, sync=None):
+                seconds=0, mode=0, fraction=0, sync=None, flags=None):
     """65200 -> 58510. One shared clip or four distinct clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
@@ -174,9 +174,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         u.mem_write(registry + 64, b"\x48\x89\xc8\xc3")  # return this
         put(CHARACTER + 0x60, "Q", registry + 128)
         put(native.base + 0x325a808, "Q", registry + 192)  # single-threaded refcounts
-        put(0x13bd49, "B", mode)
-        put(0x13bd54, "f", fraction)
-        put(0x13bd58, "H", 2 if sync else 0)
+        for i in range(4):
+            template = 0x13bc00 + 0x100*i
+            put(0x139000 + (i+1)*0x500 + 64, "Q", template)
+            put(template, "Q", native.base + 0x19e2d88)
+            put(template + 0x49, "B", mode)
+            put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
     # Select the initialized active-node rebuild path (60079 -> 59319).
     put(native.base + 0x3260f60, "B", 1)
     put(0x121090, "Q", STUB + 8)
@@ -235,23 +238,31 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     rows = []
     passes = []
     activated, deactivated, updates = [], [], []
+    clip_steps, effect_steps = [], []
     def observe(u, address, size, data):
         if address == native.base + 0xacd4b0:
             passes.append([])
         elif address == native.base + 0xaf2940:
             passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
-        elif address == native.base + 0xae8210:
-            updates.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
+        elif address in (native.base + 0xae8210, native.base + 0xb1b7c0):
+            delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
+            if address == native.base + 0xae8210:
+                updates.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
+                clip_steps.append(delta)
+            else:
+                effect_steps.append(delta)
         else:
             log = activated if address == native.base + 0xae7b20 else deactivated
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210)]
+             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0)]
     for events, dt in frames:
         passes.clear()
         activated.clear()
         deactivated.clear()
         updates.clear()
+        clip_steps.clear()
+        effect_steps.clear()
         for event in events:
             tail = word(QUEUE + 16) % 128
             put(QUEUE + 64 + tail*24, "i20x", event)
@@ -276,12 +287,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
         rows.append([word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
-                     updates.copy(), targets, ages])
+                     updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()])
     for hook in hooks:
         u.hook_del(hook)
     return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
                 rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction,
-                sync=sync)
+                sync=sync, flags=flags)
 
 
 def graph_vectors(native):
@@ -330,6 +341,25 @@ def graph_vectors(native):
     # Reach 1.1 by playback instead of moving the sync origin to 1.1.
     yield graph_steps(native, [(0, 5), (.55, 10)], [([], 1.1)] +
                       [([1] if i == 4 else [], 1/60) for i in range(96)], [0]*4, seconds=.5, mode=1, sync=pair*2)
+    for pair, dt, schedule, mode in itertools.product((
+            [(1, 1, []), (2, 1, [])],
+            [(1.2, .75, []), (1.375, 1.73, [])],
+            [(1, 1, [(0, .2)]), (1.2, 1, [(0, .75)])],
+            [(1, 1, [(0, .15), (1, .75)]), (2, 1, [(1, .25), (0, 1.5)])],
+            [(1.2, .75, [(0, .1), (2, .2), (1, .8)]), (1.5, 1.2, [(0, .1), (1, .9)])]),
+            (1/30, .1, .125), ((0, 1), (1, 3, 4), (0, 0, 0)), (1, 2, 3)):
+        yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)],
+                          [([1]*schedule.count(i), dt) for i in range(24)], [0]*4,
+                          seconds=.5, mode=mode, sync=pair*2)
+    for pair, dt, schedule, flags in itertools.product((
+            [(1, 1, []), (2, 1, [])],
+            [(1.2, .75, [(0, .1), (2, .2), (1, .8)]), (1.5, 1.2, [(0, .1), (1, .9)])],
+            [(1, 1, [(0, .15), (1, .75)]), (2, 1, [(1, .25), (0, 1.5)])]),
+            (1/30, .1, .125), ((0, 2), (1, 2, 3), (0, 0, 0)),
+            ((0, 2, 2, 0), (2, 0, 2, 0), (2, 2, 0, 0), (0, 2, 0, 0))):
+        yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)],
+                          [([1]*schedule.count(i), dt) for i in range(24)], [0]*4,
+                          seconds=.5, mode=1, sync=pair*2, flags=flags)
 
 
 def vectors(native):

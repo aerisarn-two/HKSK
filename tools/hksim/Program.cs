@@ -252,6 +252,7 @@ try
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
+                        clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,
                         after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray()

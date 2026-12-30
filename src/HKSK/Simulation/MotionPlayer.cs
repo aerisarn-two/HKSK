@@ -100,11 +100,11 @@ public sealed class MotionPlayer
         public int Master = -1;
         public int? TargetState;
         public ClipClock? Clock;
+        public SyncPair? Sync;
+        public float Remaining;
     }
 
     private readonly List<Layer> layers = [];
-    private SyncPair? sync;
-    internal float EffectStep { get; private set; }
     private readonly int limit;
     private readonly bool nativeClocks;
     private Matrix4x4 root = Matrix4x4.Identity;
@@ -146,7 +146,7 @@ public sealed class MotionPlayer
         return new(cache, clock.Local + offset, (float)layers[0].Rate, weight, mirrored);
     }
 
-    /// <summary>AE 65237, active independent transition stack. Visit destinations newest first.</summary>
+    /// <summary>AE 65237, active transition stack. Visit destinations newest first.</summary>
     public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset)
     {
         if (!nativeClocks || !float.IsFinite(offset))
@@ -182,7 +182,7 @@ public sealed class MotionPlayer
     /// <summary>Supply a resolved speed for every active instance of this clip until changed.</summary>
     public void SetRate(MotionClip clip, double rate)
     {
-        if (sync != null) throw new NotSupportedException("Cannot change a synchronized rate during a fade.");
+        if (layers.Any(l => l.Sync != null)) throw new NotSupportedException("Cannot change a synchronized rate during a fade.");
         if (!(rate > 0 && double.IsFinite(rate))) throw new ArgumentOutOfRangeException(nameof(rate));
         if (!layers.Any(l => l.Clip == clip)) throw new ArgumentException("Inactive clip.");
         foreach (var l in layers)
@@ -208,7 +208,6 @@ public sealed class MotionPlayer
             throw new ArgumentException("Invalid independent destination time.");
         if (fade == null)
         {
-            sync = null;
             layers.Clear();
             layers.Add(Create(destination, null));
             return;
@@ -233,8 +232,11 @@ public sealed class MotionPlayer
         next.Fade = fade;
         next.TargetState = targetState;
         var active = layers.FindLast(l => l.Clip == destination);
-        if (nativeClocks && (active != null || sync != null || (layers.Count > 1 && fade.Timing != Timing.Independent)))
-            throw new NotSupportedException("Native sync requires a single effect and distinct generators.");
+        if (nativeClocks && active != null)
+            throw new NotSupportedException("Native effects require distinct active generators.");
+        if (nativeClocks && ActiveTransitions == limit && (layers.Any(l => l.Sync != null) || fade.Timing != Timing.Independent))
+            throw new NotSupportedException("Capacity eviction during synchronized playback.");
+        if (nativeClocks) RefreshSync([]);
         if (fade.Timing != Timing.Independent)
         {
             if (!previous.Clip.Loop || !destination.Loop)
@@ -249,9 +251,16 @@ public sealed class MotionPlayer
                 if (previous.Rate != previous.Clip.Rate || fade.StartFraction != 0 ||
                     previous.Rate < .001 || destination.Rate < .001)
                     throw new NotSupportedException("Native sync requires fixed rates >= .001 and no start fraction.");
-                sync = new(previous.Clip, previous.Clock!.Local, destination, fade.Timing == Timing.Duration ? [] : markers);
-                next.Clock = new(destination, sync.Entry);
-                next.Time = sync.Entry;
+                if (layers.Count > 1 && markers != null)
+                    throw new NotSupportedException("Marker subsets require a direct source clip.");
+                IReadOnlyCollection<string>? selected = fade.Timing == Timing.Duration ? [] : markers;
+                var source = SourceClock(previous) ?? GraphClock.From(previous.Clip, previous.Clock!.Local, selected);
+                next.Sync = new(source, destination, selected);
+                if (next.Sync.Entry is float seek)
+                {
+                    next.Clock = new(destination, seek);
+                    next.Time = seek;
+                }
             }
             else
             {
@@ -274,8 +283,8 @@ public sealed class MotionPlayer
 
     private void Retire(int count)
     {
-        sync = null;
         layers.RemoveRange(0, count);
+        layers[0].Sync = null;
         layers[0].Link = null;
         layers[0].Fade = null;
         layers[0].FixedWeight = null;
@@ -296,15 +305,16 @@ public sealed class MotionPlayer
         return 0;
     }
 
-    private void Weights(double offset)
+    private void Weights(ReadOnlySpan<float> steps)
     {
         double remaining = 1;
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             Layer l = layers[i];
+            float offset = i == 0 || steps.IsEmpty ? 0 : steps[i - 1];
             l.Weight = l.FixedWeight ?? (l.Fade is { Seconds: > 0 } fade
-                ? fade.PoseWeight(l.Age, (float)fade.Seconds - l.Age, (float)offset)
-                : l.Fade?.Weight(l.Age + (float)offset) ?? 1);
+                ? fade.PoseWeight(l.Age, (float)fade.Seconds - l.Age, offset)
+                : l.Fade?.Weight(l.Age + offset) ?? 1);
             l.Share = l.Weight * remaining;
             remaining *= 1 - l.Weight;
         }
@@ -348,14 +358,43 @@ public sealed class MotionPlayer
         }
     }
 
-    public PoseFrame Step(double dt) => Step(dt, false);
+    // A clip has its own clock. An independent effect explicitly clears
+    // its frequency (B1BEAF), even when its destination is a cyclic clip.
+    private static GraphClock? SourceClock(Layer source) =>
+        source.Fade == null ? null : source.Sync?.Parent ?? GraphClock.Inactive;
 
-    internal PoseFrame Step(double dt, bool machine)
+    // Rebuild and post-update both refresh sync info, children first.
+    private void RefreshSync(ReadOnlySpan<float> steps)
+    {
+        for (int i = 1; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            if (layer.Sync == null) continue;
+            var source = layers[i - 1];
+            float remaining = steps.IsEmpty ? (float)layer.Fade!.Seconds - layer.Age : layer.Remaining;
+            layer.Sync.Update(SourceClock(source), source.Clip, source.Clock!.Local, layer.Clock!.Local,
+                steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);
+        }
+    }
+
+    public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
+
+    internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, Span<ClipUpdate> updates = default)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
-        var steps = sync?.Steps((float)dt);
-        EffectStep = steps?.Effect ?? (float)dt;
-        Weights(sync == null ? dt : EffectStep);
+        // 58383 walks the active list backwards: the outer effect supplies
+        // different deltas to its destination and the entire previous stack.
+        Span<float> clipSteps = stackalloc float[layers.Count];
+        float propagated = (float)dt;
+        if (layers[^1].Sync is { } top) propagated = top.Parent.ChildStep(top.Parent, propagated);
+        for (int i = layers.Count - 1; i > 0; i--)
+        {
+            effectSteps[i - 1] = propagated;
+            if (layers[i].Sync is { } pair) (propagated, clipSteps[i]) = pair.Steps(propagated);
+            else clipSteps[i] = propagated;
+        }
+        clipSteps[0] = propagated;
+        Weights(effectSteps);
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
         Span<bool> suppressed = stackalloc bool[layers.Count];
@@ -373,12 +412,13 @@ public sealed class MotionPlayer
             var layer = layers[i];
             var clock = layer.Clock!;
             int firstEvent = events.Count;
-            float step = steps.HasValue ? (i == 0 ? steps.Value.Source : steps.Value.Destination) : (float)dt;
+            float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
                 var info = GraphClock.From(layer.Clip, clock.Local);
                 step = info.ChildStep(info, step);
             }
+            if (!updates.IsEmpty) updates[layers.Count - 1 - i] = new(layer.Clip.Name, step);
             clock.Advance(step, (float)layer.Rate, events);
             if (suppressed[i])
                 for (int j = firstEvent; j < events.Count; j++)
@@ -417,16 +457,16 @@ public sealed class MotionPlayer
             {
                 // UpdateSync (59962, END_MODE_NONE) refreshes remaining time
                 // before Update (59961) advances the two float fields.
-                float remaining = (float)l.Fade.Seconds - l.Age - EffectStep;
-                l.Age += EffectStep;
-                if (remaining > 0) sync?.Update(layers[0].Clock!.Local, l.Clock!.Local, EffectStep, l.Age, remaining);
-                effects[i - 1] = new(l.TargetState, remaining <= 0);
+                l.Remaining = (float)l.Fade.Seconds - l.Age - effectSteps[i - 1];
+                l.Age += effectSteps[i - 1];
+                effects[i - 1] = new(l.TargetState, l.Remaining <= 0);
             }
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
         int retire = RetiredPrefix(effects);
         if (retire > 0) Retire(retire);
+        RefreshSync(effectSteps[retire..]);
         Time += dt;
         return Snapshot(events);
     }
@@ -435,7 +475,7 @@ public sealed class MotionPlayer
 
     internal PoseFrame Snapshot(IReadOnlyList<Crossing> events)
     {
-        Weights(0);
+        Weights([]);
         var local = new BoneTransform[Rig.Count];
         var clocks = new ClockSample[layers.Count];
         for (int i = 0; i < layers.Count; i++)

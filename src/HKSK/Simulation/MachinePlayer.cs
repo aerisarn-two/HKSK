@@ -5,10 +5,17 @@ namespace HKSK.Simulation;
 
 /// <summary>One graph-local FIFO pass, including ignored and repeated events.</summary>
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect);
+public readonly record struct ClipUpdate(string Clip, float Delta);
 
 /// <summary>Movement entries are collected after the first pass, before advancing the clocks.</summary>
 public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, DispatchResult[] Before,
-    int? InitiatedOnUpdate, DispatchResult[] After, int[] Queued, int PeakDepth);
+    int? InitiatedOnUpdate, DispatchResult[] After, int[] Queued, int PeakDepth)
+{
+    /// <summary>Actual update order, including children retired before the final snapshot.</summary>
+    public ClipUpdate[] ClipUpdates { get; init; } = [];
+    /// <summary>Effect deltas, oldest first, before retirement.</summary>
+    public float[] EffectSteps { get; init; } = [];
+}
 
 /// <summary>
 /// Single-machine, direct clip children. AE 58510 consumes two snapshots of
@@ -103,7 +110,9 @@ public sealed class MachinePlayer
         }
         var before = DispatchBatch();
         var entries = predictionOffset is float offset ? player.Collect(c => c.Cache, offset) : [];
-        var pose = player.Step(dt, machine: true);
+        var effectSteps = new float[player.ActiveTransitions];
+        var updates = new ClipUpdate[effectSteps.Length + 1];
+        var pose = player.Step(dt, machine: true, effectSteps, updates);
         sharedEffect = false;
         foreach (var cue in pose.Crossings)
         {
@@ -112,13 +121,14 @@ public sealed class MachinePlayer
             if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
             queue.Enqueue(id);
         }
-        var initiated = Runtime.Update(dt, player.EffectStep);
+        var initiated = Runtime.Update(dt, effectSteps);
         Apply(initiated);
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedEffect ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         if (initiated != null || after.Any(e => e.TargetState != null))
             pose = player.Snapshot(pose.Crossings);
-        return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak);
+        return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
+            { ClipUpdates = updates, EffectSteps = effectSteps };
     }
 }

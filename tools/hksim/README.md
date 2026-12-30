@@ -132,8 +132,9 @@ Use the clip names from your bank or project. `nativeClocks` defaults on for
 fixed playback and agent traces. It supports independent single/loop clocks,
 distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Set `nativeClocks:true`
-for a synchronized fade between two distinct cyclic generators at fixed
-rates, without a destination start fraction. `Duration` removes all markers.
+for synchronized fades between distinct cyclic generators at fixed
+rates, without a destination start fraction. Interrupted fades may mix
+independent and synchronized effects. `Duration` removes all markers.
 `Markers` uses common IDs in compatible cyclic order. A continuous two-child
 `blend` uses the analytical path. `targetState` supplies
 the machine's integer ID for effect retirement. `fade.events` can be `Both`,
@@ -205,10 +206,10 @@ also require Python `lz4`. No game code is shipped.
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
-| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 10,894 steps across 406 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 1,662 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
+| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 16,726 steps across 649 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,310 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
-| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | Machine-to-clip clock propagation and 136 synchronized graph cases: duration, distinct rates, displaced and rotated markers, extra IDs, no shared markers and nonzero starts. |
+| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | 24,906 clip and 8,180 effect deltas exact at update entry. 136 single synchronized fades, 135 synchronized interruption schedules and 108 mixed schedules, up to three concurrent effects. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
@@ -271,6 +272,18 @@ by one frame. In the HBT timing control with a 1.1 s lead-in, the two events
 cross at frame 17; using a stored 1.1 s start instead yields 17 and 89.
 Both controls also run as synthetic Skyrim graphs.
 
-Full graph scheduling, overlapping synchronized fades, global event routing, arbitrary shared
+`machine.clipUpdates` records each clip and its input delta before the playback
+rate is applied. `machine.effectSteps` lists effect deltas oldest first. Both
+include nodes retired during the step; `active` and `ages` are post-dispatch.
+In an interruption the outer effect maps its step to its destination and the
+entire previous effect. The previous effect then maps its own delta to its
+children. An independent source effect has zero frequency (`B1BEAF`), so
+the new synchronized effect skips its initial seek (`B1C200`, `B1BE90`).
+After the source retires, a change in shared marker count restores the source
+as phase donor (`B2686D`–`B268A4`). One 30 Hz control advances the destination
+by 0.31798673 s on that step. With no markers the zero-frequency parent stays
+inactive and passes the frame delta through.
+
+Full graph scheduling, synchronized capacity eviction, global event routing, arbitrary shared
 generators, sparse tracks, controller response, scene IK and collision still
 require separate verification.

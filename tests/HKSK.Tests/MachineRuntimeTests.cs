@@ -66,6 +66,56 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void InterruptedSyncUsesThePreviousEffectAsAClock()
+    {
+        var player = Interrupted(2, false);
+        var step = player.Step(1f / 30, []);
+        Assert.Equal([.033596836f, .03333334f], step.EffectSteps);
+        Assert.Equal(["2", "1", "0"], step.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal([.029644266f, .059288532f, .029644266f], step.ClipUpdates.Select(u => u.Delta));
+        Assert.Equal([.10026351f, .06666668f], player.Runtime.ActiveAges);
+    }
+
+    [Theory]
+    [InlineData(true, .31798673f)]
+    [InlineData(false, 1f / 30)]
+    public void RecoveringFromAnIndependentSourceNeedsANewMarkerCount(bool marked, float destinationStep)
+    {
+        var player = Interrupted(0, marked);
+        for (int i = 3; i < 15; i++) player.Step(1f / 30, []);
+        Assert.Equal([2], player.Runtime.ActiveTargets);
+        var step = player.Step(1f / 30, []);
+        Assert.Equal("2", step.ClipUpdates[0].Clip);
+        Assert.Equal(destinationStep, step.ClipUpdates[0].Delta);
+    }
+
+    private static MachinePlayer Interrupted(ushort flags, bool marked)
+    {
+        Edge EdgeTo(int target, ushort mode) => new() { m_eventId = 1, m_toStateId = target,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f, m_flags = mode } };
+        var graph = Machine(EdgeTo(1, flags));
+        graph.m_states[1].m_transitions = new() { m_transitions = [EdgeTo(2, 2)] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        for (int i = 0; i < 3; i++) graph.m_states[i].m_generator!.m_name = i.ToString();
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            bool middle = g.m_name == "1";
+            float duration = marked ? middle ? 1.5f : 1.2f : middle ? 2 : 1;
+            return new(g.m_name, rig, new()
+            {
+                Duration = duration, TrackCount = 1, FrameCount = 2, FrameDuration = duration,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }, rate: !marked ? 1 : middle ? 1.2f : .75f, points: !marked ? [] :
+                middle ? [new("A", .1), new("B", .9)] : [new("A", .1), new("C", .2), new("B", .8)]);
+        }
+        var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
+        player.Step(1f / 30, [1]);
+        if (flags == 0) player.Step(1f / 30, []);
+        player.Step(1f / 30, [1]);
+        return player;
+    }
+
+    [Fact]
     public void MissingVariablesAndTimedGatesCannotSilentlyPass()
     {
         var edge = new Edge { m_eventId = 1, m_toStateId = 1,

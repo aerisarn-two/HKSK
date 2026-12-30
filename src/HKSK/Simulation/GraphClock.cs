@@ -4,6 +4,7 @@ namespace HKSK.Simulation;
 /// Even this identity mapping performs the float phase round trip.</summary>
 internal readonly record struct GraphClock(float Frequency, float Local, bool Loop, SyncPoint[] Points)
 {
+    public static GraphClock Inactive => new(0, 0, false, []);
     public float Period => 1 / Frequency;
     private float At(int i) => (float)Points[i].Time;
     private readonly record struct Phase(string? Left, string? Right, float Fraction);
@@ -42,6 +43,8 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
 
     public float ChildStep(GraphClock child, float dt)
     {
+        // AD0FF6–AD1148: either missing frequency passes the incoming step through.
+        if (Frequency == 0 || child.Frequency == 0) return dt;
         float period = Period;
         float cycles = dt >= period ? MathF.Floor(dt / period) : 0;
         float target = dt - cycles * period + Local;
@@ -99,9 +102,14 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     // on subsequent frames. Interpolate segment lengths, then accumulate them.
     public static GraphClock Blend(GraphClock a, GraphClock b, float weight, GraphClock? previous)
     {
+        if (a.Frequency == 0 || b.Frequency == 0) return Inactive;
         float from = 1 - weight, sum = from + weight;
         var shared = a.Points.Where(p => b.Points.Any(q => p.Name == q.Name)).ToArray();
-        GraphClock origin = previous ?? (a with { Points = shared });
+        GraphClock origin = previous is { } old && old.Points.Length == shared.Length
+            ? old : a with { Points = shared };
+        // B2686D–B268A4: after a zero-frequency interruption, a change in
+        // common marker count is what makes the source the phase donor again.
+        if (origin.Frequency == 0) return Inactive;
         var phase = origin.Encode(origin.Local);
         float frequency;
         if (shared.Length < 2)

@@ -3,38 +3,36 @@ namespace HKSK.Simulation;
 /// <summary>Two cyclic children of one native synchronized blending effect.</summary>
 internal sealed class SyncPair
 {
-    private readonly MotionClip source, destination;
+    private readonly MotionClip destination;
     private readonly IReadOnlyCollection<string>? markers;
-    private GraphClock left, right, parent;
-    public float Entry { get; }
+    private GraphClock left, right;
+    public GraphClock Parent { get; private set; }
+    public float? Entry { get; }
 
-    public SyncPair(MotionClip source, float time, MotionClip destination, IReadOnlyCollection<string>? markers)
+    public SyncPair(GraphClock source, MotionClip destination, IReadOnlyCollection<string>? markers)
     {
-        this.source = source;
         this.destination = destination;
         this.markers = markers;
-        left = GraphClock.From(source, time, markers);
+        left = source;
         right = GraphClock.From(destination, 0, markers);
-        parent = GraphClock.Blend(left, right, 0, null);
+        Parent = GraphClock.Blend(left, right, 0, null);
+        if (Parent.Frequency == 0) return; // B1BE90: no destination seek
         // 59960 -> 60047 -> 58357: seek once, before the first graph step.
-        right = right with { Local = parent.MapTo(right) };
+        right = right with { Local = Parent.MapTo(right) };
         Entry = GraphClock.SeekSeconds(destination, right.Local);
     }
 
-    public (float Source, float Destination, float Effect) Steps(float dt)
-    {
-        float effect = parent.ChildStep(parent, dt);
-        return (parent.ChildStep(left, effect), parent.ChildStep(right, effect), effect);
-    }
+    public (float Source, float Destination) Steps(float dt) =>
+        (Parent.ChildStep(left, dt), Parent.ChildStep(right, dt));
 
-    public void Update(float a, float b, float step, float age, float remaining)
+    public void Update(GraphClock? source, MotionClip clip, float a, float b, float step, float age, float remaining)
     {
-        left = GraphClock.From(source, a, markers);
+        left = source ?? GraphClock.From(clip, a, markers);
         right = GraphClock.From(destination, b, markers);
-        float time = parent.Local + step;
-        if (time > parent.Period) time -= (int)(time / parent.Period) * parent.Period;
+        float time = Parent.Local + step;
+        if (Parent.Frequency != 0 && time > Parent.Period) time -= (int)(time / Parent.Period) * Parent.Period;
         float total = age + remaining;
-        parent = GraphClock.Blend(left, right, total == 0 ? 0 : Math.Min(age / total, 1),
-            parent with { Local = time });
+        Parent = GraphClock.Blend(left, right, total == 0 ? 0 : Math.Min(age / total, 1),
+            Parent with { Local = time });
     }
 }

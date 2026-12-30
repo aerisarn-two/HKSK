@@ -18,9 +18,11 @@ internal static class NativeComparison
             float seconds = test.GetProperty("seconds").GetSingle();
             var sync = test.GetProperty("sync");
             bool synchronized = sync.ValueKind == JsonValueKind.Array;
-            var effect = seconds == 0 ? null : new hkbBlendingTransitionEffect
+            var flags = test.GetProperty("flags").Deserialize<ushort[]>();
+            hkbBlendingTransitionEffect? Effect(int i) => seconds == 0 ? null : new()
             {
-                m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(), m_flags = (ushort)(synchronized ? 2 : 0),
+                m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
+                m_flags = flags?[i] ?? (ushort)(synchronized ? 2 : 0),
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
             };
             var nodes = Enumerable.Range(0, 4).Select(_ => new hkbClipGenerator()).ToArray();
@@ -37,7 +39,7 @@ internal static class NativeComparison
                     points: synchronized ? sync[index][2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle()))
                         : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
-                        new Cue((c[1].GetInt32() + (effect == null ? 0 : index)).ToString(), c[0].GetSingle())));
+                        new Cue((c[1].GetInt32() + (seconds == 0 ? 0 : index)).ToString(), c[0].GetSingle())));
             }
             var graph = new hkbStateMachine
             {
@@ -48,11 +50,11 @@ internal static class NativeComparison
                 {
                     m_stateId = i, m_enable = true, m_generator = nodes[starts == null ? 0 : i],
                     m_transitions = new() { m_transitions = new List<hkbStateMachineTransitionInfo>
-                        { new() { m_toStateId = (i + 1) % 4, m_eventId = 1, m_transition = effect } } },
+                        { new() { m_toStateId = (i + 1) % 4, m_eventId = 1, m_transition = Effect(i) } } },
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             };
-            if (effect == null)
+            if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
             int i = 0, current = 0;
@@ -71,24 +73,30 @@ internal static class NativeComparison
                 foreach (var e in result.Before.Concat(result.After))
                     if (starts != null && e.TargetState is int target && target != current)
                     {
-                        if (effect == null) exited.Add(current);
+                        if (seconds == 0) exited.Add(current);
                         entered.Add(current = target);
                     }
-                var updates = result.Entries.Select(e => int.Parse(e.Clip)).ToArray();
-                if (effect != null) exited.AddRange(updates.Except(clocks.Select(c => c.Item1)));
-                bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!);
+                var updates = result.ClipUpdates.Select(e => int.Parse(e.Clip)).ToArray();
+                if (seconds != 0) exited.AddRange(updates.Except(clocks.Select(c => c.Item1)));
+                bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!) &&
+                    updates.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
+                var deltas = result.ClipUpdates.Select(c => c.Delta).ToArray();
+                bool clipSteps = deltas.SequenceEqual(row[11].Deserialize<float[]>()!);
+                bool effectSteps = result.EffectSteps.SequenceEqual(row[12].Deserialize<float[]>()!);
                 bool targets = player.Runtime.ActiveTargets.SequenceEqual(row[9].Deserialize<int[]>()!);
                 bool ages = player.Runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!);
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
                 bool exit = exited.SequenceEqual(row[7].Deserialize<int[]>()!);
-                if (!(enter && exit && state && clock && queued && before && after && order && targets && ages))
-                    throw new InvalidDataException($"Graph step {i}, cues {test.GetProperty("cues")}, " +
+                if (!(enter && exit && state && clock && queued && before && after && order && targets && ages && clipSteps && effectSteps))
+                    throw new InvalidDataException($"Graph step {i}, flags {test.GetProperty("flags")}, cues {test.GetProperty("cues")}, " +
                         $"loop {test.GetProperty("loop")}, rate {test.GetProperty("rate")}, " +
                         $"markers {test.GetProperty("markers")}, sync {sync}, frame {frame}: native {row}, managed " +
                         JsonSerializer.Serialize(new object[] { player.Runtime.Current.m_stateId, player.Runtime.TimeInState,
                             clocks.Select(c => new[] { c.Item1, c.Item2 }), result.Queued, result.Before.Select(e => e.EventId),
                             result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets,
-                            player.Runtime.ActiveAges }));
+                            player.Runtime.ActiveAges, deltas, result.EffectSteps }));
+                check("58383 clip deltas", clipSteps ? 1 : 0, 1, 0);
+                check("58383 effect deltas", effectSteps ? 1 : 0, 1, 0);
                 check("58329 effect ages", ages ? 1 : 0, 1, 0);
                 check("58329 update order", order ? 1 : 0, 1, 0);
                 check("58329 effects", targets ? 1 : 0, 1, 0);
@@ -646,7 +654,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 105 : 100) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 107 : 102) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }
