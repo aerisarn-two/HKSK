@@ -46,6 +46,7 @@ internal static class NativeComparison
             m_bInvertActive3 = invert, m_bInvertActive4 = invert,
             m_variableBindingSet = Binding($"bIsActive{slot}")
         };
+        if (spec.TryGetProperty("latch", out var only) && only.GetBoolean()) return Wrapped(latch);
         hkbModifier timer = index == 0 ? new hkbTimerModifier
         {
             m_alarmTimeSeconds = at, m_alarmEvent = new() { m_id = signal }
@@ -82,7 +83,10 @@ internal static class NativeComparison
             var nodes = Enumerable.Range(0, starts?.Length ?? 4).Select(_ => new hkbClipGenerator()).ToArray();
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
-            bool wrapped = test.TryGetProperty("modifiers", out var spec) && spec.ValueKind == JsonValueKind.Object;
+            bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
+            test.TryGetProperty("modifiers", out var spec);
+            if (nested) spec = hierarchy.GetProperty("wrapper");
+            bool wrapped = spec.ValueKind == JsonValueKind.Object;
             float[] elapsed = new float[4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             if (trees)
@@ -121,7 +125,7 @@ internal static class NativeComparison
                     {
                         m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
                     });
-                states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                if (!nested) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
@@ -152,7 +156,6 @@ internal static class NativeComparison
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             };
-            bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             if (nested)
             {
                 var child = new hkbStateMachine
@@ -173,7 +176,10 @@ internal static class NativeComparison
                         }] }
                     }).ToArray()
                 };
-                graph.m_states[1].m_generator = child;
+                if (hierarchy.TryGetProperty("timers", out var timers) && timers.ValueKind == JsonValueKind.Object)
+                    for (int j = 0; j < child.m_states.Count; j++)
+                        child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
+                graph.m_states[1].m_generator = wrapped ? Wrap(child, spec, 0) : child;
                 graph.m_states[2].m_generator = nodes[3];
                 var enter = graph.m_states[0].m_transitions!.m_transitions[0];
                 var leave = graph.m_states[1].m_transitions!.m_transitions[0];
@@ -194,7 +200,7 @@ internal static class NativeComparison
             {
                 if (trees)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
-                else if (wrapped) variables.Set(0, frame[2].GetInt32());
+                else if (wrapped && !nested) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
                 var row = test.GetProperty("rows")[i++];
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
@@ -258,14 +264,14 @@ internal static class NativeComparison
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
                         check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
                 }
-                else if (wrapped)
+                if (wrapped)
                 {
-                    var expected = row[row.GetArrayLength() - 2];
+                    var expected = nested ? row[14][5] : row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
                         (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
                     var received = expected[4].EnumerateArray().Select(v =>
                         new ModifierEvent(v[0].ToString(), v[1].GetInt32(), v[2].GetInt32() != 0, v[3].GetInt32() != 0));
-                    if (!spec.TryGetProperty("gate", out _))
+                    if (!nested && !spec.TryGetProperty("gate", out _))
                     {
                         foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
                         foreach (var e in result.After)
@@ -280,16 +286,16 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    check("58510 modifier graph", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                    check(nested ? "58510 nested wrapper" : "58510 modifier graph", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                     for (int j = 0; j < result.ModifierEvents.Length; j++)
                         check("59713 gate dispatch", result.ModifierEvents[j].EventId, expected[4][j][1].GetInt32(), 0);
                     for (int j = 0; j < result.Timers.Length; j++)
                         check("59311 timer", result.Timers[j].Elapsed, expected[1][j].GetSingle(), 0);
                     for (int j = 0; j < result.Writes.Length; j++)
                         check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
-                    if (!trees) continue;
+                    if (!trees && !nested) continue;
                 }
-                else check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                else if (!nested) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested)
                 {
                     if (!wrapped && !nested) check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
@@ -1033,7 +1039,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 141 : 136) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 142 : 137) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

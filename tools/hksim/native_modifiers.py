@@ -75,20 +75,23 @@ class Probe:
         self.updates.append((self.timers.index(node), delta, u.mem_read(node + 0x68, 1)[0]
                              if address == self.native.base + 0xbbbd30 else 0))
 
-    def begin(self, value):
+    def begin(self, value=None):
         self.updates.clear()
         self.elapsed.clear()
         self.writes.clear()
         self.events.clear()
-        if self.words:
+        if self.words and value is not None:
             self.native.movement.put(self.words, "I", value)
 
     def snapshot(self):
         read = self.native.u.mem_read
         assert len(self.elapsed) == len(self.updates)
         word = struct.unpack("<I", read(self.words, 4))[0] if self.words else None
-        final = [struct.unpack("<f", read(t + (0x6c if self.words and i else 0x68), 4))[0]
-                 for i, t in enumerate(self.timers)]
+        final = []
+        for timer in self.timers:
+            table, = struct.unpack("<Q", read(timer, 8))
+            offset = 0x6c if table == self.native.base + 0x1a04df8 else 0x68
+            final.append(struct.unpack("<f", read(timer + offset, 4))[0])
         return [self.updates.copy(), self.elapsed.copy(), word, self.writes.copy(), self.events.copy(), final]
 
     def close(self):
@@ -96,13 +99,13 @@ class Probe:
             self.native.u.hook_del(hook)
 
 
-def wrap(native, graph, states, spec):
+def wrap(native, graph, states, spec, arena_start=0x134010):
     from native_blender import bind_reals
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
     wrappers, timers, fields, gates = [], [], [], []
     for i, state in enumerate(states):
-        root = 0x134010 + i*0x400
+        root = arena_start + i*0x400
         group, timer, latch = root+0x100, root+0x200, root+0x300
         wrappers.append(root)
         timers.append(timer)
@@ -113,7 +116,7 @@ def wrap(native, graph, states, spec):
             put(node + 0x28, "B", 1)
             put(node + 0x48, "B", 1)
         put(timer + 0x50, "f4xi", spec["alarm"], spec["event"] if i == 0 else 60+i)
-        child = timer if spec.get("single") else group
+        child = latch if spec.get("latch") else timer if spec.get("single") else group
         if "gate" in spec:
             on, off, initial = spec["gate"]
             gate = root + 0x380

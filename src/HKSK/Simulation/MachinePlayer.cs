@@ -76,7 +76,7 @@ public sealed class MachinePlayer
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
-        player = first is hkbStateMachine nested ?
+        player = Child(first) is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             Child(first) is hkbBlenderGenerator group ?
             new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
@@ -98,7 +98,7 @@ public sealed class MachinePlayer
     private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
-        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation);
+        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation, timers);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
@@ -154,17 +154,17 @@ public sealed class MachinePlayer
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
-        if (player.Nested != null || state.m_generator is hkbStateMachine)
+        if (player.Nested != null || Child(state.m_generator) is hkbStateMachine)
         {
             if (fade is { Timing: not Timing.Independent } or { StartFraction: not 0 } ||
                 (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
                 throw new NotSupportedException("Nested machines require immediate state changes and independent effects with no start fraction.");
         }
-        if (state.m_generator is hkbStateMachine nested)
+        if (Child(state.m_generator) is hkbStateMachine nested)
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId);
+            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId, Activate(state.m_generator));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -223,7 +223,7 @@ public sealed class MachinePlayer
         else current?.Rebuild(player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
-        Runtime.Nested = Runtime.Current.m_generator is hkbStateMachine ? current?.Runtime : null;
+        Runtime.Nested = Child(Runtime.Current.m_generator) is hkbStateMachine ? current?.Runtime : null;
     }
 
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null)

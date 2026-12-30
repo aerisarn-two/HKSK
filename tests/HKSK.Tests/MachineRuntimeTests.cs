@@ -104,6 +104,58 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ChildAlarmStartsParentExitButTheOwnerWritesUntilRetirement()
+    {
+        var parent = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });
+        var child = Machine();
+        child.m_states[2].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "sleep" },
+            m_modifier = new hkbTimerModifier
+            {
+                m_enable = true, m_alarmTimeSeconds = .125f, m_alarmEvent = new() { m_id = 7 }
+            }
+        };
+        parent.m_states[1].m_generator = new hkbModifierGenerator
+        {
+            m_generator = child,
+            m_modifier = new BSIsActiveModifier
+            {
+                m_enable = true, m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 0 }]
+                }
+            }
+        };
+        parent.m_states[1].m_transitions = new() { m_transitions = [new()
+        {
+            m_toStateId = 0, m_eventId = 7, m_transition = new hkbBlendingTransitionEffect { m_duration = .25f }
+        }] };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(parent, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Null(Assert.Single(player.Step(.125f, [1]).Timers).Alarm);
+        var wake = player.Step(.125f, []);
+        Assert.Equal(7, Assert.Single(wake.Timers).Alarm);
+        Assert.Equal(0, player.Runtime.Current.m_stateId);
+        Assert.Equal(2, player.Nested!.Id);
+        Assert.True(words.Bool(0));
+        player.Step(.125f, []);
+        var retired = player.Step(.125f, []);
+        Assert.Equal([true, false], retired.Writes.Select(w => w.Value));
+        Assert.False(words.Bool(0));
+        Assert.Null(player.Nested);
+    }
+
+    [Fact]
     public void TimerWaitsAtEqualityAndDispatchesAfterTheClipInPassTwo()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });

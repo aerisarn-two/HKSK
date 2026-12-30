@@ -87,8 +87,10 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 ### Nested machines
 
-A parent state may contain an `hkbStateMachine` with unbound direct clip
-states. Use one live child machine, distinct active generators, cuts or
+A parent state may contain an `hkbStateMachine`, directly or inside one
+[modifier generator](#state-local-modifiers). Child states may use
+unbound direct clips or wrap them in an `hkbTimerModifier`. Use one live
+child machine, distinct active generators, cuts or
 independent fades with immediate state changes and zero destination start
 fraction. Child transitions must start on dispatch. Synchronized effects
 across machine boundaries, deeper nesting and child modifier chains are
@@ -107,6 +109,15 @@ outside this path.
   a cut the child sends entry and exit notifications for 22 but its clip
   never activates. With a fade the clip activates and can keep playing
   after the child's state exit notification.
+
+An offline control isolated the historical 81aw `Standing` and `RestPosture`
+states, substituting `Idle_1` for the standing subtree. It retained the
+saved entry edges, `PostureMotion`, `PineCatPostures` and the `pcStanding`
+return. At 30 Hz, `pcNapBelly` and `pcNapSide` entered IDs 22 and 32.
+The sleep timers started on rows 55 and 66 and fired on rows 206 and 217
+at 5.03333 s. The parent returned to `Standing` on rows 261 and 311;
+`bAnimationDriven` went false on rows 266 and 316, when the child retired.
+These are graph writes, not observations of the controller reading them.
 
 ### State-local modifiers
 
@@ -352,7 +363,8 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [213 two-machine sequences](native_nested.py), 4,185 exact steps, 11,305 ordered deliveries, 2,301 child updates, 339 activations and 339 deactivations. 6,999 playing entries, peak weight error 2.39e−7. |
+| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [333 two-machine sequences](native_nested.py), 7,041 exact steps, 16,217 ordered deliveries, 3,737 child updates, 459 activations and 459 deactivations. 10,589 playing entries, peak weight error 2.39e−7. |
+| Nested modifiers in the same fixture | 120 sequences, 2,856 steps, 1,026 timer updates, 1,616 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
@@ -400,14 +412,22 @@ empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
 
-The nested fixture supplies the graph's machine descriptors and child
-indices at `graph+0xB0`. Native code looks up the child at `AF72B0`,
+The nested fixture runs `ACE720` → `AD03A0` to build the machine table
+at `graph+0xB0` from the saved topology. The external class registry is
+stubbed to identify `hkbStateMachine` by vtable. The traversal requests
+generator children with flag 2: `B03BB0` returns the wrapped generator
+without its modifier, and `AD0C52` preserves the parent state index through
+that edge. The test checks the resulting two descriptors and four child
+indices. Replacing the hand-built table with this traversal produced
+identical traces in all 213 direct cases.
+
+Native code looks up the child at `AF72B0`,
 resolves the target ID, stores the index at `AF7339` and consumes it at
 `AF8D6A`. IDs 22 and 32 map to indices 0 and 1. `AF58AC` compares the
 child's current **ID** to the source guard. Fades call `AF9570` at
 `AF7FEA` between parent exit and entry. Cuts defer the child exit until
 deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
-In 419 updates the child's mapped step differed from the parent's step.
+In 1,315 updates the child's mapped step differed from the parent's step.
 
 The modifier fixture runs the direction check at `AFFBEC`–`AFFC1F` with
 Skyrim's actual `hkClassMember` records. `AB1130` looks up

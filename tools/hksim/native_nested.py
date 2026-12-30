@@ -9,16 +9,47 @@ from native_machine import SM, graph_steps
 CHILD = 0x134010
 
 
+def build_table(native, graph):
+    """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
+    put, u = native.movement.put, native.u
+    registry = 0x13f100
+    pointer = native.base + 0x3260f70
+    old = bytes(u.mem_read(pointer, 8))
+    put(pointer, "Q", registry)
+    put(registry, "Q", registry)
+    put(registry + 32, "QQ", registry + 80, registry + 64)
+    u.mem_write(registry + 64, b"\x48\x89\xc8\xc3")
+    u.mem_write(registry + 80, b"\xc3")
+    def lookup(u, address, size, data):
+        table, = struct.unpack("<Q", u.mem_read(u.reg_read(x.UC_X86_REG_RDX), 8))
+        u.reg_write(x.UC_X86_REG_RAX, native.base + 0x3260380 if table == native.base + 0x19e37f0 else 0)
+    hook = u.hook_add(UC_HOOK_CODE, lookup, begin=registry+80, end=registry+80)
+    try:
+        native.call(0xace720, graph)
+    finally:
+        u.hook_del(hook)
+        u.mem_write(pointer, old)
+    def ptr(addr):
+        return struct.unpack("<Q", u.mem_read(addr, 8))[0]
+    descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    assert count == 2 and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
+    by_state = ptr(ptr(descriptors + 0x20))
+    assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, -1, -1)
+
+
 class Probe:
     collect = True
 
-    def __init__(self, native):
+    def __init__(self, native, modifier):
         self.native = native
+        self.modifier = modifier
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339)]
 
     def begin(self):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
+        if self.modifier:
+            self.modifier.begin()
 
     def observe(self, u, address, size, data):
         rva = address - self.native.base
@@ -49,9 +80,12 @@ class Probe:
                 effects.append([target, struct.unpack("<f", read(effect + 0x84, 4))[0]])
             state = [struct.unpack("<i", read(CHILD + 0x80, 4))[0],
                      *struct.unpack("<f4xi", read(CHILD + 0xf0, 12)), effects]
-        return [state, self.events, self.steps, self.lifecycle, self.indices]
+        return [state, self.events, self.steps, self.lifecycle, self.indices,
+                self.modifier.snapshot() if self.modifier else None]
 
     def close(self):
+        if self.modifier:
+            self.modifier.close()
         for hook in self.hooks:
             self.native.u.hook_del(hook)
 
@@ -87,19 +121,19 @@ def install(native, graph, clips, spec):
             put(state + 0x40 + 8*side, "Q", events)
             put(events + 16, "QII", events + 32, 1, 1)
             put(events + 32, "i", 60 + i + 2*side)
-    # Graph+0xb0: two 48-byte machine descriptors, pointer->descriptor
-    # map and a parent-state-index -> nested-descriptor-index array.
-    table = CHILD + 0x600
-    put(graph + 0xb0, "Q", table)
-    put(table + 16, "QII", table + 0x60, 2, 2)
-    put(table + 0x30, "QII", table + 0xd0, 2, 7)
-    u.mem_write(table + 0xd0, b"\xff"*128)
-    for i, node in enumerate((SM, CHILD)):
-        put(table + 0xd0 + i*16, "QQ", node, i)
-        put(table + 0x60 + i*48, "Q", node)
-    put(table + 0x80, "Q", table + 0x150)
-    put(table + 0x150, "QII4i", table + 0x160, 4, 4, -1, 1, -1, -1)
-    put(0x138558 + 128, "Q", CHILD)
+    modifier, child = None, CHILD
+    if spec["wrapper"]:
+        from native_modifiers import wrap
+        (child,), modifier = wrap(native, graph, [CHILD], spec["wrapper"], CHILD+0xa00)
+        if spec["timers"]:
+            # A parent latch owns movement; each child state has its own
+            # hkbTimerModifier. Observe both timers in one ordered stream.
+            nodes, timers = wrap(native, graph, clips[1:3], spec["timers"], 0x135600)
+            timers.close()
+            modifier.timers = timers.timers
+            for i, node in enumerate(nodes):
+                put(CHILD + 0x258 + i*0x200, "Q", node)
+    put(0x138558 + 128, "Q", child)
     put(0x138558 + 256, "Q", clips[3])
     for i, (event, target, source, dest) in enumerate((
             (1, 1, -1, spec["target"]), (spec["event"], 2, spec["guard"], -1), (3, 0, -1, -1))):
@@ -109,12 +143,14 @@ def install(native, graph, clips, spec):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
-    return Probe(native)
+    build_table(native, graph)
+    return Probe(native, modifier)
 
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
-             child_fade=False, cues=None):
-    spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade)
+             child_fade=False, cues=None, wrapper=None, timers=None):
+    spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
+                wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
     return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
                        [0, .125, .2, .25], seconds=seconds, mode=mode, flags=[0]*4,
@@ -136,3 +172,17 @@ def vectors(native):
         # and those of the newly activated child wait until the next pass.
         yield scenario(native, target, -1, 4, .25, mode, dt, [[], [2], [], [4]] + [[]]*10,
                        True, [(0, 1), (.175, 10)])
+    for target, dt, mode, kind, fade in itertools.product((22, 32), (1/30, .1), (1, 2, 3),
+                                                         ("latch", "timer", "gate"), (False, True)):
+        wrapper = dict(slot=0, alarm=.125, event=4, reverse=False, latch=kind == "latch")
+        if kind == "gate":
+            wrapper["gate"] = [7, 8, False]
+        # The ungated latch alone matches the shape of the posture owner.
+        sequence = [[], [1, 7], [2], [8, 7]] + [[]]*9 + [[4]] + [[]]*9
+        yield scenario(native, target, -1, 4, .16, mode, dt, sequence, fade, wrapper=wrapper)
+    for mode, dt, alarm, fade, early in itertools.product((1, 2, 3), (1/30, .125),
+                                                        (.125, .375), (False, True), (False, True)):
+        wrapper = dict(slot=0, alarm=0, event=4, latch=True, reverse=False)
+        timers = dict(single=True, bound=False, alarm=alarm, event=2)
+        sequence = [[1], [4] if early else []] + [[]]*16 + [[4]] + [[]]*6
+        yield scenario(native, 22, -1, 4, .16, mode, dt, sequence, fade, wrapper=wrapper, timers=timers)

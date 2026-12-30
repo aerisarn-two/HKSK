@@ -24,7 +24,7 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (16, 192, 256, 512, 1024):  # active array header, animation control or node map
+            if length in (16, 96, 128, 192, 256, 512, 1024):  # headers, graph data, control or node map
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + 0x10000 - length
                 put(STUB + 32, "Q", cursor + length)

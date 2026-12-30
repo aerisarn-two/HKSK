@@ -306,6 +306,10 @@ the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
 Do not dispatch the same event separately to two players: both share
 one FIFO and one rebuild after dispatch.
+An `hkbModifierGenerator` can wrap the child machine. Its output remains
+live until the branch retires. A timer on a clip inside that child runs
+on the inner wrapper's delta and can trigger a transition at either level.
+Parent event suppression also applies to the child's cues and alarms.
 
 For a state with an `hkbModifierGenerator` around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset

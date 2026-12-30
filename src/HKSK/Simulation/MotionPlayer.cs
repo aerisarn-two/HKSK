@@ -161,7 +161,8 @@ public sealed class MotionPlayer
         set => layers[^1].Modifiers = value;
     }
     internal bool SharesModifiers(StateModifiers group) =>
-        layers.Any(l => l.Modifiers?.Nodes.Overlaps(group.Nodes) == true);
+        layers.Any(l => l.Modifiers?.Nodes.Overlaps(group.Nodes) == true ||
+            l.Nested?.Player.SharesModifiers(group) == true);
 
     private void Suppression(Span<bool> suppressed)
     {
@@ -392,16 +393,18 @@ public sealed class MotionPlayer
         Append(next);
     }
 
-    internal void Transition(NestedMachine nested, Fade? fade, int targetState)
+    internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers)
     {
-        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || Nested != null)
+        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || Nested != null ||
+            (nested.Player.DestinationModifiers is { } inner &&
+                (SharesModifiers(inner) || modifiers?.Nodes.Overlaps(inner.Nodes) == true)))
             throw new NotSupportedException("Expected one disjoint nested machine on the same rig.");
         if (fade == null)
         {
             Deactivate(layers.Count);
             layers.Clear();
         }
-        Append(new(null, 0, nested: nested) { Fade = fade, TargetState = targetState });
+        Append(new(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers });
     }
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
@@ -599,7 +602,7 @@ public sealed class MotionPlayer
     public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
-        GraphClock? sharedClock = null)
+        GraphClock? sharedClock = null, bool suppressAll = false)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -628,7 +631,8 @@ public sealed class MotionPlayer
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
         Span<bool> suppressed = stackalloc bool[layers.Count];
-        Suppression(suppressed);
+        if (suppressAll) suppressed.Fill(true);
+        else Suppression(suppressed);
         // 59950 enumerates the destination before the source. 58329
         // consumes that active list in order, even on the retirement step.
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
@@ -655,8 +659,8 @@ public sealed class MotionPlayer
             if (layer.Nested is { } child)
             {
                 var pose = child.Advance(step, suppressed[i], i < retire, updates, CueRaised);
-                foreach (var crossing in pose.Crossings)
-                    events.Add(suppressed[i] ? crossing with { Suppressed = true } : crossing);
+                events.AddRange(pose.Crossings);
+                layer.Modifiers?.Run(ModifierPass.Update, modifierStep, suppressed[i]);
                 continue;
             }
             if (layer.Tree is { } tree)
