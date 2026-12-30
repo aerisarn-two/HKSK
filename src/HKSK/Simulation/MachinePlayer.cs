@@ -35,7 +35,7 @@ public sealed class MachinePlayer
         this.resolve = resolve;
         this.eventIndex = eventIndex;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        Runtime = new(machine, variables);
+        Runtime = new(machine, variables, graphClocks: true);
         player = new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
             { DefaultEvents = defaultEvents };
         EnqueueNotifications();
@@ -112,7 +112,7 @@ public sealed class MachinePlayer
             if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
             queue.Enqueue(id);
         }
-        var initiated = Runtime.Update(dt);
+        var initiated = Runtime.Update(dt, player.EffectStep);
         Apply(initiated);
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedEffect ? 1 : 0))

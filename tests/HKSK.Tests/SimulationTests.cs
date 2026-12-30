@@ -44,6 +44,26 @@ public sealed class SimulationTests
         Assert.Equal([("walk", 17), ("sneak", second)], hits);
     }
 
+    [Theory]
+    [InlineData(false, 17)]
+    [InlineData(true, 89)]
+    public void NativeSyncMeasuresPhaseRelativeToTheStoredStart(bool storedStart, int destinationHit)
+    {
+        var animation = Clip("walk", 41f / 30).Animation;
+        var a = new MotionClip("walk", rig, animation, start: storedStart ? 1.1 : 0,
+            points: [new("R", 0)], cues: [new("R", 0)]);
+        var b = Clip("sneak", 1.500709176f, points: [new("R", .55)], cues: [new("R", .55)]);
+        var player = new MotionPlayer(a, storedStart ? null : 1.1, nativeClocks: true);
+        Dictionary<string, int> first = [];
+        for (int i = 0; i < 96; i++)
+        {
+            if (i == 4) player.Transition(b, new Fade(.5, Timing.Markers));
+            foreach (var hit in player.Step(1d / 60).Crossings) first.TryAdd(hit.Clip, i + 1);
+        }
+        Assert.Equal(17, first["walk"]);
+        Assert.Equal(destinationHit, first["sneak"]);
+    }
+
     [Fact]
     public void CyclicOrderAllowsRotationAndDropsExtrasButRejectsReversal()
     {

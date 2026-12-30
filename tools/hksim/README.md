@@ -45,8 +45,8 @@ serialized defaults need not match runtime values.
 alone. Frame N inputs are appended in order before step N→N+1. Repeats
 are significant. `initial` checks the machine's selected clip; it cannot
 force entry. `variables` initializes declared graph words. The adapter loads
-clips on entry and requires direct, unbound clip generators, independent
-effects, one phase and no directed overrides. Unsupported active paths
+clips on entry and requires direct, unbound clip generators, one phase
+and no directed overrides. Unsupported active paths
 stop the run before report creation.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
@@ -95,6 +95,9 @@ The bank has no graph: use explicit fades or cuts.
   crossing is a time observation, not an engine event receipt.
 * `phases` sweeps source start times, **before** the lead-in. For one
   independent fade, `destinationPhases` also sweeps the target entry time.
+  `initialTime` selects a live source time for a single directed run.
+  In contrast, `inputs.<clip>.start` changes the generator's stored start
+  and hence its sync origin. Neither option replays earlier events.
   For marker scans, use `scanMarkers` with one fade to test every nonempty
   common subset in compatible cyclic order. Markers must be unique, sorted,
   at most eight, in `[0,duration)`. Without a shared marker the clock uses
@@ -128,8 +131,11 @@ The bank has no graph: use explicit fades or cuts.
 Use the clip names from your bank or project. `nativeClocks` defaults on for
 fixed playback and agent traces. It supports independent single/loop clocks,
 distinct active transition layers and isolated self-reentry. A self-blend uses
-one event clock and up to two fading pose echoes. Synchronized timing and
-continuous two-child `blend` use the analytical path. `targetState` supplies
+one event clock and up to two fading pose echoes. Set `nativeClocks:true`
+for a synchronized fade between two distinct cyclic generators at fixed
+rates, without a destination start fraction. `Duration` removes all markers.
+`Markers` uses common IDs in compatible cyclic order. A continuous two-child
+`blend` uses the analytical path. `targetState` supplies
 the machine's integer ID for effect retirement. `fade.events` can be `Both`,
 `IgnoreFrom`, `IgnoreTo` or `Default` (project setting). Native clocks visit
 the newest destination first, then its source recursively. Crossings retain
@@ -199,10 +205,10 @@ also require Python `lz4`. No game code is shipped.
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
-| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 7,140 steps across 270 sequences: both dispatch passes, pending queue, state/time, active effects, clip order and clocks exact. |
-| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 1,526 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
+| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 10,894 steps across 406 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 1,662 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
-| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | Direct machine-to-clip clock propagation, including unmarked, one-marker and three-marker intervals, single and looping playback, three speeds and nonzero start times. |
+| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | Machine-to-clip clock propagation and 136 synchronized graph cases: duration, distinct rates, displaced and rotated markers, extra IDs, no shared markers and nonzero starts. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
@@ -234,8 +240,8 @@ graph chooses it. See [temporal queries](../../docs/behavior-engine.md#43-events
 the queue length once. Events generated during the first pass wait until the
 second, ahead of the clip triggers and machine notifications from update.
 Events produced during the second wait until the next step. The graph fixture
-uses either one shared clip or four distinct generators bound to the same
-animation. It executes native control construction, triggering, cuts,
+uses either one shared clip or four distinct generators with separate
+animation bindings. It executes native control construction, triggering, cuts,
 active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
@@ -256,7 +262,15 @@ child's clock (`AF3740`), the rebuild sets the child's sync bit (`AF1765`).
 the machine itself still receives the original frame delta. A direct
 `MotionPlayer` receives an already resolved step.
 
-Synthetic sync children expose precomputed sync info. Full graph scheduling,
-dynamic synchronization propagation, global event routing, arbitrary shared
+The synchronized graph cases execute real clip updates. On entry, `60046`
+uses the source phase and `60047` seeks the destination. On later steps the
+advanced **previous parent** supplies the phase for the new weighted intervals.
+`58383` maps the frame step to the effect, then to each child. The effect's
+age can therefore diverge from state time by enough to change retirement
+by one frame. In the HBT timing control with a 1.1 s lead-in, the two events
+cross at frame 17; using a stored 1.1 s start instead yields 17 and 89.
+Both controls also run as synthetic Skyrim graphs.
+
+Full graph scheduling, overlapping synchronized fades, global event routing, arbitrary shared
 generators, sparse tracks, controller response, scene IK and collision still
 require separate verification.

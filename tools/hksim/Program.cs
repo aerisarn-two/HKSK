@@ -34,6 +34,9 @@ try
     }
     if (plan.Changes == null || string.IsNullOrEmpty(plan.Initial))
         throw new InvalidDataException("Specify initial and changes (use [] for event replay).");
+    if (plan.InitialTime.HasValue && (plan.Phases != 1 || plan.Events != null || plan.Blend != null ||
+        plan.Mix != null || plan.Subtree))
+        throw new InvalidDataException("initialTime requires a single directed source phase.");
     if (plan.Hz is < 1 or > 1000 || plan.Frames < 1 || plan.Phases < 1 || plan.DestinationPhases < 1 ||
         plan.Changes.Any(c => c.Frame < 0 || c.Frame >= plan.Frames) ||
         plan.Controls.Keys.Any(f => f < 0 || f >= plan.Frames) ||
@@ -133,12 +136,11 @@ try
     var changes = plan.Changes.Select(c => new { c.Frame, c.To, c.TargetState, Fade = Resolve(c) }).ToArray();
     var first = clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
     bool nativeClocks = plan.NativeClocks ?? (plan.Blend == null && (changes.Length == 0 || plan.Agent != null));
-    if (nativeClocks && (plan.Blend != null || plan.Compare.Any(t => t != Timing.Independent) ||
-        changes.Any(c => c.Fade != null && c.Fade.Timing != Timing.Independent)))
-        throw new NotSupportedException("Native clip clocks require independent playback.");
+    if (nativeClocks && plan.Blend != null)
+        throw new NotSupportedException("Continuous blend playback requires analytical clocks.");
     if (plan.Agent != null && (!nativeClocks || !plan.Trace || sample != null ||
         plan.Agent.Scale <= 0 || plan.Agent.Lag < 0))
-        throw new InvalidDataException("Agent trace requires independent native clocks, a bank or HKX, positive scale and nonnegative lag.");
+        throw new InvalidDataException("Agent trace requires native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
         scope = machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
@@ -152,7 +154,7 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct independent clips");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -201,11 +203,12 @@ try
     for (int phase = 0; phase < plan.Phases; phase++)
     for (int target = 0; target < plan.DestinationPhases; target++)
     {
-        double start = plan.Phases == 1 ? first.Start : phase * first.Duration / plan.Phases;
+        double? initialTime = plan.Phases == 1 ? plan.InitialTime : phase * first.Duration / plan.Phases;
+        double start = initialTime ?? first.Start;
         double? entry = plan.DestinationPhases == 1 ? null : target * clips[changes[0].To].Duration / plan.DestinationPhases;
         var player = machine != null ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
-            : new MotionPlayer(first, plan.Phases == 1 ? null : start, capacity, nativeClocks)
+            : new MotionPlayer(first, initialTime, capacity, nativeClocks)
                 { DefaultEvents = coverage.defaultEvents };
         var players = new Dictionary<string, MotionPlayer>();
         if (player != null) players.Add(first.Name, player);
@@ -248,7 +251,8 @@ try
                     {
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
-                        active = machine.Runtime.ActiveTargets.ToArray(), pending = machine.Runtime.PendingTargets.ToArray(),
+                        active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
+                        pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,
                         after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray()
                     },
@@ -364,6 +368,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<string, float> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }
+    public double? InitialTime { get; init; }
     public AgentPlan? Agent { get; init; }
     public bool RequireFullGraph { get; init; }
     public Dictionary<int, Control> Controls { get; init; } = [];

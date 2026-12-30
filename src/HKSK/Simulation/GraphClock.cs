@@ -2,8 +2,12 @@ namespace HKSK.Simulation;
 
 /// <summary>AE 58383. A state machine aliases its direct child's sync info.
 /// Even this identity mapping performs the float phase round trip.</summary>
-internal static class GraphClock
+internal readonly record struct GraphClock(float Frequency, float Local, bool Loop, SyncPoint[] Points)
 {
+    public float Period => 1 / Frequency;
+    private float At(int i) => (float)Points[i].Time;
+    private readonly record struct Phase(string? Left, string? Right, float Fraction);
+
     // Independent destination seek: B1BF8D -> ACDFE0 -> AE90A0.
     // The effect supplies sync seconds, not an absolute animation time.
     public static float Seek(MotionClip clip, float fraction)
@@ -11,56 +15,118 @@ internal static class GraphClock
         float rate = (float)clip.Rate;
         float duration = clip.Animation.Duration;
         float frequency = 1 / (duration * (1 / rate));
-        float local = rate * ((1 / frequency) * fraction) + (float)clip.Start;
+        return SeekSeconds(clip, (1 / frequency) * fraction);
+    }
+
+    public static float SeekSeconds(MotionClip clip, float seconds)
+    {
+        float duration = clip.Animation.Duration;
+        float local = (float)clip.Rate * seconds + (float)clip.Start;
         if (local > duration) local -= MathF.Floor(local / duration) * duration;
         return Math.Max(0, local);
     }
 
-    public static float ChildStep(MotionClip clip, ClipClock clock, float dt)
+    public static GraphClock From(MotionClip clip, float time, IReadOnlyCollection<string>? markers = null)
     {
         float speed = Math.Max(.001f, (float)clip.Rate);
         float scale = 1 / speed;
         float duration = clip.Animation.Duration * scale;
-        float local = (clock.Local - (float)clip.Start) * scale;
+        float local = (time - (float)clip.Start) * scale;
         if (local < 0) local += duration;
         local = Math.Min(duration, local);
-        float frequency = 1 / duration;
-        float period = 1 / frequency;
+        SyncPoint[] points = clip.Points.Count == 0 ? [] : clip.Points
+            .Where(p => markers == null || markers.Contains(p.Name))
+            .Select(p => new SyncPoint(p.Name, (float)p.Time * scale)).ToArray();
+        return new(1 / duration, local, clip.Loop, points);
+    }
+
+    public float ChildStep(GraphClock child, float dt)
+    {
+        float period = Period;
         float cycles = dt >= period ? MathF.Floor(dt / period) : 0;
-        float target = dt - cycles * period + local;
+        float target = dt - cycles * period + Local;
         if (target > period)
         {
             target -= MathF.Floor(target / period) * period;
-            if (target >= local) target = local - .00001f;
+            if (target >= Local) target = Local - .00001f;
         }
-        float mapped = RoundTrip(clip, target, frequency, period, scale);
-        if (mapped < local) mapped += period;
-        return mapped + cycles * period - local;
+        float mapped = child.Decode(Encode(target));
+        if (mapped < child.Local) mapped += child.Period;
+        return mapped + cycles * child.Period - child.Local;
     }
 
-    // 58544 -> 58546. A marker exactly at the target closes the preceding interval.
-    private static float RoundTrip(MotionClip clip, float target, float frequency, float period, float scale)
+    // 58544. A marker exactly at the target closes the preceding interval.
+    private Phase Encode(float target)
     {
-        var points = clip.Points;
-        if (points.Count == 0) return Math.Clamp(target * frequency, 0, 1) / frequency;
-        float At(int i) => (float)points[i].Time * scale;
+        int count = Points.Length;
+        if (count == 0) return new(null, null, Math.Clamp(target * Frequency, 0, 1));
+        if (Loop && count == 1)
+            return new(Points[0].Name, Points[0].Name,
+                Math.Clamp(((target < At(0) ? target + Period : target) - At(0)) * Frequency, 0, 1));
         int next = 0;
-        while (next < points.Count && At(next) < target) next++;
-        if (!clip.Loop && next == 0 && At(0) == 0)
+        while (next < count && At(next) < target) next++;
+        if (!Loop && next == 0 && At(0) == 0)
         {
-            if (points.Count == 1) return 0;
+            if (count == 1) return new(null, null, 0);
             next++;
         }
-        bool seam = clip.Loop && (next == 0 || next == points.Count);
-        float start = next == 0 ? seam ? At(points.Count - 1) - period : 0 : At(next - 1);
-        float end = next == points.Count ? seam ? At(0) + period : period : At(next);
-        float fraction = clip.Loop && points.Count == 1
-            ? ((target < At(0) ? target + period : target) - At(0)) * frequency
-            : (target - start) / (end - start);
-        fraction = Math.Clamp(fraction, 0, 1);
-        if (!seam) return start + fraction * (end - start);
-        float last = At(points.Count - 1);
-        float result = last + fraction * (points.Count == 1 ? period : At(0) + period - last);
-        return result + .00001f < period ? result : Math.Clamp(result - period, 0, period);
+        float start = next == 0 ? Loop ? At(count - 1) - Period : 0 : At(next - 1);
+        float end = next == count ? Loop ? At(0) + Period : Period : At(next);
+        return new(next > 0 ? Points[next - 1].Name : Loop ? Points[^1].Name : null,
+            next < count ? Points[next].Name : Loop ? Points[0].Name : null,
+            Math.Clamp((target - start) / (end - start), 0, 1));
+    }
+
+    // 58546. The seam epsilon applies only to intervals wrapping in the child.
+    private float Decode(Phase phase)
+    {
+        var (left, right, t) = phase;
+        if (left == null && right == null) return t / Frequency;
+        int a = Array.FindIndex(Points, p => p.Name == left);
+        int b = Array.FindIndex(Points, p => p.Name == right);
+        if ((left != null && a < 0) || (right != null && b < 0))
+            throw new InvalidDataException("Missing shared sync point.");
+        float start = a < 0 ? 0 : At(a);
+        float end = b < 0 ? Period : At(b);
+        if (a < 0 || b < 0 || a < b) return start + t * (end - start);
+        float result = start + t * (a == b ? Period : end + Period - start);
+        return result + .00001f < Period ? result : Math.Clamp(result - Period, 0, Period);
+    }
+
+    public float MapTo(GraphClock child) => child.Decode(Encode(Local));
+
+    // 60046 uses the source phase on entry and the advanced *previous parent*
+    // on subsequent frames. Interpolate segment lengths, then accumulate them.
+    public static GraphClock Blend(GraphClock a, GraphClock b, float weight, GraphClock? previous)
+    {
+        float from = 1 - weight, sum = from + weight;
+        var shared = a.Points.Where(p => b.Points.Any(q => p.Name == q.Name)).ToArray();
+        GraphClock origin = previous ?? (a with { Points = shared });
+        var phase = origin.Encode(origin.Local);
+        float frequency;
+        if (shared.Length < 2)
+        {
+            frequency = sum / (from / a.Frequency + weight / b.Frequency);
+            if (shared.Length == 1) shared[0] = new(shared[0].Name, 0);
+        }
+        else
+        {
+            float length = 0;
+            float Segment(GraphClock c, int i)
+            {
+                string name = shared[i].Name, last = shared[i == 0 ? shared.Length - 1 : i - 1].Name;
+                float t = c.At(Array.FindIndex(c.Points, p => p.Name == name));
+                float start = c.At(Array.FindIndex(c.Points, p => p.Name == last));
+                return (t > start ? t : c.Period + t) - start;
+            }
+            for (int i = 0; i < shared.Length; i++)
+            {
+                length += (Segment(a, i) * from + Segment(b, i) * weight) * (1 / sum);
+                shared[i] = new(shared[i].Name, length);
+            }
+            frequency = 1 / length;
+        }
+        var parent = new GraphClock(frequency, 0, true, shared);
+        return parent with { Local = parent.Decode(phase) };
     }
 }

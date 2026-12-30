@@ -16,23 +16,26 @@ internal static class NativeComparison
         {
             var starts = test.GetProperty("starts").Deserialize<float[]>();
             float seconds = test.GetProperty("seconds").GetSingle();
+            var sync = test.GetProperty("sync");
+            bool synchronized = sync.ValueKind == JsonValueKind.Array;
             var effect = seconds == 0 ? null : new hkbBlendingTransitionEffect
             {
-                m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
+                m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(), m_flags = (ushort)(synchronized ? 2 : 0),
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
             };
             var nodes = Enumerable.Range(0, 4).Select(_ => new hkbClipGenerator()).ToArray();
             MotionClip Resolve(hkbClipGenerator node)
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
-                float duration = test.GetProperty("duration").GetSingle();
+                float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
                 return new(index.ToString(), rig, new()
                 {
                     Duration = duration, TrackCount = 1, FrameCount = 2,
                     FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
                 }, loop: test.GetProperty("loop").GetBoolean(), start: starts?[index] ?? 0,
-                    rate: test.GetProperty("rate").GetSingle(),
-                    points: test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
+                    rate: synchronized ? sync[index][1].GetSingle() : test.GetProperty("rate").GetSingle(),
+                    points: synchronized ? sync[index][2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle()))
+                        : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + (effect == null ? 0 : index)).ToString(), c[0].GetSingle())));
             }
@@ -75,15 +78,18 @@ internal static class NativeComparison
                 if (effect != null) exited.AddRange(updates.Except(clocks.Select(c => c.Item1)));
                 bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!);
                 bool targets = player.Runtime.ActiveTargets.SequenceEqual(row[9].Deserialize<int[]>()!);
+                bool ages = player.Runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!);
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
                 bool exit = exited.SequenceEqual(row[7].Deserialize<int[]>()!);
-                if (!(enter && exit && state && clock && queued && before && after && order && targets))
+                if (!(enter && exit && state && clock && queued && before && after && order && targets && ages))
                     throw new InvalidDataException($"Graph step {i}, cues {test.GetProperty("cues")}, " +
                         $"loop {test.GetProperty("loop")}, rate {test.GetProperty("rate")}, " +
-                        $"markers {test.GetProperty("markers")}, frame {frame}: native {row}, managed " +
+                        $"markers {test.GetProperty("markers")}, sync {sync}, frame {frame}: native {row}, managed " +
                         JsonSerializer.Serialize(new object[] { player.Runtime.Current.m_stateId, player.Runtime.TimeInState,
                             clocks.Select(c => new[] { c.Item1, c.Item2 }), result.Queued, result.Before.Select(e => e.EventId),
-                            result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets }));
+                            result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets,
+                            player.Runtime.ActiveAges }));
+                check("58329 effect ages", ages ? 1 : 0, 1, 0);
                 check("58329 update order", order ? 1 : 0, 1, 0);
                 check("58329 effects", targets ? 1 : 0, 1, 0);
                 check("59252 activation", enter ? 1 : 0, 1, 0);
@@ -640,7 +646,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 104 : 99) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 105 : 100) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

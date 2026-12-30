@@ -286,6 +286,11 @@ events, synchronized effects and dynamic effect bindings are outside this
 path. It requires resolvable, side-effect-free expression conditions. Native
 checks supply the condition's boolean result, not a native expression VM.
 
+For synchronized cyclic clip transitions use
+[`MachinePlayer`](../tools/hksim/README.md#single-machine-event-replay).
+It passes the graph's resolved effect delta to the machine separately from
+the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means the children are not mixed: each child's
 weight is a position on an axis and `blendParameter` picks the two it falls

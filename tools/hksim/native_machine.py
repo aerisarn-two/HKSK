@@ -154,8 +154,8 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0):
-    """65200 -> 58510. One shared clip or four independent clip generators."""
+                seconds=0, mode=0, fraction=0, sync=None):
+    """65200 -> 58510. One shared clip or four distinct clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
@@ -176,6 +176,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(native.base + 0x325a808, "Q", registry + 192)  # single-threaded refcounts
         put(0x13bd49, "B", mode)
         put(0x13bd54, "f", fraction)
+        put(0x13bd58, "H", 2 if sync else 0)
     # Select the initialized active-node rebuild path (60079 -> 59319).
     put(native.base + 0x3260f60, "B", 1)
     put(0x121090, "Q", STUB + 8)
@@ -204,18 +205,22 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(node + 0x28, "B", 1)
         put(node + 0x60, "ff", starts[i] if starts else 0, rate)
         put(node + 0x72, "B", loop)
-    put(CHARACTER + 0x68, "Q", binding - 128)
-    put(binding - 112, "QII", binding - 96, 1, 1)
-    put(binding - 96, "Q", binding - 64)
-    put(binding - 48, "Q", binding)
-    put(binding + 0x18, "Q", anim)
-    put(anim, "Q8xIfI", native.base + 0x1a0b998, 1, duration, 1)
-    all_cues = list(cues)
-    for i, time in enumerate(markers):
-        put(graph + 0x700 + (70+i)*4, "I", 3)  # silent sync point
-        all_cues.append((time, 70+i))
-    assert len(all_cues) <= 6
+    put(CHARACTER + 0x68, "Q", binding - 512)
+    put(binding - 496, "QII", binding - 480, 4, 4)
     for i, node in enumerate(dict.fromkeys(clips)):
+        length, speed, points = sync[i] if sync else (duration, rate, list(enumerate(markers)))
+        put(node + 0x64, "f", speed)
+        put(node + 0x70, "h", i)
+        slot = binding - 384 + 64*i
+        put(binding - 480 + i*8, "Q", slot)
+        put(slot + 16, "Q", binding + i*128)
+        put(binding + i*128 + 0x18, "Q", anim + i*128)
+        put(anim + i*128, "Q8xIfI", native.base + 0x1a0b998, 1, length, 1)
+        all_cues = list(cues)
+        for key, time in points:
+            put(graph + 0x700 + (70+key)*4, "I", 3)  # silent sync point
+            all_cues.append((time, 70+key))
+        assert len(all_cues) <= 6
         array = triggers + 256*i
         put(node + 0x50, "Q", array)
         put(array + 16, "QII", array + 64, len(all_cues), len(all_cues))
@@ -266,12 +271,17 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         time, = struct.unpack("<f", u.mem_read(SM+0xf0, 4))
         assert len(passes) == 2
         targets = [word(0x13b020 + 40*i) for i in range(word(SM+0xb8))]
+        ages = []
+        for i in range(len(targets)):
+            effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
+            ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
         rows.append([word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
-                     updates.copy(), targets])
+                     updates.copy(), targets, ages])
     for hook in hooks:
         u.hook_del(hook)
     return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
-                rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction)
+                rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction,
+                sync=sync)
 
 
 def graph_vectors(native):
@@ -301,6 +311,25 @@ def graph_vectors(native):
     for mode in (1, 2, 3):
         # Source event 1 interrupts the fade in the second pass unless suppressed.
         yield graph_steps(native, [(.12, 1)], [([1], .1)] + [([], .1)]*7, [0]*4, seconds=.3, mode=mode)
+    for pair, dt, delay, seconds in itertools.product((
+            [(1, 1, []), (2, 1, [])],
+            [(1, .6, []), (1.375, 1.73, [])],
+            [(1, 1, [(0, .2)]), (1.2, 1, [(0, .75)])],
+            [(1, 1, [(0, 0), (1, .5)]), (1.5, 1, [(0, 0), (1, .75)])],
+            [(1, 1, [(0, .15), (1, .75)]), (2, 1, [(1, .25), (0, 1.5)])],
+            [(1.2, .75, [(0, .1), (2, .2), (1, .8)]), (1.5, 1.2, [(0, .1), (1, .9)])],
+            [(1, 1, [(0, .1)]), (1.5, 1, [(1, .2)])]),
+            (1/30, .1, .125), (0, 1, 9), (.5, 1.25)):
+        frames = [([1] if i == delay else [], dt) for i in range(delay + int(seconds/dt) + 5)]
+        yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)], frames, [0]*4, seconds=seconds,
+                          mode=1, sync=pair*2)
+    for mode, delay in itertools.product((1, 2, 3), (0, 4, 17)):
+        pair = [(41/30, 1, [(0, 0)]), (1.500709176, 1, [(0, .55)])]
+        yield graph_steps(native, [(0, 5), (.55, 10)], [([1] if i == delay else [], 1/60) for i in range(96)],
+                          [1.1, 0, 0, 0], seconds=.5, mode=mode, sync=pair*2)
+    # Reach 1.1 by playback instead of moving the sync origin to 1.1.
+    yield graph_steps(native, [(0, 5), (.55, 10)], [([], 1.1)] +
+                      [([1] if i == 4 else [], 1/60) for i in range(96)], [0]*4, seconds=.5, mode=1, sync=pair*2)
 
 
 def vectors(native):

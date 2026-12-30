@@ -72,9 +72,12 @@ public sealed class MachineRuntime
     public IEnumerable<int> PendingTargets => pending.Select(c => c.Edge.m_toStateId);
     public int ActiveCount => active.Count;
     public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
+    public IEnumerable<float> ActiveAges => active.Select(p => p.Age);
     public bool TryDequeue(out int eventId) => notifications.TryDequeue(out eventId);
 
-    public MachineRuntime(hkbStateMachine machine, Variables variables)
+    public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
+
+    internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks)
     {
         this.machine = machine;
         this.variables = variables;
@@ -103,8 +106,8 @@ public sealed class MachineRuntime
                 .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
                 throw new NotSupportedException("State notification payloads require a graph event queue.");
         }
-        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions));
-        wild = Compile(machine.m_wildcardTransitions);
+        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks));
+        wild = Compile(machine.m_wildcardTransitions, graphClocks);
         int? start = ActiveGenerators.StateIdOf(machine, variables);
         Current = start is int id && states[id].m_enable ? states[id] :
             throw new NotSupportedException("Missing or disabled initial state.");
@@ -113,7 +116,7 @@ public sealed class MachineRuntime
         Sync(Current.m_stateId);
     }
 
-    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array)
+    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks)
     {
         static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
         return (array?.m_transitions ?? []).Select(edge =>
@@ -126,8 +129,11 @@ public sealed class MachineRuntime
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
             if (edge.m_transition != null && (edge.m_transition is not hkbBlendingTransitionEffect fx ||
                 fx.m_variableBindingSet?.m_bindings.Count > 0 || !float.IsFinite(fx.m_duration) ||
-                fx.m_duration < 0 || Fade.FromEffect(fx).Timing != Timing.Independent))
-                throw new NotSupportedException($"Expected a fixed independent effect: {edge.m_transition.m_name}");
+                fx.m_duration < 0))
+                throw new NotSupportedException($"Expected a fixed blending effect: {edge.m_transition.m_name}");
+            if (edge.m_transition is hkbBlendingTransitionEffect blend &&
+                Fade.FromEffect(blend).Timing != Timing.Independent && !graphClocks)
+                throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
             Expression? condition = null;
             if (!Has(edge, FLAG_DISABLE_CONDITION) && edge.m_condition != null)
             {
@@ -255,6 +261,13 @@ public sealed class MachineRuntime
     /// <summary>Advance by one step. A newly initiated delayed edge starts at age zero.</summary>
     public Edge? Update(float dt)
     {
+        if (active.Any(p => (((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_flags & 2) != 0))
+            throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
+        return Update(dt, dt);
+    }
+
+    internal Edge? Update(float dt, float effectStep)
+    {
         if (!float.IsFinite(dt) || dt <= 0) throw new ArgumentOutOfRangeException(nameof(dt));
         TimeInState += dt;
         Span<ActiveEffect> effects = stackalloc ActiveEffect[active.Count];
@@ -262,8 +275,8 @@ public sealed class MachineRuntime
         {
             var p = active[i];
             int target = p.Edge.m_toStateId;
-            float remaining = ((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_duration - p.Age - dt;
-            p.Age += dt;
+            float remaining = ((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_duration - p.Age - effectStep;
+            p.Age += effectStep;
             bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);
             effects[i] = new(target, shared || remaining <= 0);
         }
