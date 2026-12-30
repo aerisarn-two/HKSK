@@ -1661,6 +1661,48 @@ internal static class NativeComparison
             Mapped("64104 source model", row.GetProperty("model"), mapper.SourceModel(local));
             Mapped("64072 mapped model", row.GetProperty("result"), mapper.Map(local));
             if (!row.TryGetProperty("activation", out var activation)) continue;
+            foreach (var test in row.GetProperty("getUp").EnumerateArray())
+            {
+                static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+                var s = test.GetProperty("settings");
+                var node = new hkbGetUpModifier
+                {
+                    m_groundNormal = new(V(s), s[3].GetSingle()), m_duration = s[4].GetSingle(),
+                    m_alignWithGroundDuration = s[5].GetSingle(), m_rootBoneIndex = s[6].GetInt16(),
+                    m_otherBoneIndex = s[7].GetInt16(), m_anotherBoneIndex = s[8].GetInt16()
+                };
+                var live = new Dictionary<int, Vector3>();
+                for (int j = 0; j < 3; j++) live[s[6+j].GetInt32()] = V(test.GetProperty("points")[j]);
+                var op = new GetUp(node, new(mapper, V(test.GetProperty("up")), new(live, new Dictionary<int, Vector3>())));
+                var rows = test.GetProperty("rows");
+                int index = 0;
+                foreach (var f in test.GetProperty("frames").EnumerateArray())
+                {
+                    var expected = rows[index++];
+                    if (f[0].GetBoolean()) op.Activate();
+                    op.Update(f[1].GetSingle());
+                    var world = Read(f[4]);
+                    if (f[2].GetBoolean())
+                    {
+                        world = op.Generate(local, world, V(test.GetProperty("worldUp")), f[3].GetBoolean());
+                        if (op.InitialAlignment.HasValue != (expected[3].ValueKind != JsonValueKind.Null))
+                            throw new InvalidDataException("Get-up alignment lifetime.");
+                        if (op.InitialAlignment is { } initial)
+                        {
+                            var native = Read(expected[3]);
+                            if (initial != native) throw new InvalidDataException($"Get-up alignment {s}: {initial} vs {native}");
+                            Check("64167 get-up alignment", (native.Rotation-initial.Rotation).Length(), 0);
+                        }
+                    }
+                    if (op.Elapsed != expected[0].GetSingle() || op.Pending != expected[1].GetSingle() ||
+                        op.Initialize != (expected[2].GetInt32() != 0)) throw new InvalidDataException("Get-up timing.");
+                    Check("59763 get-up timing", op.Elapsed, expected[0].GetSingle());
+                    var output = Read(expected[4]);
+                    if (output.Translation != world.Translation || output.Scale != world.Scale)
+                        throw new InvalidDataException("Get-up position or scale.");
+                    Check("59321 get-up tilt", (world.Rotation-output.Rotation).Length(), 0);
+                }
+            }
             var bones = activation.GetProperty("bones").Deserialize<short[]>()!;
             var matcher = new hkbPoseMatchingGenerator
             {
@@ -2032,7 +2074,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 231 : 221) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 234 : 224) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

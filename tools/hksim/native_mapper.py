@@ -167,6 +167,7 @@ def unpack(data):
 
 
 def vectors(native, archive):
+    from native_getup import cases, settings_by_folder
     parents = [-1, 0, 0, 2, 1, 4]
     target = [-1, 0, 1, 0, 2, 4, 3]
     pose = [transform(.25*i, i*.43, i % 3) for i in range(len(parents))]
@@ -174,10 +175,15 @@ def vectors(native, archive):
     pairs = [(a, b, transform(a*.13, b*.37, b % 3)) for a, b in ((1, 0), (2, 1), (3, 4), (5, 1))]
     for keep in (0, 1):
         for locks in ([0]*7, [1]*7, [0, 1, 0, 1, 0, 1, 0]):
-            yield sample(native, parents, pose, target, ref, locks, pairs, [2, 3, 5, 6], keep,
-                         (keep, [pose, list(reversed(pose))], [0, 4, 1]))
+            args = parents, pose, target, ref, locks, pairs, [2, 3, 5, 6], keep
+            item = sample(native, *args, activation=(keep, [pose, list(reversed(pose))], [0, 4, 1]))
+            item["getUp"] = list(cases(native, args, [
+                (0, 0, 1, 0, 1, .25, 0, 4, 1), (.6, 0, .8, 0, .75, .375, 0, 4, 1),
+                (0, 0, 0, 0, 1, .5, 0, 4, 1), (0, 0, 1, 0, 0, 0, 0, 4, 4)], synthetic=True))
+            yield item
     if archive:
         from reference_audit import members, payload
+        settings = settings_by_folder(archive)
         count = 0
         with archive.open("rb") as stream:
             for path, entry in list(members(stream)):
@@ -191,5 +197,9 @@ def vectors(native, archive):
                     test = None
                     if len(args[0]) > len(args[2]) >= 3:
                         test = (count % 2, [args[1], list(reversed(args[1]))], [0, 1, 2])
-                    yield sample(native, *args, activation=test)
+                    item = sample(native, *args, activation=test)
+                    if test:
+                        folder = path.rsplit("/", 2)[0]
+                        item["getUp"] = list(cases(native, args, settings[folder]))
+                    yield item
         assert count == 92

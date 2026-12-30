@@ -617,7 +617,7 @@ public sealed class MachineRuntimeTests
         };
         var saved = RagdollControls.Generate(2, [key], activate: true);
         Assert.Null(saved.Targets);
-        Assert.Equal([0f, 1f], saved.Keyframed);
+        Assert.Equal([0f, 1f], saved.Keyframed!);
         Assert.True(key.m_keyframeInfo[0].m_isValid);
         Assert.Equal(0, Assert.Single(RagdollControls.Generate(2, [key]).Targets!).Bone);
         Assert.Empty(RagdollControls.Generate(2, [key, key]).Targets!);
@@ -648,14 +648,14 @@ public sealed class MachineRuntimeTests
         var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse, ragdollBoneCount: 2);
         var both = player.Step(.125f, [1]).Drives;
         Assert.Equal(["branch1", "branch0"], both.Select(t => t.Generator));
-        Assert.Equal([0f, 1f], both[0].Keyframed);
+        Assert.Equal([0f, 1f], both[0].Keyframed!);
         Assert.Equal(200, both[0].Powered![1]!.MaxForce);
         Assert.Null(both[0].Powered![0]);
         Assert.Equal(0, both[1].Powered![0]!.MaxForce);
         Assert.Empty(player.Step(.125f, [], generateModifiers: false).Drives);
         var current = Assert.Single(player.Step(.125f, []).Drives);
         Assert.NotSame(both[0], current);
-        Assert.Equal([1f, 0f], both[1].Keyframed);
+        Assert.Equal([1f, 0f], both[1].Keyframed!);
     }
 
     [Fact]

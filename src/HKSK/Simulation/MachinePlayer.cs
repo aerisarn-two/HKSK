@@ -29,6 +29,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
     public RagdollControls[] Drives { get; init; } = [];
+    public GetUpSample[] GetUps { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -99,7 +100,8 @@ public sealed class MachinePlayer
         this.ragdoll = ragdoll;
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
-        modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds, ragdoll?.Mapper.TargetCount ?? ragdollBoneCount);
+        modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
+            ragdoll?.Mapper.TargetCount ?? ragdollBoneCount, ragdoll);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -281,6 +283,7 @@ public sealed class MachinePlayer
         modifierContext.DampingWrites.Clear();
         modifierContext.Twists.Clear();
         modifierContext.Drives.Clear();
+        modifierContext.GetUps.Clear();
         modifierContext.InterpolationWrites.Clear();
         enables.Clear();
         expressions.Clear();
@@ -310,7 +313,7 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
         if (generateModifiers) player.GenerateModifiers();
-        if (modifierContext.Twists.Count != 0 || initiated != null ||
+        if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
             modifierEvents.Any(e => e.WasActive != e.Active))
             pose = player.Snapshot(pose.Crossings);
@@ -324,6 +327,7 @@ public sealed class MachinePlayer
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
             Drives = modifierContext.Drives.ToArray(),
+            GetUps = modifierContext.GetUps.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),

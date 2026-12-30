@@ -130,7 +130,8 @@ or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`,
-`hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`
+`hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
+`hkbGetUpModifier`
 or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
@@ -204,6 +205,13 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   For externally resolved live rows, call `RagdollControls.Generate`
   directly and read `Targets`. The same container restrictions
   as damping apply. These are commands, not simulated rigid-body motion.
+* `machine.getUps` records the [get-up alignment](../../docs/behavior-engine.md#get-up-alignment)
+  of each surviving wrapper. Supply `ragdoll` as for [pose matching](#pose-matching).
+  `pending` is accumulated update time before generation. `initialAlignment`
+  is the one-time transform before tilt; `world` is the result after tilt.
+  The machine uses the child's world track from identity and Z-up, without
+  feeding the last output into the next input. For external world tracks or
+  temporary driver loss call `GetUp.Update` and `GetUp.Generate` directly.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -596,6 +604,7 @@ also require Python `lz4`. No game code is shipped.
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 65198 → 59309 → 59918 | 32 schedules, 512 pose comparisons (peak error 6.67e−8), 744 exact feedback writes, 440 exact angle copies. Damping and twist in either list order, gate changes, prediction and interrupted fades. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
+| 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |

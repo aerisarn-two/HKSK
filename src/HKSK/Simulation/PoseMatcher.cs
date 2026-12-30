@@ -80,12 +80,17 @@ public sealed class PoseMatcher
 
     // BF57D0 constructs the three columns. BF5A40 removes heading
     // about character up before BF54A0 compares the quaternion keys.
-    private Quaternion Key(MatchPoints p)
+    internal static Quaternion Orientation(MatchPoints p)
     {
         var z = Unit(p.Other - p.Root);
         var normal = Unit(Cross(Unit(p.Another - p.Root), z));
         var x = Unit(Cross(normal, z));
-        var q = Frame(x, Cross(z, x), z);
+        return Frame(x, Cross(z, x), z);
+    }
+
+    private Quaternion Key(MatchPoints p)
+    {
+        var q = Orientation(p);
         var a = Vector3.Abs(up);
         var basis = a.Z >= MathF.Max(a.X, a.Y) ? Vector3.UnitX : a.Y >= a.X ? Vector3.UnitZ : Vector3.UnitY;
         var side = Unit(Cross(Rotate(basis, q), up));

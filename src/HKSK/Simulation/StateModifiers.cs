@@ -32,6 +32,10 @@ internal sealed class StateModifiers
     private readonly List<ModifierLifetime> generators = [];
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls;
+    private BoneTransform[]? childPose;
+    private BoneTransform childWorld;
+    public bool NeedsWorld { get; private set; }
+    public BoneTransform? GeneratedWorld { get; private set; }
     public bool ChangesPose => twists.Count != 0;
     private readonly List<Action<int>> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
@@ -131,6 +135,33 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbGetUpModifier getUp:
+                {
+                    if (context?.Ragdoll is not { } input || context.SkipGenerate(node) || context.SkipUpdate(node) ||
+                        rig?.Count != input.Mapper.SourceCount)
+                        throw new NotSupportedException($"Expected mapped ragdoll inputs, update and generation on {node.m_name}.");
+                    NeedsWorld = true;
+                    var operation = new GetUp(getUp, input);
+                    actions += (pass, delta, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) operation.Activate();
+                        if (pass == ModifierPass.Update) operation.Update(delta);
+                        if (pass != ModifierPass.Generate) return;
+                        float pending = operation.Pending;
+                        // Only twists earlier in this list affect the initial
+                        // matching frame. Never mutate the tree's child output.
+                        var pose = childPose!;
+                        if (operation.Initialize && ChangesPose)
+                        {
+                            pose = pose.ToArray();
+                            Modify(pose);
+                        }
+                        var world = operation.Generate(pose, GeneratedWorld ?? childWorld, System.Numerics.Vector3.UnitZ);
+                        GeneratedWorld = world;
+                        context.GetUps.Add(new(node.m_name, operation.Elapsed, pending, operation.InitialAlignment, world));
+                    };
+                    break;
+                }
                 case hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier:
                 {
                     if (context?.RagdollBones is not int count || context.SkipGenerate(node))
@@ -430,7 +461,7 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
-            bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbKeyframeBonesModifier
+            bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbKeyframeBonesModifier
                 or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
@@ -489,11 +520,15 @@ internal sealed class StateModifiers
             throw new NotSupportedException($"Unsupported dynamic generation container on {wrapper.m_name}.");
     }
 
-    public void Generate()
+    public void Generate(BoneTransform[]? local = null, BoneTransform world = default)
     {
         twists.Clear();
         controls = null;
+        GeneratedWorld = null;
+        childPose = local;
+        childWorld = world;
         if (active) foreach (var leaf in generators) leaf.Run(ModifierPass.Generate, 0, false);
+        childPose = null;
     }
 
     public void Modify(Span<BoneTransform> pose)
@@ -522,7 +557,11 @@ internal sealed class StateModifiers
 
     public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
     {
-        if (pass == ModifierPass.Update) twists.Clear();
+        if (pass == ModifierPass.Update)
+        {
+            twists.Clear();
+            GeneratedWorld = null;
+        }
         if (pass == ModifierPass.Activate && outer != null)
         {
             outer.Run(pass, dt, suppressed);

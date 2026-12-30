@@ -19,12 +19,15 @@ public sealed class RagdollInput(RagdollMapper mapper, Vector3 up, RagdollSample
     public RagdollMapper Mapper { get; } = mapper;
     public Vector3 Up { get; } = up;
 
-    internal MatchPoints Points(hkbPoseMatchingGenerator node)
+    internal MatchPoints Points(hkbPoseMatchingGenerator node) =>
+        Points(node.m_rootBoneIndex, node.m_otherBoneIndex, node.m_anotherBoneIndex, node.m_name);
+
+    internal MatchPoints Points(int root, int other, int another, string name)
     {
         Vector3 Position(int i) => (uint)i < Mapper.TargetCount && Sample.Positions.TryGetValue(i, out var p)
             && float.IsFinite(p.LengthSquared()) ? p :
-            throw new InvalidDataException($"Missing or invalid world position for ragdoll bone {i} on {node.m_name}.");
-        return new(Position(node.m_rootBoneIndex), Position(node.m_otherBoneIndex), Position(node.m_anotherBoneIndex));
+            throw new InvalidDataException($"Missing or invalid world position for ragdoll bone {i} on {name}.");
+        return new(Position(root), Position(other), Position(another));
     }
 
     internal Vector3 Velocity(hkbPoseMatchingGenerator node)

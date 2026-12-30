@@ -499,6 +499,33 @@ matched the native tracks. `KeyframeLowerBody` sets 15 of 19 bits,
 publish force/mode 200/2 and 0/4 respectively. This checks neither the
 final transition mix nor the physics driver's response.
 
+#### Get-up alignment
+
+`hkbGetUpModifier` updates two float clocks (`B0FE70`). `Elapsed` measures
+time since activation; `Pending` measures time since the last successful
+generation. `B10090` returns early without a ragdoll driver. On the first
+successful call it maps the current child pose and aligns the same three
+ragdoll bones used for matching. `BF55D0` computes two transforms:
+`B10367` takes the full relative orientation and the translation that
+places the mapped root at the live root. It does **not** remove heading.
+Invalid or repeated indices skip that placement but still consume
+initialization and run the tilt correction. This occurs with the stock
+frost atronach settings `(0,11,10)` against nine ragdoll bones.
+
+Through `alignWithGroundDuration` inclusive, a nonzero ground normal is
+the target. Otherwise the target is world up and the deadline is `duration`.
+`AEFC50` turns the rotated model up towards that target by a fraction
+`min(1, pending / (deadline - elapsed))`, or one at and after the deadline.
+Within 0.25 degrees of alignment it keeps the input; within 0.25 degrees
+of opposition it returns identity. Only the world track changes.
+
+In the historical 81aw control, the intact `Recover` wrapper (get-up,
+mask, rigid drive and latch around `RecoveryType`) was isolated on
+`JumpPhysics` with exits removed. The six cases used native first-key
+samples and the original mapper, with a fresh identity world input per
+step. All 516 world outputs matched. This checks the modifier and event
+timing in isolation, not world integration or controller insertion.
+
 #### Scalar interpolation
 
 **`BSInterpValueModifier` runs at update.** `BB8320` stores the mapped

@@ -181,8 +181,17 @@ public sealed class MotionPlayer
         // when their events are suppressed or their pose weight is zero.
         for (int i = layers.Count - 1; i >= 0; i--)
         {
-            layers[i].Nested?.Player.GenerateModifiers();
-            layers[i].Modifiers?.Generate();
+            var layer = layers[i];
+            layer.Nested?.Player.GenerateModifiers();
+            if (layer.Modifiers is not { } modifiers) continue;
+            if (!modifiers.NeedsWorld) modifiers.Generate();
+            else
+            {
+                var child = layer.Tree?.Current.Pose ?? layer.Nested?.Player.Snapshot();
+                var local = child?.Local ?? new BoneTransform[Rig.Count];
+                if (child == null) layer.Clock!.Sample(local, 1);
+                modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted);
+            }
         }
     }
 
@@ -797,7 +806,7 @@ public sealed class MotionPlayer
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
         if (!nativeClocks) return frame;
         PoseFrame? Composite(Layer l) => l.Nested != null ? nestedPose : l.Tree?.Current.Pose;
-        BoneTransform World(Layer l) => Composite(l)?.WorldFromIdentity ?? l.Clock!.Extracted;
+        BoneTransform World(Layer l) => l.Modifiers?.GeneratedWorld ?? Composite(l)?.WorldFromIdentity ?? l.Clock!.Extracted;
         BoneTransform Extracted(Layer l) => Composite(l)?.Extracted ?? l.Clock!.Extracted;
         var world = World(layers[0]);
         var motion = Extracted(layers[0]);

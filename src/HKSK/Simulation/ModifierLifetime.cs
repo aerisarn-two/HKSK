@@ -5,7 +5,7 @@ using HKX2;
 namespace HKSK.Simulation;
 
 internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds,
-    int? ragdollBones)
+    int? ragdollBones, RagdollInput? ragdoll)
 {
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
@@ -15,6 +15,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<DampingWrite> DampingWrites { get; } = [];
     public List<TwistSample> Twists { get; } = [];
     public int? RagdollBones { get; } = ragdollBones;
+    public RagdollInput? Ragdoll { get; } = ragdoll;
+    public List<GetUpSample> GetUps { get; } = [];
     public List<RagdollControls> Drives { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
     private readonly Dictionary<hkbModifier, float> samples = new(ReferenceEqualityComparer.Instance);

@@ -37,13 +37,10 @@ public sealed class PoseMatchingTests
         Assert.Equal([.9375f, .0625f], m.Weights.ToArray());
     }
 
-    [Fact]
-    public void CueFromPlayingClipRequestsASeekOnTheFollowingSyncPass()
+    private static RagdollMapper IdentityMapper()
     {
-        var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
-            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
         var identity = new Matrix4x4(0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0);
-        var mapper = new RagdollMapper(new()
+        return new RagdollMapper(new()
         {
             m_skeletonA = new() { m_parentIndices = [-1, -1, -1] },
             m_skeletonB = new() { m_parentIndices = [-1, -1, -1], m_bones = [new(), new(), new()],
@@ -51,7 +48,55 @@ public sealed class PoseMatchingTests
             m_simpleMappings = Enumerable.Range(0, 3).Select(i => new hkaSkeletonMapperDataSimpleMapping
                 { m_boneA = (short)i, m_boneB = (short)i, m_aFromBTransform = identity }).ToArray()
         });
-        var bodies = new RagdollInput(mapper, Vector3.UnitZ, new(
+    }
+
+    [Fact]
+    public void GetUpUsesAccumulatedUpdateTimeAndOnlyAlignsTheWorldTrackOnFirstGeneration()
+    {
+        var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
+        var offset = new Vector3(3, -4, 7);
+        var bodies = new RagdollInput(IdentityMapper(), Vector3.UnitZ, new(
+            new Dictionary<int, Vector3> { [0] = offset, [1] = offset + Vector3.UnitZ, [2] = offset - Vector3.UnitX },
+            new Dictionary<int, Vector3>()));
+        var graph = new hkbStateMachine
+        {
+            m_syncVariableIndex = -1, m_maxSimultaneousTransitions = 1,
+            m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+            m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+            m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+            m_states = [new() { m_enable = true, m_generator = new hkbModifierGenerator
+            {
+                m_generator = new hkbClipGenerator { m_name = "rest" },
+                m_modifier = new hkbGetUpModifier { m_enable = true, m_groundNormal = Vector4.UnitZ,
+                    m_duration = 1, m_alignWithGroundDuration = .25f, m_otherBoneIndex = 1, m_anotherBoneIndex = 2 }
+            } }]
+        };
+        var pose = new[] { Vector3.Zero, Vector3.UnitZ, -Vector3.UnitX }
+            .Select(t => BoneTransform.Identity with { Translation = t }).ToArray();
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1, Transforms = [.. pose, .. pose]
+        }), int.Parse, ragdoll: bodies);
+        Assert.Empty(player.Step(.0625f, [], generateModifiers: false).GetUps);
+        var step = player.Step(.0625f, []);
+        var call = Assert.Single(step.GetUps);
+        Assert.Equal(.125f, call.Pending);
+        Assert.Equal(offset, call.InitialAlignment!.Value.Translation);
+        Assert.Equal(call.World, player.Snapshot().WorldFromIdentity);
+        Assert.Equal(BoneTransform.Identity, step.Pose.Extracted);
+        Assert.Equal(pose, step.Pose.Local);
+        var next = player.Step(.0625f, []);
+        Assert.Null(Assert.Single(next.GetUps).InitialAlignment);
+        Assert.Equal(BoneTransform.Identity, next.Pose.WorldFromIdentity);
+    }
+
+    [Fact]
+    public void CueFromPlayingClipRequestsASeekOnTheFollowingSyncPass()
+    {
+        var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
+        var bodies = new RagdollInput(IdentityMapper(), Vector3.UnitZ, new(
             new Dictionary<int, Vector3> { [0] = B.Root, [1] = B.Another, [2] = B.Other },
             new Dictionary<int, Vector3> { [0] = Vector3.Zero }));
         MotionClip Resolve(hkbClipGenerator clip)

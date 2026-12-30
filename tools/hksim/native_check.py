@@ -52,6 +52,7 @@ class Native:
                     raise ValueError((tag, slot))
         for tag, table, function in (("hkbModifierList", 0x19e0e00, 0xb137c0),
                                      ("hkbKeyframeBonesModifier", 0x19e1648, 0xb166c0),
+                                     ("hkbGetUpModifier", 0x19e0830, 0xb10090),
                                      ("hkbRigidBodyRagdollControlsModifier", 0x19e1948, 0xb17110),
                                      ("hkbPoweredRagdollControlsModifier", 0x19e17e8, 0xb16e30),
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
@@ -72,6 +73,7 @@ class Native:
             ("hkbDampingModifier", 0x19df728, 0xb07130, 0xad21e0, 0xad20e0),
             ("hkbTwistModifier", 0x19e21d8, 0xb194d0, 0xad21e0, 0xb195a0),
             ("hkbKeyframeBonesModifier", 0x19e1648, 0xb16150, 0xad21e0, 0xad20e0),
+            ("hkbGetUpModifier", 0x19e0830, 0xb0fe50, 0xb0fe70, 0xad20e0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
@@ -193,6 +195,10 @@ class Native:
                            (0xb28b51, 0xaec1b0), (0xb2890a, 0xaec1b0), (0xaec22f, 0xaedb80),
                            (0xaedc4c, 0xaa5fe0), (0xaa5fe3, 0x15a9804),
                            (0xb28e25, 0xb29180), (0xb28efa, 0xaec290), (0xaec30f, 0xaee3b0),
+                           (0xb101df, 0xad8670), (0xb10257, 0xbecaa0), (0xb102b5, 0xbf4090),
+                           (0xb1033d, 0xbf5460), (0xb10362, 0xbf55d0), (0xb105f1, 0xaefc50),
+                           (0xbf5601, 0xbf57d0), (0xbf5611, 0xbf57d0), (0xaefdcf, 0x15a98fa),
+                           (0xaefeb3, 0xaa46d0),
                            (0xad83ae, 0xaeca80), (0xad83e8, 0xaecbb0),
                            (0xbf1263, 0xbf17b0), (0xbed5f1, 0xbf2340),
                            (0xb048b8, 0xb04d20), (0xb048d5, 0xb01990), (0xb04d7d, 0xac6cb0),
@@ -268,6 +274,7 @@ class Native:
                        (0xbbe000, 0xbbf000),
                        (0xb16000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb06000),
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
+                       (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),

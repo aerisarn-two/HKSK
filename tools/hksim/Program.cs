@@ -316,7 +316,8 @@ try
         int next = 0, depth = 0;
         for (int frame = 0; frame <= plan.Frames; frame++)
         {
-            if (ragdoll != null && !matched) matched = (machine?.Matches ?? blender!.Matches).Any();
+            if (ragdoll != null && !matched)
+                matched = step?.GetUps.Length > 0 || (machine?.Matches ?? blender!.Matches).Any();
             track?.Add(pose.Model, pose.Root, frame);
             if (plan.Trace)
                 trace.Add(new
@@ -345,6 +346,11 @@ try
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
                         drives = step?.Drives ?? [],
+                        getUps = (step?.GetUps ?? []).Select(g => new
+                        {
+                            g.Modifier, g.Elapsed, g.Pending, initialAlignment = Transform(g.InitialAlignment),
+                            world = Transform(g.World)
+                        }),
                         randomState = words!.Space.RandomState,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
@@ -424,7 +430,7 @@ try
         });
     }
     watch.Stop();
-    if (ragdoll != null && !matched) throw new InvalidDataException("No pose matcher became active.");
+    if (ragdoll != null && !matched) throw new InvalidDataException("No pose matcher or get-up modifier became active.");
     if (runs.Count == 0) throw new InvalidDataException("No matching marker subsets.");
     var report = new
     {
