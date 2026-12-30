@@ -469,7 +469,8 @@ follow Skyrim's operator precedence and typed word reads. State-local
 statements in the same step. Expression events support all four send modes.
 Timers, expression arrays and active flags can bind `enable` to a graph
 or character BOOL. Cloned outer lists and event gates sample `enable`
-[on entry](tools/hksim/README.md#state-local-modifiers). Scalar
+[on entry](tools/hksim/README.md#state-local-modifiers).
+`BSInterpValueModifier` interpolates at update using the local time step. Scalar
 `hkbDampingModifier` runs once per current pose after event dispatch;
 its trace includes both error terms and ordered output writes. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.

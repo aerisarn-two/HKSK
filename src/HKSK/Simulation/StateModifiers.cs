@@ -16,6 +16,9 @@ public readonly record struct SpeedWrite(string Modifier, ModifierPass Pass, str
     float Value, SpeedQuery? Query);
 public readonly record struct DampingWrite(string Modifier, ModifierPass Pass, string Variable,
     float Value, float? RawValue, float ErrorSum, float PreviousError);
+public readonly record struct InterpolationInput(float Source, float Target, float Gain, float Delta);
+public readonly record struct InterpolationWrite(string Modifier, ModifierPass Pass, string Variable,
+    float Value, InterpolationInput? Input);
 public enum EnableOperation { Copy, Activate, Deactivate }
 public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
@@ -155,6 +158,41 @@ internal sealed class StateModifiers
                     };
                     break;
                 }
+                case BSInterpValueModifier interp when context != null:
+                {
+                    int source = Binding("source", VariableType.VARIABLE_TYPE_REAL);
+                    int target = Binding("target", VariableType.VARIABLE_TYPE_REAL);
+                    int gain = Binding("gain", VariableType.VARIABLE_TYPE_REAL);
+                    int output = Binding("result", VariableType.VARIABLE_TYPE_REAL);
+                    if (output < 0) throw new NotSupportedException($"Expected bound result on {node.m_name}.");
+                    float value = 0;
+                    // BB83AC copies result on cloning. BB8310 clears only timeStep.
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) value = context.InitialOutput(interp, interp.m_result);
+                    });
+                    actions += (pass, delta, _, publish) =>
+                    {
+                        InterpolationInput? input = null;
+                        if (pass == ModifierPass.Update)
+                        {
+                            // 63244 reads both inputs before publishing result. In stock
+                            // feedback bindings source and result name the same graph word.
+                            float a = source < 0 ? interp.m_source : words.Real(source);
+                            float b = target < 0 ? interp.m_target : words.Real(target);
+                            float g = gain < 0 ? interp.m_gain : words.Real(gain);
+                            input = new(a, b, g, delta);
+                            float t = g * delta * 30f;
+                            t = t >= 0 ? MathF.Min(t, 1) : 0;
+                            value = t * (b - a) + a;
+                            context.SaveOutput(interp, value);
+                        }
+                        if (!publish) return;
+                        words.Set(output, value);
+                        context.InterpolationWrites.Add(new(node.m_name, pass, words.NameOf(output), value, input));
+                    };
+                    break;
+                }
                 case BSSpeedSamplerModifier sampler when context != null:
                 {
                     var speeds = context.Speeds ?? throw new NotSupportedException(
@@ -169,7 +207,7 @@ internal sealed class StateModifiers
                     // do nothing: activation and retirement publish the cached member.
                     leaves.Add((pass, _, _) =>
                     {
-                        if (pass == ModifierPass.Activate) value = context.InitialSpeed(sampler);
+                        if (pass == ModifierPass.Activate) value = context.InitialOutput(sampler, sampler.m_speedOut);
                     });
                     actions += (pass, _, _, publish) =>
                     {
@@ -181,7 +219,7 @@ internal sealed class StateModifiers
                             float speed = goal < 0 ? sampler.m_goalSpeed : words.Real(goal);
                             query = new(key, heading, speed);
                             value = speeds.Sample(key, heading, speed);
-                            context.SaveSpeed(sampler, value);
+                            context.SaveOutput(sampler, value);
                         }
                         if (!publish) return;
                         words.Set(output, value);

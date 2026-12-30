@@ -4,6 +4,7 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_machine import STUB, graph_steps
+from native_modifiers import scalar_settings
 from native_speed import ScalarProbe
 from native_tracks import CONTEXT, IDENTITY, Tracks
 
@@ -75,11 +76,7 @@ class DampingProbe(ScalarProbe):
         self.samples.append([self.names[node], *struct.unpack("<2i", u.mem_read(node+96, 8)),
                              *struct.unpack("<2i", u.mem_read(node+176, 8))])
 
-    def begin(self, values):
-        if self.initial is None:
-            self.initial = self.writes.copy()
-        super().begin()
-        self.samples.clear()
+    def set_inputs(self, values):
         self.native.movement.put(self.inputs, "ff", *values[:2])
         self.native.movement.put(self.inputs+16, "i", values[2])
         self.offset = values[3]
@@ -91,43 +88,18 @@ class DampingProbe(ScalarProbe):
         self.native.movement.put(JOB+240, "f", self.offset)
         if self.offset >= 0:
             self.native.call(0xc41730, rdx=JOB, limit=150000)
-        first, self.initial = self.initial, []
-        word, = struct.unpack("<I", self.native.u.mem_read(self.words, 4))
         pose, = struct.unpack("<f", self.native.u.mem_read(JOB+256+176, 4))
-        return [self.samples.copy(), self.writes.copy(), first, word, before, pose]
+        return [*super().snapshot(), before, pose]
 
 
 def stock_settings(archive):
-    from reference_audit import inspect, members, payload
-    with archive.open("rb") as stream:
-        for path, entry in list(members(stream)):
-            if not path.endswith(".hkx"):
-                continue
-            data = payload(stream, *entry)
-            if b"hkbDampingModifier" not in data:
-                continue
-            base, objects, links = inspect(data)
-            graph = next(k for k, v in objects.items() if v == "hkbBehaviorGraphData")
-            for node, kind in objects.items():
-                if kind != "hkbDampingModifier":
-                    continue
-                flags, enabled, p, i, d, scalar, vector, raw, out = struct.unpack_from(
-                    "<Q16xB7x3fBB2xff", data, base+node+48)
-                assert (flags, enabled, scalar, vector, raw, out) == (1, 1, 1, 0, 0, 0)
-                binding = links[node+16]
-                fields = []
-                for j in range(struct.unpack_from("<I", data, base+binding+24)[0]):
-                    field = links[binding+16]+40*j
-                    start = base+links[field]
-                    name = data[start:data.index(0, start)].decode()
-                    index, bit, source = struct.unpack_from("<ibb", data, base+field+28)
-                    assert bit == -1 and source == 0
-                    assert data[base+links[graph+32]+6*index+4] == (0 if name == "enable" else 4)
-                    fields.append(name)
-                assert fields in (["rawValue", "dampedValue"], ["kP", "rawValue", "dampedValue"],
-                                  ["enable", "rawValue", "dampedValue"])
-                yield dict(damping=[p, i, d], enableLeaf="enable" in fields, dynamic="kP" in fields,
-                           clone=True, userData=flags, stock=path)
+    for path, fields, data, node in scalar_settings(archive, "hkbDampingModifier"):
+        flags, enabled, p, i, d, scalar, vector, raw, out = struct.unpack_from("<Q16xB7x3fBB2xff", data, node+48)
+        assert (flags, enabled, scalar, vector, raw, out) == (1, 1, 1, 0, 0, 0)
+        assert list(fields) in (["rawValue", "dampedValue"], ["kP", "rawValue", "dampedValue"],
+                                ["enable", "rawValue", "dampedValue"])
+        yield dict(damping=[p, i, d], enableLeaf="enable" in fields, dynamic="kP" in fields,
+                   clone=True, userData=flags, stock=path)
 
 
 def vectors(native, archive):

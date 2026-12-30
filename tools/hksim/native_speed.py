@@ -160,6 +160,22 @@ class ScalarProbe(Probe):
         if spec["clone"]:
             self.clone_nodes(graph, nodes, self.names, self.flags)
 
+    def begin(self, values):
+        if self.initial is None:
+            self.initial = self.writes.copy()
+        super().begin()
+        self.samples.clear()
+        self.set_inputs(values)
+
+    def set_inputs(self, values):
+        self.native.movement.put(self.inputs, self.initial_words[0][:3], *values[:3])
+        self.native.movement.put(self.inputs+16, "i", values[3])
+
+    def snapshot(self):
+        first, self.initial = self.initial, []
+        word, = struct.unpack("<I", self.native.u.mem_read(self.words, 4))
+        return [self.samples.copy(), self.writes.copy(), first, word]
+
 
 class SpeedProbe(ScalarProbe):
     kinds = [3, 4, 4, 4, 0]
@@ -180,19 +196,6 @@ class SpeedProbe(ScalarProbe):
     def observe_sample(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RBX)
         self.samples.append([self.names[node], *struct.unpack("<iffi", u.mem_read(node+0x50, 16))])
-
-    def begin(self, values):
-        if self.initial is None:
-            self.initial = self.writes.copy()
-        super().begin()
-        self.samples.clear()
-        self.native.movement.put(self.inputs, "iff", *values[:3])
-        self.native.movement.put(self.inputs+16, "i", values[3])
-
-    def snapshot(self):
-        first, self.initial = self.initial, []
-        word, = struct.unpack("<I", self.native.u.mem_read(self.words, 4))
-        return [self.samples.copy(), self.writes.copy(), first, word]
 
 
 def vectors(native, archive):

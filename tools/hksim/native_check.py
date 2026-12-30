@@ -66,6 +66,7 @@ class Native:
             ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
             ("BSSpeedSamplerModifier", 0x1a04d08, 0xad20d0, 0xbbba20, 0xad20e0),
             ("hkbDampingModifier", 0x19df728, 0xb07130, 0xad21e0, 0xad20e0),
+            ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -76,6 +77,7 @@ class Native:
             raise ValueError("BSSpeedSamplerDBManager")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
+                                      (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
                                       (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
                                       (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
             if pe.qword(base + table + slot * 8) != base + function:
@@ -168,6 +170,7 @@ class Native:
                            (0xc417a0, 0xacd1d0), (0xacd3f4, 0xacf480), (0xacf984, 0xadba30),
                            (0xb03e71, 0xaeef80), (0xaef019, 0xadba30), (0xaef0c8, 0xadba30),
                            (0xb0719e, 0xb07090), (0xb071f3, 0xb277c0), (0xb137fe, 0xaeef80),
+                           (0xbb82fe, 0xbb8370), (0xbb8380, 0xadbd30), (0xbb8340, 0xbbea80),
                            (0xbbba0e, 0xbbbae0), (0xbbbaf0, 0xadbd30), (0xbdd8d4, 0xbddec0),
                            (0xbddee0, 0xce25f0), (0xbddb21, 0xbde200),
                            (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
@@ -232,6 +235,7 @@ class Native:
                        (0xae2000, 0xae5000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
+                       (0xbbe000, 0xbbf000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
@@ -446,6 +450,8 @@ if __name__ == "__main__":
     result["speed"] = speeds(native, args.stock)
     from native_damping import vectors as damping
     result["machineDamping"] = list(damping(native, args.stock))
+    from native_interp import vectors as interpolation
+    result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations

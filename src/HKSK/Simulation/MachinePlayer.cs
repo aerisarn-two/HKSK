@@ -27,6 +27,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierEdge[] Edges { get; init; } = [];
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
+    public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
@@ -72,6 +73,7 @@ public sealed class MachinePlayer
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
     public IReadOnlyList<SpeedWrite> InitialSpeedWrites { get; }
     public IReadOnlyList<DampingWrite> InitialDampingWrites { get; }
+    public IReadOnlyList<InterpolationWrite> InitialInterpolationWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -116,6 +118,7 @@ public sealed class MachinePlayer
         InitialSignals = modifierContext.Signals.ToArray();
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
         InitialDampingWrites = modifierContext.DampingWrites.ToArray();
+        InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
         Runtime.Nested = player.Nested?.Runtime;
     }
 
@@ -268,6 +271,7 @@ public sealed class MachinePlayer
         modifierContext.Edges.Clear();
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
+        modifierContext.InterpolationWrites.Clear();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
@@ -307,6 +311,7 @@ public sealed class MachinePlayer
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
+            InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),

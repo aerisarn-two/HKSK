@@ -12,12 +12,13 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public SpeedProjectBlock? Speeds { get; } = speeds;
     public List<SpeedWrite> SpeedWrites { get; } = [];
     public List<DampingWrite> DampingWrites { get; } = [];
-    private readonly Dictionary<BSSpeedSamplerModifier, float> samples = new(ReferenceEqualityComparer.Instance);
+    public List<InterpolationWrite> InterpolationWrites { get; } = [];
+    private readonly Dictionary<hkbModifier, float> samples = new(ReferenceEqualityComparer.Instance);
 
-    public float InitialSpeed(BSSpeedSamplerModifier node) =>
-        cloneModifiers ? node.m_speedOut : samples.GetValueOrDefault(node, node.m_speedOut);
+    public float InitialOutput(hkbModifier node, float stored) =>
+        cloneModifiers ? stored : samples.GetValueOrDefault(node, stored);
 
-    public void SaveSpeed(BSSpeedSamplerModifier node, float value)
+    public void SaveOutput(hkbModifier node, float value)
     {
         if (!cloneModifiers) samples[node] = value;
     }

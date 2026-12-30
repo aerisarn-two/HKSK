@@ -26,6 +26,8 @@ def member_roles(native, pe):
                       ("enableScalarDamping", 92, 1, 0), ("enableVectorDamping", 93, 1, 0),
                       ("rawValue", 96, 11, 0), ("dampedValue", 100, 11, 1),
                       ("rawVector", 112, 12, 0), ("dampedVector", 128, 12, 1)]))
+    fields.extend((0x19fee10 + 40*i, name, 80 + 4*i, 11, int(i == 2))
+                  for i, name in enumerate(("source", "target", "result", "gain")))
     roles = {}
     stack, group, record = native.stack - 0x48, 0x134000, 0x134080
     for rva, name, offset, kind, output in fields:
@@ -198,6 +200,33 @@ class Probe:
                 assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1 == flags & 1
         at = self.native.base + 0xacbf23
         self.hooks.append(u.hook_add(UC_HOOK_CODE, skipped, begin=at, end=at))
+
+
+def scalar_settings(archive, tag):
+    """Resolve saved graph-local scalar bindings, retaining aliased variable indices."""
+    from reference_audit import inspect, members, payload
+    with archive.open("rb") as stream:
+        for path, entry in list(members(stream)):
+            if not path.endswith(".hkx"):
+                continue
+            data = payload(stream, *entry)
+            if tag.encode() not in data:
+                continue
+            base, objects, links = inspect(data)
+            graph = next(k for k, v in objects.items() if v == "hkbBehaviorGraphData")
+            for node, kind in objects.items():
+                if kind != tag:
+                    continue
+                binding, fields = links[node+16], {}
+                for j in range(struct.unpack_from("<I", data, base+binding+24)[0]):
+                    field = links[binding+16]+40*j
+                    start = base+links[field]
+                    name = data[start:data.index(0, start)].decode()
+                    index, bit, source = struct.unpack_from("<ibb", data, base+field+28)
+                    assert name not in fields and bit == -1 and source == 0
+                    assert data[base+links[graph+32]+6*index+4] == (0 if name == "enable" else 4)
+                    fields[name] = index
+                yield path, fields, data, base+node
 
 
 def wrap(native, graph, states, spec, arena_start=0x134010):

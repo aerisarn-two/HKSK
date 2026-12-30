@@ -448,6 +448,23 @@ the movement visitor never advance the filter. During a fade the
 destination writes first, then the still-active source. `DampingWrites`
 preserves both results even when the bindings target the same word.
 
+**`BSInterpValueModifier` runs at update.** `BB8320` stores the mapped
+modifier step and calls `BBEA80`. The order of float32 operations matters:
+
+```text
+t = clamp((gain * delta) * 30, 0, 1)
+result = t * (target - source) + source
+```
+
+Activation clears `timeStep`, leaving the cloned `result` available
+for publication. Feedback comes from a binding, not private history.
+With `source` and `result` sharing a word, target 1 and gain 0.25 at
+30 Hz, publishing 0 on entry yields 0.25 then 0.4375. During a fade
+two active modifiers can produce both updates in one step. With a
+separate source held at 0, each produces 0.25 instead. Inspect
+`InitialInterpolationWrites` and `MachineFrame.InterpolationWrites`
+for the publication order.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
 on an axis. `blendParameter` selects and interpolates adjacent keys. An

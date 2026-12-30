@@ -211,9 +211,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers and ("speed" in modifiers or "damping" in modifiers):
+    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp")):
         if "speed" in modifiers:
             from native_speed import SpeedProbe as ScalarProbe
+        elif "interp" in modifiers:
+            from native_interp import InterpProbe as ScalarProbe
         else:
             from native_damping import DampingProbe as ScalarProbe
         if tree:

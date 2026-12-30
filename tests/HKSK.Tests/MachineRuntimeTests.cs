@@ -607,6 +607,54 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void InterpolationUsesTheMappedUpdateStepAndReadsFeedbackFromTheGraph()
+    {
+        var graph = Machine(new Edge
+        {
+            m_eventId = 1, m_toStateId = 1, m_transition = new hkbBlendingTransitionEffect { m_duration = .25f }
+        });
+        var words = Variables.Of(("CastBlendDamped", .5f), ("CastBlend", 1f), ("CastBlendGain", .25f));
+        foreach (var state in graph.m_states)
+            state.m_generator = new hkbModifierGenerator
+            {
+                m_generator = new hkbClipGenerator { m_name = $"clip{state.m_stateId}" },
+                m_modifier = new BSInterpValueModifier
+                {
+                    m_name = $"cast{state.m_stateId}", m_enable = true, m_userData = 2,
+                    m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings =
+                        [
+                            new() { m_memberPath = "source", m_bitIndex = -1, m_variableIndex = 0 },
+                            new() { m_memberPath = "target", m_bitIndex = -1, m_variableIndex = 1 },
+                            new() { m_memberPath = "result", m_bitIndex = -1, m_variableIndex = 0 },
+                            new() { m_memberPath = "gain", m_bitIndex = -1, m_variableIndex = 2 }
+                        ]
+                    }
+                }
+            };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Equal(0, Assert.Single(player.InitialInterpolationWrites).Value);
+        Assert.Equal(.125f, Assert.Single(player.Step(1f / 60, [], generateModifiers: false).InterpolationWrites).Value);
+        var fade = player.Step(1f / 30, [1]);
+        Assert.Equal(["cast1", "cast1", "cast0"], fade.InterpolationWrites.Select(w => w.Modifier));
+        Assert.Equal([0, .25f, .4375f], fade.InterpolationWrites.Select(w => w.Value));
+        Assert.Equal(.25f, fade.InterpolationWrites[2].Input!.Value.Source);
+        words.Set(2, -1f);
+        player.Step(1f / 30, []);
+        Assert.Equal(.4375f, words.Real(0));
+        words.Set(2, 3f);
+        player.Step(1f / 30, []);
+        Assert.Equal(1, words.Real(0));
+    }
+
+    [Fact]
     public void SteeringAdvancesPerCurrentPoseAfterUpdateAndResetsOnGateReentry()
     {
         var graph = Machine();

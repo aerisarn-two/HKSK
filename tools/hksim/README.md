@@ -129,7 +129,8 @@ The state generator can be an `hkbModifierGenerator` around a direct clip
 or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, scalar `hkbDampingModifier` or a list of these, with distinct nodes
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`
+or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable`.
@@ -172,6 +173,12 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   `state` is an INT32; `direction` and `goalSpeed` are REAL. Each input
   can be stored or bound. `query` is null when activation or retirement
   publishes an existing member rather than computing a new one.
+* `machine.interpolationWrites` traces the REAL `result` binding on
+  `BSInterpValueModifier`. `input` is null for a cached publication.
+  At update it contains `source`, `target`, `gain` and the mapped
+  modifier `delta` in seconds. Use stored REALs or graph bindings for
+  the three inputs. Binding `source` to the same word as `result`
+  makes the previous publication the starting point of the next update.
 * `machine.dampingWrites` records each REAL `dampedValue` publication,
   including activation and retirement. `dampingWritesBeforeGenerate` is
   the number of writes before the current-pose pass. Only `Generate`
@@ -466,6 +473,7 @@ also require Python `lz4`. No game code is shipped.
 | 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
 | 63306 `BBBA20` → 63823 `BDD870` → 63831 `BDDEC0` | [Speed sampler](native_speed.py): 233 synthetic queries; `--stock` adds 40,410 across 49 projects. Compared as raw float bits. |
 | 58510 → 59311 → 63306, 65237 | 136 schedules, 2,640 steps, 2,942 sampler updates and 4,446 ordered graph writes including activation. 380 ladder playing entries, maximum weight error 5.97e−8. |
+| 63243 `BB8310`, 63244 `BB8320` → 63349 `BBEA80` | [Value interpolation](native_interp.py) with `--stock`: 148 schedules, 2,896 steps, 4,512 exact results and deltas, 5,924 ordered writes plus 116 at initialization. 504 ladder entries, maximum weight error 1.20e−7. |
 | 65198 `C41730` → 58343 `ACD1D0` → 58376 `ACF480` → 59566 `B03D40` | [Current-pose generation](native_damping.py) after 58510. With `--stock`: 219 schedules, 4,682 steps, 6,622 ordered writes plus 187 at initialization. |
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
@@ -648,6 +656,15 @@ converts a goal of 0.75 to 0.375. The **next** update draws weights
 0.625/0.375 while the sampler publishes 0.125. During a fade a newer
 branch can write the same word before the older blender reads it.
 Do not impose a global one-frame delay or precompute all speed samples.
+
+All 36 stock `BSInterpValueModifier` instances bind `source` and
+`result` to the same word. The fixture retains that alias and the
+stored values; 32 use a gain binding. The other four use stored gains:
+0.1 for both `SpeedDamped` nodes, 0.3 for the vampire lord's
+`CastBlendDamped` and 1 for the dragon's flight-kill entry direction.
+The isolated inputs exercise negative, zero, fractional and saturating
+gains. The hook at `BB8360` reads the result and `timeStep` from the
+runtime node. In 648 updates this delta differed from the frame step.
 
 The damping fixture calls the generation job after the second FIFO pass.
 It substitutes constant one-bone outputs at clip generation, keeping the
