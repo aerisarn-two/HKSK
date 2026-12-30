@@ -1,6 +1,8 @@
 using System.Numerics;
 using System.Text.Json;
 using HKFBX.Model;
+using SpeedDataFile = HKSK.Cache.SpeedDataFile;
+using SpeedProjectBlock = HKSK.Cache.SpeedProjectBlock;
 using HKSK.Engine;
 using HKSK.Simulation;
 using HKX2;
@@ -27,6 +29,23 @@ internal static class NativeComparison
                     m_activeByDefault = gate[2].GetBoolean()
                 };
             return new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
+        }
+        if (spec.TryGetProperty("speed", out _))
+        {
+            bool stored = spec.GetProperty("stored").GetBoolean();
+            bool enable = spec.GetProperty("enableLeaf").GetBoolean();
+            string[] paths = ["state", "direction", "goalSpeed", "speedOut", "enable"];
+            var bindings = paths.Select((path, j) => new hkbVariableBindingSetBinding
+                { m_memberPath = path, m_variableIndex = j, m_bitIndex = -1 })
+                .Take(enable ? 5 : 4).Skip(stored ? 1 : 0).ToList();
+            return Wrapped(new BSSpeedSamplerModifier
+            {
+                m_enable = true, m_name = index.ToString(), m_state = new[] { 0, 7, -3, 99 }[index],
+                m_speedOut = -10-index, m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = enable ? bindings.Count-1 : -1, m_bindings = bindings
+                }
+            });
         }
         if (spec.TryGetProperty("edgeSlots", out var slots))
         {
@@ -136,7 +155,8 @@ internal static class NativeComparison
         return wrapped;
     }
 
-    private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
+    private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check,
+        SpeedProjectBlock? speedBlock = null)
     {
         foreach (var test in cases.EnumerateArray())
         {
@@ -190,7 +210,8 @@ internal static class NativeComparison
                     m_variableBindingSet = new()
                     {
                         m_indexOfBindingToEnable = -1,
-                        m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter", m_variableIndex = j }]
+                        m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter",
+                            m_variableIndex = speedBlock != null ? 3 : j }]
                     }
                 }).ToArray();
                 hkbGenerator Node(int id) => id < 0 ? blends[-1-id] : nodes[id];
@@ -207,6 +228,7 @@ internal static class NativeComparison
             bool container = wrapped && spec.TryGetProperty("container", out _);
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
             bool edges = wrapped && spec.TryGetProperty("edgeSlots", out _);
+            bool speed = wrapped && spec.TryGetProperty("speed", out _);
             bool clone = wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
@@ -255,7 +277,24 @@ internal static class NativeComparison
             }
             else if (wrapped)
             {
-                if (edges)
+                if (speed)
+                {
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new()
+                        {
+                            m_stringData = new() { m_variableNames = ["state", "heading", "speed", "out", "enabled"] },
+                            m_variableInfos = new sbyte[] { 3, 4, 4, 4, 0 }.Select(t =>
+                                new hkbVariableInfo { m_type = t }).ToArray()
+                        }
+                    });
+                    variables.Set(0, 7);
+                    variables.Set(1, .125f);
+                    variables.Set(2, 6f);
+                    variables.Set(3, .25f);
+                    variables.Set(4, 1);
+                }
+                else if (edges)
                 {
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
@@ -371,12 +410,20 @@ internal static class NativeComparison
             else if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
-                cloneModifiers: clone);
+                cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
+                    ? new SpeedProjectBlock() : speedBlock);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
-                if (trees)
+                if (trees && !speed)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
+                else if (speed)
+                {
+                    variables.Set(0, frame[2][0].GetInt32());
+                    variables.Set(1, frame[2][1].GetSingle());
+                    variables.Set(2, frame[2][2].GetSingle());
+                    variables.Set(4, frame[2][3].GetInt32());
+                }
                 else if (edges)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetInt32());
                 else if (evaluate)
@@ -454,6 +501,29 @@ internal static class NativeComparison
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
                         check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
                 }
+                if (speed)
+                {
+                    var observed = row[trees ? 14 : 13];
+                    var samples = result.SpeedWrites.Where(w => w.Query.HasValue).ToArray();
+                    static uint Bits(SpeedWrite w) => BitConverter.SingleToUInt32Bits(w.Value);
+                    var writes = result.SpeedWrites.Select(Bits);
+                    var expected = observed[1].Deserialize<uint[]>()!;
+                    if (samples.Length != observed[0].GetArrayLength() || !writes.SequenceEqual(expected) ||
+                        (i == 1 && !player.InitialSpeedWrites.Select(Bits).SequenceEqual(observed[2].Deserialize<uint[]>()!)) ||
+                        unchecked((uint)variables.Word(3)) != observed[3].GetUInt32())
+                        throw new InvalidDataException($"Speed frame {i}, {spec}: native {observed}, managed " +
+                            JsonSerializer.Serialize(new { player.InitialSpeedWrites, result.SpeedWrites }));
+                    check("58510 speed graph", result.SpeedWrites.Length, expected.Length, 0);
+                    for (int j = 0; j < samples.Length; j++)
+                    {
+                        var v = observed[0][j];
+                        if (samples[j].Modifier != v[0].GetString() || samples[j].Query !=
+                            new SpeedQuery(v[1].GetInt32(), v[2].GetSingle(), v[3].GetSingle()))
+                            throw new InvalidDataException($"Speed input mismatch: {v}");
+                        check("63306 speed updates", BitConverter.SingleToInt32Bits(samples[j].Value), v[4].GetInt32(), 0);
+                    }
+                    if (!trees) continue;
+                }
                 if (edges)
                 {
                     var observed = row[13];
@@ -524,7 +594,7 @@ internal static class NativeComparison
                         check("59696 assignments", writes[j].Item2, observed[1][j][1].GetUInt32(), 0);
                     continue;
                 }
-                if (wrapped)
+                if (wrapped && !speed)
                 {
                     var expected = nested ? row[14][5] : row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
@@ -581,10 +651,10 @@ internal static class NativeComparison
                         check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
                     if (!trees && !nested) continue;
                 }
-                else if (!nested) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                else if (!nested && !speed) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested)
                 {
-                    string label = nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
+                    string label = speed ? "speed ladder" : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
                     if ((!wrapped && !nested) || selectors != null)
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
@@ -972,6 +1042,19 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineContainers"), rig, Check);
         Graphs(data.GetProperty("machineSignals"), rig, Check);
         Graphs(data.GetProperty("machineEdges"), rig, Check);
+        SpeedDataFile VerifySpeed(JsonElement table, string metric)
+        {
+            var file = SpeedDataFile.Parse(table.GetProperty("cache").GetBytesFromBase64());
+            foreach (var row in table.GetProperty("rows").EnumerateArray())
+            {
+                float actual = file.Blocks[row[0].GetInt32()].Sample(row[1].GetInt32(),
+                    BitConverter.Int32BitsToSingle(row[2].GetInt32()), BitConverter.Int32BitsToSingle(row[3].GetInt32()));
+                Check(metric, BitConverter.SingleToInt32Bits(actual), row[4].GetInt32());
+            }
+            return file;
+        }
+        var speed = data.GetProperty("speed");
+        Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
@@ -1250,6 +1333,7 @@ internal static class NativeComparison
             Check("32703 angles", Vector3.Distance(request.Angles, new(a[4], a[5], a[6])), 0);
         }
         bool stock = data.TryGetProperty("stock", out var archive);
+        if (stock) VerifySpeed(speed.GetProperty("stock"), "63823 stock speed");
         if (stock)
         {
             var cache = HKSK.Cache.AnimationDataFile.Parse(archive.GetProperty("cache").Deserialize<string[]>()!);
@@ -1382,7 +1466,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 180 : 171) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 186 : 176) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

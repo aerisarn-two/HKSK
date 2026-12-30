@@ -125,6 +125,23 @@ public class SpeedDataTests
     }
 
     [Fact]
+    public void RuntimeSearchUsesSignedInt32KeysAndStopsAtTheFirstMatchingMidpoint()
+    {
+        var file = new SpeedDataFile { Projects = [SpeedDataFile.ListingFor("test")] };
+        var block = new SpeedProjectBlock();
+        file.Blocks.Add(block);
+        foreach (int key in new[] { -3, 0, 7, 7, 7, 16777216, 16777217 })
+            block.Entries.Add(new()
+            {
+                Key = unchecked((uint)key),
+                Records = [new() { Points = [new(10 + block.Entries.Count, 100)] }]
+            });
+        Assert.Equal(10, file.Sample("test", unchecked((uint)-3), 0, 100));
+        Assert.Equal(13, file.Sample("test", 7, 0, 100));
+        Assert.Equal(16, file.Sample("test", 16777217, 0, 100));
+    }
+
+    [Fact]
     public void RuntimeSearchKeepsFileOrderAndStopsAtTheMatchingMidpoint()
     {
         var record = new SpeedRecord { Points = [new(1, 5), new(2, 5), new(3, 5), new(4, 5), new(5, 6)] };
@@ -143,6 +160,15 @@ public class SpeedDataTests
         Assert.Equal(10f, record.Sample(record.Points[1].Y));
         record.Points[1] = new(20, MathF.BitIncrement(record.Points[1].Y));
         Assert.Equal(20f, record.Sample(record.Points[1].Y));
+    }
+
+    [CorpusFact]
+    public void AdjacentGoalWordsCanSelectDifferentBranchesOfTheShippedCurve()
+    {
+        var file = SpeedDataFile.Load(Corpus.SpeedData);
+        float low = BitConverter.Int32BitsToSingle(1124862813);
+        Assert.Equal(156.5f, file.Sample("DefaultFemale", 16, .05f, low));
+        Assert.Equal(999.5f, file.Sample("DefaultFemale", 16, .05f, MathF.BitIncrement(low)));
     }
 
     [CorpusFact]

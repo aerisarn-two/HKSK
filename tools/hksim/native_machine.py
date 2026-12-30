@@ -207,7 +207,16 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers and "edgeSlots" in modifiers:
+    if modifiers and "speed" in modifiers:
+        from native_speed import SpeedProbe
+        if tree:
+            # The two ladders consume speedOut, not external per-step parameters.
+            for i in range(len(nodes)):
+                put(0x13f300 + 1024 + i*256 + 64 + 28, "i", 3)
+            words = None
+        probe = SpeedProbe(native, graph, states, modifiers, clips if tree else [])
+        states = probe.wrappers
+    elif modifiers and "edgeSlots" in modifiers:
         from native_edges import EdgeProbe
         probe = EdgeProbe(native, graph, states, modifiers)
         states = probe.wrappers
@@ -225,7 +234,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
-                [(duration, rate, list(enumerate(markers)))]*4, cues, bool(seconds))
+                [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
     if nested:
         from native_nested import install
         probe = install(native, graph, clips, nested)

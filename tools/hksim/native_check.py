@@ -64,13 +64,17 @@ class Native:
             ("BSEventEveryNEventsModifier", 0x1a04088, 0xbb7090, 0xad21e0, 0xad20e0),
             ("BSEventOnDeactivateModifier", 0x1a04280, 0xad20d0, 0xad21e0, 0xbb75c0),
             ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
+            ("BSSpeedSamplerModifier", 0x1a04d08, 0xad20d0, 0xbbba20, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
             for slot, function in ((4, activate), (5, update), (7, deactivate)):
                 if pe.qword(base + table + 8 * slot) != base + function:
                     raise ValueError((tag, slot))
-        for table, slot, function in ((0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
+        if base + 0x1a080c8 not in pe.rtti_vftables("BSSpeedSamplerDBManager"):
+            raise ValueError("BSSpeedSamplerDBManager")
+        for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
                                       (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
             if pe.qword(base + table + slot * 8) != base + function:
                 raise ValueError((table, slot))
@@ -159,6 +163,8 @@ class Native:
                            (0xbb722e, 0xbb7340), (0xbb76ce, 0xbb7720), (0xbb71d9, 0xbb72f0),
                            (0xbb7d0e, 0xbb7d70), (0xbb7d85, 0xadbd30), (0xbb7a44, 0xacb130),
                            (0xbb7b20, 0xacb130), (0xbb7c0b, 0xacb130),
+                           (0xbbba0e, 0xbbbae0), (0xbbbaf0, 0xadbd30), (0xbdd8d4, 0xbddec0),
+                           (0xbddee0, 0xce25f0), (0xbddb21, 0xbde200),
                            (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
                            (0xad1091, 0xadc520), (0xad10e2, 0xadc8d0),
                            (0xb26854, 0xb264a0), (0xb268c8, 0xadc6b0), (0xb26d97, 0xadc8d0),
@@ -214,6 +220,7 @@ class Native:
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
+                       (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
                        (0xb07000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0xae3000, 0xae5000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
@@ -428,6 +435,8 @@ if __name__ == "__main__":
     result["machineSignals"] = list(signals(native, args.stock))
     from native_edges import vectors as edges
     result["machineEdges"] = list(edges(native, args.stock))
+    from native_speed import vectors as speeds
+    result["speed"] = speeds(native, args.stock)
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations

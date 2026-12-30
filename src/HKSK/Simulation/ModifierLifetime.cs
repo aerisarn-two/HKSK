@@ -1,13 +1,26 @@
+using HKSK.Cache;
 using HKSK.Engine;
 using HKX2;
 
 namespace HKSK.Simulation;
 
-internal sealed class ModifierContext(Properties properties, bool cloneModifiers)
+internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds)
 {
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
     public List<ModifierEdge> Edges { get; } = [];
+    public SpeedProjectBlock? Speeds { get; } = speeds;
+    public List<SpeedWrite> SpeedWrites { get; } = [];
+    private readonly Dictionary<BSSpeedSamplerModifier, float> samples = new(ReferenceEqualityComparer.Instance);
+
+    public float InitialSpeed(BSSpeedSamplerModifier node) =>
+        cloneModifiers ? node.m_speedOut : samples.GetValueOrDefault(node, node.m_speedOut);
+
+    public void SaveSpeed(BSSpeedSamplerModifier node, float value)
+    {
+        if (!cloneModifiers) samples[node] = value;
+    }
+
     private readonly Dictionary<BSEventOnFalseToTrueModifier, bool[]> history = new(ReferenceEqualityComparer.Instance);
 
     // BB7E8D clears all three latches when a new clone is constructed.

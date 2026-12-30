@@ -12,6 +12,7 @@ using HKX2;
 internal sealed class SkyrimProject
 {
     private readonly ActorProject project;
+    private readonly string stem;
     private readonly string folder;
     private readonly GraphEditor graph;
     private readonly IHavokObject[] nodes;
@@ -27,8 +28,9 @@ internal sealed class SkyrimProject
     public SkyrimProject(string path, string cache, string? behavior)
     {
         folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        stem = Path.GetFileNameWithoutExtension(path);
         var data = AnimationDataFile.Load(cache).Projects.Single(p =>
-            p.Stem.Equals(Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+            p.Stem.Equals(stem, StringComparison.OrdinalIgnoreCase));
         project = ActorProject.Open(data, projectHkx: path);
         var character = project.Character ?? throw new InvalidDataException("Missing character.");
         Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
@@ -85,13 +87,16 @@ internal sealed class SkyrimProject
     }
 
     public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
-        Dictionary<string, MotionClip> clips, uint? randomState = null)
+        Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
+        bool passThroughSpeed = false)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = InitialWords(initial);
         variables.Space.RandomState = randomState;
+        SpeedProjectBlock? speeds = speedCache != null ? SpeedDataFile.Load(speedCache).Block(stem) ?? new()
+            : passThroughSpeed ? new() : null;
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
-            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data)), variables);
+            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data), speeds: speeds), variables);
     }
 
     public Fade Effect(string name)

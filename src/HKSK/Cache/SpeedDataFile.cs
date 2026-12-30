@@ -242,6 +242,22 @@ public sealed class SpeedProjectBlock
 
     /// <summary>Finds the table for a locomotion state.</summary>
     public SpeedEntry? Entry(uint key) => Entries.FirstOrDefault(e => e.Key == key);
+
+    /// <summary>AE 63823 searches signed state keys in file order. Unlike
+    /// <see cref="Entry"/>, an exact hit stops at the current midpoint.</summary>
+    public float Sample(int state, float direction, float goalSpeed)
+    {
+        int lo = 0, hi = Entries.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            int key = unchecked((int)Entries[mid].Key);
+            if (state < key) hi = mid - 1;
+            else if (state > key) lo = mid + 1;
+            else return Entries[mid].Sample(direction, goalSpeed);
+        }
+        return goalSpeed;
+    }
 }
 
 /// <summary>
@@ -297,7 +313,7 @@ public sealed class SpeedDataFile
     /// state is absent. This is the modifier's output, not measured actor motion.
     /// </remarks>
     public float Sample(string projectName, uint state, float direction, float goalSpeed) =>
-        Block(projectName)?.Entry(state)?.Sample(direction, goalSpeed) ?? goalSpeed;
+        Block(projectName)?.Sample(unchecked((int)state), direction, goalSpeed) ?? goalSpeed;
 
     /// <summary>Evaluates the authored sweep X → Y for a project, state and heading.</summary>
     public float SampleForward(string projectName, uint state, float direction, float blendInput) =>

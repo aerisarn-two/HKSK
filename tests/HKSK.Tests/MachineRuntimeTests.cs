@@ -607,6 +607,63 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void WrappedLadderReadsPreviousSpeedBeforeItsSamplerPublishesTheNextOne()
+    {
+        var graph = Machine();
+        var vars = Variables.Of(("Speed", .75f), ("SpeedSampled", .25f));
+        var sampler = new BSSpeedSamplerModifier
+        {
+            m_enable = true, m_name = "sampler", m_state = 7, m_direction = .5f,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [
+                    new() { m_bitIndex = -1, m_memberPath = "goalSpeed", m_variableIndex = 0 },
+                    new() { m_bitIndex = -1, m_memberPath = "speedOut", m_variableIndex = 1 }
+                ]
+            }
+        };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_modifier = sampler,
+            m_generator = new hkbBlenderGenerator
+            {
+                m_name = "ladder", m_flags = 16, m_indexOfSyncMasterChild = -1,
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter", m_variableIndex = 1 }]
+                },
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "walk" } },
+                    new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "run" } }
+                ]
+            }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g) => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        });
+        Assert.Throws<NotSupportedException>(() => new MachinePlayer(graph, vars, Resolve, int.Parse));
+        var player = new MachinePlayer(graph, vars, Resolve, int.Parse, speeds: new()
+        {
+            Entries = [new() { Key = 7, Records = [new() { Direction = .5f, Points = [new(1, 2)] }] }]
+        });
+        Assert.Equal(0, Assert.Single(player.InitialSpeedWrites).Value);
+        var first = player.Step(.0625f, []);
+        Assert.Equal(["walk", "run"], first.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal("walk", Assert.Single(first.Pose.Clocks).Clip);
+        Assert.Equal(.375f, vars.Real(1));
+        vars.Set(0, .25f);
+        var second = player.Step(.0625f, []);
+        Assert.Equal([.625f, .375f], player.Collect(0).Select(c => c.PoseWeight));
+        Assert.Equal(.125f, Assert.Single(second.SpeedWrites).Value);
+        Assert.Equal(0, sampler.m_speedOut);
+    }
+
+    [Fact]
     public void RetiringBlenderUpdatesOldLeavesWithoutActivatingNewOnes()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

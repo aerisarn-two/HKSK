@@ -179,6 +179,23 @@ The arithmetic is single precision. `FLT_EPSILON` is `2^-23`, not .NET's
 `float.Epsilon`. A degenerate segment returns `x_lo`. No sweep offset is
 applied at runtime.
 
+The [native sampler comparison](../tools/hksim/native_speed.py) runs the
+modifier's virtual update and the manager query, including the project
+lookup, with reconstructed array descriptors. `--stock` exercises all
+49 blocks, querying each stored Y and the midpoint from its predecessor
+(origin for the first), plus heading, range and missing-key controls.
+The synthetic block includes signed and adjacent large INT32 keys and
+three copies of key 7. The search stops at the matching midpoint, even
+for repeated state keys. `SpeedProjectBlock.Sample` implements this
+runtime rule; `Entry` is still a first-match lookup for editing.
+
+**Keep the exact input words when comparing runs.** On `DefaultFemale`,
+state 16, heading `0.05f`, adjacent goal values `140.0443878173828`
+and `140.04440307617188` return `156.5` and `999.5` respectively in
+1.7.104. Sending a decimal approximation of the double-precision
+midpoint can change which float reaches the query. The differential
+test transfers the actual input and output words from the native node.
+
 **Gameplay check.** For `DefaultFemale`, state 0, direction `0.99648553`
 wraps to forward. A goal of `47.662605` produced `76.343407` at modifier
 `+0x5C`. Changing point 3's `x` from `76` to `70` with `y` unchanged

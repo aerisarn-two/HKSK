@@ -313,6 +313,9 @@ data the game ships **`meshes/speeddatasinglefile.txt`** — binary after a text
 dirlist, 49 projects, a `(state, direction, goal speed) → speed` table for
 `BSSpeedSamplerModifier`. It is gated on `bUseSpeedSampler`, which the executable
 defaults to **1**, so the data is live and not, as it first appeared, dormant.
+In [machine replay](tools/hksim/README.md#state-local-modifiers), `speedCache`
+selects the merged file and `machine.speedWrites` shows when the sampler
+publishes each result relative to the child animation updates.
 
 A creature's speed is written down twice — in its RACE `MOVT` record and in its
 animations' root motion — and those are meant to agree, because `MOVT` is authored

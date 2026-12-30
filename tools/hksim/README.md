@@ -128,7 +128,8 @@ These are graph writes, not observations of the controller reading them.
 The state generator can be an `hkbModifierGenerator` around a direct clip
 or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
-`BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier` or a list of these, with distinct nodes
+`BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
+`BSSpeedSamplerModifier` or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable`.
@@ -163,6 +164,14 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   is true. `raised` is the event ID before suppression. An ID of −1
   disables that send but still updates the slot's history. A suppressed
   edge is consumed even though it never reaches the machine's FIFO.
+* `machine.speedWrites` traces the REAL `speedOut` binding. Supply
+  `"speedCache": "path/to/speeddatasinglefile.txt"` in the machine case
+  or use `"passThroughSpeed": true` to simulate a disabled database.
+  Without either, entry into a state containing a sampler fails. An
+  absent project or state in a supplied cache passes the goal through.
+  `state` is an INT32; `direction` and `goalSpeed` are REAL. Each input
+  can be stored or bound. `query` is null when activation or retirement
+  publishes an existing member rather than computing a new one.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -447,6 +456,8 @@ also require Python `lz4`. No game code is shipped.
 | 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 64 in-place controls and 99 cloned stock list bindings, 1,956 steps, 2,484 remapped copies and 2,106 lifecycle calls exact. |
 | 63207 `BB7020`, 63209 `BB7090`, 63210 `BB70C0`, 63213 `BB72F0`, 63218 `BB75C0` | [Counter and exit events](native_signals.py) with `--stock`: 324 sequences, 4,968 exact steps, 1,128 initial thresholds, 5,042 matching events, 1,943 counter sends and 838 exit sends. |
 | 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
+| 63306 `BBBA20` → 63823 `BDD870` → 63831 `BDDEC0` | [Speed sampler](native_speed.py): 233 synthetic queries; `--stock` adds 40,410 across 49 projects. Compared as raw float bits. |
+| 58510 → 59311 → 63306, 65237 | 136 schedules, 2,640 steps, 2,942 sampler updates and 4,446 ordered graph writes including activation. 380 ladder playing entries, maximum weight error 5.97e−8. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -613,6 +624,20 @@ The 29 active slots pair `bWantCastVoice` with `BeginCastVoice` (9),
 `BeginCastRight` (7), and `NotCasting` with `CastStop` (5). The test
 drives each input through two rising edges in an isolated machine. It
 does not test the AI decision or spell release.
+
+The speed fixture supplies one project bucket and arrays built from
+file-order points. Skyrim performs the pointer lookup, reference counting,
+signed state search, heading selection and inverse interpolation. Controls
+remove the singleton, miss the project or clear the runtime switch at
+`20C5CA8`. The fixture does not run the file loader or intern project names.
+
+In the wrapped ladder control, both clips start active with the graph
+parameter at 0.25. Modifier activation then publishes its stored `speedOut`.
+The first update reads that stored value in the blender before the sampler
+converts a goal of 0.75 to 0.375. The **next** update draws weights
+0.625/0.375 while the sampler publishes 0.125. During a fade a newer
+branch can write the same word before the older blender reads it.
+Do not impose a global one-frame delay or precompute all speed samples.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

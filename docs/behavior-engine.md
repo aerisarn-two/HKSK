@@ -476,6 +476,15 @@ The query itself was already read out of the game binary and lives in
 a ceiling that wraps, and past the last point the goal passes through unchanged.
 The engine only supplies the inputs and takes the answer.
 
+For temporal replay, pass `speeds:` to `MachinePlayer`. Use a project block
+from `SpeedDataFile` or an empty block for explicit pass-through.
+`InitialSpeedWrites` and `MachineFrame.SpeedWrites` preserve publication
+order. The sampler copies `speedOut` into a clone and publishes it on
+activation, computes a new answer on update and can republish the last
+answer on retirement. A blender inside the same wrapper updates first.
+It can read the previous result, while a later sibling sees the new one.
+The examples below use the steady-state evaluator.
+
 The deer, driven with `moveStart`, `Direction` 0, and the shipped table:
 
 | `Speed` | `SpeedSampled` | live clips |

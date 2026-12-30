@@ -58,6 +58,9 @@ try
     Dictionary<int, int[]> events = [];
     if (plan.RandomState.HasValue && plan.Events == null)
         throw new InvalidDataException("randomState requires machine event replay.");
+    if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
+        (plan.Events == null || plan.SpeedCache != null && plan.PassThroughSpeed))
+        throw new InvalidDataException("Use either speedCache or passThroughSpeed with machine event replay.");
     if (plan.VariableFrames != null && plan.Events == null)
     {
         if (project == null || !plan.Subtree || plan.Machine != null || plan.Events != null ||
@@ -78,7 +81,8 @@ try
             plan.Controls.Count != 0 || plan.Inputs.Count != 0 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
-        (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState);
+        (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
+            plan.SpeedCache, plan.PassThroughSpeed);
         if (plan.Initial != machine.InitialGenerator)
             throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
         if (plan.VariableFrames != null)
@@ -191,6 +195,8 @@ try
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
+        if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
+        if (plan.PassThroughSpeed) coverage.assumptions.Add("Speed sampler passes goalSpeed through");
     }
     if (project != null)
     {
@@ -306,6 +312,7 @@ try
                         modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
                         enables = step?.Enables ?? machine.InitialEnables,
                         signals = step?.Signals ?? machine.InitialSignals, edges = step?.Edges,
+                        speedWrites = step?.SpeedWrites ?? machine.InitialSpeedWrites,
                         randomState = words!.Space.RandomState,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
@@ -429,6 +436,8 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public bool Subtree { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
     public uint? RandomState { get; init; }
+    public string? SpeedCache { get; init; }
+    public bool PassThroughSpeed { get; init; }
     public Dictionary<int, Dictionary<string, double>>? VariableFrames { get; init; }
     public Dictionary<string, double> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }

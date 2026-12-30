@@ -11,6 +11,9 @@ public readonly record struct ModifierEvent(string Modifier, int EventId, bool W
 public readonly record struct ModifierSignal(string Modifier, int? Input, int? Raised, int? Seen, int? Threshold);
 public readonly record struct ModifierEdge(string Modifier, int Slot, bool Enabled, bool Value,
     bool Previous, bool Active, int? Raised, bool Suppressed);
+public readonly record struct SpeedQuery(int State, float Direction, float GoalSpeed);
+public readonly record struct SpeedWrite(string Modifier, ModifierPass Pass, string Variable,
+    float Value, SpeedQuery? Query);
 public enum EnableOperation { Copy, Activate, Deactivate }
 public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
@@ -118,6 +121,40 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case BSSpeedSamplerModifier sampler when context != null:
+                {
+                    var speeds = context.Speeds ?? throw new NotSupportedException(
+                        $"Supply SpeedData or explicit pass-through for {node.m_name}.");
+                    int state = Binding("state", VariableType.VARIABLE_TYPE_INT32);
+                    int direction = Binding("direction", VariableType.VARIABLE_TYPE_REAL);
+                    int goal = Binding("goalSpeed", VariableType.VARIABLE_TYPE_REAL);
+                    int output = Binding("speedOut", VariableType.VARIABLE_TYPE_REAL);
+                    if (output < 0) throw new NotSupportedException($"Expected bound speedOut on {node.m_name}.");
+                    float value = 0;
+                    // BBBB22 copies the stored output on cloning. Lifecycle callbacks
+                    // do nothing: activation and retirement publish the cached member.
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) value = context.InitialSpeed(sampler);
+                    });
+                    actions += (pass, _, _, publish) =>
+                    {
+                        SpeedQuery? query = null;
+                        if (pass == ModifierPass.Update)
+                        {
+                            int key = state < 0 ? sampler.m_state : words.Int(state);
+                            float heading = direction < 0 ? sampler.m_direction : words.Real(direction);
+                            float speed = goal < 0 ? sampler.m_goalSpeed : words.Real(goal);
+                            query = new(key, heading, speed);
+                            value = speeds.Sample(key, heading, speed);
+                            context.SaveSpeed(sampler, value);
+                        }
+                        if (!publish) return;
+                        words.Set(output, value);
+                        context.SpeedWrites.Add(new(node.m_name, pass, words.NameOf(output), value, query));
+                    };
+                    break;
+                }
                 case BSEventOnFalseToTrueModifier rising when context != null:
                 {
                     // This callback follows membership, not the enable lifecycle.

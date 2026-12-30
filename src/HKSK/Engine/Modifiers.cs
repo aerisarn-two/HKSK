@@ -80,9 +80,7 @@ public static class Modifiers
                     float direction = Bindings.RealOf(
                         sampler, "direction", sampler.m_direction, variables, properties);
 
-                    answer = speeds.Entry((uint)state) is { } entry
-                        ? entry.Sample(direction, goal)
-                        : goal;
+                    answer = speeds.Sample(state, direction, goal);
                 }
 
                 return Bindings.Write(sampler, "speedOut", answer, variables);

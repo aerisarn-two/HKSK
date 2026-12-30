@@ -14,6 +14,8 @@ def member_roles(native, pe):
         fields.extend([(0x19fce90 + 120*i, f"bEnableEvent{i+1}", 0x50 + 24*i, 1, 0),
                        (0x19fceb8 + 120*i, f"bVariableToTest{i+1}", 0x51 + 24*i, 1, 0)])
     fields += [(0x19cebe8, "selectedGeneratorIndex", 0x58, 3, 0),
+               (0x19fc2f0, "state", 0x50, 7, 0), (0x19fc318, "direction", 0x54, 11, 0),
+               (0x19fc340, "goalSpeed", 0x58, 11, 0), (0x19fc368, "speedOut", 0x5c, 11, 1),
                (0x19c8bc0, "enable", 0x48, 1, 0),
                (0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcd50, "alarmTimeSeconds", 0x50, 11, 0),

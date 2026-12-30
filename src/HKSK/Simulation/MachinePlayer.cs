@@ -1,3 +1,4 @@
+using HKSK.Cache;
 using HKSK.Engine;
 using HKX2;
 
@@ -24,6 +25,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierEvent[] ModifierEvents { get; init; } = [];
     public ModifierSignal[] Signals { get; init; } = [];
     public ModifierEdge[] Edges { get; init; } = [];
+    public SpeedWrite[] SpeedWrites { get; init; } = [];
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
@@ -66,6 +68,7 @@ public sealed class MachinePlayer
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
+    public IReadOnlyList<SpeedWrite> InitialSpeedWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -73,16 +76,17 @@ public sealed class MachinePlayer
     public PoseFrame Snapshot() => player.Snapshot();
 
     /// <summary>Use Skyrim's modifier clone semantics by default. Set <c>cloneModifiers</c>
-    /// to false only to replay an in-place graph without clone maps.</summary>
+    /// to false only to replay an in-place graph without clone maps. Supply the
+    /// project's speed block for speed samplers, or an empty block for pass-through.</summary>
     public MachinePlayer(hkbStateMachine machine, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
-        Properties? properties = null, bool cloneModifiers = true)
+        Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
-        modifierContext = new(properties ?? Properties.Empty, cloneModifiers);
+        modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -107,6 +111,7 @@ public sealed class MachinePlayer
         InitialWrites = writes.ToArray();
         InitialEnables = enables.ToArray();
         InitialSignals = modifierContext.Signals.ToArray();
+        InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
         Runtime.Nested = player.Nested?.Runtime;
     }
 
@@ -253,6 +258,7 @@ public sealed class MachinePlayer
         modifierEvents.Clear();
         modifierContext.Signals.Clear();
         modifierContext.Edges.Clear();
+        modifierContext.SpeedWrites.Clear();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
@@ -288,6 +294,7 @@ public sealed class MachinePlayer
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
             Edges = modifierContext.Edges.ToArray(),
+            SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
