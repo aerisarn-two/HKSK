@@ -417,6 +417,27 @@ membership bits, 3,426 clip updates, 216 seeks and 3,511 clocks agree
 exactly. Reciprocal square root uses Unicorn's initial estimate; physical
 CPU estimates can differ at a switch boundary.
 
+`RagdollMapper.Candidate(clip)` obtains the dense first pose of a direct
+zero-start clip, in the destination skeleton's model space. Build the mapper
+with the animation-to-ragdoll `hkaSkeletonMapperData`. `Map(local)` instead
+takes an already generated local pose. `BF1250` accumulates rotations and
+translations without scaling child offsets. `BECAA0` applies simple mappings
+in file order, rebuilds unmapped locals when requested, then `BF2340`
+replaces locked translations using the mapped parent and reference offset.
+Chain mappings are rejected.
+
+`native_mapper.py` compares both directions of all 92 chain-free mappers
+in `Skyrim - Animations.bsa` and six synthetic controls. The 3,705 source
+and 3,711 target transforms agree exactly. It also executes `B04330` from
+entry through return with no prebuilt utility, including temporary graph
+creation, activation, real clip generation with reversed track bindings,
+deactivation, disposal, mapping and candidate insertion. Across 52 activations
+the 1,984 mapped transforms and 104 keys match exactly. The clips contain
+two synthetic frames, using stock skeleton data for 46 of the activations.
+The output pass `ACDD80` normalizes the rotations **again** after clip
+sampling, even at time zero. Dragon and vampire brute use chains and are
+outside this comparison.
+
 #### Manual selectors
 
 `hkbManualSelectorGenerator` can be a root or a child, including under a

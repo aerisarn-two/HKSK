@@ -178,6 +178,11 @@ class Native:
                            (0xb19518, 0xbf2560), (0xb196de, 0xb19440), (0xb19763, 0xb297b0),
                            (0xb2982f, 0xaece40), (0xb29a82, 0xaa46d0),
                            (0xb04498, 0xbf5460), (0xb0473b, 0xbf5550), (0xb04871, 0xb04d20),
+                           (0xb046a2, 0xbf1250), (0xb04702, 0xbf1250), (0xb04726, 0xbecaa0),
+                           (0xb044d6, 0xad8310), (0xb04537, 0xaccb40), (0xb0454e, 0xacd180),
+                           (0xb04558, 0xacd630), (0xb0458d, 0xacb3d0), (0xb045ec, 0xacd1d0),
+                           (0xacd437, 0xacdd80), (0xacde51, 0xaece40),
+                           (0xbf1263, 0xbf17b0), (0xbed5f1, 0xbf2340),
                            (0xb048b8, 0xb04d20), (0xb048d5, 0xb01990), (0xb04d7d, 0xac6cb0),
                            (0xb04e30, 0xbf4090), (0xb04e93, 0xac9010), (0xb04ea9, 0xbf54a0),
                            (0xbf54b5, 0xbf57d0), (0xbf54c3, 0xbf5a40), (0xbf5a04, 0xaa4730),
@@ -272,8 +277,8 @@ class Native:
                        (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
-                       (0xaa6000, 0xaa8000), (0xad7000, 0xad8000), (0xadc000, 0xadd000),
-                       (0xbf1000, 0xbf5000), (0x183d000, 0x183e000),
+                       (0xaa6000, 0xaa8000), (0xad7000, 0xad9000), (0xadc000, 0xadd000),
+                       (0xbf1000, 0xbf5000), (0x183d000, 0x183e000), (0xbec000, 0xbee000),
                        (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
                        (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
                        (0x17c8000, 0x17c9000), (0x325a000, 0x325b000), (0x20bc000, 0x20bd000)]:
@@ -468,6 +473,8 @@ if __name__ == "__main__":
     result["machineTwists"] = list(native_twist.machines(native))
     from native_matching import vectors as matching
     result["matching"] = list(matching(native, args.stock))
+    from native_mapper import vectors as mappings
+    result["mappings"] = list(mappings(native, args.stock))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

@@ -1,5 +1,6 @@
 using System.Numerics;
 using HKX2;
+using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
@@ -51,15 +52,6 @@ public sealed class PoseMatcher
         Update(0, world, default);
     }
 
-    // The error feeds a strict time comparison. Even one ulp in a
-    // self-match can change the first eligible frame. Use the Unicorn
-    // RSQRT seed followed by Havok's single Newton refinement.
-    private static float ReciprocalRoot(float length)
-    {
-        float r = 1 / MathF.Sqrt(length);
-        return (.5f * r) * (3 - length * r * r);
-    }
-
     private static Vector3 Unit(Vector3 v)
     {
         float square = v.X * v.X + v.Y * v.Y + v.Z * v.Z;
@@ -86,18 +78,6 @@ public sealed class PoseMatcher
         return q * (.5f * ReciprocalRoot(d));
     }
 
-    // Vector3.Cross may contract to FMA. AE uses MULPS followed by SUBPS.
-    private static Vector3 Cross(Vector3 a, Vector3 b) =>
-        new(a.Y*b.Z - a.Z*b.Y, a.Z*b.X - a.X*b.Z, a.X*b.Y - a.Y*b.X);
-
-    private static Vector3 Rotate(Vector3 v, Quaternion q)
-    {
-        var u = new Vector3(q.X, q.Y, q.Z);
-        float dot = u.X*v.X + u.Y*v.Y + u.Z*v.Z;
-        var half = Cross(u, v) * q.W + ((q.W*q.W - .5f) * v + dot * u);
-        return half + half;
-    }
-
     // BF57D0 constructs the three columns. BF5A40 removes heading
     // about character up before BF54A0 compares the quaternion keys.
     private Quaternion Key(MatchPoints p)
@@ -110,10 +90,7 @@ public sealed class PoseMatcher
         var basis = a.Z >= MathF.Max(a.X, a.Y) ? Vector3.UnitX : a.Y >= a.X ? Vector3.UnitZ : Vector3.UnitY;
         var side = Unit(Cross(Rotate(basis, q), up));
         var heading = Frame(Cross(up, side), up, side);
-        var h = new Vector3(-heading.X, -heading.Y, -heading.Z);
-        var v = new Vector3(q.X, q.Y, q.Z);
-        return new(Cross(h, v) + v * heading.W + h * q.W,
-            heading.W*q.W - (h.X*v.X + h.Y*v.Y + h.Z*v.Z));
+        return Multiply(Quaternion.Conjugate(heading), q);
     }
 
     public void Dispatch(int eventId)

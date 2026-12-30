@@ -1398,6 +1398,77 @@ internal static class NativeComparison
                 if (pose.Has(i)) Match(pose.Local[i], native.Local[i], "pose");
             }
         }
+        foreach (var row in data.GetProperty("mappings").EnumerateArray())
+        {
+            static Matrix4x4 Pack(JsonElement t)
+            {
+                var a = t.Deserialize<float[]>()!;
+                return new(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                    a[8], a[9], a[10], a[11], 0, 0, 0, 0);
+            }
+            var mapper = new RagdollMapper(new()
+            {
+                m_skeletonA = new() { m_parentIndices = row.GetProperty("parents").Deserialize<short[]>()! },
+                m_skeletonB = new()
+                {
+                    m_parentIndices = row.GetProperty("target").Deserialize<short[]>()!,
+                    m_bones = row.GetProperty("locks").EnumerateArray().Select(v =>
+                        new hkaBone { m_lockTranslation = v.GetInt32() != 0 }).ToList(),
+                    m_referencePose = row.GetProperty("reference").EnumerateArray().Select(Pack).ToList()
+                },
+                m_keepUnmappedLocal = row.GetProperty("keep").GetBoolean(),
+                m_unmappedBones = row.GetProperty("missing").Deserialize<short[]>()!,
+                m_simpleMappings = row.GetProperty("pairs").EnumerateArray().Select(p =>
+                    new hkaSkeletonMapperDataSimpleMapping
+                    {
+                        m_boneA = p[0].GetInt16(), m_boneB = p[1].GetInt16(), m_aFromBTransform = Pack(p[2])
+                    }).ToList()
+            });
+            var local = row.GetProperty("pose").EnumerateArray().Select(Read).ToArray();
+            void Mapped(string name, JsonElement expected, BoneTransform[] actual)
+            {
+                if (actual.Length != expected.GetArrayLength()) throw new InvalidDataException(name);
+                for (int i = 0; i < actual.Length; i++)
+                {
+                    var t = Read(expected[i]);
+                    if (actual[i] != t) throw new InvalidDataException($"{name} bone {i}: {actual[i]} vs {t}");
+                    Check(name, Vector3.Distance(actual[i].Translation, t.Translation), 0);
+                }
+            }
+            Mapped("64104 source model", row.GetProperty("model"), mapper.SourceModel(local));
+            Mapped("64072 mapped model", row.GetProperty("result"), mapper.Map(local));
+            if (!row.TryGetProperty("activation", out var activation)) continue;
+            var bones = activation.GetProperty("bones").Deserialize<short[]>()!;
+            var matcher = new hkbPoseMatchingGenerator
+            {
+                m_worldFromModelRotation = Quaternion.Identity,
+                m_rootBoneIndex = bones[0], m_otherBoneIndex = bones[1], m_anotherBoneIndex = bones[2]
+            };
+            var sourceRig = new Skeleton { Name = "mapper", Bones = row.GetProperty("parents").EnumerateArray()
+                .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), BoneTransform.Identity)).ToArray() };
+            List<MatchPoints> points = [];
+            foreach (var first in activation.GetProperty("poses").EnumerateArray())
+            {
+                var motion = new MotionClip("candidate", sourceRig, new()
+                {
+                    Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = sourceRig.Count,
+                    TrackToBone = Enumerable.Range(0, sourceRig.Count).Reverse().Select(i => (short)i).ToArray(),
+                    Transforms = [.. first.EnumerateArray().Select(Read).Reverse(),
+                        .. Enumerable.Repeat(BoneTransform.Identity, sourceRig.Count)]
+                }, loop: false);
+                var mapped = mapper.Candidate(motion);
+                Mapped("59575 candidate pose", activation.GetProperty("mapped")[points.Count], mapped);
+                points.Add(MatchPoints.Read(matcher, mapped.Select(t => t.Translation).ToArray()));
+            }
+            var search = new PoseMatcher(matcher, Vector3.UnitZ, points, points[0]);
+            for (int i = 0; i < points.Count; i++)
+            {
+                var q = activation.GetProperty("keys")[i].Deserialize<float[]>()!;
+                var key = new Quaternion(q[0], q[1], q[2], q[3]);
+                if (key != search.Keys[i]) throw new InvalidDataException($"Generated key {i}: {key} vs {search.Keys[i]}");
+                Check("59575 generated key", (key - search.Keys[i]).Length(), 0);
+            }
+        }
         foreach (var row in data.GetProperty("twists").EnumerateArray())
         {
             var parents = row.GetProperty("parents").Deserialize<int[]>()!;
@@ -1738,7 +1809,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 212 : 202) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 216 : 206) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

@@ -1,0 +1,187 @@
+"""AE 59575 candidate preparation: 64104 twice, then 64072 with constraints = 2."""
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import STUB, graph_nodes
+from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
+
+
+def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, activation=None):
+    n, m = len(parents), len(target)
+    assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
+    assert len(pairs) <= 128 and len(missing) <= m
+    tracks = Tracks(native, [IDENTITY])
+    put = tracks.put
+    local, model, ref, out = 0x139000, 0x13b000, 0x13d000, 0x13e400
+    for data, indices, values, start, end in (
+            (NODE+256, parents, pose, local, model), (NODE+512, target, reference, ref, out)):
+        put(data, f"{len(indices)}h", *indices)
+        for i, t in enumerate(values):
+            put(start+i*48, "12f", *t)
+        native.call(0xbf1250, len(indices), data, start, end)
+    put(NODE+24, "QQI", NODE+1024, 0x136000, len(pairs))
+    put(NODE+64, "QI", 0x138000, len(missing))
+    put(NODE+128, "B", keep)
+    put(NODE+1024+24, "QIIQI", NODE+512, m, m, NODE+2048, m)
+    for i, lock in enumerate(locks):
+        put(NODE+2048+16*i+8, "B", lock)
+    for i, (a, b, offset) in enumerate(pairs):
+        put(0x136000+64*i, "hh12x12f", a, b, *offset)
+    if missing:
+        put(0x138000, f"{len(missing)}h", *missing)
+    put(native.stack+40, "I", 2)
+    native.call(0xbecaa0, NODE, model, ref, out)
+
+    def read(address, count):
+        return list(struct.iter_unpack("<12f", native.u.mem_read(address, count*48)))
+
+    result = dict(parents=parents, pose=pose, target=target, reference=reference, locks=locks,
+                  pairs=pairs, missing=missing, keep=bool(keep), model=read(model, n), result=read(out, m))
+    if activation is not None:
+        # Move the mapper to a separate arena before rebuilding the graph
+        # fixture. Keep pointer targets (indices, locks and pairs) outside
+        # the character and context area.
+        clone, poses, bones = activation
+        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference)
+    return result
+
+
+def activate(native, tracks, clone, poses, bones, parents, target, reference):
+    """Run the entire B04330, including temporary graph creation and disposal."""
+    graph, arena = 0x131000, 0x9d0000
+    n, m, count = len(parents), len(target), len(poses)
+    assert 1 <= count <= 4 and 3 <= m <= 64
+    u, put = native.u, tracks.put
+    u.mem_map(arena, 0x20000)
+    setup, data, rig, mapper, rag, skeleton = [arena+512*i for i in range(6)]
+    u.mem_write(mapper, bytes(u.mem_read(NODE, 144)))
+    u.mem_write(skeleton, bytes(u.mem_read(NODE+1024, 120)))
+    u.mem_write(NODE, bytes(512))
+    u.mem_write(0x13c000, bytes(0x4000))
+    put(mapper+24, "Q", skeleton)
+    put(skeleton+24, "Q", arena+3072)
+    put(skeleton+56, "QII", arena+4096, m, m)
+    put(arena+3072, f"{m}h", *target)
+    put(arena+3328, f"{m}i", *([-1]*m))
+    put(rag+48, "Q", arena+3328)
+    put(rag+64, "Q", skeleton)
+    put(rag+256+136, "Q", rag)
+    for i, t in enumerate(reference):
+        put(arena+4096+48*i, "12f", *t)
+    put(setup+32, "Q8xQ8xQ", rig, mapper, data)
+    put(data+48, "4f", 0, 0, 1, 0)
+    put(data+168, "f", 1)
+    put(rig+24, "QII", arena+3584, n, n)
+    put(rig+48, "I", n)
+    put(arena+3584, f"{n}h", *parents)
+    put(CHARACTER+0x22, "h", -1)
+    put(CHARACTER+48, "Q", rag+256)
+    put(CHARACTER+80, "Q", setup)
+    put(CHARACTER+128, "Q", arena+12288)
+    put(arena+12288, "QI", arena+12352, 128)
+    put(CONTEXT, "QQ", CHARACTER, graph)
+    tracks.graph([NODE])
+    put(STUB+32, "Q", native.machine_scratch)
+    put(native.base+0x325a808, "Q", 0x13f0c0)
+    clips = [0x13c010+0x210*i for i in range(count)]
+    graph_nodes(native, graph, [NODE], clips, [0]*count, False, [(1, 1, [])]*count, [], True)
+    if clone:
+        native.call(0xaccb40, graph)
+        instance = u.reg_read(x.UC_X86_REG_RAX)
+        u.mem_write(graph+224, bytes(u.mem_read(instance+224, 16)))
+    put(NODE, "Q", native.base+0x19de8b0)
+    put(NODE+88, "hh4xQII", -1, 0, arena+8192, count, count)
+    put(NODE+160, "8fii4h", 0, 0, 0, 1, 1, .2, .2, 0, 13, 11, *bones, 0)
+    for i, pose in enumerate(poses):
+        assert len(pose) == n
+        desc, keys = arena+8448+128*i, arena+16384+i*16384
+        mapping = arena+10240+256*i
+        put(arena+8192+8*i, "Q", desc)
+        put(desc+48, "Q8xff", clips[i], 1, 1)
+        put(0x13e100+128*i+32, "QII", mapping, n, n)
+        put(mapping, f"{n}h", *reversed(range(n)))
+        put(0x13e500+128*i+24, "I", n)
+        put(0x13e500+128*i+56, "QII", keys, 2*n, 2*n)
+        for j, t in enumerate(reversed(pose)):
+            put(keys+48*j, "12f", *t)
+            put(keys+48*(j+n), "12f", *IDENTITY)
+
+    mapped = []
+    def insert(u, addr, size, data):
+        p = u.reg_read(x.UC_X86_REG_RDX)
+        mapped.append(list(struct.iter_unpack("<12f", u.mem_read(p, 48*m))))
+    at = native.base+0xb0473b
+    hook = u.hook_add(UC_HOOK_CODE, insert, begin=at, end=at)
+    # Large track arrays need a larger continuous TLS scratch span. Keep
+    # the profiler cursor above it and check the same balanced start.
+    tls = 0x121000
+    saved = bytes(u.mem_read(tls+8, 32))
+    put(tls+8, "QQQQ", tls+0xe000, 0xd000, tls+0x1000, tls+0xe000)
+    native.call(0xb04330, NODE, CONTEXT, limit=500000)
+    u.mem_write(tls+8, saved)
+    u.hook_del(hook)
+    utility, = struct.unpack("<Q", u.mem_read(NODE+232, 8))
+    start, size = struct.unpack("<QI", u.mem_read(utility, 12))
+    assert count == len(mapped) == size
+    keys = [struct.unpack("<4f", u.mem_read(start+32*i, 16)) for i in range(count)]
+    assert struct.unpack("<Q", u.mem_read(CHARACTER+88, 8))[0] == graph
+    u.mem_unmap(arena, 0x20000)
+    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys)
+
+
+def unpack(data):
+    from reference_audit import inspect
+    base, objects, links = inspect(data)
+
+    def read(off, fmt):
+        return struct.unpack_from("<"+fmt, data, base+off)
+
+    def array(off):
+        count, = read(off+8, "i")
+        return links.get(off, 0), count
+
+    def rig(node):
+        start, n = array(node+24)
+        parents = read(start, f"{n}h")
+        pose = [read(links[node+56]+48*i, "12f") for i in range(n)]
+        locks = [read(links[node+40]+16*i+8, "B")[0] for i in range(n)]
+        return parents, pose, locks
+
+    for p, tag in objects.items():
+        if tag != "hkaSkeletonMapper" or array(p+48)[1]:
+            continue
+        parents, pose, _ = rig(links[p+16])
+        target, ref, locks = rig(links[p+24])
+        start, count = array(p+32)
+        pairs = [(*read(q, "hh"), read(q+16, "12f")) for q in range(start, start+count*64, 64)]
+        start, count = array(p+64)
+        yield parents, pose, target, ref, locks, pairs, read(start, f"{count}h"), read(p+128, "B")[0]
+
+
+def vectors(native, archive):
+    parents = [-1, 0, 0, 2, 1, 4]
+    target = [-1, 0, 1, 0, 2, 4, 3]
+    pose = [transform(.25*i, i*.43, i % 3) for i in range(len(parents))]
+    ref = [transform(-.1*i, i*.18, (i+1) % 3) for i in range(len(target))]
+    pairs = [(a, b, transform(a*.13, b*.37, b % 3)) for a, b in ((1, 0), (2, 1), (3, 4), (5, 1))]
+    for keep in (0, 1):
+        for locks in ([0]*7, [1]*7, [0, 1, 0, 1, 0, 1, 0]):
+            yield sample(native, parents, pose, target, ref, locks, pairs, [2, 3, 5, 6], keep,
+                         (keep, [pose, list(reversed(pose))], [0, 4, 1]))
+    if archive:
+        from reference_audit import members, payload
+        count = 0
+        with archive.open("rb") as stream:
+            for path, entry in list(members(stream)):
+                if not path.endswith(".hkx"):
+                    continue
+                data = payload(stream, *entry)
+                if b"hkaSkeletonMapper" not in data:
+                    continue
+                for args in unpack(data):
+                    count += 1
+                    test = None
+                    if len(args[0]) > len(args[2]) >= 3:
+                        test = (count % 2, [args[1], list(reversed(args[1]))], [0, 1, 2])
+                    yield sample(native, *args, activation=test)
+        assert count == 92
