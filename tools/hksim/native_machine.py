@@ -154,7 +154,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3):
+                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0):
     """65200 -> 58510. One shared clip or four distinct clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
@@ -178,7 +178,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             template = 0x13bc00 + 0x100*i
             put(0x139000 + (i+1)*0x500 + 64, "Q", template)
             put(template, "Q", native.base + 0x19e2d88)
-            put(template + 0x49, "B", mode)
+            put(template + 0x48, "BB", reentry, mode)
             put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
     # Select the initialized active-node rebuild path (60079 -> 59319).
     put(native.base + 0x3260f60, "B", 1)
@@ -286,13 +286,19 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         for i in range(len(targets)):
             effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
-        rows.append([word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
-                     updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()])
+        row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
+               updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
+        if starts is None and seconds:
+            data, count = struct.unpack("<QI", u.mem_read(clip + 0xe0, 12))
+            assert 0 <= count <= 2
+            row.append(struct.unpack("<f", u.mem_read(clip + 0xf4, 4))[0])
+            row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
+        rows.append(row)
     for hook in hooks:
         u.hook_del(hook)
     return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
                 rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction,
-                sync=sync, flags=flags, capacity=capacity)
+                sync=sync, flags=flags, capacity=capacity, reentry=reentry)
 
 
 def graph_vectors(native):
@@ -369,6 +375,16 @@ def graph_vectors(native):
         yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)],
                           [([1]*schedule.count(i), dt) for i in range(24)], [0]*4,
                           seconds=.5, mode=1, sync=pair*2, flags=flags, capacity=capacity)
+    for loop, reentry, mode, flags, rate, dt in itertools.product(
+            (False, True), range(4), (1, 2, 3), (0, 2), (.6, 1, 1.73), (.1, 1/30)):
+        yield graph_steps(native, [(0, 5), (.05, 6), (.3, 7)],
+                          [([1] if i in (2, 3, 4, 17) else [], dt) for i in range(24)],
+                          loop=loop, rate=rate, markers=(.15, .75), seconds=.5,
+                          mode=mode, fraction=.35, flags=[flags]*4, reentry=reentry)
+    # A clip trigger in the second FIFO pass leaves the effect live at age zero.
+    for loop, reentry, mode, flags in itertools.product((False, True), range(4), (1, 2, 3), (0, 2)):
+        yield graph_steps(native, [(.22, 1), (.1, 6)], [([], .1)]*14, loop=loop,
+                          markers=(.15, .75), seconds=.5, mode=mode, flags=[flags]*4, reentry=reentry)
 
 
 def vectors(native):

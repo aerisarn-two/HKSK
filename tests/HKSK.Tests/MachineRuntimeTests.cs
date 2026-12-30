@@ -128,6 +128,39 @@ public sealed class MachineRuntimeTests
     }
 
     [Theory]
+    [InlineData(Reentry.Reset, .1f)]
+    [InlineData(Reentry.Blend, .099999994f)]
+    public void SharedTriggerReentryCopiesTheSyncRecordButUsesOneControl(Reentry mode, float delta)
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect
+            {
+                m_duration = .5f, m_selfTransitionMode = (sbyte)mode, m_flags = 2,
+                m_toGeneratorStartTimeFraction = .35f, m_eventMode = (sbyte)TransitionEvents.IgnoreTo
+            } });
+        graph.m_states[1].m_generator = graph.m_states[0].m_generator;
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var clip = new MotionClip("shared", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, loop: false, points: [new("A", .15), new("B", .75)], cues: [new("restart", .22)]);
+        var player = new MachinePlayer(graph, Variables.Empty, _ => clip, _ => 1);
+        player.Step(.1f, []);
+        player.Step(.1f, []);
+        var restart = player.Step(.1f, []);
+        Assert.Equal(0, Assert.Single(restart.Pose.Clocks).Local);
+        Assert.Equal([0f], player.Runtime.ActiveAges);
+        Assert.Equal(mode == Reentry.Reset, restart.Activated.Length == 1);
+        Assert.Equal(mode == Reentry.Blend, restart.DestinationEchoes.Length == 1);
+        var step = player.Step(.1f, [], .1f);
+        Assert.Equal(delta, Assert.Single(step.EffectSteps));
+        Assert.Equal(delta, Assert.Single(step.ClipUpdates).Delta);
+        Assert.Equal(1, Assert.Single(step.Entries).Motion.Weight);
+        Assert.Empty(player.Runtime.ActiveTargets);
+    }
+
+    [Theory]
     [InlineData(TransitionEvents.Both, 2)]
     [InlineData(TransitionEvents.IgnoreFrom, 2)]
     [InlineData(TransitionEvents.IgnoreTo, 1)]

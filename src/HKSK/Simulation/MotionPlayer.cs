@@ -113,6 +113,7 @@ public sealed class MotionPlayer
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
     public int ActiveTransitions => layers.Count - 1;
     internal MotionClip Destination => layers[^1].Clip;
+    internal ClipClock DestinationClock => layers[^1].Clock!;
     internal Action<MotionClip, bool>? ActivationChanged { get; init; }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Clip == clip);
     public TransitionEvents DefaultEvents { get; init; }
@@ -221,10 +222,12 @@ public sealed class MotionPlayer
             !Enum.IsDefined(fade.Root) || !Enum.IsDefined(fade.Reentry) || !Enum.IsDefined(fade.Events))
             throw new ArgumentException("Invalid blending effect.");
         Layer previous = layers[^1];
-        if (nativeClocks && layers.Count == 1 && destination == previous.Clip &&
-            fade.Timing == Timing.Independent && entry == null && fade.StartFraction == 0)
+        if (nativeClocks && layers.Count == 1 && destination == previous.Clip && entry == null && markers == null)
         {
+            // B1B875/B1BB43: one child, no destination seek, even with flag 2.
+            if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
             previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds);
+            if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, true);
             previous.Time = previous.Clock.Cycles * destination.Duration + previous.Clock.Local;
             return;
         }
@@ -399,7 +402,8 @@ public sealed class MotionPlayer
 
     public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
 
-    internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, Span<ClipUpdate> updates = default)
+    internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, Span<ClipUpdate> updates = default,
+        GraphClock? sharedClock = null)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -435,8 +439,9 @@ public sealed class MotionPlayer
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
-                var info = GraphClock.From(layer.Clip, clock.Local);
+                var info = sharedClock ?? GraphClock.From(layer.Clip, clock.Local);
                 step = info.ChildStep(info, step);
+                if (sharedClock.HasValue) effectSteps[0] = step;
             }
             if (!updates.IsEmpty) updates[layers.Count - 1 - i] = new(layer.Clip.Name, step);
             clock.Advance(step, (float)layer.Rate, events);

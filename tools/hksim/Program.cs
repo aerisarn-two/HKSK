@@ -254,6 +254,7 @@ try
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps,
                         activated = step?.Activated, deactivated = step?.Deactivated,
+                        destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,
                         after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray()

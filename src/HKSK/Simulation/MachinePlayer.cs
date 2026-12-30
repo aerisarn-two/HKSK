@@ -17,6 +17,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public float[] EffectSteps { get; init; } = [];
     public string[] Activated { get; init; } = [];
     public string[] Deactivated { get; init; } = [];
+    public float DestinationElapsed { get; init; }
+    public PoseEcho[] DestinationEchoes { get; init; } = [];
 }
 
 /// <summary>
@@ -34,7 +36,7 @@ public sealed class MachinePlayer
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
     private int peak;
-    private bool sharedEffect;
+    private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
     public PoseFrame Snapshot() => player.Snapshot();
 
@@ -77,18 +79,22 @@ public sealed class MachinePlayer
         if (edge == null) return;
         var target = Clip(states[edge.m_toStateId]);
         var fade = edge.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
-        if (sharedEffect)
+        if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         bool same = player.Destination == target;
-        if (same && fade is { StartFraction: not 0 })
-            throw new NotSupportedException("Cannot seek a shared generator on re-entry.");
         if (player.ActiveTransitions > 0 && player.IsActive(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
-        sharedEffect = same && fade != null;
+        // B1BB97 copies the child's sync record. Blend re-entry resets the
+        // control after that child computed its sync time. Explicit reset
+        // instead reactivates the child during enumeration (B1B81D).
+        if (same && fade != null && fade.Reentry != Reentry.Reset)
+            sharedClock = GraphClock.From(target, player.DestinationClock.Local);
         // A cut between states that keep the very same generator active
         // does not activate a new clip or rewind the control.
         if (fade != null || !same)
             player.Transition(target, fade, targetState: edge.m_toStateId);
+        if (same && fade?.Reentry == Reentry.Reset)
+            sharedClock = GraphClock.From(target, player.DestinationClock.Local);
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
 
@@ -118,10 +124,10 @@ public sealed class MachinePlayer
         }
         var before = DispatchBatch();
         var entries = predictionOffset is float offset ? player.Collect(c => c.Cache, offset) : [];
-        var effectSteps = new float[player.ActiveTransitions];
-        var updates = new ClipUpdate[effectSteps.Length + 1];
-        var pose = player.Step(dt, machine: true, effectSteps, updates);
-        sharedEffect = false;
+        var effectSteps = new float[Runtime.ActiveCount];
+        var updates = new ClipUpdate[player.ActiveTransitions + 1];
+        var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock);
+        sharedClock = null;
         foreach (var cue in pose.Crossings)
         {
             if (cue.Suppressed) continue;
@@ -132,14 +138,16 @@ public sealed class MachinePlayer
         var initiated = Runtime.Update(dt, effectSteps);
         Apply(initiated);
         var after = DispatchBatch();
-        if (Runtime.ActiveCount != player.ActiveTransitions + (sharedEffect ? 1 : 0))
+        if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         if (initiated != null || after.Any(e => e.TargetState != null))
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates, EffectSteps = effectSteps,
-            Activated = activated.ToArray(), Deactivated = deactivated.ToArray()
+            Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
+            DestinationElapsed = player.DestinationClock.Elapsed,
+            DestinationEchoes = player.DestinationClock.Echoes.ToArray()
         };
     }
 }

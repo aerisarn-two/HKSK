@@ -294,7 +294,7 @@ class Tracks:
         rows = [struct.unpack("<ffffB", self.u.mem_read(OUTPUT + 0x108 + i*32, 17)) for i in range(n)]
         return dict(children=children, offset=offset, flags=flags, rows=rows)
 
-    def effect_entries(self, layers, offset):
+    def effect_entries(self, layers, offset, shared=False):
         # Use unique low address bits in graph()'s eight-bucket pointer map.
         nodes = [0x138000 + 0x210*i for i in range(len(layers) + 1)]
         effects = [0x139040 + 0x110*i for i in range(len(layers))]
@@ -310,11 +310,11 @@ class Tracks:
             effect = effects[i]
             self.put(effect, "Q", self.native.base + 0x19e2d88)
             self.put(effect + 0x58, "HBB", flags, 0, curve)
-            self.put(effect + 0x60, "QQ", effects[i-1] if i else nodes[0], nodes[i+1])
+            self.put(effect + 0x60, "QQ", effects[i-1] if i else nodes[0], nodes[0] if shared else nodes[i+1])
             self.put(effect + 0x80, "ff", remaining, age)
         n = self.visit(effects[-1], offset)
         rows = [struct.unpack("<ffffB", self.u.mem_read(OUTPUT + 0x108 + i*32, 17)) for i in range(n)]
-        return dict(layers=layers, offset=offset, rows=rows)
+        return dict(layers=layers, offset=offset, rows=rows, shared=shared)
 
     def event_mask(self, mode, project, same):
         self.put(NODE + 0x49, "BB", mode, project)
@@ -472,6 +472,8 @@ def track_vectors(native):
          for i in range(depth, 0, -1)], offset)
         for depth in (1, 2, 3) for flags in (0, 1, 4) for curve in range(4)
         for offset in (-.5, 0, .03125, .6, 1)]
+    stacks.extend(Tracks(native, [IDENTITY]).effect_entries([(0, .5, 0, flags)], offset, shared=True)
+                  for flags in (0, 1, 2, 4) for offset in (-.05, 0, .1, .6))
     masks = [Tracks(native, [IDENTITY]).event_mask(mode, project, same)
              for mode in range(4) for project in range(4) for same in (False, True)]
     return dict(weights=weights, blends=blends, transitions=transitions, clips=clips, caches=caches,
