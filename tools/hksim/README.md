@@ -55,7 +55,9 @@ step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
 state on entry. Use direct unbound clips or [live blender and selector trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
-children. Use disjoint trees without a destination start fraction.
+children. Use disjoint trees without a destination start fraction. A cut
+with no active effect may keep the same tree root under a new wrapper.
+Identity is the saved generator pointer, not a matching name or clip.
 Synchronized effects require synchronized tree roots with cyclic leaves
 and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
@@ -446,7 +448,8 @@ external events to the old membership, updates the tree and delivers clip
 cues to the new membership. A matching cue in that second pass sets
 `resetPending`; the seek happens on the next synchronization pass.
 Selector re-entry creates fresh matching state, even for an arm that was
-playing when it last deactivated.
+playing when it last deactivated. A cut replacing only the wrapper does
+not deactivate the selector. The matcher keeps the event it just received.
 
 `native_recovery.py` exercises AE 58510 with 24 selector schedules and
 the same 24 under a single-state machine, using actual matcher clones,
@@ -459,6 +462,25 @@ with `GetUpStart` on step 10, each clip sent its first two events on row
 to the outgoing arm. `Rest_ShoulderR` enters frozen on row 16; the blend
 to `Rest_RecoverR` starts on row 19. Its final two simultaneous cues
 arrive on row 47 as the selector re-enters the other arm.
+
+Another 24 two-state schedules combine complementary gates, a 0/0.125/0.5 s
+timer, a shared selector, a cut and the AE 65198 generation job. In all
+1,224 steps the state, powered force/mode and final world translation
+agree; peak quaternion distance is 5.97e-8 or less. `machine.getUps[].world`
+is the private result. The public `worldFromIdentity` includes the final
+track-0 quaternion normalization at `ACDE1C`.
+
+Historical 81aw control: start the root at `Falling`, substitute `Idle_1`
+for the destination course's `Ground` subtree and omit the standing
+modifier list. With a bone-3/external penetration at step 3 and
+`GetUpBegin` at step 12, 30 Hz, all six choices cut on row 28 without
+restarting the chosen clip. The .5 s timer crossed its threshold at
+.53333336 s. `Reanimated` or `Getup` and `AddCharacterControllerToWorld`
+arrived on row 51, `GetUpEnd` on row 89. The two-state native fixture
+agreed on all 510 matcher snapshots (rows 4–88) and 366 final world
+transforms (28–88). This verifies event timing with supplied contacts
+and poses; actual controller insertion and the standing subtree are outside
+the test.
 
 The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`

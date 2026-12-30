@@ -1308,6 +1308,37 @@ internal static class NativeComparison
         }
     }
 
+    private static void Handoff(hkbStateMachine machine, hkbGenerator shared, float alarm)
+    {
+        static hkbModifier Powered(float force, sbyte mode) => new hkbPoweredRagdollControlsModifier
+        {
+            m_enable = true, m_controlData = new() { m_maxForce = force, m_tau = .8f, m_damping = 1,
+                m_proportionalRecoveryVelocity = 2, m_constantRecoveryVelocity = 1 },
+            m_worldFromModelModeData = new() { m_poseMatchingBone1 = 1, m_poseMatchingBone2 = 2, m_mode = mode }
+        };
+        var first = machine.m_states[0];
+        first.m_generator = new hkbModifierGenerator
+        {
+            m_name = "physics", m_generator = shared, m_modifier = new hkbModifierList
+            {
+                m_enable = true, m_modifiers = [
+                    new hkbEventDrivenModifier { m_enable = true, m_activeByDefault = true,
+                        m_activateEventId = -1, m_deactivateEventId = 70, m_modifier = Powered(0, 4) },
+                    new hkbEventDrivenModifier { m_enable = true, m_activateEventId = 70, m_deactivateEventId = -1,
+                        m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
+                            Powered(200, 2), new hkbTimerModifier { m_enable = true,
+                                m_alarmTimeSeconds = alarm, m_alarmEvent = new() { m_id = 13 } }
+                        ] } }
+                ]
+            }
+        };
+        first.m_transitions = new() { m_transitions = [new() { m_eventId = 13, m_toStateId = 1, m_flags = 256 }] };
+        machine.m_states = [first, new() { m_enable = true, m_stateId = 1,
+            m_generator = new hkbModifierGenerator { m_name = "recover", m_generator = shared,
+                m_modifier = new hkbGetUpModifier { m_enable = true, m_groundNormal = Vector4.UnitZ,
+                    m_duration = 1, m_alignWithGroundDuration = .25f, m_otherBoneIndex = 1, m_anotherBoneIndex = 2 } } }];
+    }
+
     private static void Recovery(JsonElement cases, Action<string, double, double, double> check)
     {
         var rig = new Skeleton { Name = "recovery", Bones = Enumerable.Range(0, 3)
@@ -1367,15 +1398,20 @@ internal static class NativeComparison
             var bodies = new RagdollInput(mapper, Vector3.UnitZ, Sample(frames[0]));
             MachinePlayer? machine = null;
             BlenderPlayer? tree = null;
+            bool handoff = test.TryGetProperty("alarm", out var alarm);
             if (test.GetProperty("owner").GetBoolean())
-                machine = new(new()
+            {
+                var graph = new hkbStateMachine
                 {
                     m_maxSimultaneousTransitions = 3, m_syncVariableIndex = -1,
                     m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
                     m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
                     m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
                     m_states = [new() { m_enable = true, m_generator = selector }]
-                }, variables, Resolve, int.Parse, ragdoll: bodies);
+                };
+                if (handoff) Handoff(graph, selector, alarm.GetSingle());
+                machine = new(graph, variables, Resolve, int.Parse, ragdoll: bodies);
+            }
             else tree = BlenderPlayer.FromGenerator(selector, variables, Resolve, bodies);
             for (int i = 0; i < frames.GetArrayLength(); i++)
             {
@@ -1386,6 +1422,25 @@ internal static class NativeComparison
                 var inputs = f[1].Deserialize<int[]>()!;
                 float dt = f[2].GetSingle();
                 var step = i == 0 ? null : machine?.Step(dt, inputs);
+                if (handoff && step != null)
+                {
+                    var observed = row[13];
+                    var drive = step.Drives.SingleOrDefault();
+                    if (machine!.Runtime.Current.m_stateId != observed[0].GetInt32() ||
+                        drive?.Powered?[0]?.MaxForce != observed[5].Deserialize<float?>() ||
+                        drive?.WorldFromModel?.Mode != observed[6].Deserialize<sbyte?>() ||
+                        step.Timers.Any(t => t.Elapsed != observed[1].GetSingle()) ||
+                        step.GetUps.Length != observed[0].GetInt32() ||
+                        step.GetUps.Any(g => g.Elapsed != observed[2].GetSingle()) ||
+                        observed[3].GetSingle() != 0 || observed[4].GetInt32() != 0)
+                        throw new InvalidDataException($"Recovery handoff {i}: {observed} vs " +
+                            JsonSerializer.Serialize(new { step.Timers, step.Drives, step.GetUps }));
+                    check("58510 recovery handoff", machine.Runtime.Current.m_stateId, observed[0].GetInt32(), 0);
+                    var world = step.Pose.WorldFromIdentity!.Value;
+                    var native = Read(observed[7]);
+                    check("65198 recovery placement", Vector3.Distance(world.Translation, native.Translation), 0, 0);
+                    check("65198 recovery orientation", (world.Rotation-native.Rotation).Length(), 0, 0);
+                }
                 var frame = i == 0 ? tree?.Current : tree?.StepEvents(dt, inputs, int.Parse);
                 var m = machine?.Matches.Single() ?? frame!.Nodes.Single(n => n.Match != null).Match!;
                 if (m.Generator != (2*row[0].GetInt32()).ToString() || m.Playing != (row[1].GetInt32() != 0) ||
@@ -1639,11 +1694,6 @@ internal static class NativeComparison
                 player.Step(dt);
                 Check("59955 done", player.ActiveTransitions == 0 ? 1 : 0, i == steps ? 1 : 0);
             }
-        }
-        static BoneTransform Read(JsonElement row)
-        {
-            float[] a = row.Deserialize<float[]>()!;
-            return new(new(a[0], a[1], a[2]), new(a[4], a[5], a[6], a[7]), new(a[8], a[9], a[10]));
         }
         static GeneratorPose Pose(JsonElement values, bool additive = false)
         {
@@ -2124,7 +2174,13 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 240 : 230) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 243 : 233) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static BoneTransform Read(JsonElement row)
+    {
+        float[] a = row.Deserialize<float[]>()!;
+        return new(new(a[0], a[1], a[2]), new(a[4], a[5], a[6], a[7]), new(a[8], a[9], a[10]));
     }
 }

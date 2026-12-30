@@ -143,6 +143,7 @@ public sealed class BlenderPlayer
     public PoseMatcher? Matcher => root.Matcher;
     public IEnumerable<MatchState> Matches => active.OfType<Branch>().Select(b => b.State).OfType<MatchState>();
     internal Skeleton Rig => rig;
+    internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
@@ -253,7 +254,7 @@ public sealed class BlenderPlayer
             }).ToArray();
             return branch;
         }
-        return new((Branch)Visit(root, null, -1));
+        return new((Branch)Visit(root, null, -1)) { SavedRoot = root };
     }
 
     private BlenderPlayer(Branch root)

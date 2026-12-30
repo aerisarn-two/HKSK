@@ -84,7 +84,13 @@ public sealed class MachinePlayer
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
     public string InitialGenerator { get; }
-    public PoseFrame Snapshot() => player.Snapshot();
+    public PoseFrame Snapshot() => Publish(player.Snapshot());
+
+    // ACDD80 normalizes track 0 at ACDE1C, after the last modifier and
+    // effect. GetUpSample.World still records the private modifier output.
+    private static PoseFrame Publish(PoseFrame pose) => pose.WorldFromIdentity is { } world
+        ? pose with { WorldFromIdentity = world with { Rotation = MotionClip.Unit(world.Rotation) } }
+        : pose;
 
     /// <summary>Use Skyrim's modifier clone semantics by default. Set <c>cloneModifiers</c>
     /// to false only to replay an in-place graph without clone maps. Supply the
@@ -208,6 +214,18 @@ public sealed class MachinePlayer
         }
         if (Child(state.m_generator) is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group)
         {
+            // AF10B0 sees the same child pointer beneath the new wrapper.
+            // The outgoing matcher already received this event; keep its
+            // weights, mode, clip clocks and clone instead of reactivating.
+            if (fade == null && player.ActiveTransitions == 0 && player.DestinationTree is { } tree &&
+                ReferenceEquals(tree.SavedRoot, group))
+            {
+                var previous = player.DestinationModifiers;
+                player.DestinationModifiers = Activate(state.m_generator);
+                tree.RefreshSync();
+                previous?.Run(ModifierPass.Deactivate);
+                return;
+            }
             player.Transition(Tree(group), fade, edge.m_toStateId, Activate(state.m_generator));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
@@ -320,7 +338,7 @@ public sealed class MachinePlayer
             after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
             modifierEvents.Any(e => e.WasActive != e.Active))
             pose = player.Snapshot(pose.Crossings);
-        return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
+        return new(Publish(pose), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),

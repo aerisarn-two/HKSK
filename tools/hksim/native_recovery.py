@@ -9,7 +9,54 @@ from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, OUTPUT
 from native_tree import selector_binding, selector_node
 
 
-def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None):
+def handoff(tracks, graph, root, sm, table, state, bones, alarm, source_count, target_count):
+    """Two wrappers, one child pointer. Switch drive and start a timer
+    on 70. Its alarm (13) enters get-up through a cut, also playable externally."""
+    native, put = tracks.native, tracks.put
+    a = root+9216
+    first, second, group, free, matching, inner, idle, powered, timer, getup = [
+        a+256*i for i in range(10)]
+    for node, tag in ((first, 0x19de798), (second, 0x19de798), (group, 0x19e0e00),
+                      (free, 0x19e0040), (matching, 0x19e0040), (inner, 0x19e0e00),
+                      (idle, 0x19e17e8), (powered, 0x19e17e8), (timer, 0x19e1ef0), (getup, 0x19e0830)):
+        put(node, "Q", native.base+tag)
+        put(node+40, "B", 1)
+        put(node+66, "B5xB", 2, 1)
+        if node not in (first, second, timer, getup):
+            put(node+48, "Q", 1)
+        native.call(0xace570, graph, node)
+    put(first+72, "QQ", group, root)
+    put(second+72, "QQ", getup, root)
+    for node, x, y in ((group, free, matching), (inner, powered, timer)):
+        put(node+80, "QIIQQ", node+96, 2, 2, x, y)
+    put(free+80, "QiiB", idle, -1, 70, 1)
+    put(matching+80, "QiiB", inner, 70, -1, 0)
+    for node, force, mode in ((idle, 0, 4), (powered, 200, 2)):
+        put(node+80, "5f", force, .8, 1, 2, 1)
+        put(node+120, "3hb", *bones, mode)
+    put(timer+80, "f4xi", alarm, 13)
+    put(getup+80, "6f3h", 0, 0, 1, 0, 1, .25, *bones)
+    put(sm+152, "II", 2, 2)
+    put(table+8, "I", 2)
+    put(table+48, "QQ", 1, 1)
+    put(table+200, "Q", state+128)
+    put(state+80, "QQ", a+2560, first)
+    put(state+128+88, "Q", second)
+    put(state+128+104, "ifB", 1, 1, 1)
+    put(a+2576, "QII", a+2592, 1, 1)
+    put(a+2592, "ii8xii", -1, -1, -1, -1)
+    put(a+2640, "iiiihh", 13, 1, -1, -1, 0, 256)
+    put(CHARACTER+96, "Q", a+2816)
+    put(a+2832, "4f", 0, 0, 1, 0)
+    job = a+3072
+    put(job+16, "Q", job+128)
+    put(job+192, "QQQ", graph, CONTEXT, job+256)
+    put(native.stack+40, "3Q", 0, 21, 0)
+    native.call(0xad8310, job+256, source_count, target_count, 0)
+    return job, timer, getup
+
+
+def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -69,6 +116,12 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             put(graph+0x300+16*((sm >> 4) & 7), "QQ", sm, 0)
             native.call(0xace570, graph, sm)
             put(CONTEXT+24, "Q", queue)
+            if alarm is not None:
+                job, timer, getup = handoff(tracks, graph, root, sm, table, state, bones, alarm,
+                                            len(mapper[0]), len(mapper[2]))
+                data, = read(job+256, "Q")
+                fresh = bytes(u.mem_read(data, read(data, "I")[0]))
+                previous = None
         put(rag+16, "Q", root+3072)
         for j, index in enumerate(bones):
             body = root+4096+1024*j
@@ -116,6 +169,8 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             if owner:
                 count -= 1
                 assert read(records+144*count+88, "Q") == (sm,)
+                if alarm is not None:
+                    count = next(j+1 for j in range(count) if read(records+144*j+88, "Q") == (root,))
             assert read(records+144*(count-1)+88, "Q") == (root,)
             clocks = []
             for j in range(count-2):
@@ -131,6 +186,22 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             playing = [read(OUTPUT+264+32*k, "4f") for k in range(entries)]
             rows.append([*read(root+89, "b"), *read(matcher+208, "B3xiiffB"), weights,
                          clocks, updates.copy(), seeks.copy(), events.copy(), playing])
+            if alarm is not None and i:
+                # The output is caller-owned. Never carry a stale track into
+                # the next generation job after its writer has retired.
+                u.mem_write(data, fresh)
+                native.call(0xc41730, rdx=job, limit=500000)
+                def track(index):
+                    start, fraction = read(data+16*(index+1)+4, "h2xf")
+                    return data+start if fraction else None
+                drive, mode = track(6), track(7)
+                current, = read(sm+128, "i")
+                if previous is not None and current != previous[0] and rows[-2][0] == rows[-1][0]:
+                    assert previous[1] == matcher
+                previous = current, matcher
+                rows[-1].append([*read(sm+128, "i"), *read(timer+104, "f"), *read(getup+112, "ffB"),
+                                 read(drive, "f")[0] if drive else None, read(mode+6, "b")[0] if mode else None,
+                                 read(track(0), "12f")])
         for hook in hooks:
             u.hook_del(hook)
         return rows
@@ -159,3 +230,12 @@ def vectors(native):
             triggers = [[(t, e+j) for t, e in cues] for j in range(6)]
             rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls)
             yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls)
+        # A cold replacement matcher loses the playing event on the cut.
+        # Both event passes, changes of slot, moving targets and varied rates.
+        alarm = (.5, .125, 0)[k%3]
+        cues = [(.025, 40), (.125, 50)]
+        triggers = [[(t, e+j) for t, e in cues] for j in range(6)]
+        schedule = {3: [70], 6: [13] if k%4 == 0 else [], 29: [11], 37: [13]}
+        frames = [[frame[0], schedule.get(i, []), *frame[2:]] for i, frame in enumerate(frames)]
+        rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=True, controls=controls, alarm=alarm)
+        yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=True, controls=controls, alarm=alarm)

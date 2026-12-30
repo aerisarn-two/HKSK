@@ -121,6 +121,7 @@ public sealed class MotionPlayer
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
     public int ActiveTransitions => layers.Count - 1;
     internal MotionClip? Destination => layers[^1].Leaf;
+    internal BlenderPlayer? DestinationTree => layers[^1].Tree;
     internal ClipClock? DestinationClock => layers[^1].Clock;
     private GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);

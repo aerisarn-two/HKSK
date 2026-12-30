@@ -355,6 +355,14 @@ retains the order, including repeated seeks through an age-zero effect.
 first, file order within each tree). `PoseFrame.Clocks` instead follows
 pose composition from source to destination.
 
+For a cut without a live effect, `AF10B0` can retain the entire tree
+when two wrappers reference the same saved root. The prior dispatch
+has already switched the live matcher's mode. Replacing it with a new
+matcher would lose that event. A first-pass cut refreshes synchronization
+before the clip update. A timer-triggered second-pass cut changes generation
+immediately but the clip advances on the next step. See the [two-state
+recovery control](../tools/hksim/README.md#pose-matching).
+
 `MachinePlayer` also schedules [one nested machine](../tools/hksim/README.md#nested-machines)
 with direct clips and independent transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
