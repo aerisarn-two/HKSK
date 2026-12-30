@@ -122,11 +122,19 @@ These are graph writes, not observations of the controller reading them.
 ### State-local modifiers
 
 The state generator can be an `hkbModifierGenerator` around a direct clip
-or a supported blender tree. Use an enabled timer, `BSIsActiveModifier`,
-`hkbEvaluateExpressionModifier` or a list of these, with distinct nodes across active branches and zero
+or a supported blender tree. Use a timer, `BSIsActiveModifier`,
+`hkbEvaluateExpressionModifier` or a list of these, with distinct nodes
+across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
-bound enable flags, event payloads, property bindings and bit fields.
+event payloads, property bindings and bit fields.
 
+* `machine.enables` shows `enable` copies and lifecycle calls in order,
+  including the initial rebuild on row zero. A leaf may use its stored
+  flag or a graph BOOL. The binding set's `indexOfBindingToEnable` must
+  point at that member. Lists, outer event gates and inner timers of
+  a nested machine still require a fixed true flag. On reactivation a
+  timer starts at zero and the expression array gets fresh event history.
+  The child animation keeps running.
 * `machine.timers` shows each update in execution order. `hkbTimerModifier`
   and `BSTimerModifier` start at zero and fire on `old <= alarm < new`.
   An exact endpoint waits for the next positive step. A repeating Bethesda
@@ -372,7 +380,7 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
-| 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 316 sequences, 2,660 steps, 7,796 statement evaluations, 6,150 ordered word writes and 579 event requests exact. |
+| 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [333 two-machine sequences](native_nested.py), 7,041 exact steps, 16,217 ordered deliveries, 3,737 child updates, 459 activations and 459 deactivations. 10,589 playing entries, peak weight error 2.39e−7. |
 | Nested modifiers in the same fixture | 120 sequences, 2,856 steps, 1,026 timer updates, 1,616 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
@@ -381,6 +389,7 @@ also require Python `lz4`. No game code is shipped.
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
 | 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 10,655 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59711–59713 `B09AC0`, `B09AD0`, `B09B60` | 276 of those sequences use event gates. 11,346 exact dispatches with 1,794 changes of the active bit. |
+| 60022 `B1F750`, 59310–59313 `AEF0F0`–`AEF420` | [Leaf enables](native_modifiers.py): 224 bound sequences plus 12 disabled controls, 4,248 exact steps. 11,810 BOOL input copies and 7,368 activation/deactivation calls, including the initial rebuild. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -433,8 +442,9 @@ both assignment indices initially −1. It replays 268 distinct pairs of
 statement and saved event mode from those 266 strings, one at a time
 with synthetic REAL inputs. Another 48 scenarios exercise word conversion,
 limits, chained writes, all four event modes, repeated activation, cuts,
-fades and event-driven transitions. The hook at `B082C0` observes requests
-before suppression: 82 of 579 were not delivered. The fixture compares
+fades and event-driven transitions. Another 24 bind `enable`, including
+arrays that turn themselves off. The hook at `B082C0` observes requests
+before suppression: 194 of 1,035 were not delivered. The fixture compares
 both FIFO passes as well as the raw results, ordered writes and final words.
 These are isolated graph tests, not playback of the original owning graphs.
 
@@ -472,6 +482,14 @@ Skyrim's actual `hkClassMember` records. `AB1130` looks up
 resolved path and member type. `AF133C`, `AEF35A` and `B2A240` copy the
 outputs on activation, update and deactivation. A memory hook observes
 individual graph word stores, not just the last value.
+
+`AFF640` identifies the enable binding by index. `B1F7A3` copies the BOOL,
+and `B1F7C3` marks a change for rebuild. `AF131E` calls activation even
+when the copied flag is false (928 calls in the bound controls); `AF1330`
+then skips the output. `AEF0FF` dispatches using the cached member without
+copying bindings. `AEF1EE` reads it again at update. A falling edge with a
+live record publishes the deactivated output once. Retirement at `B2A1E0`
+skips inactive records; a live record copies inputs again before deactivation.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

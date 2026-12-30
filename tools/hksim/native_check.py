@@ -173,6 +173,8 @@ class Native:
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
+                           (0xaf130d, 0xadba30), (0xaef1ee, 0xadba30), (0xb2a21e, 0xadba30),
+                           (0xaef23f, 0xaef3c0), (0xaef308, 0xaef420), (0xaff654, 0xb1ecb0),
                            (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
                            (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
@@ -194,6 +196,7 @@ class Native:
                        (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
+                       (0x19c8000, 0x19c9000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
@@ -394,6 +397,8 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
+    from native_modifiers import enable_vectors
+    result["machineEnables"] = list(enable_vectors(native))
     from native_evaluate import vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     from native_nested import vectors as nested

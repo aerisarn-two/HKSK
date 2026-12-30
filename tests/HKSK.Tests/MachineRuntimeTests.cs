@@ -227,6 +227,58 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void BoundEnableUsesCachedValueForEventsAndRearmsTheWholeExpressionArray()
+    {
+        var graph = Machine();
+        var node = new hkbEvaluateExpressionModifier
+        {
+            m_name = "signals", m_enable = true,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = 0,
+                m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = 0 }]
+            },
+            m_expressions = new() { m_expressionsData =
+            [
+                new() { m_expression = "enabled = 0" },
+                new() { m_expression = "once if 1", m_eventMode = 0 },
+                new() { m_expression = "rise if 1", m_eventMode = 2 }
+            ] }
+        };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "loop" }, m_modifier = node
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_variableInfos = [new() { m_type = 0 }],
+                m_stringData = new() { m_variableNames = ["enabled"], m_eventNames = ["once", "rise"] }
+            }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.False(player.InitialEnables.Last().Enabled);
+        words.Set(0, 1);
+        var first = player.Step(.125f, [7]);
+        Assert.Equal([EnableOperation.Deactivate, EnableOperation.Copy, EnableOperation.Activate],
+            first.Enables.Select(e => e.Operation));
+        Assert.Equal([0, 1], first.After.Select(e => e.EventId));
+        Assert.False(words.Bool(0));
+        Assert.Empty(player.Step(.125f, []).Expressions);
+        words.Set(0, 1);
+        var resumed = player.Step(.125f, []);
+        Assert.Equal([0, 1], resumed.After.Select(e => e.EventId));
+        Assert.Equal(.375f, resumed.DestinationElapsed);
+        Assert.True(node.m_enable);
+    }
+
+    [Fact]
     public void RepeatedGateEventsRearmTheTimerWithoutRewindingTheClip()
     {
         var graph = Machine();

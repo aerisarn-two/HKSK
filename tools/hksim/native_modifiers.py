@@ -10,7 +10,8 @@ def member_roles(native, pe):
     """59474 after path lookup. Supply the actual hkClassMember, observe both direction flags."""
     u, base, put = native.u, native.base, native.movement.put
     fields = [(0x19fba70 + 80*i, f"bIsActive{i}", 0x50 + 2*i, 1, 1) for i in range(5)]
-    fields += [(0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
+    fields += [(0x19c8bc0, "enable", 0x48, 1, 0),
+               (0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcd50, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcda0, "resetAlarm", 0x68, 1, 0)]
     roles = {}
@@ -35,10 +36,11 @@ def member_roles(native, pe):
 
 
 class Probe:
-    def __init__(self, native, words, timers, gates):
+    def __init__(self, native, words, timers, gates, enabled=None):
         self.native, self.words, self.timers = native, words, timers
         self.updates, self.writes, self.elapsed = [], [], []
         self.gates, self.events = gates, []
+        self.enabled, self.enables, self.initial = enabled, [], None
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xb18fa0, 0xbbbd30)]
         for rva in (0xb190a2, 0xb190b2, 0xbbbe31, 0xbbbe41):
@@ -46,11 +48,25 @@ class Probe:
             self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.store, begin=at, end=at))
         if words:
             self.hooks.append(native.u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=words, end=words+3))
+        if enabled:
+            for rva in (0xb1f7a3, 0xaf131e, 0xaef3e5, 0xaef445, 0xb2a22f):
+                at = native.base + rva
+                self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.enable, begin=at, end=at))
         if gates:
             at = native.base + 0xb09b60
             self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.event, begin=at, end=at))
             at = native.base + 0xb09bbb
             self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.event_end, begin=at, end=at))
+
+    def enable(self, u, address, size, data):
+        rva = address - self.native.base
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        if rva == 0xb1f7a3:
+            if node-0x48 in self.enabled:
+                self.enables.append((self.enabled[node-0x48], 0, u.reg_read(x.UC_X86_REG_R8B)))
+        elif node in self.enabled:
+            op = 1 if rva in (0xaf131e, 0xaef3e5) else 2
+            self.enables.append((self.enabled[node], op, u.mem_read(node+0x48, 1)[0]))
 
     def event(self, u, address, size, data):
         gate = u.reg_read(x.UC_X86_REG_RCX)
@@ -76,12 +92,18 @@ class Probe:
                              if address == self.native.base + 0xbbbd30 else 0))
 
     def begin(self, value=None):
+        if self.enabled and self.initial is None:
+            self.initial = [self.enables.copy(), self.writes.copy()]
+        self.enables.clear()
         self.updates.clear()
         self.elapsed.clear()
         self.writes.clear()
         self.events.clear()
         if self.words and value is not None:
-            self.native.movement.put(self.words, "I", value)
+            if self.enabled:
+                self.native.movement.put(self.words, "II", *value)
+            else:
+                self.native.movement.put(self.words, "I", value)
 
     def snapshot(self):
         read = self.native.u.mem_read
@@ -92,7 +114,13 @@ class Probe:
             table, = struct.unpack("<Q", read(timer, 8))
             offset = 0x6c if table == self.native.base + 0x1a04df8 else 0x68
             final.append(struct.unpack("<f", read(timer + offset, 4))[0])
-        return [self.updates.copy(), self.elapsed.copy(), word, self.writes.copy(), self.events.copy(), final]
+        result = [self.updates.copy(), self.elapsed.copy(), word, self.writes.copy(), self.events.copy(), final]
+        if self.enabled:
+            result.append(self.enables.copy())
+            if self.initial:
+                result.append(self.initial)
+                self.initial = []
+        return result
 
     def close(self):
         for hook in self.hooks:
@@ -104,6 +132,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
     wrappers, timers, fields, gates = [], [], [], []
+    enabled = {}
     for i, state in enumerate(states):
         root = arena_start + i*0x400
         group, timer, latch = root+0x100, root+0x200, root+0x300
@@ -146,6 +175,14 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
+        for key, node, name in (("timer", timer, str(i)), ("latch", latch, f"latch{i}")):
+            if key in spec.get("disabled", []):
+                put(node + 0x48, "B", 0)
+            elif key in spec.get("enable", []):
+                enabled[node] = name
+                put(node + 0x48, "B", spec["stored"])
+                if key == "timer" and not i:
+                    fields.append((node, *native.modifier_roles["enable"]))
     if not fields:
         return wrappers, Probe(native, None, timers, gates)
     arena = 0x13f300
@@ -156,7 +193,48 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         bindings = arena + 1024 + j*256
         put(bindings + 0x24, "B", output)
         put(bindings + 64 + 0x1c, "ibBBBB", 0, -1, 0, kind, 0, output)
-    return wrappers, Probe(native, words, timers, gates)
+        node, offset = fields[j][:2]
+        if node in enabled:
+            index = int(offset != 0x48)
+            if index and spec["first"]:
+                native.u.mem_write(bindings+104, bytes(native.u.mem_read(bindings+64, 40)))
+                index = 0
+            count = 1 + int(offset != 0x48)
+            put(bindings + 24, "IIi", count, count, index)
+            target = 0 if spec["shared"] else 1
+            member, kind, output = native.modifier_roles["enable"]
+            put(bindings + 64 + index*40 + 16, "iiiibBBBB", member+1, 0, 0, target, -1, 0, kind, 0, output)
+    if enabled:
+        put(arena + 512 + 10, "B", 0)
+        put(words + 4, "I", spec["initial"])
+    return wrappers, Probe(native, words, timers, gates, enabled)
+
+
+def enable_vectors(native):
+    shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
+              (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
+    for targets, reverse, fade, mode, initial, gate in itertools.product(
+            ("timer", "latch", "both", "shared", "disabled"),
+            (False, True), (None, 0, 2), (1, 2, 3), (0, 1), (False, True)):
+        if fade is None and mode != 1:
+            continue
+        if targets == "disabled" and (initial or mode != 1):
+            continue
+        spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, shared=targets == "shared",
+                    stored=1-initial, initial=initial, first=not reverse)
+        if targets == "disabled":
+            spec["disabled"] = ["timer", "latch"]
+        else:
+            spec["enable"] = ["timer", "latch"] if targets == "both" else ["timer" if spec["shared"] else targets]
+        if gate:
+            spec["gate"] = [7, 8, True]
+        values = [0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0]
+        schedule = {3: [8, 7], 4: [1], 6: [1], 8: [8], 9: [7, 1], 14: [1], 16: [8, 7]}
+        frames = [(schedule.get(i, []), .0625, [i % 2, value] if "enable" in spec else i % 2)
+                  for i, value in enumerate(values)]
+        yield graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                          sync=shapes, modifiers=spec)
 
 
 def vectors(native):

@@ -366,6 +366,15 @@ An outer `hkbEventDrivenModifier` can gate the modifier or its list.
 and whether it changed membership. Gate changes trigger an active-list
 rebuild between events, including repeated events in the same pass.
 
+For a leaf with `enable` bound to a graph BOOL, distinguish the graph
+word, the modifier's last input copy and the active record's lifecycle
+bit. `MachinePlayer.InitialEnables` and `MachineFrame.Enables` show
+the copies and actual calls. A FIFO event uses the cached flag. The
+next update reads the word again immediately before that leaf. An
+expression can therefore disable a later leaf in the same update;
+writing its own flag does not interrupt the current statement array.
+Reactivation resets the timer or expression history without a clip seek.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
 on an axis. `blendParameter` selects and interpolates adjacent keys. An

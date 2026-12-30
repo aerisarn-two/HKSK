@@ -8,36 +8,45 @@ public readonly record struct TimerUpdate(string Modifier, float Delta, float El
 public enum ModifierPass { Activate, Update, Deactivate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
+public enum EnableOperation { Copy, Activate, Deactivate }
+public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
     string? Variable, int? Word, int? Raised, bool Suppressed);
 
 /// <summary>One activation of a state-local modifier generator. The saved nodes are immutable.</summary>
 internal sealed class StateModifiers
 {
-    private readonly List<Action<ModifierPass, float, bool>> actions = [];
+    private readonly List<Action<ModifierPass, float, bool>> leaves = [];
+    private readonly List<Action> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
     private bool active = true, requested = true;
     public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
-        List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions)
+        List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
+        List<ModifierEnable> enables)
     {
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
         void Add(hkbModifier node)
         {
-            if (!Nodes.Add(node) || !node.m_enable)
-                throw new NotSupportedException($"Expected distinct enabled modifiers: {node.m_name}.");
+            if (!Nodes.Add(node))
+                throw new NotSupportedException($"Expected distinct modifiers: {node.m_name}.");
             var bindings = new Dictionary<string, int>();
             if (node.m_variableBindingSet is { } set)
-                foreach (var b in set.m_bindings)
+            {
+                if (set.m_indexOfBindingToEnable < -1 || set.m_indexOfBindingToEnable >= set.m_bindings.Count)
+                    throw new NotSupportedException($"Invalid enable binding on {node.m_name}.");
+                for (int i = 0; i < set.m_bindings.Count; i++)
                 {
-                    if (set.m_indexOfBindingToEnable != -1 || b.m_bitIndex != -1 ||
+                    var b = set.m_bindings[i];
+                    if ((set.m_indexOfBindingToEnable == i) != (b.m_memberPath == "enable") || b.m_bitIndex != -1 ||
                         b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
                         (uint)b.m_variableIndex >= words.Count ||
                         !bindings.TryAdd(b.m_memberPath, b.m_variableIndex))
                         throw new NotSupportedException($"Unsupported binding {node.m_name}.{b.m_memberPath}.");
                 }
+            }
             int Binding(string path, VariableType type)
             {
                 if (!bindings.Remove(path, out int index)) return -1;
@@ -45,6 +54,17 @@ internal sealed class StateModifiers
                     throw new NotSupportedException($"Wrong variable type for {node.m_name}.{path}.");
                 return index;
             }
+            int enable = Binding("enable", VariableType.VARIABLE_TYPE_BOOL);
+            if (node is hkbModifierList list)
+            {
+                if (!node.m_enable || enable >= 0 || bindings.Count != 0)
+                    throw new NotSupportedException($"Expected an enabled, unbound modifier list: {node.m_name}.");
+                foreach (var child in list.m_modifiers) Add(child);
+                return;
+            }
+            // One lifecycle per leaf, including multi-output latches and expression arrays.
+            Action<ModifierPass, float, bool>? actions = null;
+            bool publish = true;
             void Timer(float alarm, hkbEventProperty signal, bool reset)
             {
                 if (signal.m_payload != null || signal.m_id < -1)
@@ -52,7 +72,7 @@ internal sealed class StateModifiers
                 int threshold = Binding("alarmTimeSeconds", VariableType.VARIABLE_TYPE_REAL);
                 int repeat = node is BSTimerModifier ? Binding("resetAlarm", VariableType.VARIABLE_TYPE_BOOL) : -1;
                 float elapsed = 0;
-                actions.Add((pass, delta, suppressed) =>
+                actions += (pass, delta, suppressed) =>
                 {
                     if (pass == ModifierPass.Activate) elapsed = 0;
                     if (pass != ModifierPass.Update) return;
@@ -73,7 +93,7 @@ internal sealed class StateModifiers
                         if (repeating) elapsed -= at;
                     }
                     timers.Add(new(node.m_name, delta, elapsed, repeating, raised, suppressed));
-                });
+                };
             }
             switch (node)
             {
@@ -94,7 +114,7 @@ internal sealed class StateModifiers
                         if (index < 0)
                             throw new NotSupportedException($"Unresolved expression target: {data.m_expression}.");
                         bool raised = false, previous = false;
-                        actions.Add((pass, _, suppressed) =>
+                        actions += (pass, _, suppressed) =>
                         {
                             if (pass == ModifierPass.Activate) raised = previous = false;
                             if (pass != ModifierPass.Update) return;
@@ -119,11 +139,8 @@ internal sealed class StateModifiers
                             previous = positive;
                             expressions.Add(new(node.m_name, ordinal, BitConverter.SingleToInt32Bits(value),
                                 target, target == null ? null : words.Word(index), signal, suppressed));
-                        });
+                        };
                     }
-                    break;
-                case hkbModifierList list:
-                    foreach (var child in list.m_modifiers) Add(child);
                     break;
                 case hkbTimerModifier t:
                     Timer(t.m_alarmTimeSeconds, t.m_alarmEvent, false);
@@ -139,17 +156,19 @@ internal sealed class StateModifiers
                     foreach (var binding in active.m_variableBindingSet?.m_bindings ?? [])
                     {
                         string path = binding.m_memberPath;
+                        if (path == "enable") continue;
                         if (path.Length != 10 || !path.StartsWith("bIsActive", StringComparison.Ordinal)) break;
                         int slot = path[^1] - '0';
                         if ((uint)slot >= inverted.Length) break;
                         int index = Binding(path, VariableType.VARIABLE_TYPE_BOOL);
                         bool invert = inverted[slot];
-                        actions.Add((pass, _, _) =>
+                        actions += (pass, _, _) =>
                         {
+                            if (!publish) return;
                             bool value = (pass != ModifierPass.Deactivate) != invert;
                             words.Set(index, value ? 1 : 0);
                             writes.Add(new(node.m_name, pass, words.NameOf(index), value));
-                        });
+                        };
                     }
                     break;
                 default:
@@ -157,6 +176,42 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
+            if (enable < 0 && node.m_enable)
+            {
+                if (actions != null) leaves.Add(actions);
+                return;
+            }
+            bool enabled = node.m_enable, live = false;
+            void Lifetime(bool entering, bool output)
+            {
+                live = entering;
+                if (enable >= 0) enables.Add(new(node.m_name,
+                    entering ? EnableOperation.Activate : EnableOperation.Deactivate, enabled));
+                publish = output;
+                actions?.Invoke(entering ? ModifierPass.Activate : ModifierPass.Deactivate, 0, false);
+            }
+            // 59310 uses the last copied member, without binding passes.
+            onEvent.Add(() => { if (live != enabled) Lifetime(enabled, false); });
+            leaves.Add((pass, delta, suppressed) =>
+            {
+                if (pass == ModifierPass.Deactivate && !live) return;
+                bool previous = enabled;
+                if (enable >= 0)
+                {
+                    enabled = words.Bool(enable);
+                    enables.Add(new(node.m_name, EnableOperation.Copy, enabled));
+                }
+                // AF131E activates even disabled leaves; AF133C gates only the output.
+                if (pass == ModifierPass.Activate) Lifetime(true, enabled);
+                else if (pass == ModifierPass.Deactivate) Lifetime(false, true);
+                else if (enabled)
+                {
+                    if (!live) Lifetime(true, false);
+                    publish = true;
+                    actions?.Invoke(pass, delta, suppressed);
+                }
+                else if (live) Lifetime(false, previous); // AEF315 publishes only on a falling edge.
+            });
         }
         if (wrapper.m_modifier is hkbEventDrivenModifier driven)
         {
@@ -175,6 +230,7 @@ internal sealed class StateModifiers
     // to the old active list (including the state machine) has completed.
     public bool Receive(int id, List<ModifierEvent> trace)
     {
+        if (active) foreach (var action in onEvent) action();
         if (gate == null) return false;
         if (id == (active ? gate.m_deactivateEventId : gate.m_activateEventId)) requested = !active;
         trace.Add(new(gate.m_name, id, active, requested));
@@ -192,6 +248,6 @@ internal sealed class StateModifiers
     public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
     {
         if (!active) return;
-        foreach (var action in actions) action(pass, dt, suppressed);
+        foreach (var action in leaves) action(pass, dt, suppressed);
     }
 }

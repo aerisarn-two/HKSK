@@ -460,7 +460,8 @@ transitions from external events, clip cues, state notifications and timer
 alarms. [Expression conditions](docs/behavior-engine.md#skyrim-expression-semantics)
 follow Skyrim's operator precedence and typed word reads. State-local
 `BSIsActiveModifier` outputs and expression assignments are visible to later
-statements in the same step. Expression events support all four send modes. The
+statements in the same step. Expression events support all four send modes.
+Timers, expression arrays and active flags can bind `enable` to a graph BOOL. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.
 
 ## Fidelity

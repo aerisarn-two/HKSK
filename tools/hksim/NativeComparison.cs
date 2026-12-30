@@ -57,6 +57,24 @@ internal static class NativeComparison
         };
         timer.m_enable = true;
         timer.m_name = index.ToString();
+        if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
+        if (spec.TryGetProperty("enable", out var targets))
+        {
+            foreach (var target in targets.EnumerateArray())
+            {
+                hkbModifier node = target.GetString() == "timer" ? timer : latch;
+                node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
+                var set = node.m_variableBindingSet ??= new();
+                int position = spec.GetProperty("first").GetBoolean() ? 0 : set.m_bindings.Count;
+                set.m_indexOfBindingToEnable = position;
+                set.m_bindings = set.m_bindings.ToList();
+                set.m_bindings.Insert(position, new()
+                {
+                    m_memberPath = "enable", m_bitIndex = -1,
+                    m_variableIndex = spec.GetProperty("shared").GetBoolean() ? 0 : 1
+                });
+            }
+        }
         return Wrapped(new hkbModifierList
         {
             m_enable = true,
@@ -119,6 +137,7 @@ internal static class NativeComparison
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
             }
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
+            bool enables = wrapped && spec.TryGetProperty("enable", out _);
             if (evaluate)
             {
                 var types = spec.GetProperty("types").Deserialize<sbyte[]>()!;
@@ -146,6 +165,11 @@ internal static class NativeComparison
                     m_modifier = new hkbEvaluateExpressionModifier
                     {
                         m_enable = true, m_name = j.ToString(),
+                        m_variableBindingSet = !spec.TryGetProperty("enableIndex", out var index) ? null : new()
+                        {
+                            m_indexOfBindingToEnable = 0,
+                            m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = index.GetInt32() }]
+                        },
                         m_expressions = new()
                         {
                             m_expressionsData = spec.GetProperty("expressions")[j].EnumerateArray()
@@ -163,8 +187,10 @@ internal static class NativeComparison
                 if (!trees)
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
-                        m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
+                        m_data = new() { m_variableInfos = Enumerable.Range(0, enables ? 2 : 1).Select(_ =>
+                            new hkbVariableInfo { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }).ToArray() }
                     });
+                if (enables) variables.Set(1, spec.GetProperty("initial").GetInt32());
                 if (!nested) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
             }
             MotionClip Resolve(hkbClipGenerator node)
@@ -245,6 +271,11 @@ internal static class NativeComparison
                     if (frame[2].ValueKind == JsonValueKind.Array)
                         for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
                     else variables.Set(0, frame[2].GetSingle());
+                }
+                else if (enables)
+                {
+                    variables.Set(0, frame[2][0].GetInt32());
+                    variables.Set(1, frame[2][1].GetInt32());
                 }
                 else if (wrapped && !nested) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
@@ -342,7 +373,27 @@ internal static class NativeComparison
                         (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
                     var received = expected[4].EnumerateArray().Select(v =>
                         new ModifierEvent(v[0].ToString(), v[1].GetInt32(), v[2].GetInt32() != 0, v[3].GetInt32() != 0));
-                    if (!nested && !spec.TryGetProperty("gate", out _))
+                    if (enables)
+                    {
+                        void Verify(IReadOnlyList<ModifierEnable> log, JsonElement records)
+                        {
+                            if (!log.SequenceEqual(records.EnumerateArray().Select(v =>
+                                new ModifierEnable(v[0].ToString(), (EnableOperation)v[1].GetInt32(), v[2].GetInt32() != 0))))
+                                throw new InvalidDataException($"Graph step {i}, enable {spec}: native {records}, managed " +
+                                    JsonSerializer.Serialize(log));
+                            for (int j = 0; j < log.Count; j++)
+                                check(log[j].Operation == EnableOperation.Copy ? "60022 enable" : "59311 lifecycle",
+                                    log[j].Enabled ? 1 : 0, records[j][2].GetInt32(), 0);
+                        }
+                        if (i == 1)
+                        {
+                            Verify(player.InitialEnables, expected[7][0]);
+                            if (!player.InitialWrites.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[7][1].Deserialize<int[]>()!))
+                                throw new InvalidDataException($"Initial output mismatch: {spec}");
+                        }
+                        Verify(result.Enables, expected[6]);
+                    }
+                    else if (!nested && !spec.TryGetProperty("gate", out _))
                     {
                         foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
                         foreach (var e in result.After)
@@ -357,7 +408,9 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    check(nested ? "58510 nested wrapper" : "58510 modifier graph", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                    check(nested ? "58510 nested wrapper" : enables || spec.TryGetProperty("disabled", out _)
+                        ? "58510 enable graph" : "58510 modifier graph",
+                        result.Seeks.Length, seekRow.GetArrayLength(), 0);
                     for (int j = 0; j < result.ModifierEvents.Length; j++)
                         check("59713 gate dispatch", result.ModifierEvents[j].EventId, expected[4][j][1].GetInt32(), 0);
                     for (int j = 0; j < result.Timers.Length; j++)
@@ -752,6 +805,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("machineEnables"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
@@ -1158,7 +1212,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 151 : 144) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 154 : 147) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

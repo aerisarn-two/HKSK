@@ -22,6 +22,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
+    public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
     public NestedLifetime[] NestedLifetimes { get; init; } = [];
@@ -53,12 +54,14 @@ public sealed class MachinePlayer
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
     private readonly List<ModifierEvent> modifierEvents = [];
+    private readonly List<ModifierEnable> enables = [];
     private readonly List<ExpressionUpdate> expressions = [];
     private readonly List<NestedLifetime> lifetimes = [];
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
     public NestedState? Nested => player.Nested?.State;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
+    public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -94,6 +97,7 @@ public sealed class MachinePlayer
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
+        InitialEnables = enables.ToArray();
         Runtime.Nested = player.Nested?.Runtime;
     }
 
@@ -111,7 +115,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions);
+        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables);
         if (player.SharesModifiers(group))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
@@ -238,6 +242,7 @@ public sealed class MachinePlayer
         timers.Clear();
         writes.Clear();
         modifierEvents.Clear();
+        enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
         nestedUpdates.Clear();
@@ -267,6 +272,7 @@ public sealed class MachinePlayer
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             Expressions = expressions.ToArray(),
+            Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
             DestinationElapsed = player.DestinationClock?.Elapsed,

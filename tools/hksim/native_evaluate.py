@@ -31,6 +31,12 @@ class Probe:
             for ptr in (root, node):
                 put(ptr + 0x28, "B", 1)
             put(node + 0x48, "B7xQ", 1, array)
+            if "enableIndex" in spec:
+                bindings = ROOT + 0x4000 + 128*i
+                put(node + 16, "Q", bindings)
+                put(bindings + 16, "QIIi", bindings + 64, 1, 1, 0)
+                offset, kind, output = native.modifier_roles["enable"]
+                put(bindings + 80, "iiiibBBBB", offset+1, 0, 0, spec["enableIndex"], -1, 0, kind, 0, output)
             expressions = spec["expressions"][i]
             put(array, "Q", native.base + 0x19dfc58)
             put(array + 16, "QII", data, len(expressions), len(expressions))
@@ -42,6 +48,7 @@ class Probe:
                 put(data + 24*j, "QiiB", ptr, -1, -1, mode)
                 ptr += (len(raw) + 2) & ~1
         self.count = len(spec["types"])
+        self.formats = ["f" if kind == 4 else "i" for kind in spec["types"]]
         info = graph + 0x600
         put(graph + 0x88, "Q", info)
         put(info + 0x78, "Q", STRINGS)
@@ -102,7 +109,7 @@ class Probe:
 
     def begin(self, value):
         inputs = value if isinstance(value, list) else [value]
-        self.native.movement.put(VALUES + 64, f"{len(inputs)}f", *inputs)
+        self.native.movement.put(VALUES + 64, "".join(self.formats[:len(inputs)]), *inputs)
         self.runtime.clear()
         self.writes.clear()
         self.results.clear()
@@ -141,6 +148,17 @@ def vectors(native):
         frames = [([], .125, val) for val in (-1, 0, 1, 1, 1, 1, 0, 0, 1, -1, 0)]
         yield graph_steps(native, [(0, 10), (.5, 15)], frames, [0]*4, seconds=duration,
                           mode=suppression, modifiers=spec)
+    for mode, suppression, self_disable in itertools.product(range(4), (1, 2, 3), (False, True)):
+        # A statement can close its own enable, including for the next branch
+        # in this same update. The rest of the array still runs.
+        spec = dict(variables=["input", "enabled"], types=[4, 0], enableIndex=1,
+                    events=["unused", "go", "a", "b", "c", "d"], limits=False,
+                    expressions=[[("enabled = input" if self_disable else "input = input", 0),
+                                  (f"{event} if 1", mode), (f"{event} if input", mode)]
+                                 for event in "abcd"])
+        values = [1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1]
+        frames = [([1] if i in (3, 5, 9) else [], .0625, [int(i % 3 != 0), v]) for i, v in enumerate(values)]
+        yield graph_steps(native, [], frames, [0]*4, seconds=.25, mode=suppression, modifiers=spec)
     # Keep the entire saved statement, including the target and event mode.
     for (kind, text), modes in getattr(native, "expression_sources", {}).items():
         if kind != "hkbExpressionDataArray":
