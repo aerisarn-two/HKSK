@@ -126,13 +126,15 @@ or a supported blender tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier` or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
-event payloads, property bindings and bit fields.
+event payloads, bit fields and property bindings other than BOOL `enable`.
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
   including the initial rebuild on row zero. A leaf may use its stored
   flag or a graph BOOL. The binding set's `indexOfBindingToEnable` must
-  point at that member. Lists, outer event gates and inner timers of
-  a nested machine still require a fixed true flag. On reactivation a
+  point at that member. Leaves and modifier lists can also use a
+  character BOOL, resolved by name from the project's character file.
+  Lists require a fixed flag or property. Outer event gates and inner
+  timers of a nested machine require a fixed true flag. On reactivation a
   timer starts at zero and the expression array gets fresh event history.
   The child animation keeps running.
 * `machine.timers` shows each update in execution order. `hkbTimerModifier`
@@ -390,6 +392,7 @@ also require Python `lz4`. No game code is shipped.
 | 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 10,655 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59711–59713 `B09AC0`, `B09AD0`, `B09B60` | 276 of those sequences use event gates. 11,346 exact dispatches with 1,794 changes of the active bit. |
 | 60022 `B1F750`, 59310–59313 `AEF0F0`–`AEF420` | [Leaf enables](native_modifiers.py): 224 bound sequences plus 12 disabled controls, 4,248 exact steps. 11,810 BOOL input copies and 7,368 activation/deactivation calls, including the initial rebuild. |
+| 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 163 sequences, 1,956 steps, 3,582 remapped copies and 2,106 lifecycle calls exact. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -490,6 +493,22 @@ then skips the output. `AEF0FF` dispatches using the cached member without
 copying bindings. `AEF1EE` reads it again at update. A falling edge with a
 live record publishes the deactivated output once. Retirement at `B2A1E0`
 skips inactive records; a live record copies inputs again before deactivation.
+
+The character fixture supplies separate symbol maps with synthetic global
+IDs. `AA6A60` fills the reverse map. `B1ED2D` maps a graph property index
+to a global ID, then `AA6960` looks up ID + 1 in the character map. The
+hook checks the resulting character index in `R9D` as well as the BOOL.
+`--stock` adds the nine saved list bindings from each of eleven copies
+of `quadrupedbehavior.hkx`, with the corresponding character property
+tables. Of 99 bindings, 48 change index. Ten sets select one list each;
+the DLC02 boar selects none. These isolated controls replace the list
+contents with an observable timer and latch, not the original creature AI.
+
+`B13630`/`B13650` omit a disabled list's children. Once an enabled list
+runs its default update, `AD21E0` sets bit 0 at node +30. `ACBF23`
+then skips the list's own update and input copy, even on a later visit.
+The children keep updating. Activation and retirement can still copy
+the list's bindings. The skip bit belongs to a player, not the saved HKX.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

@@ -36,11 +36,12 @@ def member_roles(native, pe):
 
 
 class Probe:
-    def __init__(self, native, words, timers, gates, enabled=None):
+    def __init__(self, native, words, timers, gates, enabled=None, prop=None):
         self.native, self.words, self.timers = native, words, timers
         self.updates, self.writes, self.elapsed = [], [], []
         self.gates, self.events = gates, []
         self.enabled, self.enables, self.initial = enabled, [], None
+        self.property_index = prop["character"][0].index(prop["local"][prop["slot"]]) if prop else None
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xb18fa0, 0xbbbd30)]
         for rva in (0xb190a2, 0xb190b2, 0xbbbe31, 0xbbbe41):
@@ -63,6 +64,9 @@ class Probe:
         node = u.reg_read(x.UC_X86_REG_RCX)
         if rva == 0xb1f7a3:
             if node-0x48 in self.enabled:
+                # R9D is the actual remapped word index, not just its BOOL value.
+                if self.property_index is not None:
+                    assert u.reg_read(x.UC_X86_REG_R9D) == self.property_index
                 self.enables.append((self.enabled[node-0x48], 0, u.reg_read(x.UC_X86_REG_R8B)))
         elif node in self.enabled:
             op = 1 if rva in (0xaf131e, 0xaef3e5) else 2
@@ -175,17 +179,22 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
-        for key, node, name in (("timer", timer, str(i)), ("latch", latch, f"latch{i}")):
+        for key, node, name in (("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")):
             if key in spec.get("disabled", []):
                 put(node + 0x48, "B", 0)
             elif key in spec.get("enable", []):
                 enabled[node] = name
                 put(node + 0x48, "B", spec["stored"])
-                if key == "timer" and not i:
+                if key == "list" or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
     if not fields:
         return wrappers, Probe(native, None, timers, gates)
-    arena = 0x13f300
+    prop = spec.get("property")
+    if prop:
+        from native_properties import install
+        install(native, graph, prop)
+    arena = 0x921000 if prop else 0x13f300
+    assert len(fields) <= (12 if prop else 9)
     words, _ = bind_reals(put, graph, [f[0] for f in fields], [[f[1]] for f in fields], arena)
     put(words, "I", 0)
     put(arena + 512 + 4, "B", 0)  # BOOL
@@ -201,13 +210,13 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 index = 0
             count = 1 + int(offset != 0x48)
             put(bindings + 24, "IIi", count, count, index)
-            target = 0 if spec["shared"] else 1
+            target = prop["slot"] if prop else 0 if spec["shared"] else 1
             member, kind, output = native.modifier_roles["enable"]
-            put(bindings + 64 + index*40 + 16, "iiiibBBBB", member+1, 0, 0, target, -1, 0, kind, 0, output)
+            put(bindings + 64 + index*40 + 16, "iiiibBBBB", member+1, 0, 0, target, -1, int(bool(prop)), kind, 0, output)
     if enabled:
         put(arena + 512 + 10, "B", 0)
         put(words + 4, "I", spec["initial"])
-    return wrappers, Probe(native, words, timers, gates, enabled)
+    return wrappers, Probe(native, words, timers, gates, enabled, prop)
 
 
 def enable_vectors(native):

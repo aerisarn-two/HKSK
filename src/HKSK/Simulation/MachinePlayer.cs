@@ -55,6 +55,7 @@ public sealed class MachinePlayer
     private readonly List<ModifierWrite> writes = [];
     private readonly List<ModifierEvent> modifierEvents = [];
     private readonly List<ModifierEnable> enables = [];
+    private readonly ModifierContext modifierContext;
     private readonly List<ExpressionUpdate> expressions = [];
     private readonly List<NestedLifetime> lifetimes = [];
     private readonly List<NestedUpdate> nestedUpdates = [];
@@ -70,11 +71,13 @@ public sealed class MachinePlayer
 
     public MachinePlayer(hkbStateMachine machine, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
-        TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null)
+        TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
+        Properties? properties = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
+        modifierContext = new(properties ?? Properties.Empty);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -115,7 +118,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables);
+        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables, modifierContext);
         if (player.SharesModifiers(group))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);

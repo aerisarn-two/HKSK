@@ -227,6 +227,60 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CharacterListUsesGraphNameAndSkipsTheListUpdateAfterItsFirstEnabledStep()
+    {
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "loop" },
+            m_modifier = new hkbModifierList
+            {
+                m_enable = false, m_name = "deer",
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = 0,
+                    m_bindings = [new()
+                    {
+                        m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = 0,
+                        m_bindingType = (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY
+                    }]
+                },
+                m_modifiers = [new hkbTimerModifier
+                {
+                    m_enable = true, m_name = "timer", m_alarmTimeSeconds = .125f, m_alarmEvent = new() { m_id = 7 }
+                }]
+            }
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_characterPropertyInfos = [new() { m_type = 0 }],
+                m_stringData = new() { m_characterPropertyNames = ["IsDeer"] }
+            }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var properties = Properties.Of(new hkbCharacterData
+        {
+            m_stringData = new() { m_characterPropertyNames = ["IsBear", "IsDeer"] },
+            m_characterPropertyInfos = [new() { m_type = 0 }, new() { m_type = 0 }],
+            m_characterPropertyValues = new() { m_wordVariableValues = [new(), new() { m_value = 1 }] }
+        });
+        MachinePlayer Open(Properties values) => new(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, properties: values);
+        Assert.Throws<NotSupportedException>(() => Open(Properties.Empty));
+        var player = Open(properties);
+        Assert.True(Assert.Single(player.Step(.125f, []).Enables).Enabled);
+        var second = player.Step(.125f, []);
+        Assert.Empty(second.Enables);
+        Assert.Equal(7, Assert.Single(second.After).EventId);
+        Assert.Single(Open(properties).Step(.125f, []).Enables);
+    }
+
+    [Fact]
     public void BoundEnableUsesCachedValueForEventsAndRearmsTheWholeExpressionArray()
     {
         var graph = Machine();

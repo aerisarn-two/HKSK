@@ -52,7 +52,11 @@ class Native:
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
+        for slot, function in ((8, 0xb13630), (9, 0xb13650)):
+            if pe.qword(base + 0x19e0e00 + 8 * slot) != base + function:
+                raise ValueError(("hkbModifierList", slot))
         for tag, table, activate, update, deactivate in (
+            ("hkbModifierList", 0x19e0e00, 0xad20d0, 0xad21e0, 0xad20e0),
             ("hkbTimerModifier", 0x19e1ef0, 0xb18f90, 0xb18fa0, 0xad20e0),
             ("BSTimerModifier", 0x1a04df8, 0xbbbd20, 0xbbbd30, 0xad20e0),
             ("BSIsActiveModifier", 0x1a04618, 0xbb8550, 0xbb8590, 0xbb85a0),
@@ -175,6 +179,7 @@ class Native:
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
                            (0xaf130d, 0xadba30), (0xaef1ee, 0xadba30), (0xb2a21e, 0xadba30),
                            (0xaef23f, 0xaef3c0), (0xaef308, 0xaef420), (0xaff654, 0xb1ecb0),
+                           (0xaff558, 0xb00070), (0xb1ed6c, 0xaa6960),
                            (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
                            (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
@@ -399,6 +404,8 @@ if __name__ == "__main__":
     result["machineModifiers"] = list(modifiers(native))
     from native_modifiers import enable_vectors
     result["machineEnables"] = list(enable_vectors(native))
+    from native_properties import vectors as properties
+    result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     from native_nested import vectors as nested

@@ -275,6 +275,14 @@ and the same holds for property indices. `iState_DeerDefault` is 20 in the deer'
 own file and 10 in the shared one, and it is the deer's that the speed tables are
 numbered by.
 
+For temporal playback, pass `properties: Properties.Of(characterData)`
+to `MachinePlayer`. The Skyrim adapter does this when it opens a machine.
+`enable` accepts a character BOOL on a modifier list or a supported leaf.
+The graph supplies the property **name and type**, the character supplies
+the value. For example, `IsDeer` moves from graph slot 5 to character
+slot 6; `IsCow` moves from 3 to 16. An unresolved property is an error.
+See the [isolated native checks](../tools/hksim/native_properties.py).
+
 Held by `TheDeersStateFollowsItsSpeed`: the deer's `iState` is **20 at rest and 21
 at speed 300**, through `iMovementSpeed = cond((Speed < 100), 0, 1)` and
 `iState = iState_DeerDefault + iMovementSpeed`.

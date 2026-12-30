@@ -57,29 +57,35 @@ internal static class NativeComparison
         };
         timer.m_enable = true;
         timer.m_name = index.ToString();
+        var list = new hkbModifierList
+        {
+            m_enable = true, m_name = $"list{index}",
+            m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
+        };
         if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
         if (spec.TryGetProperty("enable", out var targets))
         {
             foreach (var target in targets.EnumerateArray())
             {
-                hkbModifier node = target.GetString() == "timer" ? timer : latch;
+                hkbModifier node = target.GetString() switch
+                {
+                    "timer" => timer, "latch" => latch, "list" => list, _ => throw new InvalidDataException()
+                };
                 node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
                 var set = node.m_variableBindingSet ??= new();
                 int position = spec.GetProperty("first").GetBoolean() ? 0 : set.m_bindings.Count;
                 set.m_indexOfBindingToEnable = position;
                 set.m_bindings = set.m_bindings.ToList();
+                bool prop = spec.TryGetProperty("property", out var property);
                 set.m_bindings.Insert(position, new()
                 {
                     m_memberPath = "enable", m_bitIndex = -1,
-                    m_variableIndex = spec.GetProperty("shared").GetBoolean() ? 0 : 1
+                    m_bindingType = (sbyte)(prop ? BindingType.BINDING_TYPE_CHARACTER_PROPERTY : BindingType.BINDING_TYPE_VARIABLE),
+                    m_variableIndex = prop ? property.GetProperty("slot").GetInt32() : spec.GetProperty("shared").GetBoolean() ? 0 : 1
                 });
             }
         }
-        return Wrapped(new hkbModifierList
-        {
-            m_enable = true,
-            m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
-        });
+        return Wrapped(list);
     }
 
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
@@ -138,6 +144,7 @@ internal static class NativeComparison
             }
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
             bool enables = wrapped && spec.TryGetProperty("enable", out _);
+            Properties? properties = null;
             if (evaluate)
             {
                 var types = spec.GetProperty("types").Deserialize<sbyte[]>()!;
@@ -184,7 +191,32 @@ internal static class NativeComparison
             }
             else if (wrapped)
             {
-                if (!trees)
+                if (spec.TryGetProperty("property", out var prop))
+                {
+                    var character = prop.GetProperty("character");
+                    static hkbVariableInfo[] Infos(JsonElement kinds) => kinds.EnumerateArray()
+                        .Select(k => new hkbVariableInfo { m_type = k.GetSByte() }).ToArray();
+                    properties = Properties.Of(new hkbCharacterData
+                    {
+                        m_stringData = new() { m_characterPropertyNames = character[0].Deserialize<string[]>()! },
+                        m_characterPropertyInfos = Infos(character[2]),
+                        m_characterPropertyValues = new()
+                        {
+                            m_wordVariableValues = character[1].EnumerateArray()
+                                .Select(v => new hkbVariableValue { m_value = v.GetInt32() }).ToArray()
+                        }
+                    });
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new()
+                        {
+                            m_stringData = new() { m_characterPropertyNames = prop.GetProperty("local").Deserialize<string[]>()! },
+                            m_characterPropertyInfos = Infos(prop.GetProperty("localTypes")),
+                            m_variableInfos = [new() { m_type = 0 }, new() { m_type = 0 }]
+                        }
+                    });
+                }
+                else if (!trees)
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
                         m_data = new() { m_variableInfos = Enumerable.Range(0, enables ? 2 : 1).Select(_ =>
@@ -260,7 +292,7 @@ internal static class NativeComparison
             }
             else if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
-            var player = new MachinePlayer(graph, variables, Resolve, int.Parse);
+            var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
@@ -382,7 +414,8 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Graph step {i}, enable {spec}: native {records}, managed " +
                                     JsonSerializer.Serialize(log));
                             for (int j = 0; j < log.Count; j++)
-                                check(log[j].Operation == EnableOperation.Copy ? "60022 enable" : "59311 lifecycle",
+                                check(properties != null ? "60016 property lifecycle" :
+                                    log[j].Operation == EnableOperation.Copy ? "60022 enable" : "59311 lifecycle",
                                     log[j].Enabled ? 1 : 0, records[j][2].GetInt32(), 0);
                         }
                         if (i == 1)
@@ -408,9 +441,10 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    check(nested ? "58510 nested wrapper" : enables || spec.TryGetProperty("disabled", out _)
-                        ? "58510 enable graph" : "58510 modifier graph",
-                        result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                    string metric = properties != null ? "58510 property graph" :
+                        nested ? "58510 nested wrapper" :
+                        enables || spec.TryGetProperty("disabled", out _) ? "58510 enable graph" : "58510 modifier graph";
+                    check(metric, result.Seeks.Length, seekRow.GetArrayLength(), 0);
                     for (int j = 0; j < result.ModifierEvents.Length; j++)
                         check("59713 gate dispatch", result.ModifierEvents[j].EventId, expected[4][j][1].GetInt32(), 0);
                     for (int j = 0; j < result.Timers.Length; j++)
@@ -806,6 +840,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
+        Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
@@ -1212,7 +1247,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 154 : 147) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 156 : 149) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

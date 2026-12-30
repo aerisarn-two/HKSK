@@ -79,7 +79,7 @@ internal sealed class SkyrimProject
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = InitialWords(initial);
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
-            g => DirectClip(g, clips, liveInputs: true)), variables);
+            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data)), variables);
     }
 
     public Fade Effect(string name)

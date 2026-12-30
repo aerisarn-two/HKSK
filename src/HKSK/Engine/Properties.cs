@@ -63,7 +63,7 @@ public sealed class Properties
         for (int i = 0; i < names.Count; i++)
         {
             properties._words[names[i]] = i < values.Count ? values[i].m_value : 0;
-            properties._types[names[i]] = i < infos.Count
+            properties._types[names[i]] = i < infos.Count && i < values.Count
                 ? (VariableType)infos[i].m_type
                 : VariableType.VARIABLE_TYPE_INT32;
         }
@@ -73,6 +73,12 @@ public sealed class Properties
 
     /// <summary>Whether the character declares it.</summary>
     public bool Has(string name) => _words.ContainsKey(name);
+
+    internal bool TryBool(string name, out bool value)
+    {
+        value = _words.TryGetValue(name, out int word) && word != 0;
+        return _types.TryGetValue(name, out var type) && type == VariableType.VARIABLE_TYPE_BOOL;
+    }
 
     /// <summary>The value as a real, whatever it is declared as.</summary>
     public float AsReal(string name)

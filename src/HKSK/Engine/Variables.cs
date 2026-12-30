@@ -23,15 +23,18 @@ public sealed class Variables
     private readonly Dictionary<string, int> _byName;
     private readonly VariableSpace _space;
     private readonly string[] _propertyNames;
+    private readonly VariableType[] _propertyTypes;
     private readonly string[] _eventNames;
     private readonly int[] _minimum, _maximum;
 
     private Variables(int[] words, VariableType[] types, string[] names,
                       VariableSpace? space = null, string[]? propertyNames = null,
-                      string[]? eventNames = null, int[]? minimum = null, int[]? maximum = null)
+                      string[]? eventNames = null, int[]? minimum = null, int[]? maximum = null,
+                      VariableType[]? propertyTypes = null)
     {
         _names = names;
         _propertyNames = propertyNames ?? [];
+        _propertyTypes = propertyTypes ?? [];
         _eventNames = eventNames ?? [];
         _minimum = minimum ?? [];
         _maximum = maximum ?? [];
@@ -76,7 +79,8 @@ public sealed class Variables
             [.. data?.m_stringData?.m_characterPropertyNames ?? []],
             [.. data?.m_stringData?.m_eventNames ?? []],
             data?.m_wordMinVariableValues.Select(v => v.m_value).ToArray(),
-            data?.m_wordMaxVariableValues.Select(v => v.m_value).ToArray());
+            data?.m_wordMaxVariableValues.Select(v => v.m_value).ToArray(),
+            data?.m_characterPropertyInfos.Select(v => (VariableType)v.m_type).ToArray());
     }
 
     /// <summary>A table built directly, for a graph assembled rather than read.</summary>
@@ -226,6 +230,9 @@ public sealed class Variables
     /// </summary>
     public string? PropertyNameOf(int index) =>
         index >= 0 && index < _propertyNames.Length ? _propertyNames[index] : null;
+
+    internal VariableType? PropertyTypeOf(int index) =>
+        (uint)index < _propertyTypes.Length ? _propertyTypes[index] : null;
 
     /// <summary>The event an id names, in this file. Event ids are per file too.</summary>
     public string? EventNameOf(int id) =>
