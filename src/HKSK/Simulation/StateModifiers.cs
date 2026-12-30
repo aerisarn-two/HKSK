@@ -135,6 +135,9 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case BSRagdollContactListenerModifier listener when !bound && node.m_enable && context?.Cloned == true:
+                    actions = context.Contacts.Bind(listener, events);
+                    break;
                 case hkbGetUpModifier getUp:
                 {
                     if (context?.Ragdoll is not { } input || context.SkipGenerate(node) || context.SkipUpdate(node) ||

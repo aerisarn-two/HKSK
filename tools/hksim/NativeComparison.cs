@@ -118,6 +118,16 @@ internal static class NativeComparison
                 }
             });
         }
+        if (spec.TryGetProperty("contactBones", out var indices))
+        {
+            int id = spec.GetProperty("contactEvent").GetInt32();
+            return Wrapped(new BSRagdollContactListenerModifier
+            {
+                m_enable = true, m_name = index.ToString(),
+                m_bones = new() { m_boneIndices = indices.Deserialize<short[]>()! },
+                m_contactEvent = new() { m_id = id < 0 ? -1 : id + index }
+            });
+        }
         if (spec.TryGetProperty("edgeSlots", out var slots))
         {
             var set = new hkbVariableBindingSet { m_indexOfBindingToEnable = -1, m_bindings = new List<hkbVariableBindingSetBinding>() };
@@ -303,6 +313,7 @@ internal static class NativeComparison
             bool container = wrapped && spec.TryGetProperty("container", out _);
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
             bool edges = wrapped && spec.TryGetProperty("edgeSlots", out _);
+            bool contacts = wrapped && spec.TryGetProperty("contactBones", out _);
             bool clone = wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
@@ -490,7 +501,8 @@ internal static class NativeComparison
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
                 cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
-                    ? new SpeedProjectBlock() : speedBlock);
+                    ? new SpeedProjectBlock() : speedBlock,
+                ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
@@ -523,9 +535,11 @@ internal static class NativeComparison
                     variables.Set(0, frame[2][0].GetInt32());
                     variables.Set(1, frame[2][1].GetInt32());
                 }
-                else if (wrapped && !nested && !signals) variables.Set(0, frame[2].GetInt32());
+                else if (wrapped && !nested && !signals && !contacts) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
-                    generateModifiers: !damping || frame[2][3].GetSingle() == 0);
+                    generateModifiers: !damping || frame[2][3].GetSingle() == 0,
+                    contacts: contacts ? frame[2].EnumerateArray().Select(c =>
+                        new RagdollContact(c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle())).ToArray() : null);
                 var row = test.GetProperty("rows")[i++];
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
@@ -679,6 +693,29 @@ internal static class NativeComparison
                         check("63306 speed updates", BitConverter.SingleToInt32Bits(samples[j].Value), v[4].GetInt32(), 0);
                     }
                     if (!trees) continue;
+                }
+                if (contacts)
+                {
+                    var observed = row[13];
+                    if (result.Contacts.Length != observed[0].GetArrayLength() ||
+                        !result.ModifierEvents.SequenceEqual(observed[1].EnumerateArray().Select(v =>
+                            new ModifierEvent(v[0].ToString(), v[1].GetInt32(), v[2].GetInt32() != 0, v[3].GetInt32() != 0))))
+                        throw new InvalidDataException($"Contact membership {i}: {observed}");
+                    check("58510 contact graph", result.Contacts.Length, observed[0].GetArrayLength(), 0);
+                    for (int j = 0; j < result.Contacts.Length; j++)
+                    {
+                        var actual = result.Contacts[j];
+                        var v = observed[0][j];
+                        if (actual.Modifier != v[0].GetString() || !actual.Bodies.SequenceEqual(v[1].Deserialize<int[]>()!) ||
+                            actual.Raised != v[3].Deserialize<int?>() || actual.Suppressed != (v[4].GetInt32() != 0))
+                            throw new InvalidDataException($"Contact update {i}: {v} vs {JsonSerializer.Serialize(actual)}");
+                        check("63093 registrations", actual.Bodies.Count, v[1].GetArrayLength(), 0);
+                        check("63092 contact latch", actual.Hit ? 1 : 0, v[2].GetInt32(), 0);
+                        if (actual.Raised.HasValue)
+                            check(actual.Suppressed ? "63091 suppressed contacts" : "63091 delivered contacts",
+                                actual.Raised.Value, v[3].GetInt32(), 0);
+                    }
+                    continue;
                 }
                 if (edges)
                 {
@@ -1524,6 +1561,7 @@ internal static class NativeComparison
         Matching(data.GetProperty("matching"), Check);
         Recovery(data.GetProperty("recoveries"), Check);
         Drives(data.GetProperty("drives"), Check);
+        Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -2074,7 +2112,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 234 : 224) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 239 : 229) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

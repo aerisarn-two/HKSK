@@ -111,17 +111,35 @@ internal sealed class SkyrimProject
         SpeedProjectBlock? speeds = speedCache != null ? SpeedDataFile.Load(speedCache).Block(stem) ?? new()
             : passThroughSpeed ? new() : null;
         int? bones = ragdoll?.Mapper.TargetCount;
-        if (bones == null && nodes.Any(n => n is hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier
+        int[]? bodyMap = null;
+        bool listeners = nodes.Any(n => n is BSRagdollContactListenerModifier);
+        if (listeners || bones == null && nodes.Any(n => n is hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier
                 or hkbPoweredRagdollControlsModifier))
         {
             string path = project.Character!.RagdollName;
             if (string.IsNullOrEmpty(path)) bones = 0;
             else if (HavokPath.Resolve(folder, path) is { } file)
-                bones = HavokFile.Load(file).All<hkaRagdollInstance>().SingleOrDefault()?.m_skeleton?.m_bones.Count ?? 0;
+            {
+                var instance = HavokFile.Load(file).All<hkaRagdollInstance>().SingleOrDefault();
+                bones = instance?.m_skeleton?.m_bones.Count ?? 0;
+                if (listeners && instance != null)
+                {
+                    // Resolve pointer identity, including repeated body slots.
+                    var slots = new Dictionary<hkpRigidBody, int>(ReferenceEqualityComparer.Instance);
+                    var ids = instance.m_rigidBodies.Select((body, index) =>
+                    {
+                        if (body == null) return -1;
+                        slots.TryAdd(body, index);
+                        return slots[body];
+                    }).ToArray();
+                    bodyMap = instance.m_boneToRigidBodyMap.Select(i => i < 0 ? -1 :
+                        i < ids.Length ? ids[i] : throw new InvalidDataException($"Invalid ragdoll body {i}.")).ToArray();
+                }
+            }
         }
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
-            speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones), variables);
+            speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap), variables);
     }
 
     public Fade Effect(string name)

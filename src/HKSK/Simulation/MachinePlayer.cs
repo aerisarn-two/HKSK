@@ -30,6 +30,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TwistSample[] Twists { get; init; } = [];
     public RagdollControls[] Drives { get; init; } = [];
     public GetUpSample[] GetUps { get; init; } = [];
+    public ContactUpdate[] Contacts { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -92,7 +93,7 @@ public sealed class MachinePlayer
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
-        RagdollInput? ragdoll = null, int? ragdollBoneCount = null)
+        RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
@@ -101,7 +102,7 @@ public sealed class MachinePlayer
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
-            ragdoll?.Mapper.TargetCount ?? ragdollBoneCount, ragdoll);
+            ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -265,9 +266,10 @@ public sealed class MachinePlayer
 
     /// <summary>Advance both event passes. By default run one current-pose modifier pass.
     /// Set generateModifiers to false for an update without current-pose generation.
-    /// predictionOffset only controls the movement visitor.</summary>
+    /// predictionOffset only controls the movement visitor. Contact points
+    /// reach the previous membership before external events are drained.</summary>
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null,
-        bool generateModifiers = true)
+        bool generateModifiers = true, IReadOnlyList<RagdollContact>? contacts = null)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         peak = Runtime.ActiveCount;
@@ -284,6 +286,7 @@ public sealed class MachinePlayer
         modifierContext.Twists.Clear();
         modifierContext.Drives.Clear();
         modifierContext.GetUps.Clear();
+        modifierContext.Contacts.Begin(contacts);
         modifierContext.InterpolationWrites.Clear();
         enables.Clear();
         expressions.Clear();
@@ -328,6 +331,7 @@ public sealed class MachinePlayer
             Twists = modifierContext.Twists.ToArray(),
             Drives = modifierContext.Drives.ToArray(),
             GetUps = modifierContext.GetUps.ToArray(),
+            Contacts = modifierContext.Contacts.Updates.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),

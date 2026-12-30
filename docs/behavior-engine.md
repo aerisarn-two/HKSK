@@ -499,6 +499,36 @@ matched the native tracks. `KeyframeLowerBody` sets 15 of 19 bits,
 publish force/mode 200/2 and 0/4 respectively. This checks neither the
 final transition mix nor the physics driver's response.
 
+#### Ragdoll contact listeners
+
+`BSRagdollContactListenerModifier` registers the secondary listener at
+`this+0x50` on the bodies resolved from `m_bones`. `BB2500` first removes
+old registrations, then uses the ragdoll's bone-to-body map, skipping
+negative slots and missing or invalid bodies. `BB26C0` removes the
+callbacks and releases the references. The native graph fixture uses
+the synchronous branch at `BB1C70`. Skyrim installs an interface at
+`7D9A51`; its queue consumer calls the same two routines at `7DCB6D`
+and `7DCB80`. The delay between a graph change and servicing that queue
+has not been measured.
+
+`BB2470` checks the signed distance at `contactPoint+0x1C`. Only a
+strictly negative distance can set `m_throwEvent`. Both body pointers
+in the listener's list means no hit. A monitored body contacting an
+**unmonitored bone of the same ragdoll** can therefore send the event.
+Several callbacks set one bit; `BB2370` consumes it once per update,
+even with event ID −1 or a suppressed queue. A new clone behind a
+reopened gate does not inherit the previous clone's pending contact.
+
+The archive contains 50 fixed listeners. The fixture uses the saved
+bone maps for 48; the first-person graph has no local ragdoll, and the
+Dwarven Ballista names bone 13 on a 13-bone ragdoll. Those two use
+synthetic maps to test the settings in isolation. Replay rejects an
+out-of-range registration rather than guessing which body was intended.
+In the isolated 81aw `Falling` wrapper, bones 1, 2, 3, 7, 11, 12, 13
+and 16 register. Contact 1/16 was ignored. Two penetrating points
+3/external and 12/9 in one step sent one `Ragdoll` event, as did 0/2
+in a later step.
+
 #### Get-up alignment
 
 `hkbGetUpModifier` updates two float clocks (`B0FE70`). `Elapsed` measures

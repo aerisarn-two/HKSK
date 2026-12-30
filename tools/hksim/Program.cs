@@ -76,6 +76,9 @@ try
             plan = plan with { VariableFrames = plan.VariableFrames ?? [] };
         }
     }
+    if (plan.Contacts != null && (plan.Events == null || plan.Subtree ||
+        plan.Contacts.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null)))
+        throw new InvalidDataException("Contacts require in-range steps in a saved machine replay.");
     if (plan.RandomState.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("randomState requires machine event replay.");
     if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
@@ -216,6 +219,7 @@ try
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping and dense bone twists");
         coverage.assumptions.Add("Ragdoll control tracks per wrapper, before transition blending and physics");
+        coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
         if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
         if (plan.PassThroughSpeed) coverage.assumptions.Add("Speed sampler passes goalSpeed through");
@@ -346,6 +350,7 @@ try
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
                         drives = step?.Drives ?? [],
+                        contacts = step?.Contacts ?? [],
                         getUps = (step?.GetUps ?? []).Select(g => new
                         {
                             g.Modifier, g.Elapsed, g.Pending, initialAlignment = Transform(g.InitialAlignment),
@@ -370,7 +375,8 @@ try
             {
                 float dt = 1f / plan.Hz;
                 step = machine.Step(dt, events.GetValueOrDefault(frame) ?? [],
-                    plan.Agent == null ? null : dt - plan.Agent.Lag);
+                    plan.Agent == null ? null : dt - plan.Agent.Lag,
+                    contacts: plan.Contacts?.GetValueOrDefault(frame)?.Select(c => c.Read()).ToArray());
                 depth = Math.Max(depth, step.PeakDepth);
             }
             while (next < changes.Length && changes[next].Frame == frame)
@@ -479,6 +485,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public bool Subtree { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
+    public Dictionary<int, ContactInput[]>? Contacts { get; init; }
     public uint? RandomState { get; init; }
     public string? SpeedCache { get; init; }
     public bool PassThroughSpeed { get; init; }
@@ -492,6 +499,11 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Surface? Skin { get; init; }
     public string[] Supports { get; init; } = [];
     public Dictionary<string, Input> Inputs { get; init; } = [];
+}
+internal readonly record struct ContactInput([property: JsonRequired] int A, [property: JsonRequired] int B,
+    [property: JsonRequired] float Distance)
+{
+    public RagdollContact Read() => new(A, B, Distance);
 }
 internal sealed record BodyInput(Dictionary<int, float[]> Positions, Dictionary<int, float[]> Velocities)
 {

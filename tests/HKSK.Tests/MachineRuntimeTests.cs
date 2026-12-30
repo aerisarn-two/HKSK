@@ -608,6 +608,43 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ContactCallbacksUseBodyIdentityAndOnlyReachTheExistingClone()
+    {
+        var graph = Machine(new Edge { m_eventId = 11, m_toStateId = 1 });
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "fall" },
+            m_modifier = new hkbEventDrivenModifier
+            {
+                m_enable = true, m_activeByDefault = true, m_activateEventId = 7, m_deactivateEventId = 8,
+                m_modifier = new BSRagdollContactListenerModifier
+                {
+                    m_enable = true, m_name = "listen", m_contactEvent = new() { m_id = 11 },
+                    m_bones = new() { m_boneIndices = [2, 1, 0] }
+                }
+            }
+        };
+        graph.m_states[1].m_generator!.m_name = "physics";
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBodyMap: [1, -1, 2, 1, 0]);
+        var hit = new RagdollContact(0, -1, -.25f);
+        Assert.Throws<InvalidDataException>(() => player.Step(.1f, [], contacts: [hit, new(1, -1, -1)]));
+        var ignored = player.Step(.1f, [], contacts: [new(2, 3, -1), new(-1, 0, 0), new(4, -1, -1)]);
+        Assert.Equal([2, 1], Assert.Single(ignored.Contacts).Bodies);
+        Assert.False(ignored.Contacts[0].Hit);
+        var reopened = player.Step(.1f, [8, 7], contacts: [hit]);
+        Assert.False(Assert.Single(reopened.Contacts).Hit);
+        var collision = player.Step(.1f, [], contacts: [hit, hit, new(4, 2, -.25f)]);
+        Assert.Equal(11, Assert.Single(collision.Contacts).Raised);
+        Assert.Equal(1, Assert.Single(collision.After, e => e.EventId == 11).TargetState);
+        Assert.Empty(player.Step(.1f, [], contacts: [hit]).Contacts);
+    }
+
+    [Fact]
     public void KeyframeActivationResetsSparseTargetsWithoutChangingTheMaskOrSavedRows()
     {
         var key = new hkbKeyframeBonesModifier

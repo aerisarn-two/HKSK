@@ -466,7 +466,9 @@ show per-bone drives and keyframe masks before transition blending. For a saved
 machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications, timer
-alarms, event counters, BOOL rising edges and modifier exit events. Randomized counters and
+alarms, event counters, BOOL rising edges, [ragdoll contacts](docs/behavior-engine.md#ragdoll-contact-listeners)
+and modifier exit events. Recovery can place and tilt the world track
+from external ragdoll positions. Randomized counters and
 [expressions](docs/behavior-engine.md#skyrim-expression-semantics) share
 an explicit RNG state. Expression conditions
 follow Skyrim's operator precedence and typed word reads. State-local

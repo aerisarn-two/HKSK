@@ -74,6 +74,7 @@ class Native:
             ("hkbTwistModifier", 0x19e21d8, 0xb194d0, 0xad21e0, 0xb195a0),
             ("hkbKeyframeBonesModifier", 0x19e1648, 0xb16150, 0xad21e0, 0xad20e0),
             ("hkbGetUpModifier", 0x19e0830, 0xb0fe50, 0xb0fe70, 0xad20e0),
+            ("BSRagdollContactListenerModifier", 0x1a03038, 0xbb1fa0, 0xbb2370, 0xbb1fc0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
@@ -83,7 +84,11 @@ class Native:
                     raise ValueError((tag, slot))
         if base + 0x1a080c8 not in pe.rtti_vftables("BSSpeedSamplerDBManager"):
             raise ValueError("BSSpeedSamplerDBManager")
+        if (base + 0x1a03108 not in pe.rtti_vftables("BSRagdollContactListenerModifier") or
+                base + 0x193bf18 not in pe.rtti_vftables("BSRagdollContactListenerModifierInterface")):
+            raise ValueError("Ragdoll contact interfaces")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x1a03038, 12, 0xbb1f50), (0x1a03108, 0, 0xbb2470), (0x193bf18, 1, 0x7dcc30),
                                       (0x19de8b0, 4, 0xb04330), (0x19de8b0, 5, 0xb048a0),
                                       (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
                                       (0x19de8b0, 12, 0xb04b30), (0x19de8b0, 1, 0xb04320),
@@ -197,6 +202,8 @@ class Native:
                            (0xb28e25, 0xb29180), (0xb28efa, 0xaec290), (0xaec30f, 0xaee3b0),
                            (0xb101df, 0xad8670), (0xb10257, 0xbecaa0), (0xb102b5, 0xbf4090),
                            (0xb1033d, 0xbf5460), (0xb10362, 0xbf55d0), (0xb105f1, 0xaefc50),
+                           (0x7dcb6d, 0xbb2500), (0x7dcb80, 0xbb26c0),
+                           (0xbb2635, 0xb4aea0), (0xbb2730, 0xb4af40),
                            (0xbf5601, 0xbf57d0), (0xbf5611, 0xbf57d0), (0xaefdcf, 0x15a98fa),
                            (0xaefeb3, 0xaa46d0),
                            (0xad83ae, 0xaeca80), (0xad83e8, 0xaecbb0),
@@ -272,7 +279,8 @@ class Native:
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbbe000, 0xbbf000),
-                       (0xb16000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb06000),
+                       (0xb16000, 0xb1a000), (0xbb0000, 0xbb3000), (0xb04000, 0xb06000),
+                       (0xb4a000, 0xb4b000), (0x1a03000, 0x1a04000),
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
                        (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
@@ -503,6 +511,8 @@ if __name__ == "__main__":
     result["recoveries"] = list(recoveries(native))
     from native_ragdoll import vectors as drives
     result["drives"] = list(drives(native, args.stock))
+    from native_contacts import vectors as contacts
+    result["machineContacts"] = list(contacts(native, args.stock))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

@@ -5,8 +5,10 @@ using HKX2;
 namespace HKSK.Simulation;
 
 internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds,
-    int? ragdollBones, RagdollInput? ragdoll)
+    int? ragdollBones, RagdollInput? ragdoll, IEnumerable<int>? bodyMap)
 {
+    public RagdollContacts Contacts { get; } = new(bodyMap, ragdollBones);
+    public bool Cloned => cloneModifiers;
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
     public List<ModifierEdge> Edges { get; } = [];

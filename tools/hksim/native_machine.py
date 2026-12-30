@@ -37,7 +37,8 @@ def allocator(native):
             matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272),
                                              (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
-            if matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            listener = length == 136 and origin == 0xbb1f7a
+            if listener or matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -232,6 +233,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 put(0x13f300 + 1024 + i*256 + 64 + 28, "i", 3)
             words = None
         probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
+        states = probe.wrappers
+    elif modifiers and "contactBones" in modifiers:
+        from native_contacts import ContactProbe
+        probe = ContactProbe(native, graph, states, modifiers)
         states = probe.wrappers
     elif modifiers and "edgeSlots" in modifiers:
         from native_edges import EdgeProbe
