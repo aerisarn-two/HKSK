@@ -84,6 +84,34 @@ The [historical swimming case](cases/swim-events.json) runs the saved
 blenders and two independent effects. `moveStop` returns to `TreadWater`
 on row 66. This tests scheduling and pose generation, not water physics.
 
+### State-local modifiers
+
+The state generator can be an `hkbModifierGenerator` around a direct clip
+or a supported blender tree. Use an enabled timer, `BSIsActiveModifier`
+or a list of these, with distinct nodes across active branches and zero
+destination start fraction. The replay rejects unsupported modifiers,
+bound enable flags, event payloads, property bindings and bit fields.
+
+* `machine.timers` shows each update in execution order. `hkbTimerModifier`
+  and `BSTimerModifier` start at zero and fire on `old <= alarm < new`.
+  An exact endpoint waits for the next positive step. A repeating Bethesda
+  timer subtracts the threshold **once**, even if the step spans several
+  periods. `alarmTimeSeconds` accepts a graph REAL, `resetAlarm` a BOOL.
+  Suppression blocks delivery, not the clock update.
+* `machine.writes` shows graph BOOL writes from `bIsActive0` through
+  `bIsActive4`, including initial activation on row zero. A later modifier
+  can read the value immediately. An active non-inverted slot writes true
+  after each update and false on deactivation. In a native two-branch test
+  with both slots bound to the same word, the retirement step wrote
+  **true, true, false**. The surviving branch restored true on the next
+  update. Check writer lifetimes before using such a word for movement.
+
+The [historical jump case](cases/jump-events.json) runs `JumpPhysics` at
+30 Hz without external events. The clip raises `pcAir` on row 12; timers
+select `Apex`, `Dropping` and `Bracing` on rows 18, 24 and 30. The
+last alarm is set to 0.2 s and fires at 0.20000002 s. This isolates the
+animation machine from the parent landing guard and the physical jump.
+
 ### Input before assembly
 
 A directory containing `bank.json` takes precedence over HBT detection.
@@ -295,6 +323,8 @@ also require Python `lz4`. No game code is shipped.
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
+| 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [259 modifier sequences](native_modifiers.py), 5,103 exact graph steps, 7,496 timer updates, 516 leaf seeks. 3,330 post-step playing entries through wrapped states, peak weight error 1.20e−7. |
+| 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 5,731 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -336,6 +366,20 @@ active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+
+The modifier fixture runs the direction check at `AFFBEC`–`AFFC1F` with
+Skyrim's actual `hkClassMember` records. `AB1130` looks up
+`hkb.RoleAttribute`; bit 0x10 selects output. The fixture supplies the
+resolved path and member type. `AF133C`, `AEF35A` and `B2A240` copy the
+outputs on activation, update and deactivation. A memory hook observes
+individual graph word stores, not just the last value.
+
+`B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
+step through that extra generator edge but passes the wrapper delta to
+its modifier. In the direct-clip fixtures, 1,128 timer deltas differed
+from their clip deltas. `ACDFE0` also maps a synchronized seek recursively.
+Keep both sync times before applying clip rate and start: inverting that
+arithmetic from the local time loses precision on the first update.
 
 The machine-tree fixture alternates between direct clips, sibling blenders
 and nested groups. It changes parameters and rates during fades and at

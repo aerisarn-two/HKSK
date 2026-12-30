@@ -106,6 +106,8 @@ public sealed class MotionPlayer
         public int? TargetState;
         public ClipClock? Clock;
         public SyncPair? Sync;
+        public StateModifiers? Modifiers;
+        public (GraphClock Wrapper, GraphClock Child)? SeekClocks;
         public float Remaining;
     }
 
@@ -133,6 +135,14 @@ public sealed class MotionPlayer
     }
     internal Action<MotionClip, bool>? ActivationChanged { get; set; }
     internal Action<MotionClip, float>? Seeked { get; set; }
+    internal Action<Crossing>? CueRaised { get; set; }
+    internal StateModifiers? DestinationModifiers
+    {
+        get => layers[^1].Modifiers;
+        set => layers[^1].Modifiers = value;
+    }
+    internal bool SharesModifiers(StateModifiers group) =>
+        layers.Any(l => l.Modifiers?.Nodes.Overlaps(group.Nodes) == true);
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip || l.Tree?.Clips.Contains(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
@@ -229,7 +239,11 @@ public sealed class MotionPlayer
     }
 
     public void Transition(MotionClip destination, Fade? fade, IReadOnlyCollection<string>? markers = null,
-        double? entry = null, int? targetState = null)
+        double? entry = null, int? targetState = null) =>
+        Transition(destination, fade, null, targetState, markers, entry);
+
+    internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,
+        IReadOnlyCollection<string>? markers = null, double? entry = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
         if (markers != null && fade?.Timing != Timing.Markers)
@@ -241,6 +255,7 @@ public sealed class MotionPlayer
             Deactivate(layers.Count);
             layers.Clear();
             layers.Add(Create(destination, null));
+            DestinationModifiers = modifiers;
             ActivationChanged?.Invoke(destination, true);
             return;
         }
@@ -270,6 +285,7 @@ public sealed class MotionPlayer
             else entry = destination.Duration * fade.StartFraction;
         }
         var next = Create(destination, entry);
+        next.Modifiers = modifiers;
         next.Fade = fade;
         next.TargetState = targetState;
         var active = layers.FindLast(l => l.Leaf == destination);
@@ -313,14 +329,14 @@ public sealed class MotionPlayer
         Append(next);
     }
 
-    internal void Transition(BlenderPlayer tree, Fade? fade, int targetState)
+    internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
         if (tree.Rig != Rig || tree.Clips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
         if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
-        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState };
+        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
         if (fade == null)
         {
             Deactivate(layers.Count);
@@ -369,12 +385,15 @@ public sealed class MotionPlayer
     private void Deactivate(int count)
     {
         for (int i = count - 1; i >= 0; i--)
+        {
             if (layers[i].Tree is { } tree)
             {
                 tree.Deactivate();
                 foreach (int j in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(j), false);
             }
             else ActivationChanged?.Invoke(layers[i].Clip, false);
+            layers[i].Modifiers?.Run(ModifierPass.Deactivate);
+        }
     }
 
     private void Retire(int count)
@@ -467,6 +486,7 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             if (layer.Sync == null) continue;
+            layer.SeekClocks = null;
             var source = SourceClock(layers[i - 1], layer.Sync.Markers);
             var destination = layer.Published(layer.Sync.Markers);
             // B1C300 tests age, not whether the effect was already activated.
@@ -475,6 +495,14 @@ public sealed class MotionPlayer
             {
                 if (layer.Sync.Initialize(source, destination) is float seek)
                 {
+                    if (layer.Modifiers != null)
+                    {
+                        // ACDFE0 stores both records before multiplying by the
+                        // clip rate. Reconstructing from local time loses bits.
+                        var wrapper = destination with { Local = seek };
+                        seek = wrapper.MapTo(destination);
+                        layer.SeekClocks = (wrapper, destination with { Local = seek });
+                    }
                     if (layer.Tree is { } tree) tree.SeekFromEffect(seek, Seeked);
                     else
                     {
@@ -543,6 +571,15 @@ public sealed class MotionPlayer
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
+            float modifierStep = step;
+            if (layer.Modifiers != null)
+            {
+                // B03F00 copies the child's sync record. AD0EA0 maps the
+                // generator child again; the modifier inherits the wrapper step.
+                var wrapper = layer.SeekClocks?.Wrapper ?? layer.Published(null);
+                step = wrapper.ChildStep(layer.SeekClocks?.Child ?? wrapper, step);
+                layer.SeekClocks = null;
+            }
             if (layer.Tree is { } tree)
             {
                 var current = tree.Advance(step, (float)dt, events, updates, i < retire);
@@ -559,9 +596,12 @@ public sealed class MotionPlayer
                 clock.Advance(step, (float)layer.Rate, events);
                 layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
             }
-            if (suppressed[i])
-                for (int j = firstEvent; j < events.Count; j++)
-                    events[j] = events[j] with { Suppressed = true };
+            for (int j = firstEvent; j < events.Count; j++)
+            {
+                if (suppressed[i]) events[j] = events[j] with { Suppressed = true };
+                if (!events[j].Suppressed) CueRaised?.Invoke(events[j]);
+            }
+            layer.Modifiers?.Run(ModifierPass.Update, modifierStep, suppressed[i]);
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
         {

@@ -52,6 +52,16 @@ class Native:
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
+        for tag, table, activate, update, deactivate in (
+            ("hkbTimerModifier", 0x19e1ef0, 0xb18f90, 0xb18fa0, 0xad20e0),
+            ("BSTimerModifier", 0x1a04df8, 0xbbbd20, 0xbbbd30, 0xad20e0),
+            ("BSIsActiveModifier", 0x1a04618, 0xbb8550, 0xbb8590, 0xbb85a0),
+        ):
+            if base + table not in pe.rtti_vftables(tag):
+                raise ValueError(tag)
+            for slot, function in ((4, activate), (5, update), (7, deactivate)):
+                if pe.qword(base + table + 8 * slot) != base + function:
+                    raise ValueError((tag, slot))
         for slot, function in ((5, 0xacbc60), (6, 0xacc300)):
             if pe.qword(base + 0x19c09f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbBehaviorGraph", slot))
@@ -139,7 +149,8 @@ class Native:
                            (0xb0212a, 0xb26820), (0xb1be6b, 0xb26de0),
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
-                           (0xc4a3e2, 0xc4ac00)):
+                           (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
+                           (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
             if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
                 raise ValueError(hex(site))
@@ -152,7 +163,11 @@ class Native:
                        (0xaff000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x3260000, 0x3261000), (0xaab000, 0xaac000),
                        (0xb0a000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
-                       (0x19e0000, 0x19e1000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
+                       (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
+                       (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
+                       (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
+                       (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
+                       (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
@@ -202,6 +217,8 @@ class Native:
         if struct.unpack("<12f", u.mem_read(base + 0x325a8b0, 48))[:11] != (0,0,0,0,0,0,0,1,1,1,1):
             raise ValueError("Missing identity transform initialization")
         self.movement = Movement(self)
+        from native_modifiers import member_roles
+        self.modifier_roles = member_roles(self, pe)
 
     def call(self, rva, rcx=0, rdx=0, r8=0, r9=0, xmm0=0, xmm1=0, xmm2=0, xmm3=0, limit=50000):
         u = self.u
@@ -346,6 +363,8 @@ if __name__ == "__main__":
     result["machines"] = list(machines(native))
     result["graphs"] = list(graph_vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
+    from native_modifiers import vectors as modifiers
+    result["machineModifiers"] = list(modifiers(native))
     from native_blender import vectors as blenders
     result["blenders"] = list(blenders(native))
     from native_tree import vectors as trees

@@ -10,6 +10,54 @@ internal static class NativeComparison
     private static hkbStateMachineEventPropertyArray Notify(int id) =>
         new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
 
+    private static hkbGenerator Wrap(hkbGenerator child, JsonElement spec, int index)
+    {
+        static hkbVariableBindingSet Binding(string path) => new()
+        {
+            m_indexOfBindingToEnable = -1,
+            m_bindings = [new() { m_bitIndex = -1, m_memberPath = path, m_variableIndex = 0 }]
+        };
+        float at = spec.GetProperty("alarm").GetSingle();
+        int signal = index == 0 ? spec.GetProperty("event").GetInt32() : 60 + index;
+        if (spec.TryGetProperty("single", out var single) && single.GetBoolean())
+            return new hkbModifierGenerator
+            {
+                m_generator = child, m_modifier = new hkbTimerModifier
+                {
+                    m_name = index.ToString(), m_enable = true, m_alarmTimeSeconds = at,
+                    m_alarmEvent = new() { m_id = signal },
+                    m_variableBindingSet = spec.GetProperty("bound").GetBoolean() ? Binding("alarmTimeSeconds") : null
+                }
+            };
+        int slot = spec.GetProperty("slot").GetInt32();
+        bool invert = index % 2 != 0 && !(spec.TryGetProperty("same", out var same) && same.GetBoolean());
+        var latch = new BSIsActiveModifier
+        {
+            m_name = $"latch{index}", m_enable = true,
+            m_bInvertActive0 = invert, m_bInvertActive1 = invert, m_bInvertActive2 = invert,
+            m_bInvertActive3 = invert, m_bInvertActive4 = invert,
+            m_variableBindingSet = Binding($"bIsActive{slot}")
+        };
+        hkbModifier timer = index == 0 ? new hkbTimerModifier
+        {
+            m_alarmTimeSeconds = at, m_alarmEvent = new() { m_id = signal }
+        } : new BSTimerModifier
+        {
+            m_alarmTimeSeconds = at, m_alarmEvent = new() { m_id = signal },
+            m_variableBindingSet = Binding("resetAlarm")
+        };
+        timer.m_enable = true;
+        timer.m_name = index.ToString();
+        return new hkbModifierGenerator
+        {
+            m_generator = child, m_modifier = new hkbModifierList
+            {
+                m_enable = true,
+                m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
+            }
+        };
+    }
+
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -29,6 +77,8 @@ internal static class NativeComparison
             var nodes = Enumerable.Range(0, starts?.Length ?? 4).Select(_ => new hkbClipGenerator()).ToArray();
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
+            bool wrapped = test.TryGetProperty("modifiers", out var spec) && spec.ValueKind == JsonValueKind.Object;
+            float[] elapsed = new float[4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             if (trees)
             {
@@ -58,6 +108,15 @@ internal static class NativeComparison
                     blends[j].m_children = groups[j].Select((child, k) => new hkbBlenderGeneratorChild
                         { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
+            }
+            if (wrapped)
+            {
+                if (!trees)
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
+                    });
+                states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
@@ -96,6 +155,7 @@ internal static class NativeComparison
             {
                 if (trees)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
+                else if (wrapped) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
                 var row = test.GetProperty("rows")[i++];
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
@@ -132,10 +192,31 @@ internal static class NativeComparison
                 if (!result.Seeks.SequenceEqual(seeks))
                     throw new InvalidDataException($"Graph step {i}, sync {sync}, fraction {test.GetProperty("fraction")}, " +
                         $"seeks: native {seekRow}, managed {JsonSerializer.Serialize(result.Seeks)}.");
-                check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                if (wrapped)
+                {
+                    var expected = row[row.GetArrayLength() - 2];
+                    var updatesExpected = expected[0].EnumerateArray().Select(v =>
+                        (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
+                    foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
+                    foreach (var e in result.After)
+                        if (e.TargetState is int target) elapsed[target] = 0;
+                    if (!result.Timers.Select(t => (t.Modifier, t.Delta, t.Reset)).SequenceEqual(updatesExpected) ||
+                        !elapsed.SequenceEqual(expected[1].Deserialize<float[]>()!) ||
+                        (!trees && variables.Word(0) != expected[2].GetInt32()) ||
+                        !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
+                            JsonSerializer.Serialize(new { result.Timers, elapsed, word = variables.Word(0), result.Writes }));
+                    check("58510 modifier graph", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                    foreach (var t in result.Timers)
+                        check("59311 timer", t.Elapsed, expected[1][int.Parse(t.Modifier)].GetSingle(), 0);
+                    for (int j = 0; j < result.Writes.Length; j++)
+                        check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
+                    if (!trees) continue;
+                }
+                else check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees)
                 {
-                    check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
+                    if (!wrapped) check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
                     if (entries.Length != row[13].GetArrayLength())
                         throw new InvalidDataException($"Graph step {i}, tree {tree}: unexpected entry count.");
@@ -145,8 +226,8 @@ internal static class NativeComparison
                         var expected = row[13][j];
                         if (entry.Motion.Rate != expected[0].GetSingle() || entry.Motion.LocalTime != expected[3].GetSingle())
                             throw new InvalidDataException($"Graph step {i}, tree {tree}: mismatch at entry {j}.");
-                        check("65237 machine tree pose", entry.PoseWeight, expected[1].GetSingle(), 0);
-                        check("65237 machine tree motion", entry.Motion.Weight, expected[2].GetSingle(), 0);
+                        check(wrapped ? "65237 wrapped pose" : "65237 machine tree pose", entry.PoseWeight, expected[1].GetSingle(), 0);
+                        check(wrapped ? "65237 wrapped motion" : "65237 machine tree motion", entry.Motion.Weight, expected[2].GetSingle(), 0);
                     }
                     continue;
                 }
@@ -469,6 +550,7 @@ internal static class NativeComparison
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
+        Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
@@ -873,7 +955,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 130 : 125) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 135 : 130) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

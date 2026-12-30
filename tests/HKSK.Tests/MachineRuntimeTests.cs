@@ -66,6 +66,73 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void TimerWaitsAtEqualityAndDispatchesAfterTheClipInPassTwo()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "wait" },
+            m_modifier = new hkbTimerModifier
+            {
+                m_enable = true, m_name = "timeout", m_alarmTimeSeconds = .125f, m_alarmEvent = new() { m_id = 1 }
+            }
+        };
+        graph.m_states[1].m_generator!.m_name = "next";
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: [new("7", .125)]), int.Parse);
+        Assert.Null(Assert.Single(player.Step(.125f, []).Timers).Alarm);
+        var step = player.Step(.125f, [], 0);
+        Assert.Equal([7, 1], step.After.Select(d => d.EventId));
+        Assert.Equal("wait", Assert.Single(step.Entries).Clip);
+        Assert.Equal("next", Assert.Single(step.Pose.Clocks).Clip);
+        Assert.Equal(0, step.DestinationElapsed);
+        Assert.Empty(player.Step(.125f, []).Timers);
+    }
+
+    [Fact]
+    public void OutgoingLatchClearsTheWordAfterBothActiveBranchesHaveWrittenIt()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
+        });
+        foreach (var state in graph.m_states)
+            state.m_generator = new hkbModifierGenerator
+            {
+                m_generator = new hkbClipGenerator { m_name = state.m_stateId.ToString() },
+                m_modifier = new BSIsActiveModifier
+                {
+                    m_enable = true, m_name = $"flag{state.m_stateId}",
+                    m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 0 }]
+                    }
+                }
+            };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.True(words.Bool(0));
+        player.Step(.125f, [1]);
+        var last = player.Step(.125f, []);
+        Assert.Equal(["flag1", "flag0", "flag0"], last.Writes.Select(w => w.Modifier));
+        Assert.Equal([true, true, false], last.Writes.Select(w => w.Value));
+        Assert.False(words.Bool(0));
+        player.Step(.125f, []);
+        Assert.True(words.Bool(0));
+    }
+
+    [Fact]
     public void CueDrivenSynchronizedTransitionSeeksTheWholeDestinationBeforeDrawing()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

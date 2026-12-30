@@ -299,6 +299,17 @@ retains the order, including repeated seeks through an age-zero effect.
 first, file order within each tree). `PoseFrame.Clocks` instead follows
 pose composition from source to destination.
 
+For a state with an `hkbModifierGenerator` around its clip or blender,
+`MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
+input, alarm ID and event suppression. A timer receives the wrapper step
+before the child generator's additional phase mapping. Its alarm joins the
+queue after that child's cues, before the next branch updates.
+`MachinePlayer.InitialWrites` and `MachineFrame.Writes` report ordered
+`BSIsActiveModifier` BOOL outputs. An outgoing branch writes again on
+deactivation, even when the new branch writes to the same word. The
+[native comparison](../tools/hksim/README.md#state-local-modifiers)
+includes this one-step conflict and a same-step consumer.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
 on an axis. `blendParameter` selects and interpolates adjacent keys. An

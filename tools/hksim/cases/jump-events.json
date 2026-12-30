@@ -1,0 +1,16 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "machine": "JumpPhysics",
+  "initial": "Act_JumpStart_F_RM",
+  "variables": { "Speed": 75 },
+  "variableFrames": {
+    "12": { "Speed": 120 },
+    "24": { "Speed": 0 },
+    "29": { "Speed": 45 }
+  },
+  "events": {},
+  "changes": [],
+  "frames": 45,
+  "trace": true,
+  "agent": {}
+}

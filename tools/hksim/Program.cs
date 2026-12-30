@@ -186,13 +186,14 @@ try
         excluded = new[] { savedBlender != null ? "parent graph, external variable producers and event consumers" :
             live != null ? "parent graph, variable binding and event consumers" :
             machine == null ? "graph scheduling and event acceptance" :
-            "other machines, modifiers, external event pumps and cross-file routing", "controller and collisions",
+            "other machines, other modifiers, external event pumps and cross-file routing", "controller and collisions",
             "scene IK and terrain", "AI and packages" },
         assumptions = new List<string>()
     };
     if (machine != null)
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips or blender trees");
+        coverage.assumptions.Add("State-local timer and BSIsActive modifiers on clips or blenders; resolved graph-local bindings");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -305,6 +306,7 @@ try
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
+                        timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,

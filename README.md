@@ -456,7 +456,9 @@ replay nested saved trees with changing weights, parameters, clip rates
 and starts, including synchronized entry and reactivation. For a saved
 machine with direct clips or blender trees,
 [`events` replay](tools/hksim/README.md#single-machine-event-replay) selects
-transitions from external events, clip cues and state notifications. The
+transitions from external events, clip cues, state notifications and timer
+alarms. State-local `BSIsActiveModifier` outputs are visible to later
+modifiers in the same step. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.
 
 ## Fidelity

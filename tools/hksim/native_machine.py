@@ -24,7 +24,7 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (16, 192, 256, 512):  # active array header, animation control or node map
+            if length in (16, 192, 256, 512, 1024):  # active array header, animation control or node map
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + 0x10000 - length
                 put(STUB + 32, "Q", cursor + length)
@@ -41,7 +41,7 @@ def allocator(native):
         ptr = u.reg_read(x.UC_X86_REG_R9 if resize else x.UC_X86_REG_RDX)
         length, = struct.unpack("<I", u.mem_read(ptr, 4))
         cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
-        assert 0 < length <= 4096 and cursor + length <= HEAP + 0x10000
+        assert 0 < length <= 8192 and cursor + length <= HEAP + 0x10000
         if resize:
             old = u.reg_read(x.UC_X86_REG_RDX)
             count = u.reg_read(x.UC_X86_REG_R8D)
@@ -155,7 +155,8 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None):
+                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
+                modifiers=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
@@ -197,6 +198,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         words, count = bind_reals(put, graph, nodes + bound, [[0x4c]]*len(nodes) + [[0x64]]*len(bound), 0x13f300)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
+    if modifiers:
+        from native_modifiers import wrap
+        states, probe = wrap(native, graph, states, modifiers)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
@@ -204,15 +208,16 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         native.call(0xae7b20, states[0], CONTEXT)
-    else:
+    elif tree and not modifiers:
         native.call(0xadba30, states[0], CONTEXT)
         native.call(0xb018b0, states[0], CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
-    return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks) | dict(
+    return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
+                          probe if modifiers else None) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
-        tree=tree)
+        tree=tree, modifiers=modifiers)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -266,7 +271,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
             put(array + 64 + j*32, "f4xI", time, event + (i if distinct and j < len(cues) else 0))
 
 
-def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks):
+def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -295,6 +300,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
     for events, dt, *inputs in frames:
+        if probe:
+            probe.begin(*inputs)
         if words:
             put(words, f"{len(inputs[0])}f", *inputs[0])
         passes.clear()
@@ -333,7 +340,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
             # The visitor's output aliases the state notification arrays.
             saved = bytes(u.mem_read(OUTPUT, 512))
             put(CONTEXT + 8, "Q", graph)
-            n = tracks.visit(SM, .025, 0x134000)
+            n = tracks.visit(SM, .025, 0x133000)
             put(CONTEXT + 8, "Q", 0)
             assert 0 < n <= len(clips)
             row.append([struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(n)])
@@ -343,10 +350,14 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
             assert 0 <= count <= 2
             row.append(struct.unpack("<f", u.mem_read(clip + 0xf4, 4))[0])
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
+        if probe:
+            row.append(probe.snapshot())
         row.append(seeks.copy())
         rows.append(row)
     for hook in hooks:
         u.hook_del(hook)
+    if probe:
+        probe.close()
     return dict(rows=rows)
 
 
