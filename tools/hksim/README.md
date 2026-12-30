@@ -386,13 +386,44 @@ the historical `BackStep` enters `BackArc` at row 6. The two walking clips
 are first sought to zero in slot order, then to 0.3 s in reverse order.
 With a 0.125 s start both draw at 0.425 s. Neither has elapsed playback yet.
 
+#### Pose matching
+
+`BlenderPlayer.FromPoseMatching` takes a saved `hkbPoseMatchingGenerator`,
+a clip resolver, character up, one `MatchPoints` per child in ragdoll model
+space and the initial world-space body positions. `MatchPoints.Read` indexes
+the **ragdoll** skeleton, in root/other/another order. `StepMatching` takes
+the next sample, pelvis linear velocity in physics units and ordered event
+IDs. This API supports an isolated, independent root with unbound clip
+children, zero starts and no embedded motion. It requires a live initial
+pose. The lower-level `PoseMatcher.Update` accepts a null pose after activation
+to model driver loss: weights keep moving without a new search.
+
+The first strict minimum of `1 - abs(dot)` wins after heading removal.
+Do not clamp the error. A one-ulp difference can change the frame on which
+the delay expires. A different best starts at zero seconds; switching
+requires **more** than the interpolated delay and **at least** the minimum
+pelvis speed. The raw weights can sum to less than one during an interruption.
+`startPlayingEventId` stops searching; the first update still uses the
+previous frozen clocks. Returning to matching seeks only the selected
+clip to zero and preserves elapsed time.
+
+`native_matching.py` runs the 1.7.104 code with a prepared candidate
+utility and synthetic rigid bodies. The 96 stock cases reuse saved settings
+and child counts, not the original child graphs. The 72 scheduler cases
+use single-play synthetic clips. The remaining 14 controls include ties,
+collinear points, missing drivers and coincident mode events. Across these
+cases, 502 keys, 6,370 decisions and scores, 16,980 child weights and
+membership bits, 3,426 clip updates, 216 seeks and 3,511 clocks agree
+exactly. Reciprocal square root uses Unicorn's initial estimate; physical
+CPU estimates can differ at a switch boundary.
+
 #### Manual selectors
 
 `hkbManualSelectorGenerator` can be a root or a child, including under a
 synchronized blender. Each of its 1–128 slots must name a supported clip
 or tree. Multiple slots **on the same selector** may name the same arm.
-`hkbPoseMatchingGenerator` needs a pose search and is rejected, including
-on inactive arms. The selector accepts a stored `selectedGeneratorIndex`
+Ordinary replay rejects arms requiring a ragdoll pose, even inactive
+ones. The selector accepts a stored `selectedGeneratorIndex`
 or a single graph-local BOOL, INT8, INT16, INT32 or REAL binding. Supply
 integer and BOOL words as signed 32-bit integers. REAL inputs are float32.
 

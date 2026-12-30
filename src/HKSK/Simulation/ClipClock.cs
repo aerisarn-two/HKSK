@@ -90,6 +90,13 @@ public sealed class ClipClock
         }
     }
 
+    // AE90A0 seeks local control time without rewinding the acyclic clock.
+    internal void SeekMatchStart()
+    {
+        Local = (float)clip.Start;
+        Finished = false;
+    }
+
     public void Advance(float dt, float rate, List<Crossing> events, float scale = 1)
     {
         if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))

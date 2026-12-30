@@ -1174,6 +1174,92 @@ internal static class NativeComparison
         return translation < 2e-6 && rotation < 2e-6 && scale < 2e-6 && travel < 2e-6 && angles < 2e-6 ? 0 : 1;
     }
 
+    private static void Matching(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var rig = new Skeleton { Name = "recovery", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator clip) => new(clip.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, loop: false);
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        static Quaternion Q(JsonElement v) => new(V(v), v[3].GetSingle());
+        static MatchPoints Points(JsonElement p) => new(V(p[0]), V(p[1]), V(p[2]));
+        foreach (var test in cases.EnumerateArray())
+        {
+            var s = test.GetProperty("settings");
+            var node = new hkbPoseMatchingGenerator
+            {
+                m_worldFromModelRotation = Q(s[0]), m_blendSpeed = s[1].GetSingle(), m_minSpeedToSwitch = s[2].GetSingle(),
+                m_minSwitchTimeNoError = s[3].GetSingle(), m_minSwitchTimeFullError = s[4].GetSingle(),
+                m_startPlayingEventId = s[5].GetInt32(), m_startMatchingEventId = s[6].GetInt32(),
+                m_rootBoneIndex = s[7][0].GetInt16(), m_otherBoneIndex = s[7][1].GetInt16(),
+                m_anotherBoneIndex = s[7][2].GetInt16(), m_pelvisIndex = s[8].GetInt16()
+            };
+            var frames = test.GetProperty("frames");
+            var candidates = test.GetProperty("candidates").EnumerateArray().Select(Points).ToArray();
+            var up = V(test.GetProperty("up"));
+            node.m_indexOfSyncMasterChild = -1;
+            node.m_children = candidates.Select((_, j) => new hkbBlenderGeneratorChild
+                { m_generator = new hkbClipGenerator { m_name = j.ToString() }, m_worldFromModelWeight = 1 }).ToList();
+            var tree = test.GetProperty("rows")[0].GetArrayLength() > 8 ?
+                BlenderPlayer.FromPoseMatching(node, Resolve, up, candidates, Points(frames[0][2])) : null;
+            var m = tree?.Matcher ?? new PoseMatcher(node, up, candidates, Points(frames[0][2]));
+            for (int j = 0; j < m.Keys.Length; j++)
+            {
+                var q = Q(test.GetProperty("keys")[j]);
+                if (q != m.Keys[j]) throw new InvalidDataException($"Match key {j}: {q} vs {m.Keys[j]}");
+                check("64166 match key", (q-m.Keys[j]).Length(), 0, 0);
+            }
+            for (int i = 0; i < frames.GetArrayLength(); i++)
+            {
+                var f = frames[i];
+                var row = test.GetProperty("rows")[i];
+                if (tree == null)
+                {
+                    foreach (var e in f[0].EnumerateArray()) m.Dispatch(e.GetInt32());
+                    if (i != 0) m.Update(f[1].GetSingle(), f[2].ValueKind == JsonValueKind.Null ? null : Points(f[2]), V(f[3]));
+                }
+                else
+                {
+                    var frame = i == 0 ? tree.Current :
+                        tree.StepMatching(f[1].GetSingle(), Points(f[2]), V(f[3]), f[0].Deserialize<int[]>()!);
+                    var calls = frame.Order.Where(o => o.Action is BlenderAction.Update or BlenderAction.Seek);
+                    if (!calls.Select(o => (o.Index, o.Action == BlenderAction.Seek, BitConverter.SingleToUInt32Bits(o.Seconds)))
+                        .SequenceEqual(row[8].EnumerateArray().Select(a => (a[0].GetInt32(), a[1].GetInt32() != 0, a[2].GetUInt32()))))
+                        throw new InvalidDataException($"Match update order {i}: {row[8]} vs {JsonSerializer.Serialize(calls)}");
+                    foreach (var call in row[8].EnumerateArray())
+                        check(call[1].GetInt32() == 0 ? "58510 match update" : "59582 match seek",
+                            call[2].GetUInt32(), BitConverter.SingleToUInt32Bits(call[1].GetInt32() == 0 ?
+                                frame.Updates.Single(u => u.Child == call[0].GetInt32()).Seconds :
+                                frame.Seeks.Single(u => u.Child == call[0].GetInt32()).Seconds), 0);
+                    if (frame.Active.Length != row[9].GetArrayLength()) throw new InvalidDataException("Matching active count.");
+                    for (int j = 0; j < frame.Active.Length; j++)
+                    {
+                        var clock = row[9][j];
+                        if (frame.Active[j] != clock[0].GetInt32() || frame.Pose.Clocks[j].Local != clock[1].GetSingle() ||
+                            frame.Elapsed[j] != clock[2].GetSingle() || frame.Nodes[j].Frequency != clock[3].GetSingle() ||
+                            frame.Nodes[j].SyncTime != clock[4].GetSingle())
+                            throw new InvalidDataException($"Matching clock {i}/{j}: {clock} vs {frame.Pose.Clocks[j]}, {frame.Elapsed[j]}, {frame.Nodes[j]}");
+                        check("58510 match clock", frame.Elapsed[j], clock[2].GetSingle(), 0);
+                    }
+                }
+                if (m.Playing != (row[0].GetInt32() != 0) || m.Current != row[1].GetInt32() ||
+                    m.Best != row[2].GetInt32() || m.TimeSinceBetter != row[3].GetSingle() ||
+                    m.Error != row[4].GetSingle() || m.ResetPending != (row[5].GetInt32() != 0))
+                    throw new InvalidDataException($"Matching frame {i}, {s}: {row} vs {m.Current}, {m.Best}, {m.TimeSinceBetter}, {m.Error}");
+                check("64165 match error", m.Error, row[4].GetSingle(), 0);
+                check("59583 match state", m.Current, row[1].GetInt32(), 0);
+                for (int j = 0; j < m.Weights.Length; j++)
+                {
+                    check("59583 match weight", BitConverter.SingleToInt32Bits(m.Weights[j]),
+                        BitConverter.SingleToInt32Bits(row[6][j].GetSingle()), 0);
+                    check("59534 match membership", m.Weights[j] > 0 ? 1 : 0, row[7][j].GetInt32(), 0);
+                }
+            }
+        }
+    }
+
     public static int Run()
     {
         using var doc = JsonDocument.Parse(Console.OpenStandardInput());
@@ -1214,6 +1300,7 @@ internal static class NativeComparison
         Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
         Graphs(data.GetProperty("machineDamping"), rig, Check);
         Graphs(data.GetProperty("machineTwists"), rig, Check);
+        Matching(data.GetProperty("matching"), Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -1651,7 +1738,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 204 : 194) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 212 : 202) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

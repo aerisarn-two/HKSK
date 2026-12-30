@@ -139,7 +139,7 @@ generators the graph is evaluating at rest.
 | `hkbBehaviorGraph` | its `rootGenerator` | reflection |
 | `hkbStateMachine` | the state whose id is named — §4.1 | **measured** |
 | `hkbBlenderGenerator` | every child whose weight, bound or stored, is above zero | reflection |
-| `hkbPoseMatchingGenerator` | steady-state blender approximation only; temporal replay rejects it | census |
+| `hkbPoseMatchingGenerator` | steady-state blender approximation; [temporal matching](../tools/hksim/README.md#pose-matching) with explicit ragdoll inputs | 59575–77, 59582–83, 64164–69 |
 | `hkbModifierGenerator` | passes through to its generator | reflection |
 | `hkbManualSelectorGenerator` | signed byte `selectedGeneratorIndex`, then clamp to the slot range | **measured** |
 | `BSiStateTaggingGenerator` | its default generator | reflection |

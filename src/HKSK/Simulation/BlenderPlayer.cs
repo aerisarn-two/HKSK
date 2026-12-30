@@ -50,6 +50,8 @@ public sealed class BlenderPlayer
     {
         public readonly BlenderBindings? Bindings = bindings;
         public hkbManualSelectorGenerator? Selector;
+        public PoseMatcher? Matcher;
+        public bool Frozen;
         public ManualSelection? Selection;
         public BlenderInputs Inputs = inputs;
         public Node[] Children = [];
@@ -76,7 +78,7 @@ public sealed class BlenderPlayer
                     throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
                 return;
             }
-            if (Children.Length < 2 || master < -1 || master >= Children.Length ||
+            if (Children.Length < (Matcher != null ? 1 : 2) || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
@@ -92,6 +94,7 @@ public sealed class BlenderPlayer
 
         public void Resolve()
         {
+            if (Matcher != null) Inputs = Inputs with { Keys = Matcher.Weights.ToArray() };
             if (Selection is { } choice)
             {
                 Slots = [choice.Current];
@@ -123,6 +126,7 @@ public sealed class BlenderPlayer
     public IReadOnlyList<int> VariableIndices { get; }
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
+    public PoseMatcher? Matcher => root.Matcher;
     internal Skeleton Rig => rig;
     internal GraphClock Sync => root.Sync;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
@@ -143,6 +147,30 @@ public sealed class BlenderPlayer
 
     public static BlenderPlayer FromGenerator(hkbBlenderGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve) => FromGenerator((hkbGenerator)root, variables, resolve);
+
+    /// <summary>Isolated matching root. Candidates are mapped ragdoll positions
+    /// in child order; live input is in world coordinates.</summary>
+    public static BlenderPlayer FromPoseMatching(hkbPoseMatchingGenerator node,
+        Func<hkbClipGenerator, MotionClip> resolve, Vector3 up, IReadOnlyList<MatchPoints> candidates,
+        MatchPoints world)
+    {
+        if (node.m_flags != 0 || node.m_indexOfSyncMasterChild != -1 || node.m_subtractLastChild ||
+            node.m_variableBindingSet?.m_bindings.Count > 0 || node.m_children.Count != candidates.Count)
+            throw new NotSupportedException($"Expected one mapped candidate per unbound independent child on {node.m_name}.");
+        var children = node.m_children.Select(c =>
+        {
+            if (c.m_generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
+                c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
+                throw new NotSupportedException($"Expected unbound clip children on {node.m_name}.");
+            var motion = resolve(clip);
+            if (motion.Start != 0 || motion.Reference != null)
+                throw new NotSupportedException($"Expected a zero start and no embedded motion on {clip.m_name}.");
+            return new BlenderChild(motion, 0, c.m_worldFromModelWeight, c.m_boneWeights?.m_boneWeights.ToArray());
+        }).ToArray();
+        var branch = Direct(children, 0, 0, -1, 0, 1, node.m_referencePoseWeightThreshold);
+        branch.Matcher = new(node, up, candidates, world);
+        return new(branch);
+    }
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve)
@@ -224,6 +252,7 @@ public sealed class BlenderPlayer
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
     {
+        if (Matcher != null) throw new InvalidOperationException("Supply the live pose through StepMatching.");
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         if ((parameter.HasValue && !root.Parametric) || (weights != null && root.Parametric))
             throw new ArgumentException("Use parameter for fixed keys or weights for ordinary children.");
@@ -231,6 +260,15 @@ public sealed class BlenderPlayer
             throw new ArgumentException("Supply saved blender controls through graph variables.");
         if (weights != null || parameter != null)
             root.Inputs = Inputs with { Keys = weights?.ToArray() ?? Inputs.Keys, Parameter = parameter ?? Inputs.Parameter };
+        return Evaluate(dt);
+    }
+
+    public BlenderFrame StepMatching(float dt, MatchPoints world, Vector3 pelvisVelocity, IEnumerable<int> events)
+    {
+        if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        var matcher = Matcher ?? throw new InvalidOperationException("Expected a pose matching root.");
+        foreach (int id in events) matcher.Dispatch(id);
+        matcher.Update(dt, world, pelvisVelocity);
         return Evaluate(dt);
     }
 
@@ -272,7 +310,8 @@ public sealed class BlenderPlayer
                     var child = b.Children[i];
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
-                    child.Step = b.Synchronized || i == b.Master
+                    // B04CAC freezes the children on the previous sync pass.
+                    child.Step = b.Frozen ? 0 : b.Synchronized || i == b.Master
                         ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
                 }
     }
@@ -321,6 +360,20 @@ public sealed class BlenderPlayer
         {
             var b = (Branch)node;
             foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);
+            if (b.Matcher is { } matcher)
+            {
+                b.Frozen = !matcher.Playing;
+                if (b.Frozen)
+                    foreach (int i in b.Slots)
+                    {
+                        var child = (Leaf)b.Children[i];
+                        child.Sync = GraphClock.Inactive;
+                        if (i != matcher.Current || !matcher.ResetPending) continue;
+                        order.Add(new(BlenderAction.Seek, child.Index));
+                        child.Clock.SeekMatchStart();
+                        matcher.ResetConsumed();
+                    }
+            }
             if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
             else if (b.Synchronized)
             {
@@ -411,7 +464,7 @@ public sealed class BlenderPlayer
             updates?.Add(new(c.Name, c.Step));
             double before = c.Clock.Local;
             long cycles = c.Clock.Cycles;
-            c.Clock.Advance(c.Step, c.Rate, events);
+            if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
             double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
             c.Delta = c.Clip.Delta(before, after);
             c.Speed = (after - before) / frameTime;

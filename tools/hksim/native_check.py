@@ -38,6 +38,7 @@ class Native:
         for table, tag, generate, sync in (
             (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
             (0x19de110, "hkbBlenderGenerator", 0xb01df0, 0xb01e50),
+            (0x19de8b0, "hkbPoseMatchingGenerator", 0xb01df0, 0xb04bb0),
             (0x19de528, "hkbManualSelectorGenerator", 0xb037f0, 0xb03820),
             (0x19e3418, "hkbClipGenerator", 0xae87d0, 0xae8d00),
             (0x19de798, "hkbModifierGenerator", 0xb03d40, 0xb03f00),
@@ -77,6 +78,8 @@ class Native:
         if base + 0x1a080c8 not in pe.rtti_vftables("BSSpeedSamplerDBManager"):
             raise ValueError("BSSpeedSamplerDBManager")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x19de8b0, 4, 0xb04330), (0x19de8b0, 5, 0xb048a0),
+                                      (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
                                       (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
@@ -174,6 +177,11 @@ class Native:
                            (0xb0719e, 0xb07090), (0xb071f3, 0xb277c0), (0xb137fe, 0xaeef80),
                            (0xb19518, 0xbf2560), (0xb196de, 0xb19440), (0xb19763, 0xb297b0),
                            (0xb2982f, 0xaece40), (0xb29a82, 0xaa46d0),
+                           (0xb04498, 0xbf5460), (0xb0473b, 0xbf5550), (0xb04871, 0xb04d20),
+                           (0xb048b8, 0xb04d20), (0xb048d5, 0xb01990), (0xb04d7d, 0xac6cb0),
+                           (0xb04e30, 0xbf4090), (0xb04e93, 0xac9010), (0xb04ea9, 0xbf54a0),
+                           (0xbf54b5, 0xbf57d0), (0xbf54c3, 0xbf5a40), (0xbf5a04, 0xaa4730),
+                           (0xbf5569, 0xbf57d0), (0xbf5577, 0xbf5a40), (0xbf5bf2, 0xaa4730),
                            (0xbb82fe, 0xbb8370), (0xbb8380, 0xadbd30), (0xbb8340, 0xbbea80),
                            (0xbbba0e, 0xbbbae0), (0xbbbaf0, 0xadbd30), (0xbdd8d4, 0xbddec0),
                            (0xbddee0, 0xce25f0), (0xbddb21, 0xbde200),
@@ -224,7 +232,8 @@ class Native:
         self.stack = STACK
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
-        for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bb000),
+        for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000),
+                       (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
@@ -240,7 +249,7 @@ class Native:
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbbe000, 0xbbf000),
-                       (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
+                       (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb06000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
@@ -264,7 +273,7 @@ class Native:
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
                        (0xaa6000, 0xaa8000), (0xad7000, 0xad8000), (0xadc000, 0xadd000),
-                       (0xbf1000, 0xbf3000), (0x183d000, 0x183e000),
+                       (0xbf1000, 0xbf5000), (0x183d000, 0x183e000),
                        (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
                        (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
                        (0x17c8000, 0x17c9000), (0x325a000, 0x325b000), (0x20bc000, 0x20bd000)]:
@@ -457,6 +466,8 @@ if __name__ == "__main__":
     import native_twist
     result["twists"] = list(native_twist.vectors(native, args.stock))
     result["machineTwists"] = list(native_twist.machines(native))
+    from native_matching import vectors as matching
+    result["matching"] = list(matching(native, args.stock))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

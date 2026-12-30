@@ -457,7 +457,9 @@ and skinned support points. They can start with an animation bank before a
 behavior graph exists. [Live blenders](tools/hksim/README.md#live-blender-replay)
 replay nested saved trees with changing weights, parameters, clip rates
 and starts, including synchronized entry and reactivation. [Manual selectors](tools/hksim/README.md#manual-selectors)
-retain playback when two slots refer to the same generator. For a saved
+retain playback when two slots refer to the same generator. An isolated
+[pose matcher](tools/hksim/README.md#pose-matching) selects a recovery
+clip from mapped ragdoll positions and pelvis velocity. For a saved
 machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications, timer
