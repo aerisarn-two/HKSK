@@ -13,19 +13,13 @@ public readonly record struct ModifierEnable(string Modifier, EnableOperation Op
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
     string? Variable, int? Word, int? Raised, bool Suppressed);
 
-// Runtime node flag +30 survives active-record rebuilds and state re-entry.
-internal sealed class ModifierContext(Properties properties)
-{
-    public Properties Properties { get; } = properties;
-    public HashSet<hkbModifier> SkipUpdate { get; } = new(ReferenceEqualityComparer.Instance);
-}
-
 /// <summary>One activation of a state-local modifier generator. The saved nodes are immutable.</summary>
 internal sealed class StateModifiers
 {
     private readonly List<Action<ModifierPass, float, bool>> leaves = [];
     private readonly List<Action> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
+    private readonly ModifierLifetime? outer;
     private bool active = true, requested = true;
     public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
 
@@ -35,6 +29,7 @@ internal sealed class StateModifiers
     {
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
+        ModifierLifetime? control = null;
         void Add(hkbModifier node)
         {
             if (!Nodes.Add(node))
@@ -74,19 +69,20 @@ internal sealed class StateModifiers
             }
             int enable = Binding("enable", VariableType.VARIABLE_TYPE_BOOL);
             bool bound = enable >= 0 || property.HasValue;
+            bool container = enable >= 0 && ReferenceEquals(node, wrapper.m_modifier) &&
+                node is hkbModifierList or hkbEventDrivenModifier;
             if (node is hkbModifierList group)
             {
-                if (enable >= 0 || bindings.Count != 0)
-                    throw new NotSupportedException($"Expected a fixed modifier list: {node.m_name}.");
-                if (property == null)
+                if ((enable >= 0 && !container) || bindings.Count != 0)
+                    throw new NotSupportedException($"Expected a fixed inner modifier list: {node.m_name}.");
+                if (!bound)
                 {
                     if (node.m_enable) foreach (var child in group.m_modifiers) Add(child);
                     return;
                 }
             }
             // One lifecycle per leaf, including multi-output latches and expression arrays.
-            Action<ModifierPass, float, bool>? actions = null;
-            bool publish = true;
+            ModifierAction? actions = null;
             void Timer(float alarm, hkbEventProperty signal, bool reset)
             {
                 if (signal.m_payload != null || signal.m_id < -1)
@@ -94,7 +90,7 @@ internal sealed class StateModifiers
                 int threshold = Binding("alarmTimeSeconds", VariableType.VARIABLE_TYPE_REAL);
                 int repeat = node is BSTimerModifier ? Binding("resetAlarm", VariableType.VARIABLE_TYPE_BOOL) : -1;
                 float elapsed = 0;
-                actions += (pass, delta, suppressed) =>
+                actions += (pass, delta, suppressed, _) =>
                 {
                     if (pass == ModifierPass.Activate) elapsed = 0;
                     if (pass != ModifierPass.Update) return;
@@ -119,6 +115,7 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbEventDrivenModifier when container:
                 case hkbModifierList:
                     break;
                 case hkbEvaluateExpressionModifier evaluate:
@@ -138,7 +135,7 @@ internal sealed class StateModifiers
                         if (index < 0)
                             throw new NotSupportedException($"Unresolved expression target: {data.m_expression}.");
                         bool raised = false, previous = false;
-                        actions += (pass, _, suppressed) =>
+                        actions += (pass, _, suppressed, _) =>
                         {
                             if (pass == ModifierPass.Activate) raised = previous = false;
                             if (pass != ModifierPass.Update) return;
@@ -186,7 +183,7 @@ internal sealed class StateModifiers
                         if ((uint)slot >= inverted.Length) break;
                         int index = Binding(path, VariableType.VARIABLE_TYPE_BOOL);
                         bool invert = inverted[slot];
-                        actions += (pass, _, _) =>
+                        actions += (pass, _, _, publish) =>
                         {
                             if (!publish) return;
                             bool value = (pass != ModifierPass.Deactivate) != invert;
@@ -202,70 +199,55 @@ internal sealed class StateModifiers
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
             if (!bound && node.m_enable)
             {
-                if (actions != null) leaves.Add(actions);
+                if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
                 return;
             }
-            bool enabled = node.m_enable, live = false;
-            void Lifetime(bool entering, bool output)
+            if (container)
             {
-                live = entering;
-                if (bound) enables.Add(new(node.m_name,
-                    entering ? EnableOperation.Activate : EnableOperation.Deactivate, enabled));
-                publish = output;
-                actions?.Invoke(entering ? ModifierPass.Activate : ModifierPass.Deactivate, 0, false);
+                // B09AC0 resets the gate's active bit on every activation.
+                actions += (pass, _, _, _) =>
+                {
+                    if (pass == ModifierPass.Activate) requested = gate?.m_activeByDefault ?? true;
+                };
             }
-            // 59310 uses the last copied member, without binding passes.
-            onEvent.Add(() => { if (live != enabled) Lifetime(enabled, false); });
-            void RunNode(ModifierPass pass, float delta, bool suppressed)
+            Func<bool>? read = bound ? () => property ?? words.Bool(enable) : null;
+            var lifetime = new ModifierLifetime(node, read, enables, context, actions);
+            if (container)
             {
-                if (pass == ModifierPass.Deactivate && !live) return;
-                if (pass == ModifierPass.Update && node is hkbModifierList && context!.SkipUpdate.Contains(node)) return;
-                bool previous = enabled;
-                if (bound)
-                {
-                    enabled = property ?? words.Bool(enable);
-                    enables.Add(new(node.m_name, EnableOperation.Copy, enabled));
-                }
-                // AF131E activates even disabled leaves; AF133C gates only the output.
-                if (pass == ModifierPass.Activate) Lifetime(true, enabled);
-                else if (pass == ModifierPass.Deactivate) Lifetime(false, true);
-                else if (enabled)
-                {
-                    if (!live) Lifetime(true, false);
-                    publish = true;
-                    // AD21E0: the default update sets bit 0; ACBF23 skips
-                    // future updates (including input copies) for this node.
-                    if (node is hkbModifierList) context!.SkipUpdate.Add(node);
-                    actions?.Invoke(pass, delta, suppressed);
-                }
-                else if (live) Lifetime(false, previous); // AEF315 publishes only on a falling edge.
+                control = lifetime;
+                if (node is hkbModifierList root)
+                    foreach (var child in root.m_modifiers) Add(child);
+                return;
             }
+            onEvent.Add(lifetime.Receive);
             if (node is hkbModifierList list && property == true)
             {
                 // AF131E is parent-first, but the active records are child-first.
                 leaves.Add((pass, dt, suppressed) =>
                 {
-                    if (pass == ModifierPass.Activate) RunNode(pass, dt, suppressed);
+                    if (pass == ModifierPass.Activate) lifetime.Run(pass, dt, suppressed);
                 });
                 foreach (var child in list.m_modifiers) Add(child);
                 leaves.Add((pass, dt, suppressed) =>
                 {
-                    if (pass != ModifierPass.Activate) RunNode(pass, dt, suppressed);
+                    if (pass != ModifierPass.Activate) lifetime.Run(pass, dt, suppressed);
                 });
             }
-            else leaves.Add(RunNode);
+            else leaves.Add(lifetime.Run);
         }
         if (wrapper.m_modifier is hkbEventDrivenModifier driven)
         {
-            if (!driven.m_enable || driven.m_modifier == null || driven.m_variableBindingSet?.m_bindings.Count > 0 ||
-                driven.m_activateEventId < -1 || driven.m_deactivateEventId < -1)
-                throw new NotSupportedException($"Expected an enabled, unbound event gate: {driven.m_name}.");
+            if (driven.m_modifier == null || driven.m_activateEventId < -1 || driven.m_deactivateEventId < -1)
+                throw new NotSupportedException($"Invalid event gate: {driven.m_name}.");
             gate = driven;
-            Nodes.Add(driven);
+            if (driven.m_variableBindingSet?.m_bindings.Count > 0) Add(driven);
+            else if (driven.m_enable) Nodes.Add(driven);
+            else throw new NotSupportedException($"Disabled event gate: {driven.m_name}.");
             active = requested = driven.m_activeByDefault;
             Add(driven.m_modifier);
         }
         else Add(wrapper.m_modifier);
+        outer = control;
     }
 
     // B09B60 changes membership, but AF10B0 applies it only after dispatch
@@ -273,7 +255,8 @@ internal sealed class StateModifiers
     public bool Receive(int id, List<ModifierEvent> trace)
     {
         if (active) foreach (var action in onEvent) action();
-        if (gate == null) return false;
+        outer?.Receive();
+        if (gate == null || outer is { Enabled: false }) return false;
         if (id == (active ? gate.m_deactivateEventId : gate.m_activateEventId)) requested = !active;
         trace.Add(new(gate.m_name, id, active, requested));
         return active != requested;
@@ -282,14 +265,23 @@ internal sealed class StateModifiers
     public void Rebuild(bool entering)
     {
         if (requested == active || entering != requested) return;
-        if (entering) active = true;
-        Run(entering ? ModifierPass.Activate : ModifierPass.Deactivate);
+        foreach (var action in leaves) action(entering ? ModifierPass.Activate : ModifierPass.Deactivate, 0, false);
         active = requested;
     }
 
     public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
     {
-        if (!active) return;
-        foreach (var action in leaves) action(pass, dt, suppressed);
+        if (pass == ModifierPass.Activate && outer != null)
+        {
+            outer.Run(pass, dt, suppressed);
+            requested &= outer.Enabled;
+            active = requested;
+        }
+        if (active) foreach (var action in leaves) action(pass, dt, suppressed);
+        if (pass != ModifierPass.Activate && outer != null)
+        {
+            outer.Run(pass, dt, suppressed);
+            requested &= outer.Enabled;
+        }
     }
 }

@@ -383,6 +383,14 @@ expression can therefore disable a later leaf in the same update;
 writing its own flag does not interrupt the current statement array.
 Reactivation resets the timer or expression history without a clip seek.
 
+For an outer `hkbModifierList` or `hkbEventDrivenModifier`, Skyrim's
+default update sets a skip bit. Consider a list with `enable` initially
+false. Set the word true: the list activates its children after the old
+records finish. Set it false on the next step: the timer still advances,
+because the list now skips its own update. Re-entering the state reads
+the flag again but does not clear the skip bit. An event gate continues
+to handle events using the last copied value.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
 on an axis. `blendParameter` selects and interpolates adjacent keys. An

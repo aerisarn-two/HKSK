@@ -63,13 +63,15 @@ internal static class NativeComparison
             m_modifiers = spec.GetProperty("reverse").GetBoolean() ? [timer, latch] : [latch, timer]
         };
         if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
+        var wrapped = Wrapped(list);
         if (spec.TryGetProperty("enable", out var targets))
         {
             foreach (var target in targets.EnumerateArray())
             {
                 hkbModifier node = target.GetString() switch
                 {
-                    "timer" => timer, "latch" => latch, "list" => list, _ => throw new InvalidDataException()
+                    "timer" => timer, "latch" => latch, "list" => list, "gate" => wrapped.m_modifier!,
+                    _ => throw new InvalidDataException()
                 };
                 node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
                 var set = node.m_variableBindingSet ??= new();
@@ -85,7 +87,7 @@ internal static class NativeComparison
                 });
             }
         }
-        return Wrapped(list);
+        return wrapped;
     }
 
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
@@ -144,6 +146,7 @@ internal static class NativeComparison
             }
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
             bool enables = wrapped && spec.TryGetProperty("enable", out _);
+            bool container = wrapped && spec.TryGetProperty("container", out _);
             Properties? properties = null;
             if (evaluate)
             {
@@ -414,7 +417,7 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Graph step {i}, enable {spec}: native {records}, managed " +
                                     JsonSerializer.Serialize(log));
                             for (int j = 0; j < log.Count; j++)
-                                check(properties != null ? "60016 property lifecycle" :
+                                check(container ? "59311 container lifecycle" : properties != null ? "60016 property lifecycle" :
                                     log[j].Operation == EnableOperation.Copy ? "60022 enable" : "59311 lifecycle",
                                     log[j].Enabled ? 1 : 0, records[j][2].GetInt32(), 0);
                         }
@@ -441,7 +444,7 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = properties != null ? "58510 property graph" :
+                    string metric = container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
                         enables || spec.TryGetProperty("disabled", out _) ? "58510 enable graph" : "58510 modifier graph";
                     check(metric, result.Seeks.Length, seekRow.GetArrayLength(), 0);
@@ -840,6 +843,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
+        Graphs(data.GetProperty("machineContainers"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
@@ -1247,7 +1251,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 156 : 149) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 158 : 151) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

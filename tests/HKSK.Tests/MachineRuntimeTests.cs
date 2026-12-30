@@ -227,6 +227,54 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ListEnableAddsChildrenAfterUpdateThenStopsSamplingUntilReentry()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        graph.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 2, m_toStateId = 0 }] };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "loop" },
+            m_modifier = new hkbModifierList
+            {
+                m_enable = true, m_name = "group",
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = 0,
+                    m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = 0 }]
+                },
+                m_modifiers = [new hkbTimerModifier
+                {
+                    m_enable = true, m_name = "timer", m_alarmTimeSeconds = .125f, m_alarmEvent = new() { m_id = 7 }
+                }]
+            }
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+            { m_data = new() { m_variableInfos = [new() { m_type = 0 }] } });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Empty(player.Step(.125f, []).Timers);
+        words.Set(0, 1);
+        Assert.Empty(player.Step(.125f, []).Timers);
+        words.Set(0, 0);
+        var running = player.Step(.125f, []);
+        Assert.Empty(running.Enables);
+        Assert.Equal(.125f, Assert.Single(running.Timers).Elapsed);
+        Assert.Equal(7, Assert.Single(player.Step(.125f, []).After).EventId);
+        player.Step(.125f, [1]);
+        var reentry = player.Step(.125f, [2]);
+        Assert.False(reentry.Enables.First().Enabled);
+        Assert.Empty(reentry.Timers);
+        words.Set(0, 1);
+        var skipped = player.Step(.125f, []);
+        Assert.Empty(skipped.Enables);
+        Assert.Empty(skipped.Timers);
+    }
+
+    [Fact]
     public void CharacterListUsesGraphNameAndSkipsTheListUpdateAfterItsFirstEnabledStep()
     {
         var graph = Machine();

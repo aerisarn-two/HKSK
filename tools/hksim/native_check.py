@@ -71,7 +71,7 @@ class Native:
                 raise ValueError(("hkbBehaviorGraph", slot))
         if base + 0x19e0040 not in pe.rtti_vftables("hkbEventDrivenModifier"):
             raise ValueError("hkbEventDrivenModifier")
-        for slot, function in ((4, 0xb09ac0), (6, 0xb09b60), (9, 0xb09ad0)):
+        for slot, function in ((4, 0xb09ac0), (5, 0xad21e0), (6, 0xb09b60), (9, 0xb09ad0)):
             if pe.qword(base + 0x19e0040 + 8 * slot) != base + function:
                 raise ValueError(("hkbEventDrivenModifier", slot))
         if (base + 0x19ddbb0 not in pe.rtti_vftables("hkbExpressionCondition") or
@@ -177,7 +177,7 @@ class Native:
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
-                           (0xaf130d, 0xadba30), (0xaef1ee, 0xadba30), (0xb2a21e, 0xadba30),
+                           (0xacc0c9, 0xaef170), (0xaef1ee, 0xadba30),
                            (0xaef23f, 0xaef3c0), (0xaef308, 0xaef420), (0xaff654, 0xb1ecb0),
                            (0xaff558, 0xb00070), (0xb1ed6c, 0xaa6960),
                            (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
@@ -402,8 +402,9 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
-    from native_modifiers import enable_vectors
+    from native_modifiers import enable_vectors, container_vectors
     result["machineEnables"] = list(enable_vectors(native))
+    result["machineContainers"] = list(container_vectors(native))
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations

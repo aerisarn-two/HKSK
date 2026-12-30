@@ -179,13 +179,16 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
-        for key, node, name in (("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")):
+        targets = [("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")]
+        if "gate" in spec:
+            targets.append(("gate", child, str(i)))
+        for key, node, name in targets:
             if key in spec.get("disabled", []):
                 put(node + 0x48, "B", 0)
             elif key in spec.get("enable", []):
                 enabled[node] = name
                 put(node + 0x48, "B", spec["stored"])
-                if key == "list" or (key == "timer" and not i):
+                if key in ("list", "gate") or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
     if not fields:
         return wrappers, Probe(native, None, timers, gates)
@@ -193,8 +196,12 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     if prop:
         from native_properties import install
         install(native, graph, prop)
-    arena = 0x921000 if prop else 0x13f300
-    assert len(fields) <= (12 if prop else 9)
+    if "container" in spec:
+        arena = 0x922000
+        native.u.mem_write(arena, bytes(4096))
+    else:
+        arena = 0x921000 if prop else 0x13f300
+    assert len(fields) <= (9 if arena == 0x13f300 else 12)
     words, _ = bind_reals(put, graph, [f[0] for f in fields], [[f[1]] for f in fields], arena)
     put(words, "I", 0)
     put(arena + 512 + 4, "B", 0)  # BOOL
@@ -241,6 +248,28 @@ def enable_vectors(native):
         schedule = {3: [8, 7], 4: [1], 6: [1], 8: [8], 9: [7, 1], 14: [1], 16: [8, 7]}
         frames = [(schedule.get(i, []), .0625, [i % 2, value] if "enable" in spec else i % 2)
                   for i, value in enumerate(values)]
+        yield graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                          sync=shapes, modifiers=spec)
+
+
+def container_vectors(native):
+    native.u.mem_map(0x922000, 4096)
+    shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
+              (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
+    for default, initial, fade, mode, shared, alternate in itertools.product(
+            (None, False, True), (0, 1), (None, 0, 2), (1, 2, 3), (False, True), (False, True)):
+        if fade is None and mode != 1:
+            continue
+        key = "list" if default is None else "gate"
+        spec = dict(alarm=.125, event=60, reverse=alternate, slot=2, enable=[key], container=key,
+                    shared=shared, stored=1-initial, initial=initial, first=True)
+        if default is not None:
+            spec["gate"] = [7, 8, default]
+        values = [0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0]
+        schedule = {0: [7], 1: [8], 3: [7], 4: [7, 1], 6: [1, 7], 8: [8], 9: [7, 1],
+                    10: [8, 7], 12: [7], 14: [1], 16: [8, 7]}
+        frames = [(schedule.get(i, []), .0625, [i % 2, value ^ alternate]) for i, value in enumerate(values)]
         yield graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
                           seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
                           sync=shapes, modifiers=spec)

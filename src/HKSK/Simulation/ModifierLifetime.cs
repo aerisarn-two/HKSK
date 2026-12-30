@@ -1,0 +1,60 @@
+using HKSK.Engine;
+using HKX2;
+
+namespace HKSK.Simulation;
+
+// Runtime node flag +30 survives active-record rebuilds and state re-entry.
+internal sealed class ModifierContext(Properties properties)
+{
+    public Properties Properties { get; } = properties;
+    public HashSet<hkbModifier> SkipUpdate { get; } = new(ReferenceEqualityComparer.Instance);
+}
+
+internal delegate void ModifierAction(ModifierPass pass, float delta, bool suppressed, bool publish);
+
+/// <summary>One active record. The graph word, copied enable member (+48)
+/// and activation bit (+88) can all change at different times.</summary>
+internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,
+    List<ModifierEnable> trace, ModifierContext? context, ModifierAction? action)
+{
+    private bool live;
+    public bool Enabled { get; private set; } = node.m_enable;
+
+    private void Lifetime(bool entering, bool publish)
+    {
+        live = entering;
+        if (read != null) trace.Add(new(node.m_name,
+            entering ? EnableOperation.Activate : EnableOperation.Deactivate, Enabled));
+        action?.Invoke(entering ? ModifierPass.Activate : ModifierPass.Deactivate, 0, false, publish);
+    }
+
+    // 59310 uses the last copied member, without either binding pass.
+    public void Receive()
+    {
+        if (live != Enabled) Lifetime(Enabled, false);
+    }
+
+    public void Run(ModifierPass pass, float delta, bool suppressed)
+    {
+        if (pass == ModifierPass.Deactivate && !live) return;
+        bool defaultUpdate = node is hkbModifierList or hkbEventDrivenModifier;
+        if (pass == ModifierPass.Update && defaultUpdate && context!.SkipUpdate.Contains(node)) return;
+        bool previous = Enabled;
+        if (read != null)
+        {
+            Enabled = read();
+            trace.Add(new(node.m_name, EnableOperation.Copy, Enabled));
+        }
+        // AF131E activates even disabled nodes; AF133C gates only the output.
+        if (pass == ModifierPass.Activate) Lifetime(true, Enabled);
+        else if (pass == ModifierPass.Deactivate) Lifetime(false, true);
+        else if (Enabled)
+        {
+            if (!live) Lifetime(true, false);
+            // AD21E0 sets bit 0; ACBF23 skips future updates and input copies.
+            if (defaultUpdate) context!.SkipUpdate.Add(node);
+            action?.Invoke(pass, delta, suppressed, true);
+        }
+        else if (live) Lifetime(false, previous); // AEF315 publishes only on a falling edge.
+    }
+}

@@ -722,6 +722,13 @@ public sealed class MotionPlayer
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
+        // ACC1C2 rebuilds only after the previous active list has updated.
+        // Newly enabled children activate before retiring records deactivate.
+        if (machine)
+        {
+            for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(true);
+            for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(false);
+        }
         if (retire > 0) Retire(retire);
         RefreshSync(effectSteps[retire..]);
         Time += dt;

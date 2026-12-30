@@ -133,8 +133,9 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   flag or a graph BOOL. The binding set's `indexOfBindingToEnable` must
   point at that member. Leaves and modifier lists can also use a
   character BOOL, resolved by name from the project's character file.
-  Lists require a fixed flag or property. Outer event gates and inner
-  timers of a nested machine require a fixed true flag. On reactivation a
+  An outer list or event gate may bind `enable` to a graph BOOL.
+  Inner lists require a fixed flag or property; timers inside a nested
+  machine require a fixed true flag. On reactivation a
   timer starts at zero and the expression array gets fresh event history.
   The child animation keeps running.
 * `machine.timers` shows each update in execution order. `hkbTimerModifier`
@@ -161,11 +162,15 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   history. Use graph-local names. See [expression semantics](../../docs/behavior-engine.md#skyrim-expression-semantics).
 * `machine.modifierEvents` records each event received by a state-local
   `hkbEventDrivenModifier`, including its active bit before and after the
-  handler. One unbound gate can surround the modifier or its whole list.
+  handler. One gate can surround the modifier or its whole list.
   A closed gate listens for activation; an open one listens for
   deactivation. Equal IDs toggle. `-1` disables that direction. Reopening
   starts the timer at zero without restarting the underlying animation.
   A branch whose events are suppressed cannot receive the gate event.
+* **A list or gate does not poll its BOOL forever.** After its first
+  enabled update, changing the word alone no longer controls membership.
+  A gate still responds to events. Use a leaf binding for a timer that
+  must keep reading the word. See the [native checks](#native-checks-skyrim-se-17104).
 
 The [historical jump case](cases/jump-events.json) runs `JumpPhysics` at
 30 Hz without external events. The clip raises `pcAir` on row 12; timers
@@ -392,6 +397,7 @@ also require Python `lz4`. No game code is shipped.
 | 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 10,655 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59711–59713 `B09AC0`, `B09AD0`, `B09B60` | 276 of those sequences use event gates. 11,346 exact dispatches with 1,794 changes of the active bit. |
 | 60022 `B1F750`, 59310–59313 `AEF0F0`–`AEF420` | [Leaf enables](native_modifiers.py): 224 bound sequences plus 12 disabled controls, 4,248 exact steps. 11,810 BOOL input copies and 7,368 activation/deactivation calls, including the initial rebuild. |
+| `AD21E0`, `ACBF23`, `ACC1C2` → `B29F40` | [Outer list and gate enables](native_modifiers.py): 168 sequences, 3,024 exact steps, 2,776 copies, 2,708 lifecycle calls, 4,490 gate deliveries and 298 seeks. |
 | 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 163 sequences, 1,956 steps, 3,582 remapped copies and 2,106 lifecycle calls exact. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
@@ -509,6 +515,13 @@ runs its default update, `AD21E0` sets bit 0 at node +30. `ACBF23`
 then skips the list's own update and input copy, even on a later visit.
 The children keep updating. Activation and retirement can still copy
 the list's bindings. The skip bit belongs to a player, not the saved HKX.
+
+The same default update is installed on `hkbEventDrivenModifier`. Its
+`enable` member controls whether `B09B60` receives events; the separate
+active bit controls child membership. `B09AC0` restores `activeByDefault`
+on activation. A change at update rebuilds the surviving branches at
+`ACC1C2`: a newly selected timer starts at zero and first advances on
+the following step. A change during dispatch rebuilds between events.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to
