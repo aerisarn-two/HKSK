@@ -23,6 +23,15 @@ internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
 
     public void PublishDestination(GraphClock clock) => right = clock;
 
+    // ACDFE0 seeks the previous stack first, then the destination.
+    public (GraphClock Source, GraphClock Destination) Seek(float seconds)
+    {
+        Parent = Parent with { Local = seconds };
+        left = left with { Local = Parent.MapTo(left) };
+        right = right with { Local = Parent.MapTo(right) };
+        return (left, right);
+    }
+
     public void Update(GraphClock source, GraphClock destination, float step, float age, float remaining)
     {
         left = source;

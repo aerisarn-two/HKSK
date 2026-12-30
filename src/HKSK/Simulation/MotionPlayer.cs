@@ -109,7 +109,7 @@ public sealed class MotionPlayer
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
+            SeekClocks?.Wrapper ?? Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Age;
         public Fade? Fade;
@@ -428,7 +428,7 @@ public sealed class MotionPlayer
         var active = layers.FindLast(l => l.Leaf == destination);
         if (nativeClocks && active != null)
             throw new NotSupportedException("Native effects require distinct active generators.");
-        if (fade.Timing != Timing.Independent && previous.Tree != null)
+        if (fade.Timing != Timing.Independent && (previous.Tree != null || previous.Nested != null))
             ConnectTree(previous, next);
         else if (fade.Timing != Timing.Independent)
         {
@@ -477,7 +477,9 @@ public sealed class MotionPlayer
             Deactivate(layers.Count);
             layers.Clear();
         }
-        Append(new(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers });
+        var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
+        if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
+        Append(next);
     }
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
@@ -522,7 +524,12 @@ public sealed class MotionPlayer
                 while (count < ActiveTransitions && layers[count + 1].TargetState == id) count++;
             Retire(count);
         }
-        foreach (var l in layers) l.Tree?.RefreshSync();
+        foreach (var l in layers)
+        {
+            l.Tree?.RefreshSync();
+            if (l.Nested is { PendingRebuild: false } childMachine)
+                childMachine.Player.RefreshSync([]);
+        }
         layers.Add(next);
         if (next.Nested is { } child)
             ActivationChanged?.Invoke(child.Player.Destination!, true);
@@ -532,7 +539,9 @@ public sealed class MotionPlayer
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(next.Clip, true);
-        if (nativeClocks) RefreshSync([]);
+        // A single event can select edges at both levels. AF10B0
+        // synchronizes the surviving child first, then the parent once.
+        if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
     }
 
     private void Deactivate(int count)
@@ -635,9 +644,42 @@ public sealed class MotionPlayer
     private static GraphClock SourceClock(Layer source, IReadOnlyCollection<string>? markers) =>
         source.Fade == null ? source.Published(markers) : source.Sync?.Parent ?? GraphClock.Inactive;
 
+    internal void ChildRebuilt() => RefreshSync([]);
+
+    // At ACE0D4 the machine and its child use the same record. Mapping
+    // the phase back into that record can change its low bits. Preserve
+    // the result until AD0EA0 has mapped the first update.
+    private GraphClock SeekMachine(float seconds, Action<MotionClip, float>? seeked)
+    {
+        var clock = PublishedClock with { Local = seconds };
+        clock = clock with { Local = clock.MapTo(clock) };
+        Seek(layers.Count - 1, clock);
+        return clock;
+
+        void Seek(int index, GraphClock target)
+        {
+            var layer = layers[index];
+            if (index > 0)
+            {
+                var pair = layer.Sync ?? throw new NotSupportedException("Cannot seek an unsynchronized inner effect.");
+                var (source, destination) = pair.Seek(target.Local);
+                Seek(index - 1, source);
+                target = destination;
+            }
+            var child = layer.Modifiers == null ? target : target with { Local = target.MapTo(target) };
+            layer.SeekClocks = (target, child);
+            seeked?.Invoke(layer.Clip, child.Local);
+            layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, child.Local));
+            layer.Time = layer.Clock.Local;
+        }
+    }
+
     // Rebuild and post-update both refresh sync info, children first.
     private void RefreshSync(ReadOnlySpan<float> steps)
     {
+        // A fresh rebuild republishes leaf clocks from the live control,
+        // even if the last seek has not yet been followed by an update.
+        if (steps.IsEmpty) layers[0].SeekClocks = null;
         for (int i = 1; i < layers.Count; i++)
         {
             var layer = layers[i];
@@ -659,7 +701,13 @@ public sealed class MotionPlayer
                         seek = wrapper.MapTo(destination);
                         layer.SeekClocks = (wrapper, destination with { Local = seek });
                     }
-                    if (layer.Tree is { } tree)
+                    if (layer.Nested is { } nested)
+                    {
+                        var clock = nested.Player.SeekMachine(seek, Seeked);
+                        if (layer.SeekClocks is { } clocks) layer.SeekClocks = (clocks.Wrapper, clock);
+                        else layer.Sync.PublishDestination(clock);
+                    }
+                    else if (layer.Tree is { } tree)
                     {
                         tree.SeekFromEffect(seek, Seeked);
                         if (layer.SeekClocks is { } clocks) layer.SeekClocks = (clocks.Wrapper, tree.Sync);
@@ -734,8 +782,8 @@ public sealed class MotionPlayer
                 // generator child again; the modifier inherits the wrapper step.
                 var wrapper = layer.SeekClocks?.Wrapper ?? layer.Published(null);
                 step = wrapper.ChildStep(layer.SeekClocks?.Child ?? wrapper, step);
-                layer.SeekClocks = null;
             }
+            layer.SeekClocks = null;
             if (layer.Nested is { } child)
             {
                 var pose = child.Advance(step, suppressed[i], i < retire, updates, CueRaised);

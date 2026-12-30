@@ -96,11 +96,11 @@ on row 66. This tests scheduling and pose generation, not water physics.
 A parent state may contain an `hkbStateMachine`, directly or inside one
 [modifier generator](#state-local-modifiers). Child states may use
 unbound direct clips or wrap them in an `hkbTimerModifier`. Use one live
-child machine, distinct active generators, cuts or
-independent fades with immediate state changes and zero destination start
-fraction. Child transitions must start on dispatch. Synchronized effects
-across machine boundaries, deeper nesting and child modifier chains are
-outside this path.
+child machine, distinct active generators, immediate state changes and
+zero destination start fraction. Child transitions must start on dispatch.
+Cuts, independent fades and synchronized fades work at either level.
+Synchronization requires cyclic clips, positive rates and compatible
+marker order. Deeper nesting and child modifier chains are outside this path.
 
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. A child can remain live after its parent changes state.
@@ -633,8 +633,9 @@ also require Python `lz4`. No game code is shipped.
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [333 two-machine sequences](native_nested.py), 7,041 exact steps, 16,217 ordered deliveries, 3,737 child updates, 459 activations and 459 deactivations. 10,589 playing entries, peak weight error 2.39e−7. |
-| Nested modifiers in the same fixture | 120 sequences, 2,856 steps, 1,026 timer updates, 1,616 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
+| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [729 two-machine sequences](native_nested.py), 14,235 exact steps, 35,974 ordered deliveries, 9,671 child updates, 855 activations and 819 deactivations. 22,223 playing entries, peak weight error 2.39e−7. |
+| Nested modifiers in the same fixture | 336 sequences, 6,900 steps, 2,112 timer updates, 5,385 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
+| 58357 `ACDFE0` → 59259 `AE90A0` | 396 of the two-machine schedules synchronize the child effect. 1,296 exact seeks, including simultaneous transitions, repeated rebuilds, one or two markers and duration-only clocks. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
@@ -746,7 +747,14 @@ resolves the target ID, stores the index at `AF7339` and consumes it at
 child's current **ID** to the source guard. Fades call `AF9570` at
 `AF7FEA` between parent exit and entry. Cuts defer the child exit until
 deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
-In 1,315 updates the child's mapped step differed from the parent's step.
+In 6,116 updates the child's mapped step differed from the parent's step.
+
+`ACE0D4` and `ACE10A` resolve machine and child to the same clock during
+a seek. The phase round trip at `ACE12F` → `ACE143` overwrites that clock.
+Two events before update can therefore cause four clip seeks: enter the
+child, change its state, then seek both the source and destination again
+from the still age-zero parent effect. A single event selecting both edges
+causes one rebuild, with the child's effect synchronized before the parent's.
 
 The modifier fixture runs the direction check at `AFFBEC`–`AFFC1F` with
 Skyrim's actual `hkClassMember` records. `AB1130` looks up

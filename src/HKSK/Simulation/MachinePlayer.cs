@@ -210,9 +210,9 @@ public sealed class MachinePlayer
         var state = states[edge.m_toStateId];
         if (player.Nested != null || Child(state.m_generator) is hkbStateMachine)
         {
-            if (fade is { Timing: not Timing.Independent } or { StartFraction: not 0 } ||
+            if (fade is { StartFraction: not 0 } ||
                 (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
-                throw new NotSupportedException("Nested machines require immediate state changes and independent effects with no start fraction.");
+                throw new NotSupportedException("Nested machines require immediate state changes and no start fraction.");
         }
         if (Child(state.m_generator) is hkbStateMachine nested)
         {

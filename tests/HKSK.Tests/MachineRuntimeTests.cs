@@ -105,6 +105,43 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SynchronizedNestedEdgesRebuildOncePerEventAndSeekBothLiveChildren()
+    {
+        static Edge Blend(int id, int target) => new() { m_eventId = id, m_toStateId = target,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f, m_flags = 2, m_eventMode = 1 } };
+        var parent = Machine(Blend(1, 1));
+        var child = Machine(Blend(2, 1));
+        parent.m_states[0].m_generator!.m_name = "standing";
+        parent.m_states[1].m_generator = child;
+        child.m_states[0].m_generator!.m_name = "walk";
+        child.m_states[1].m_generator!.m_name = "trot";
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            var (duration, rate, start, marker) = g.m_name switch
+            {
+                "walk" => (1.2f, .75f, .125f, .81f),
+                "trot" => (1.375f, 1.3f, .2f, .928125f),
+                _ => (1f, 1f, 0f, .675f)
+            };
+            return new(g.m_name, rig, new()
+            {
+                Duration = duration, TrackCount = 1, FrameCount = 2, FrameDuration = duration,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }, loop: true, start: start, rate: rate, points: [new("0", .125), new("1", marker)]);
+        }
+        var player = new MachinePlayer(parent, Variables.Empty, Resolve, int.Parse);
+        player.Step(1f / 30, []);
+        var step = player.Step(1f / 30, [1, 2]);
+        // AE 58357: outer entry, inner entry, then the still age-zero
+        // parent repositions the inner source and destination in order.
+        Assert.Equal(["walk", "trot", "walk", "trot"], step.Seeks.Select(s => s.Clip));
+        Assert.Equal([.026790142f, .006543994f, .026790261f, .006543994f], step.Seeks.Select(s => s.SyncSeconds));
+        Assert.Equal(.05086422f, Assert.Single(step.NestedUpdates).Delta);
+        Assert.Equal([.0325855f, .05086422f, .03333354f], step.ClipUpdates.Select(u => u.Delta));
+    }
+
+    [Fact]
     public void ExpressionEventsTestPositiveValuesAndReadEarlierAssignmentsInTheSamePass()
     {
         var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });

@@ -148,13 +148,15 @@ def install(native, graph, clips, spec):
 
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
-             child_fade=False, cues=None, wrapper=None, timers=None):
+             child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
+    shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
+              for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+    flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
     return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
-                       [0, .125, .2, .25], seconds=seconds, mode=mode, flags=[0]*4,
-                       sync=[(1, 1, []), (1.2, .75, []), (1.375, 1.3, []), (2, 1, [])], nested=spec)
+                       [0, .125, .2, .25], seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec)
 
 
 def vectors(native):
@@ -186,3 +188,28 @@ def vectors(native):
         timers = dict(single=True, bound=False, alarm=alarm, event=2)
         sequence = [[1], [4] if early else []] + [[]]*16 + [[4]] + [[]]*6
         yield scenario(native, 22, -1, 4, .16, mode, dt, sequence, fade, wrapper=wrapper, timers=timers)
+    yield from synchronized(native)
+
+
+def synchronized(native):
+    for target, dt, markers, wrapped, early in itertools.product(
+            (22, 32), (1/30, .1, .125), range(3), (False, True), (False, True)):
+        wait = [[]] * (int(.25/dt) + 2)
+        enter = [[], [1]]
+        active = enter + ([] if early else wait)
+        changes = active + [[2]] + wait + [[2]] + wait + [[4]] + wait
+        wrapper = dict(slot=0, alarm=0, event=4, latch=True, reverse=False) if wrapped else None
+
+        def replay(sequence, event=4, outer=True, timers=None):
+            return scenario(native, target, -1, event, .25, 1, dt, sequence, True,
+                            wrapper=wrapper, timers=timers, markers=markers, outer_sync=outer, inner_sync=True)
+
+        yield replay(changes, outer=False)
+        yield replay(changes)
+        if wrapped:
+            yield replay(changes, timers=dict(single=True, bound=False, alarm=3, event=2))
+        # Exit while the child is changing, or change the fading child.
+        yield replay(enter + wait + ([[2], [4]] if early else [[4], [2]]) + wait)
+        # Two rebuilds before update vs. two edges in the same rebuild.
+        yield replay([[], [1, 2]] + wait if early else enter + wait + [[2, 4]] + wait)
+        yield replay(active + [[2]] + wait, event=2)

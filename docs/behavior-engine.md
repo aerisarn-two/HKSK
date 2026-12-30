@@ -364,7 +364,7 @@ immediately but the clip advances on the next step. See the [two-state
 recovery control](../tools/hksim/README.md#pose-matching).
 
 `MachinePlayer` also schedules [one nested machine](../tools/hksim/README.md#nested-machines)
-with direct clips and independent transitions. `Nested` shows the live
+with direct clips and independent or synchronized transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
 the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.

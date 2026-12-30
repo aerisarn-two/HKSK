@@ -23,6 +23,7 @@ internal sealed class NestedMachine
     private readonly Variables words;
     private readonly List<TimerUpdate> timers;
     private Edge? pending;
+    internal bool PendingRebuild => pending != null;
     private MotionClip[]? retiring;
     public MachineRuntime Runtime { get; }
     public MotionPlayer Player { get; }
@@ -41,7 +42,7 @@ internal sealed class NestedMachine
         this.activation = activation;
         this.words = words;
         this.timers = timers;
-        Runtime = new(machine, words, graphClocks: false, entryId: entry);
+        Runtime = new(machine, words, graphClocks: true, entryId: entry);
         Player = new(clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
         {
             DefaultEvents = mode, ActivationChanged = activation
@@ -90,7 +91,9 @@ internal sealed class NestedMachine
         var timer = Timer(Runtime.Current);
         if (timer != null && parent.SharesModifiers(timer))
             throw new NotSupportedException($"Shared parent and child timer in {machine.m_name}.");
+        Player.Seeked = parent.Seeked;
         Player.Transition(target, fade, timer, pending.m_toStateId);
+        parent.ChildRebuilt();
         pending = null;
     }
 

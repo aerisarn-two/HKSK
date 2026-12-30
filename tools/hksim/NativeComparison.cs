@@ -580,7 +580,8 @@ internal static class NativeComparison
                         JsonSerializer.Serialize(new object[] { player.Runtime.Current.m_stateId, player.Runtime.TimeInState,
                             clocks.Select(c => new[] { c.Item1, c.Item2 }), result.Queued, result.Before.Select(e => e.EventId),
                             result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets,
-                            player.Runtime.ActiveAges, deltas, result.EffectSteps }));
+                            player.Runtime.ActiveAges, deltas, result.NestedUpdates.SelectMany(u => u.EffectSteps).Concat(result.EffectSteps),
+                            result.Entries.Select(e => e.Clip) }));
                 var seekRow = row[row.GetArrayLength() - 1];
                 var seeks = seekRow.EnumerateArray().Select(v => new ClipSeek(v[0].ToString(), v[1].GetSingle()));
                 if (!result.Seeks.SequenceEqual(seeks))
@@ -607,6 +608,8 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check("58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
+                    for (int j = 0; j < result.Seeks.Length; j++)
+                        check("59259 nested seek", result.Seeks[j].SyncSeconds, seekRow[j][1].GetSingle(), 0);
                     foreach (var delivery in deliveries.Zip(observed[1].EnumerateArray()))
                         check("59336 nested dispatch", delivery.First.EventId, delivery.Second[1].GetInt32(), 0);
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
@@ -2209,7 +2212,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 249 : 239) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 250 : 240) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
