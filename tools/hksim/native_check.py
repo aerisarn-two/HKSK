@@ -80,6 +80,7 @@ class Native:
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
                                       (0x19de8b0, 4, 0xb04330), (0x19de8b0, 5, 0xb048a0),
                                       (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
+                                      (0x19de8b0, 12, 0xb04b30),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
                                       (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
@@ -182,6 +183,7 @@ class Native:
                            (0xb044d6, 0xad8310), (0xb04537, 0xaccb40), (0xb0454e, 0xacd180),
                            (0xb04558, 0xacd630), (0xb0458d, 0xacb3d0), (0xb045ec, 0xacd1d0),
                            (0xacd437, 0xacdd80), (0xacde51, 0xaece40),
+                           (0xb04220, 0xb01500), (0xb01619, 0xb01230), (0xb04cd7, 0xacdfe0),
                            (0xbf1263, 0xbf17b0), (0xbed5f1, 0xbf2340),
                            (0xb048b8, 0xb04d20), (0xb048d5, 0xb01990), (0xb04d7d, 0xac6cb0),
                            (0xb04e30, 0xbf4090), (0xb04e93, 0xac9010), (0xb04ea9, 0xbf54a0),
@@ -475,6 +477,8 @@ if __name__ == "__main__":
     result["matching"] = list(matching(native, args.stock))
     from native_mapper import vectors as mappings
     result["mappings"] = list(mappings(native, args.stock))
+    from native_recovery import vectors as recoveries
+    result["recoveries"] = list(recoveries(native))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

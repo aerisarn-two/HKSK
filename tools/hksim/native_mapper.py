@@ -6,7 +6,7 @@ from native_machine import STUB, graph_nodes
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
 
 
-def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, activation=None):
+def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, activation=None, schedule=None):
     n, m = len(parents), len(target)
     assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
     assert len(pairs) <= 128 and len(missing) <= m
@@ -42,15 +42,15 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         # fixture. Keep pointer targets (indices, locks and pairs) outside
         # the character and context area.
         clone, poses, bones = activation
-        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference)
+        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule)
     return result
 
 
-def activate(native, tracks, clone, poses, bones, parents, target, reference):
+def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule):
     """Run the entire B04330, including temporary graph creation and disposal."""
     graph, arena = 0x131000, 0x9d0000
     n, m, count = len(parents), len(target), len(poses)
-    assert 1 <= count <= 4 and 3 <= m <= 64
+    assert 1 <= count <= 6 and 3 <= m <= 64
     u, put = native.u, tracks.put
     u.mem_map(arena, 0x20000)
     setup, data, rig, mapper, rag, skeleton = [arena+512*i for i in range(6)]
@@ -80,11 +80,12 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference):
     put(CHARACTER+128, "Q", arena+12288)
     put(arena+12288, "QI", arena+12352, 128)
     put(CONTEXT, "QQ", CHARACTER, graph)
-    tracks.graph([NODE])
+    root = NODE if schedule is None else arena+0x1c010
+    tracks.graph([root])
     put(STUB+32, "Q", native.machine_scratch)
     put(native.base+0x325a808, "Q", 0x13f0c0)
     clips = [0x13c010+0x210*i for i in range(count)]
-    graph_nodes(native, graph, [NODE], clips, [0]*count, False, [(1, 1, [])]*count, [], True)
+    graph_nodes(native, graph, [root], clips, [0]*count, False, [(1, 1, [])]*count, [], True)
     if clone:
         native.call(0xaccb40, graph)
         instance = u.reg_read(x.UC_X86_REG_RAX)
@@ -111,14 +112,21 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference):
         p = u.reg_read(x.UC_X86_REG_RDX)
         mapped.append(list(struct.iter_unpack("<12f", u.mem_read(p, 48*m))))
     at = native.base+0xb0473b
-    hook = u.hook_add(UC_HOOK_CODE, insert, begin=at, end=at)
+    if schedule is None:
+        hook = u.hook_add(UC_HOOK_CODE, insert, begin=at, end=at)
     # Large track arrays need a larger continuous TLS scratch span. Keep
     # the profiler cursor above it and check the same balanced start.
     tls = 0x121000
     saved = bytes(u.mem_read(tls+8, 32))
     put(tls+8, "QQQQ", tls+0xe000, 0xd000, tls+0x1000, tls+0xe000)
-    native.call(0xb04330, NODE, CONTEXT, limit=500000)
+    if schedule is None:
+        native.call(0xb04330, NODE, CONTEXT, limit=500000)
+    else:
+        result = schedule(native, graph, root, rag, bones, clips, arena)
     u.mem_write(tls+8, saved)
+    if schedule is not None:
+        u.mem_unmap(arena, 0x20000)
+        return result
     u.hook_del(hook)
     utility, = struct.unpack("<Q", u.mem_read(NODE+232, 8))
     start, size = struct.unpack("<QI", u.mem_read(utility, 12))

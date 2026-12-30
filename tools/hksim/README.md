@@ -388,6 +388,46 @@ With a 0.125 s start both draw at 0.425 s. Neither has elapsed playback yet.
 
 #### Pose matching
 
+For a saved matcher, selector or machine, supply `ragdoll`, `trace: true`
+and `events` (use `{}` for no external events). See the historical
+[RecoveryType case](cases/recovery-selector.json). Each `ragdoll` key is
+a **trace row**: row 0 is required for activation, and row 1 supplies the
+first step. A sample replaces the entire previous sample and is held until
+the next row specified. As elsewhere, `events` and `variableFrames` use
+zero-based **steps**, so step 15 and sample 16 produce row 16.
+
+Index `positions` and `velocities` by ragdoll bone, after resolving any
+bone-to-body permutation. Supply the three world XYZ positions in one
+coordinate system and the pelvis linear velocity in physics units.
+The loader uses the character's model up and selects the forward mapper
+by the ragdoll instance's skeleton and animation bone names. This path
+requires unit character scale, simple mappings and unbound direct clip
+children with zero starts and no embedded motion. It replays externally
+supplied bodies; it does not integrate physics or apply controller events.
+Read `blender.nodes[].match` or `machine.matches` for the current clip,
+best candidate, delay, error, mode, pending reset and raw child weights.
+
+`BlenderPlayer.FromGenerator` and `MachinePlayer` accept a `RagdollInput`.
+Set its `Sample` before each step. `BlenderPlayer.StepEvents` dispatches
+external events to the old membership, updates the tree and delivers clip
+cues to the new membership. A matching cue in that second pass sets
+`resetPending`; the seek happens on the next synchronization pass.
+Selector re-entry creates fresh matching state, even for an arm that was
+playing when it last deactivated.
+
+`native_recovery.py` exercises AE 58510 with 24 selector schedules and
+the same 24 under a single-state machine, using actual matcher clones,
+temporary candidate graphs and synthetic rigid bodies. The comparison
+covers 2,496 snapshots, 2,900 active clocks, 2,848 updates, 188 seeks and
+920 event deliveries. An additional historical check used 81aw's six
+first poses, forward mapper, duration, trigger times and IDs. At 30 Hz
+with `GetUpStart` on step 10, each clip sent its first two events on row
+34 and `GetUpEnd` on row 72. In the selector case the step-15 event goes
+to the outgoing arm. `Rest_ShoulderR` enters frozen on row 16; the blend
+to `Rest_RecoverR` starts on row 19. Its final two simultaneous cues
+arrive on row 47 as the selector re-enters the other arm.
+
+For already mapped candidates,
 `BlenderPlayer.FromPoseMatching` takes a saved `hkbPoseMatchingGenerator`,
 a clip resolver, character up, one `MatchPoints` per child in ragdoll model
 space and the initial world-space body positions. `MatchPoints.Read` indexes
@@ -443,8 +483,8 @@ outside this comparison.
 `hkbManualSelectorGenerator` can be a root or a child, including under a
 synchronized blender. Each of its 1–128 slots must name a supported clip
 or tree. Multiple slots **on the same selector** may name the same arm.
-Ordinary replay rejects arms requiring a ragdoll pose, even inactive
-ones. The selector accepts a stored `selectedGeneratorIndex`
+Supply `ragdoll` if any arm requires a ragdoll pose, even an initially
+inactive one. The selector accepts a stored `selectedGeneratorIndex`
 or a single graph-local BOOL, INT8, INT16, INT32 or REAL binding. Supply
 integer and BOOL words as signed 32-bit integers. REAL inputs are float32.
 

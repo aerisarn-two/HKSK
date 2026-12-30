@@ -1,0 +1,55 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "subtree": true,
+  "initial": "RecoveryType",
+  "variables": { "iGetUpType": 0 },
+  "variableFrames": {
+    "15": { "iGetUpType": 1 },
+    "46": { "iGetUpType": 0 }
+  },
+  "events": {
+    "0": ["GetUpStart"],
+    "15": ["GetUpStart"],
+    "23": ["GetUpStart"],
+    "50": ["GetUpStart"],
+    "80": ["Ragdoll"]
+  },
+  "ragdoll": {
+    "0": {
+      "positions": {
+        "0": [0, 0, 5.323329],
+        "11": [5.4457674, 31.12068, 2.1018991],
+        "12": [6.0206337, 31.465387, 11.562175]
+      },
+      "velocities": { "0": [0.25, 0, 0] }
+    },
+    "16": {
+      "positions": {
+        "0": [0, -17.95886, 5.323329],
+        "11": [-6.02065, 10.257334, 20.582268],
+        "12": [-5.445778, 12.723876, 11.442695]
+      },
+      "velocities": { "0": [0.25, 0, 0] }
+    },
+    "17": {
+      "positions": {
+        "0": [0, -17.95886, 5.323329],
+        "11": [-0.604985, 13.50643, 13.972427],
+        "12": [-6.242713, 13.1618805, 6.3538055]
+      },
+      "velocities": { "0": [0.25, 0, 0] }
+    },
+    "47": {
+      "positions": {
+        "0": [-2, 3, 3.323329],
+        "11": [-11.131857, 33.707024, 9.562292],
+        "12": [-10.525461, 33.421585, 0.10201311]
+      },
+      "velocities": { "0": [0.25, 0, 0] }
+    }
+  },
+  "changes": [],
+  "frames": 86,
+  "hz": 30,
+  "trace": true
+}

@@ -54,6 +54,21 @@ internal sealed class SkyrimProject
     public string EventName(int id) => (uint)id < graph.Strings.m_eventNames.Count ?
         graph.Strings.m_eventNames[id] : throw new InvalidDataException($"Invalid event ID: {id}");
 
+    public RagdollInput Ragdoll(RagdollSample initial)
+    {
+        var character = project.Character!;
+        if (character.Data.m_scale != 1 || string.IsNullOrEmpty(character.RagdollName))
+            throw new NotSupportedException("Pose matching requires unit character scale and a ragdoll file.");
+        var file = HavokFile.Load(Resolve(character.RagdollName));
+        var skeleton = file.All<hkaRagdollInstance>().Single().m_skeleton ??
+            throw new InvalidDataException("Missing ragdoll skeleton.");
+        var mapping = file.All<hkaSkeletonMapper>().Select(m => m.m_mapping).Single(m =>
+            ReferenceEquals(m.m_skeletonB, skeleton) && m.m_skeletonA != null &&
+            m.m_skeletonA.m_bones.Select(b => b.m_name).SequenceEqual(Rig.Bones.Select(b => b.Name)));
+        var up = character.Data.m_modelUpMS;
+        return new(new(mapping), new(up.X, up.Y, up.Z), initial);
+    }
+
     public static void SetInput(Variables words, string name, double value)
     {
         int index = words.IndexOf(name);
@@ -88,7 +103,7 @@ internal sealed class SkyrimProject
 
     public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
-        bool passThroughSpeed = false)
+        bool passThroughSpeed = false, RagdollInput? ragdoll = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = InitialWords(initial);
@@ -96,7 +111,8 @@ internal sealed class SkyrimProject
         SpeedProjectBlock? speeds = speedCache != null ? SpeedDataFile.Load(speedCache).Block(stem) ?? new()
             : passThroughSpeed ? new() : null;
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
-            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data), speeds: speeds), variables);
+            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
+            speeds: speeds, ragdoll: ragdoll), variables);
     }
 
     public Fade Effect(string name)
@@ -108,12 +124,12 @@ internal sealed class SkyrimProject
     }
 
     public (BlenderPlayer Player, Variables Words) LiveSubtree(string name, Dictionary<string, double> initial,
-        Dictionary<string, MotionClip> clips)
+        Dictionary<string, MotionClip> clips, RagdollInput? ragdoll = null)
     {
         var root = nodes.OfType<hkbGenerator>().Single(b =>
             b is hkbBlenderGenerator or hkbManualSelectorGenerator && b.m_name == name);
         var variables = InitialWords(initial);
-        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true));
+        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true), ragdoll);
         return (player, variables);
     }
 

@@ -34,7 +34,8 @@ def allocator(native):
             twist = length == 144 and origin == 0xb196ca
             # 59575: matching utility, temporary clip clone and dense
             # generator output from 58472 via the AA3A10 header.
-            matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272)) or (
+            matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272),
+                                             (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             if matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))

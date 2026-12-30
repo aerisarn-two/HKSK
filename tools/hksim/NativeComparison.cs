@@ -1260,6 +1260,123 @@ internal static class NativeComparison
         }
     }
 
+    private static void Recovery(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var rig = new Skeleton { Name = "recovery", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
+        var identity = new Matrix4x4(0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0);
+        var mapper = new RagdollMapper(new()
+        {
+            m_skeletonA = new() { m_parentIndices = [-1, -1, -1] },
+            m_skeletonB = new() { m_parentIndices = [-1, -1, -1], m_bones = [new(), new(), new()],
+                m_referencePose = [identity, identity, identity] },
+            m_simpleMappings = Enumerable.Range(0, 3).Select(i => new hkaSkeletonMapperDataSimpleMapping
+                { m_boneA = (short)i, m_boneB = (short)i, m_aFromBTransform = identity }).ToArray()
+        });
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        static RagdollSample Sample(JsonElement f) => new(
+            Enumerable.Range(0, 3).ToDictionary(i => i, i => V(f[3][i])),
+            new Dictionary<int, Vector3> { [0] = V(f[4]) });
+        static hkbPoseMatchingGenerator Match(int first, int count) => new()
+        {
+            m_name = first.ToString(), m_indexOfSyncMasterChild = -1,
+            m_worldFromModelRotation = Quaternion.Identity, m_blendSpeed = first == 0 ? 1 : 8,
+            m_minSpeedToSwitch = .2f, m_minSwitchTimeNoError = first == 0 ? .2f : .06f,
+            m_startPlayingEventId = 13, m_startMatchingEventId = 11,
+            m_rootBoneIndex = 0, m_otherBoneIndex = 1, m_anotherBoneIndex = 2,
+            m_children = Enumerable.Range(first, count).Select(i => new hkbBlenderGeneratorChild
+                { m_generator = new hkbClipGenerator { m_name = i.ToString() }, m_worldFromModelWeight = 1 }).ToList()
+        };
+        foreach (var test in cases.EnumerateArray())
+        {
+            MotionClip Resolve(hkbClipGenerator clip)
+            {
+                int id = int.Parse(clip.m_name);
+                var pose = test.GetProperty("candidates")[id].EnumerateArray()
+                    .Select(v => BoneTransform.Identity with { Translation = V(v) });
+                return new(clip.m_name, rig, new()
+                {
+                    Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
+                    TrackToBone = [2, 1, 0], Transforms = [.. pose.Reverse(), .. Enumerable.Repeat(BoneTransform.Identity, 3)]
+                }, loop: false, cues: test.GetProperty("cues").EnumerateArray()
+                    .Select(c => new Cue((id + c[1].GetInt32()).ToString(), c[0].GetSingle())));
+            }
+            var selector = new hkbManualSelectorGenerator
+            {
+                m_name = "selector", m_generators = [Match(0, 2), Match(2, 4)],
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex" }] }
+            };
+            var variables = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new() { m_stringData = new() { m_variableNames = ["arm"] },
+                    m_variableInfos = [new() { m_type = 3 }] }
+            });
+            var frames = test.GetProperty("frames");
+            variables.Set(0, frames[0][0].GetInt32());
+            var bodies = new RagdollInput(mapper, Vector3.UnitZ, Sample(frames[0]));
+            MachinePlayer? machine = null;
+            BlenderPlayer? tree = null;
+            if (test.GetProperty("owner").GetBoolean())
+                machine = new(new()
+                {
+                    m_maxSimultaneousTransitions = 3, m_syncVariableIndex = -1,
+                    m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                    m_states = [new() { m_enable = true, m_generator = selector }]
+                }, variables, Resolve, int.Parse, ragdoll: bodies);
+            else tree = BlenderPlayer.FromGenerator(selector, variables, Resolve, bodies);
+            for (int i = 0; i < frames.GetArrayLength(); i++)
+            {
+                var f = frames[i];
+                var row = test.GetProperty("rows")[i];
+                variables.Set(0, f[0].GetInt32());
+                bodies.Sample = Sample(f);
+                var inputs = f[1].Deserialize<int[]>()!;
+                float dt = f[2].GetSingle();
+                var step = i == 0 ? null : machine?.Step(dt, inputs);
+                var frame = i == 0 ? tree?.Current : tree?.StepEvents(dt, inputs, int.Parse);
+                var m = machine?.Matches.Single() ?? frame!.Nodes.Single(n => n.Match != null).Match!;
+                if (m.Generator != (2*row[0].GetInt32()).ToString() || m.Playing != (row[1].GetInt32() != 0) ||
+                    m.Current != row[2].GetInt32() || m.Best != row[3].GetInt32() ||
+                    m.TimeSinceBetter != row[4].GetSingle() || m.Error != row[5].GetSingle() ||
+                    m.ResetPending != (row[6].GetInt32() != 0) || !m.Weights.SequenceEqual(row[7].Deserialize<float[]>()!))
+                    throw new InvalidDataException($"Recovery {i}: {row} vs {JsonSerializer.Serialize(m)}");
+                check(tree == null ? "58510 recovery machine" : "58510 recovery selector", m.Error, row[5].GetSingle(), 0);
+                var clocks = frame?.Pose.Clocks ?? step?.Pose.Clocks ?? machine!.Snapshot().Clocks;
+                if (clocks.Length != row[8].GetArrayLength()) throw new InvalidDataException($"Recovery membership {i}");
+                for (int j = 0; j < clocks.Length; j++)
+                {
+                    var c = row[8][j];
+                    if (clocks[j].Clip != c[0].ToString() || clocks[j].Local != c[1].GetSingle() ||
+                        frame != null && frame.Elapsed[j] != c[2].GetSingle())
+                        throw new InvalidDataException($"Recovery clock {i}/{j}: {c} vs {clocks[j]}");
+                    check("58510 recovery clock", clocks[j].Local, c[1].GetSingle(), 0);
+                }
+                void Calls(string name, JsonElement expected, BlenderDelta[] actual)
+                {
+                    if (actual.Length != expected.GetArrayLength()) throw new InvalidDataException($"{name} count {i}");
+                    for (int j = 0; j < actual.Length; j++)
+                    {
+                        if (actual[j].Child != expected[j][0].GetInt32()) throw new InvalidDataException($"{name} child {i}");
+                        check(name, BitConverter.SingleToUInt32Bits(actual[j].Seconds), expected[j][1].GetUInt32(), 0);
+                    }
+                }
+                Calls("58510 recovery update", row[9], frame?.Updates ?? step?.ClipUpdates
+                    .Select(c => new BlenderDelta(int.Parse(c.Clip), c.Delta)).ToArray() ?? []);
+                Calls("59582 recovery seek", row[10], frame?.Seeks ?? step?.Seeks
+                    .Select(c => new BlenderDelta(int.Parse(c.Clip), c.SyncSeconds)).ToArray() ?? []);
+                var delivered = (step == null ? inputs.Concat(frame?.Pose.Crossings.Select(c => int.Parse(c.Event)) ?? []) :
+                    step.Before.Concat(step.After).Select(e => e.EventId)).ToArray();
+                if (delivered.Length != row[11].GetArrayLength())
+                    throw new InvalidDataException($"Recovery FIFO {i}: {row[11]} vs {string.Join(',', delivered)}");
+                for (int j = 0; j < delivered.Length; j++)
+                    check("58510 recovery event", delivered[j], row[11][j].GetInt32(), 0);
+            }
+        }
+    }
+
     public static int Run()
     {
         using var doc = JsonDocument.Parse(Console.OpenStandardInput());
@@ -1301,6 +1418,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineDamping"), rig, Check);
         Graphs(data.GetProperty("machineTwists"), rig, Check);
         Matching(data.GetProperty("matching"), Check);
+        Recovery(data.GetProperty("recoveries"), Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -1809,7 +1927,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 216 : 206) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 222 : 212) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

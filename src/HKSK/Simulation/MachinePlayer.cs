@@ -54,6 +54,8 @@ public sealed class MachinePlayer
     private readonly Func<hkbClipGenerator, MotionClip> resolve;
     private readonly Func<hkbClipGenerator, MotionClip> resolveLeaf;
     private readonly Variables variables;
+    private readonly RagdollInput? ragdoll;
+    public IEnumerable<MatchState> Matches => player.Matches;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
     private readonly Queue<int> queue = [];
     private readonly MotionPlayer player;
@@ -87,11 +89,13 @@ public sealed class MachinePlayer
     public MachinePlayer(hkbStateMachine machine, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
-        Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null)
+        Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
+        RagdollInput? ragdoll = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
+        this.ragdoll = ragdoll;
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
@@ -157,7 +161,7 @@ public sealed class MachinePlayer
     }
 
     private BlenderPlayer Tree(hkbGenerator group) =>
-        BlenderPlayer.FromGenerator(group, variables, c => Resolve(c, resolveLeaf));
+        BlenderPlayer.FromGenerator(group, variables, c => Resolve(c, resolveLeaf), ragdoll);
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {

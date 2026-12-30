@@ -1,5 +1,6 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKSK.Engine;
 using HKSK.Simulation;
 using HKX2;
 using Xunit;
@@ -34,6 +35,49 @@ public sealed class PoseMatchingTests
         m.Update(.0625f, B, default);
         Assert.Equal(1, m.Current);
         Assert.Equal([.9375f, .0625f], m.Weights.ToArray());
+    }
+
+    [Fact]
+    public void CueFromPlayingClipRequestsASeekOnTheFollowingSyncPass()
+    {
+        var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
+        var identity = new Matrix4x4(0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0);
+        var mapper = new RagdollMapper(new()
+        {
+            m_skeletonA = new() { m_parentIndices = [-1, -1, -1] },
+            m_skeletonB = new() { m_parentIndices = [-1, -1, -1], m_bones = [new(), new(), new()],
+                m_referencePose = [identity, identity, identity] },
+            m_simpleMappings = Enumerable.Range(0, 3).Select(i => new hkaSkeletonMapperDataSimpleMapping
+                { m_boneA = (short)i, m_boneB = (short)i, m_aFromBTransform = identity }).ToArray()
+        });
+        var bodies = new RagdollInput(mapper, Vector3.UnitZ, new(
+            new Dictionary<int, Vector3> { [0] = B.Root, [1] = B.Another, [2] = B.Other },
+            new Dictionary<int, Vector3> { [0] = Vector3.Zero }));
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            var p = clip.m_name == "left" ? A : B;
+            var pose = new[] { p.Other, p.Root, p.Another }.Select(t => BoneTransform.Identity with { Translation = t });
+            return new(clip.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
+                TrackToBone = [2, 0, 1], Transforms = [.. pose, .. pose]
+            }, loop: false, cues: [new("Ragdoll", .025f)]);
+        }
+        var node = Node();
+        Assert.Throws<NotSupportedException>(() => BlenderPlayer.FromGenerator(node, Variables.Of(), Resolve));
+        var player = BlenderPlayer.FromGenerator(node, Variables.Of(), Resolve, bodies);
+        Assert.Equal("right", player.Matches.Single().Clip);
+        player.StepEvents(.0625f, [13], _ => 11);
+        var cue = player.StepEvents(.0625f, [], _ => 11);
+        Assert.True(cue.Nodes[^1].Match!.ResetPending);
+        Assert.Empty(cue.Seeks);
+        var reset = player.StepEvents(.0625f, [], _ => 11);
+        Assert.Equal(new BlenderDelta(1, 0), Assert.Single(reset.Seeks));
+        Assert.Equal(.125f, Assert.Single(reset.Elapsed));
+        Assert.Equal(0, Assert.Single(reset.Pose.Clocks).Local);
+        Assert.True(cue.Nodes[^1].Match!.ResetPending);
+        Assert.False(reset.Nodes[^1].Match!.ResetPending);
     }
 
     [Fact]

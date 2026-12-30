@@ -186,14 +186,20 @@ public sealed class MotionPlayer
         }
     }
 
+    internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
+        .SelectMany(l => l.Tree?.Matches ?? []);
+
     internal bool DispatchModifiers(int id, List<ModifierEvent> trace)
     {
         Span<bool> suppressed = stackalloc bool[layers.Count];
         Suppression(suppressed);
         bool changed = false;
         for (int i = layers.Count - 1; i >= 0; i--)
-            if (!suppressed[i] && layers[i].Modifiers is { } group)
-                changed |= group.Receive(id, trace);
+            if (!suppressed[i])
+            {
+                layers[i].Tree?.Dispatch(id);
+                if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
+            }
         return changed;
     }
 

@@ -14,6 +14,7 @@ public sealed record BlenderNodeState(int Index, string Name, float Frequency, f
     int[] Children, float[] Weights, BlenderInputs? Inputs)
 {
     public ManualSelection? Selection { get; init; }
+    public MatchState? Match { get; init; }
 }
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
@@ -51,6 +52,11 @@ public sealed class BlenderPlayer
         public readonly BlenderBindings? Bindings = bindings;
         public hkbManualSelectorGenerator? Selector;
         public PoseMatcher? Matcher;
+        public hkbPoseMatchingGenerator? Matching;
+        public RagdollInput? Bodies;
+        public MatchPoints[] Candidates = [];
+        public MatchState? State => Matcher is { } m ? new(Name, Children[m.Current].Name, m.Current,
+            m.Best, m.Error, m.TimeSinceBetter, m.Playing, m.ResetPending, m.Weights.ToArray()) : null;
         public bool Frozen;
         public ManualSelection? Selection;
         public BlenderInputs Inputs = inputs;
@@ -78,7 +84,7 @@ public sealed class BlenderPlayer
                     throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
                 return;
             }
-            if (Children.Length < (Matcher != null ? 1 : 2) || master < -1 || master >= Children.Length ||
+            if (Children.Length < (Matching != null ? 1 : 2) || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
@@ -113,6 +119,14 @@ public sealed class BlenderPlayer
                 throw new NotSupportedException("A material replay requires a contributing child.");
             Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
         }
+
+        public void UpdateMatch(bool entering)
+        {
+            if (Bodies == null || Matching == null) return;
+            var points = Bodies.Points(Matching);
+            if (entering) Matcher = new(Matching, Bodies.Up, Candidates, points);
+            else Matcher!.Update(Step, points, Bodies.Velocity(Matching));
+        }
     }
 
     private readonly Branch root;
@@ -127,6 +141,7 @@ public sealed class BlenderPlayer
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
     public PoseMatcher? Matcher => root.Matcher;
+    public IEnumerable<MatchState> Matches => active.OfType<Branch>().Select(b => b.State).OfType<MatchState>();
     internal Skeleton Rig => rig;
     internal GraphClock Sync => root.Sync;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
@@ -154,26 +169,37 @@ public sealed class BlenderPlayer
         Func<hkbClipGenerator, MotionClip> resolve, Vector3 up, IReadOnlyList<MatchPoints> candidates,
         MatchPoints world)
     {
-        if (node.m_flags != 0 || node.m_indexOfSyncMasterChild != -1 || node.m_subtractLastChild ||
-            node.m_variableBindingSet?.m_bindings.Count > 0 || node.m_children.Count != candidates.Count)
+        if (node.m_children.Count != candidates.Count)
             throw new NotSupportedException($"Expected one mapped candidate per unbound independent child on {node.m_name}.");
-        var children = node.m_children.Select(c =>
-        {
-            if (c.m_generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
-                c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
-                throw new NotSupportedException($"Expected unbound clip children on {node.m_name}.");
-            var motion = resolve(clip);
-            if (motion.Start != 0 || motion.Reference != null)
-                throw new NotSupportedException($"Expected a zero start and no embedded motion on {clip.m_name}.");
-            return new BlenderChild(motion, 0, c.m_worldFromModelWeight, c.m_boneWeights?.m_boneWeights.ToArray());
-        }).ToArray();
-        var branch = Direct(children, 0, 0, -1, 0, 1, node.m_referencePoseWeightThreshold);
+        int leaf = 0;
+        var branch = MatchingBranch(node, -1, c => new Leaf(leaf++, resolve(c), null, 0));
         branch.Matcher = new(node, up, candidates, world);
         return new(branch);
     }
 
+    private static Branch MatchingBranch(hkbPoseMatchingGenerator node, int index, Func<hkbClipGenerator, Leaf> resolve)
+    {
+        if (node.m_flags != 0 || node.m_indexOfSyncMasterChild != -1 || node.m_subtractLastChild ||
+            node.m_variableBindingSet?.m_bindings.Count > 0)
+            throw new NotSupportedException($"Expected an unbound independent matcher on {node.m_name}.");
+        var branch = new Branch(index, node.m_name, 0, -1, 0, 0, new(node.m_referencePoseWeightThreshold,
+            0, [], node.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), null) { Matching = node };
+        branch.Children = node.m_children.Select(c =>
+        {
+            if (c.m_generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
+                c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
+                throw new NotSupportedException($"Expected unbound clip children on {node.m_name}.");
+            var child = resolve(clip);
+            if (child.Clip.Start != 0 || child.Clip.Reference != null)
+                throw new NotSupportedException($"Expected a zero start and no embedded motion on {clip.m_name}.");
+            child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
+            return (Node)child;
+        }).ToArray();
+        return branch;
+    }
+
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
-        Func<hkbClipGenerator, MotionClip> resolve)
+        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null)
     {
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
@@ -202,7 +228,16 @@ public sealed class BlenderPlayer
                 }).ToArray();
                 return manual;
             }
-            if (node is not hkbBlenderGenerator b || b is hkbPoseMatchingGenerator)
+            if (node is hkbPoseMatchingGenerator match)
+            {
+                if (ragdoll == null) throw new NotSupportedException($"Supply ragdoll inputs for {match.m_name}.");
+                var matching = MatchingBranch(match, --group, c => (Leaf)Visit(c, null, 0));
+                matching.Bodies = ragdoll;
+                matching.Candidates = matching.Children.Cast<Leaf>().Select(c =>
+                    MatchPoints.Read(match, ragdoll.Mapper.Candidate(c.Clip).Select(t => t.Translation).ToArray())).ToArray();
+                return matching;
+            }
+            if (node is not hkbBlenderGenerator b)
                 throw new NotSupportedException($"Unsupported live generator: {node.m_name} ({node.GetType().Name}).");
             var bindings = new BlenderBindings(b, variables);
             var branch = new Branch(--group, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild,
@@ -252,7 +287,9 @@ public sealed class BlenderPlayer
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
     {
-        if (Matcher != null) throw new InvalidOperationException("Supply the live pose through StepMatching.");
+        if (Matcher != null && root.Bodies == null) throw new InvalidOperationException("Supply the live pose through StepMatching.");
+        if (root.Bodies != null && (weights != null || parameter.HasValue))
+            throw new InvalidOperationException("Matching weights come from the ragdoll pose.");
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         if ((parameter.HasValue && !root.Parametric) || (weights != null && root.Parametric))
             throw new ArgumentException("Use parameter for fixed keys or weights for ordinary children.");
@@ -266,10 +303,32 @@ public sealed class BlenderPlayer
     public BlenderFrame StepMatching(float dt, MatchPoints world, Vector3 pelvisVelocity, IEnumerable<int> events)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (root.Bodies != null) throw new InvalidOperationException("Publish the sample through RagdollInput.");
         var matcher = Matcher ?? throw new InvalidOperationException("Expected a pose matching root.");
         foreach (int id in events) matcher.Dispatch(id);
         matcher.Update(dt, world, pelvisVelocity);
         return Evaluate(dt);
+    }
+
+    /// <summary>Run both event passes for an isolated tree with live inputs.
+    /// Clip events go to the post-update membership, after synchronization.</summary>
+    public BlenderFrame StepEvents(float dt, IEnumerable<int> external, Func<string, int> eventIndex)
+    {
+        if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (Matcher != null && root.Bodies == null) throw new InvalidOperationException("Use StepMatching.");
+        foreach (int id in external) Dispatch(id);
+        var frame = Evaluate(dt);
+        if (frame.Pose.Crossings.Count == 0) return frame;
+        foreach (var cue in frame.Pose.Crossings) Dispatch(eventIndex(cue.Event));
+        return Current = frame with { Nodes = frame.Nodes.Select((n, i) =>
+            active[i] is Branch { Matcher: not null } b ? n with { Match = b.State } : n).ToArray() };
+    }
+
+    internal void Dispatch(int eventId)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(eventId);
+        foreach (var node in active)
+            if (node is Branch branch) branch.Matcher?.Dispatch(eventId);
     }
 
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
@@ -345,7 +404,11 @@ public sealed class BlenderPlayer
         {
             node.Copy(order);
             order.Add(new(BlenderAction.Activate, node.Index));
-            if (node is Branch group) group.Resolve();
+            if (node is Branch group)
+            {
+                group.UpdateMatch(entering: true);
+                group.Resolve();
+            }
             else
             {
                 var leaf = (Leaf)node;
@@ -456,6 +519,7 @@ public sealed class BlenderPlayer
             if (node is Branch b)
             {
                 order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
+                b.UpdateMatch(entering: false);
                 b.Resolve();
                 continue;
             }
@@ -505,7 +569,7 @@ public sealed class BlenderPlayer
         var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
             (n as Branch)?.Weights ?? [], n is Branch { Selector: null } blend ? blend.Inputs : null)
-            { Selection = (n as Branch)?.Selection }).ToArray();
+            { Selection = (n as Branch)?.Selection, Match = (n as Branch)?.State }).ToArray();
         return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
             Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),

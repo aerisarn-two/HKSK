@@ -56,20 +56,40 @@ try
     BlenderPlayer? savedBlender = null;
     Variables? words = null;
     Dictionary<int, int[]> events = [];
-    if (plan.RandomState.HasValue && plan.Events == null)
+    RagdollInput? ragdoll = null;
+    Dictionary<int, RagdollSample> samplesByRow = [];
+    if (plan.Ragdoll is { } bodyRows)
+    {
+        if (project == null || !plan.Trace || !bodyRows.ContainsKey(0) ||
+            bodyRows.Any(p => p.Key < 0 || p.Key > plan.Frames || p.Value == null) ||
+            plan.Events == null || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null) ||
+            plan.Agent != null || plan.Subtree == (plan.Machine != null))
+            throw new InvalidDataException("Supply ragdoll row 0, events and trace for one saved subtree or machine without agent.");
+        samplesByRow = bodyRows.ToDictionary(p => p.Key, p => p.Value.Read());
+        ragdoll = project.Ragdoll(samplesByRow[0]);
+        if (samplesByRow.Values.Any(s => s.Positions.Keys.Concat(s.Velocities.Keys)
+            .Any(i => (uint)i >= ragdoll.Mapper.TargetCount)))
+            throw new InvalidDataException("Ragdoll bone index outside the destination skeleton.");
+        if (plan.Subtree)
+        {
+            events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
+            plan = plan with { VariableFrames = plan.VariableFrames ?? [] };
+        }
+    }
+    if (plan.RandomState.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("randomState requires machine event replay.");
     if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
-        (plan.Events == null || plan.SpeedCache != null && plan.PassThroughSpeed))
+        (plan.Events == null || plan.Subtree || plan.SpeedCache != null && plan.PassThroughSpeed))
         throw new InvalidDataException("Use either speedCache or passThroughSpeed with machine event replay.");
-    if (plan.VariableFrames != null && plan.Events == null)
+    if (plan.VariableFrames != null && (plan.Events == null || ragdoll != null && plan.Subtree))
     {
-        if (project == null || !plan.Subtree || plan.Machine != null || plan.Events != null ||
+        if (project == null || !plan.Subtree || plan.Machine != null ||
             plan.Mix != null || plan.Blend != null || plan.Capacity != null || plan.Changes.Length != 0 ||
             plan.Phases != 1 || plan.DestinationPhases != 1 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Controls.Count != 0 || plan.Inputs.Count != 0 ||
             plan.VariableFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("variableFrames requires a saved blender or selector, in-range inputs and no directed overrides.");
-        (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips);
+        (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips, ragdoll);
         var namesUsed = savedBlender.VariableIndices.Select(words.NameOf).ToHashSet();
         foreach (var key in plan.Variables.Keys.Concat(plan.VariableFrames.Values.SelectMany(v => v.Keys)))
             if (!namesUsed.Contains(key)) throw new InvalidDataException($"Unused live variable: {key}");
@@ -82,7 +102,7 @@ try
             plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
-            plan.SpeedCache, plan.PassThroughSpeed);
+            plan.SpeedCache, plan.PassThroughSpeed, ragdoll);
         if (plan.Initial != machine.InitialGenerator)
             throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
         if (plan.VariableFrames != null)
@@ -204,6 +224,8 @@ try
         coverage.assumptions.Add("AnimationData by clip name and remapped cache key; actor movement policy supplied externally");
         if (project.Bindings.Count != 0) coverage.assumptions.Add("clip bindings require caller resolution");
     }
+    if (ragdoll != null)
+        coverage.assumptions.Add("External ragdoll samples held until replaced; mapped first poses from direct clips; no physics integration");
     if (plan.Agent != null)
     {
         coverage.assumptions.Add("Agent requests use pre-step control time plus dt minus lag; not applied to the material trajectory");
@@ -235,6 +257,7 @@ try
     if (plan.Phases > 1 && !first.Loop) throw new InvalidDataException("Expected a cyclic source for phase sweep.");
     var runs = new List<object>();
     var trace = new List<object>();
+    bool matched = false;
     var watch = System.Diagnostics.Stopwatch.StartNew();
     IEnumerable<string[]?> Selections(Timing? t)
     {
@@ -292,6 +315,7 @@ try
         int next = 0, depth = 0;
         for (int frame = 0; frame <= plan.Frames; frame++)
         {
+            if (ragdoll != null && !matched) matched = (machine?.Matches ?? blender!.Matches).Any();
             track?.Add(pose.Model, pose.Root, frame);
             if (plan.Trace)
                 trace.Add(new
@@ -306,6 +330,7 @@ try
                     {
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
+                        matches = machine.Matches.ToArray(),
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
@@ -329,6 +354,8 @@ try
                     root = Matrix(pose.Root), model = pose.Model.Select(Matrix).ToArray()
                 });
             if (frame == plan.Frames) break;
+            if (ragdoll != null && samplesByRow.TryGetValue(frame + 1, out var sampleRow))
+                ragdoll.Sample = sampleRow;
             if (plan.VariableFrames?.TryGetValue(frame, out var writes) == true)
                 foreach (var (key, value) in writes) SkyrimProject.SetInput(words!, key, value);
             if (machine != null)
@@ -370,7 +397,9 @@ try
                         e.LocalTime, e.Rate, e.Weight, resolved = e.Cache != null })
                 };
             }
-            pose = step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
+            pose = ragdoll != null && blender != null ?
+                blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
+                step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
                 mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
             measure.Add(pose);
         }
@@ -393,6 +422,7 @@ try
         });
     }
     watch.Stop();
+    if (ragdoll != null && !matched) throw new InvalidDataException("No pose matcher became active.");
     if (runs.Count == 0) throw new InvalidDataException("No matching marker subsets.");
     var report = new
     {
@@ -440,6 +470,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public MixPlan? Mix { get; init; }
     public bool Subtree { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
+    public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public uint? RandomState { get; init; }
     public string? SpeedCache { get; init; }
     public bool PassThroughSpeed { get; init; }
@@ -453,6 +484,18 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Surface? Skin { get; init; }
     public string[] Supports { get; init; } = [];
     public Dictionary<string, Input> Inputs { get; init; } = [];
+}
+internal sealed record BodyInput(Dictionary<int, float[]> Positions, Dictionary<int, float[]> Velocities)
+{
+    public RagdollSample Read()
+    {
+        static System.Numerics.Vector3 Vector(float[] a) => a is [var x, var y, var z] && a.All(float.IsFinite)
+            ? new(x, y, z) : throw new InvalidDataException("Expected finite ragdoll XYZ triples.");
+        if (Positions == null || Velocities == null)
+            throw new InvalidDataException("Each ragdoll sample needs positions and velocities by bone index.");
+        return new(Positions.ToDictionary(p => p.Key, p => Vector(p.Value)),
+            Velocities.ToDictionary(p => p.Key, p => Vector(p.Value)));
+    }
 }
 internal sealed record Change(int Frame, string To, string? Effect = null, Fade? Fade = null, bool Cut = false,
     int? TargetState = null);
