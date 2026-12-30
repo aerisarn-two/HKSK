@@ -45,7 +45,8 @@ internal static class NativeComparison
             {
                 m_syncVariableIndex = -1, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
                 m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
-                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 99 }, m_maxSimultaneousTransitions = 3,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 99 },
+                m_maxSimultaneousTransitions = test.GetProperty("capacity").GetSByte(),
                 m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
                 {
                     m_stateId = i, m_enable = true, m_generator = nodes[starts == null ? 0 : i],
@@ -57,7 +58,7 @@ internal static class NativeComparison
             if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
-            int i = 0, current = 0;
+            int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
@@ -69,15 +70,9 @@ internal static class NativeComparison
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
                 bool after = result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!);
-                List<int> entered = [], exited = [];
-                foreach (var e in result.Before.Concat(result.After))
-                    if (starts != null && e.TargetState is int target && target != current)
-                    {
-                        if (seconds == 0) exited.Add(current);
-                        entered.Add(current = target);
-                    }
+                var entered = result.Activated.Select(int.Parse).ToArray();
+                var exited = result.Deactivated.Select(int.Parse).ToArray();
                 var updates = result.ClipUpdates.Select(e => int.Parse(e.Clip)).ToArray();
-                if (seconds != 0) exited.AddRange(updates.Except(clocks.Select(c => c.Item1)));
                 bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!) &&
                     updates.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
                 var deltas = result.ClipUpdates.Select(c => c.Delta).ToArray();
@@ -88,7 +83,8 @@ internal static class NativeComparison
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
                 bool exit = exited.SequenceEqual(row[7].Deserialize<int[]>()!);
                 if (!(enter && exit && state && clock && queued && before && after && order && targets && ages && clipSteps && effectSteps))
-                    throw new InvalidDataException($"Graph step {i}, flags {test.GetProperty("flags")}, cues {test.GetProperty("cues")}, " +
+                    throw new InvalidDataException($"Graph step {i}, capacity {graph.m_maxSimultaneousTransitions}, " +
+                        $"flags {test.GetProperty("flags")}, cues {test.GetProperty("cues")}, " +
                         $"loop {test.GetProperty("loop")}, rate {test.GetProperty("rate")}, " +
                         $"markers {test.GetProperty("markers")}, sync {sync}, frame {frame}: native {row}, managed " +
                         JsonSerializer.Serialize(new object[] { player.Runtime.Current.m_stateId, player.Runtime.TimeInState,

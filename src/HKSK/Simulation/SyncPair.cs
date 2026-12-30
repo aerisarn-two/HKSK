@@ -1,25 +1,20 @@
 namespace HKSK.Simulation;
 
 /// <summary>Two cyclic children of one native synchronized blending effect.</summary>
-internal sealed class SyncPair
+internal sealed class SyncPair(MotionClip destination, IReadOnlyCollection<string>? markers)
 {
-    private readonly MotionClip destination;
-    private readonly IReadOnlyCollection<string>? markers;
     private GraphClock left, right;
     public GraphClock Parent { get; private set; }
-    public float? Entry { get; }
 
-    public SyncPair(GraphClock source, MotionClip destination, IReadOnlyCollection<string>? markers)
+    public float? Initialize(GraphClock? source, MotionClip clip, float local)
     {
-        this.destination = destination;
-        this.markers = markers;
-        left = source;
+        left = source ?? GraphClock.From(clip, local, markers);
         right = GraphClock.From(destination, 0, markers);
         Parent = GraphClock.Blend(left, right, 0, null);
-        if (Parent.Frequency == 0) return; // B1BE90: no destination seek
-        // 59960 -> 60047 -> 58357: seek once, before the first graph step.
+        if (Parent.Frequency == 0) return null; // B1BE90: no destination seek
+        // 59960 -> 60047 -> 58357: seek on an age-zero rebuild.
         right = right with { Local = Parent.MapTo(right) };
-        Entry = GraphClock.SeekSeconds(destination, right.Local);
+        return GraphClock.SeekSeconds(destination, right.Local);
     }
 
     public (float Source, float Destination) Steps(float dt) =>

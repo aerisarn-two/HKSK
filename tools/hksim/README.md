@@ -51,7 +51,9 @@ stop the run before report creation.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
-`pending` alongside the clip crossings. A received event can have a null
+`pending` alongside the clip crossings. `activated` and `deactivated`
+include even the clips that entered and left within a single frame.
+A received event can have a null
 target. Agent entries are collected after the first pass, before the clocks
 advance. A cue accepted in the second pass can thus introduce a new clip
 at time zero in the pose before it appears in the next movement request.
@@ -206,10 +208,10 @@ also require Python `lz4`. No game code is shipped.
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
-| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 16,726 steps across 649 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,310 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
+| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 19,030 steps across 745 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,598 clip activations after initialization and 2,598 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
-| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | 24,906 clip and 8,180 effect deltas exact at update entry. 136 single synchronized fades, 135 synchronized interruption schedules and 108 mixed schedules, up to three concurrent effects. |
+| 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | 28,764 clip and 9,734 effect deltas exact at update entry. 136 single synchronized fades, 135 synchronized interruption schedules, 108 mixed schedules and 96 capacity cases, up to three concurrent effects. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
@@ -284,6 +286,12 @@ as phase donor (`B2686D`–`B268A4`). One 30 Hz control advances the destination
 by 0.31798673 s on that step. With no markers the zero-frequency parent stays
 inactive and passes the frame delta through.
 
-Full graph scheduling, synchronized capacity eviction, global event routing, arbitrary shared
+At capacity `AF7408` → `AF7730` evicts the oldest effect before the new
+one reads its source. `B1C300` tests zero age on **each** rebuild. This can
+seek a surviving destination again before its first update. In the repeated
+event control, changing capacity from three to two drops the independent
+source and halves the middle clip's first delta from 1/30 s to 1/60 s.
+
+Full graph scheduling, global event routing, arbitrary shared
 generators, sparse tracks, controller response, scene IK and collision still
 require separate verification.

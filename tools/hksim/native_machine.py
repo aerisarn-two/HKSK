@@ -154,12 +154,12 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
-                seconds=0, mode=0, fraction=0, sync=None, flags=None):
+                seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3):
     """65200 -> 58510. One shared clip or four distinct clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
-    machine(native, edges, [], seconds=seconds)
+    machine(native, edges, [], seconds=seconds, capacity=capacity)
     u, put = native.u, native.movement.put
     graph, infos = 0x131000, 0x132000
     clip, binding, anim, triggers = 0x13c010, 0x13e400, 0x13e600, 0x13e800
@@ -292,7 +292,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         u.hook_del(hook)
     return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
                 rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction,
-                sync=sync, flags=flags)
+                sync=sync, flags=flags, capacity=capacity)
 
 
 def graph_vectors(native):
@@ -360,6 +360,15 @@ def graph_vectors(native):
         yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)],
                           [([1]*schedule.count(i), dt) for i in range(24)], [0]*4,
                           seconds=.5, mode=1, sync=pair*2, flags=flags)
+    for pair, dt, schedule, capacity, flags in itertools.product((
+            [(1, 1, []), (2, 1, [])],
+            [(1.2, .75, [(0, .1), (2, .2), (1, .8)]), (1.5, 1.2, [(0, .1), (1, .9)])],
+            [(1, 1, [(0, .15), (1, .75)]), (2, 1, [(1, .25), (0, 1.5)])]),
+            (1/30, .1), ((1, 2, 3), (2, 2, 2)), (1, 2),
+            ((2, 2, 2, 0), (0, 2, 2, 0), (2, 0, 2, 0), (0, 0, 0, 0))):
+        yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)],
+                          [([1]*schedule.count(i), dt) for i in range(24)], [0]*4,
+                          seconds=.5, mode=1, sync=pair*2, flags=flags, capacity=capacity)
 
 
 def vectors(native):

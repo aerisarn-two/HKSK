@@ -15,6 +15,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ClipUpdate[] ClipUpdates { get; init; } = [];
     /// <summary>Effect deltas, oldest first, before retirement.</summary>
     public float[] EffectSteps { get; init; } = [];
+    public string[] Activated { get; init; } = [];
+    public string[] Deactivated { get; init; } = [];
 }
 
 /// <summary>
@@ -30,6 +32,7 @@ public sealed class MachinePlayer
     private readonly Func<string, int> eventIndex;
     private readonly Queue<int> queue = [];
     private readonly MotionPlayer player;
+    private readonly List<string> activated = [], deactivated = [];
     private int peak;
     private bool sharedEffect;
     public MachineRuntime Runtime { get; }
@@ -44,7 +47,10 @@ public sealed class MachinePlayer
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true);
         player = new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
-            { DefaultEvents = defaultEvents };
+        {
+            DefaultEvents = defaultEvents,
+            ActivationChanged = (clip, entering) => (entering ? activated : deactivated).Add(clip.Name)
+        };
         EnqueueNotifications();
     }
 
@@ -103,6 +109,8 @@ public sealed class MachinePlayer
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         peak = Runtime.ActiveCount;
+        activated.Clear();
+        deactivated.Clear();
         foreach (int id in external)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(id);
@@ -129,6 +137,9 @@ public sealed class MachinePlayer
         if (initiated != null || after.Any(e => e.TargetState != null))
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
-            { ClipUpdates = updates, EffectSteps = effectSteps };
+        {
+            ClipUpdates = updates, EffectSteps = effectSteps,
+            Activated = activated.ToArray(), Deactivated = deactivated.ToArray()
+        };
     }
 }

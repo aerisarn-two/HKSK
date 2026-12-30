@@ -113,6 +113,7 @@ public sealed class MotionPlayer
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
     public int ActiveTransitions => layers.Count - 1;
     internal MotionClip Destination => layers[^1].Clip;
+    internal Action<MotionClip, bool>? ActivationChanged { get; init; }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Clip == clip);
     public TransitionEvents DefaultEvents { get; init; }
 
@@ -208,8 +209,10 @@ public sealed class MotionPlayer
             throw new ArgumentException("Invalid independent destination time.");
         if (fade == null)
         {
+            Deactivate(layers.Count);
             layers.Clear();
             layers.Add(Create(destination, null));
+            ActivationChanged?.Invoke(destination, true);
             return;
         }
         if (!(fade.Seconds >= 0 && fade.Seconds <= float.MaxValue) ||
@@ -234,9 +237,6 @@ public sealed class MotionPlayer
         var active = layers.FindLast(l => l.Clip == destination);
         if (nativeClocks && active != null)
             throw new NotSupportedException("Native effects require distinct active generators.");
-        if (nativeClocks && ActiveTransitions == limit && (layers.Any(l => l.Sync != null) || fade.Timing != Timing.Independent))
-            throw new NotSupportedException("Capacity eviction during synchronized playback.");
-        if (nativeClocks) RefreshSync([]);
         if (fade.Timing != Timing.Independent)
         {
             if (!previous.Clip.Loop || !destination.Loop)
@@ -253,14 +253,7 @@ public sealed class MotionPlayer
                     throw new NotSupportedException("Native sync requires fixed rates >= .001 and no start fraction.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
-                IReadOnlyCollection<string>? selected = fade.Timing == Timing.Duration ? [] : markers;
-                var source = SourceClock(previous) ?? GraphClock.From(previous.Clip, previous.Clock!.Local, selected);
-                next.Sync = new(source, destination, selected);
-                if (next.Sync.Entry is float seek)
-                {
-                    next.Clock = new(destination, seek);
-                    next.Time = seek;
-                }
+                next.Sync = new(destination, fade.Timing == Timing.Duration ? [] : markers);
             }
             else
             {
@@ -277,12 +270,28 @@ public sealed class MotionPlayer
         }
         if (active != null && fade.Reentry == Reentry.Reset)
             active.Time = next.Time;
-        if (ActiveTransitions == limit) Retire(1);
+        // AF7408: retire before the new effect reads the previous stack's clock.
+        if (ActiveTransitions == limit)
+        {
+            int count = 1;
+            if (layers[1].TargetState is int id)
+                while (count < ActiveTransitions && layers[count + 1].TargetState == id) count++;
+            Retire(count);
+        }
         layers.Add(next);
+        ActivationChanged?.Invoke(destination, true);
+        if (nativeClocks) RefreshSync([]);
+    }
+
+    private void Deactivate(int count)
+    {
+        if (ActivationChanged == null) return;
+        for (int i = count - 1; i >= 0; i--) ActivationChanged(layers[i].Clip, false);
     }
 
     private void Retire(int count)
     {
+        Deactivate(count);
         layers.RemoveRange(0, count);
         layers[0].Sync = null;
         layers[0].Link = null;
@@ -371,6 +380,17 @@ public sealed class MotionPlayer
             var layer = layers[i];
             if (layer.Sync == null) continue;
             var source = layers[i - 1];
+            // B1C300 tests age, not whether the effect was already activated.
+            // A second rebuild before update can change the source and seek again.
+            if (layer.Age == 0)
+            {
+                if (layer.Sync.Initialize(SourceClock(source), source.Clip, source.Clock!.Local) is float seek)
+                {
+                    layer.Clock = new(layer.Clip, seek);
+                    layer.Time = seek;
+                }
+                continue;
+            }
             float remaining = steps.IsEmpty ? (float)layer.Fade!.Seconds - layer.Age : layer.Remaining;
             layer.Sync.Update(SourceClock(source), source.Clip, source.Clock!.Local, layer.Clock!.Local,
                 steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);

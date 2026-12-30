@@ -45,6 +45,22 @@ public sealed class SimulationTests
     }
 
     [Theory]
+    [InlineData(2, 1f / 60)]
+    [InlineData(3, 1f / 30)]
+    public void EvictionCanRestoreSyncBeforeTheFirstUpdate(int capacity, float expected)
+    {
+        var player = new MotionPlayer(Clip("A"), capacity: capacity, nativeClocks: true);
+        player.Step(1f / 30);
+        player.Step(1f / 30);
+        player.Transition(Clip("B", 2), new Fade(.5));
+        player.Transition(Clip("C"), new Fade(.5, Timing.Markers));
+        player.Transition(Clip("D", 2), new Fade(.5, Timing.Markers));
+        var clocks = player.Step(1f / 30).Clocks;
+        Assert.Equal(capacity + 1, clocks.Length);
+        Assert.Equal(expected, clocks.Single(c => c.Clip == "C").Local);
+    }
+
+    [Theory]
     [InlineData(false, 17)]
     [InlineData(true, 89)]
     public void NativeSyncMeasuresPhaseRelativeToTheStoredStart(bool storedStart, int destinationHit)
