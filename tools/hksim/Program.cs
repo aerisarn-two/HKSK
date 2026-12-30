@@ -205,7 +205,8 @@ try
         double? entry = plan.DestinationPhases == 1 ? null : target * clips[changes[0].To].Duration / plan.DestinationPhases;
         var player = machine != null ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
-            : new MotionPlayer(first, start, capacity, nativeClocks) { DefaultEvents = coverage.defaultEvents };
+            : new MotionPlayer(first, plan.Phases == 1 ? null : start, capacity, nativeClocks)
+                { DefaultEvents = coverage.defaultEvents };
         var players = new Dictionary<string, MotionPlayer>();
         if (player != null) players.Add(first.Name, player);
         MotionMixer? mixer = null;

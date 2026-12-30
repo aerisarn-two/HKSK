@@ -21,7 +21,9 @@ public sealed class ClipClock
         this.clip = clip;
         double time = start ?? clip.Start;
         if (!(time >= 0 && time <= clip.Duration)) throw new ArgumentOutOfRangeException(nameof(start));
-        Local = (float)time;
+        // AEB524: fresh positive-rate activation folds the exact end to
+        // the start. An explicitly supplied live control may be at the end.
+        Local = start == null && (float)time == clip.Animation.Duration ? 0 : (float)time;
     }
 
     // AE 59490 -> ACE230 -> AE9230. One generator, one event clock.

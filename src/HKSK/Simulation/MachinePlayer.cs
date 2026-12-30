@@ -103,7 +103,7 @@ public sealed class MachinePlayer
         }
         var before = DispatchBatch();
         var entries = predictionOffset is float offset ? player.Collect(c => c.Cache, offset) : [];
-        var pose = player.Step(dt);
+        var pose = player.Step(dt, machine: true);
         sharedEffect = false;
         foreach (var cue in pose.Crossings)
         {

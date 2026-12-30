@@ -34,7 +34,8 @@ public sealed class MotionClip
         Start = start;
         Rate = rate;
         Points = PhaseMap.Validate(Duration, points ?? []);
-        Cues = (cues ?? []).ToArray();
+        // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
+        Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
         if (!(rate > 0 && double.IsFinite(rate) && start >= 0 && start <= Duration) ||
             Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : Duration))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");

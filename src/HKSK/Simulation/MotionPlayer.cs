@@ -122,12 +122,12 @@ public sealed class MotionPlayer
         Rig = initial.Rig;
         limit = capacity;
         this.nativeClocks = nativeClocks;
-        layers.Add(Create(initial, start ?? initial.Start));
+        layers.Add(Create(initial, start));
     }
 
-    private Layer Create(MotionClip clip, double start)
+    private Layer Create(MotionClip clip, double? start)
     {
-        var layer = new Layer(clip, start);
+        var layer = new Layer(clip, start ?? clip.Start);
         if (nativeClocks)
         {
             layer.Clock = new(clip, start);
@@ -206,7 +206,7 @@ public sealed class MotionPlayer
         if (fade == null)
         {
             layers.Clear();
-            layers.Add(Create(destination, destination.Start));
+            layers.Add(Create(destination, null));
             return;
         }
         if (!(fade.Seconds >= 0 && fade.Seconds <= float.MaxValue) ||
@@ -222,7 +222,7 @@ public sealed class MotionPlayer
             previous.Time = previous.Clock.Cycles * destination.Duration + previous.Clock.Local;
             return;
         }
-        var next = Create(destination, entry ?? (fade.StartFraction == 0 ? destination.Start :
+        var next = Create(destination, entry ?? (fade.StartFraction == 0 ? (double?)null :
             destination.Duration * fade.StartFraction));
         next.Fade = fade;
         next.TargetState = targetState;
@@ -328,7 +328,9 @@ public sealed class MotionPlayer
         }
     }
 
-    public PoseFrame Step(double dt)
+    public PoseFrame Step(double dt) => Step(dt, false);
+
+    internal PoseFrame Step(double dt, bool machine)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         Weights(dt);
@@ -348,7 +350,9 @@ public sealed class MotionPlayer
             {
                 var layer = layers[i];
                 int firstEvent = events.Count;
-                clock.Advance((float)dt, (float)layer.Rate, events);
+                float step = machine && layers.Count == 1
+                    ? GraphClock.ChildStep(layer.Clip, clock, (float)dt) : (float)dt;
+                clock.Advance(step, (float)layer.Rate, events);
                 if (suppressed[i])
                     for (int j = firstEvent; j < events.Count; j++)
                         events[j] = events[j] with { Suppressed = true };
