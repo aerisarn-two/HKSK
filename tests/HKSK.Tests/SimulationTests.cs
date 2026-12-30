@@ -233,8 +233,10 @@ public sealed class SimulationTests
         var last = player.Step(.25);
         Assert.Equal(1, last.Clocks.Single().Local);
         Assert.Empty(last.Crossings);
-        Assert.Equal(["end", "start", "end", "start", "once"],
-            player.Step(1.125).Crossings.Select(c => c.Event));
+        var capped = player.Step(1.125);
+        Assert.Equal(1, capped.Clocks.Single().Local);
+        Assert.Equal(["end", "start", "once"], capped.Crossings.Select(c => c.Event));
+        Assert.Equal(["end", "start"], player.Step(.125).Crossings.Select(c => c.Event));
     }
 
     [Fact]
@@ -293,14 +295,62 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void LargeMappedStepCapsThePredictionButNotElapsedTime()
+    {
+        var clock = new ClipClock(Clip("loop", cues:
+            [new("start", 0), new("end", 1), new("late", 2, true)]), .75);
+        List<Crossing> events = [];
+        clock.Advance(2.5f, 1, events);
+        Assert.Equal(1, clock.Local);
+        Assert.Equal(1, clock.Cycles);
+        Assert.Equal(2.5f, clock.Elapsed);
+        Assert.Equal(["end", "start", "late"], events.Select(e => e.Event));
+        events.Clear();
+        clock.Advance(.125f, 1, events);
+        Assert.Equal(.125f, clock.Local);
+        Assert.Equal(["end", "start"], events.Select(e => e.Event));
+    }
+
+    private static hkbVariableBindingSet Bind(string path, int index) => new()
+    {
+        m_indexOfBindingToEnable = -1,
+        m_bindings = [new() { m_bitIndex = -1, m_memberPath = path, m_variableIndex = index }]
+    };
+
+    [Fact]
+    public void SpeedChangeUsesPublishedSyncStepThenCopiesTheNewRate()
+    {
+        var words = HKSK.Engine.Variables.Of(("rate", 1), ("direction", 0));
+        var root = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_variableBindingSet = Bind("blendParameter", 1),
+            m_children = Enumerable.Range(0, 2).Select(i => new hkbBlenderGeneratorChild
+            {
+                m_generator = new hkbClipGenerator { m_name = $"clip{i}", m_variableBindingSet = Bind("playbackSpeed", 0) },
+                m_weight = i, m_worldFromModelWeight = 1
+            }).ToList()
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name));
+        words.Set("rate", 2);
+        var faster = player.Step(.125f);
+        Assert.Equal([2f, 1f], faster.Rates);
+        Assert.Equal(.25, faster.Pose.Clocks[0].Local);
+        Assert.Equal(2, faster.Frequency);
+        words.Set("direction", 1);
+        words.Set("rate", .5f);
+        var swap = player.Step(.125f);
+        Assert.Equal(.5f, Assert.Single(player.Collect(_ => null, 0)).Motion.Rate);
+        Assert.Equal([.5f, .5f], swap.Rates);
+        Assert.Equal([BlenderAction.Copy, BlenderAction.Update, BlenderAction.Copy, BlenderAction.Blend,
+            BlenderAction.Copy, BlenderAction.Activate, BlenderAction.Copy, BlenderAction.Deactivate],
+            swap.Order.Select(o => o.Action));
+        Assert.Equal([2f, 1f], faster.Rates);
+    }
+
+    [Fact]
     public void BoundBlenderPublishesTheNewWorldWeightOnlyAfterUpdate()
     {
         var words = HKSK.Engine.Variables.Of(("gate", 0), ("motion", .5f));
-        static hkbVariableBindingSet Bind(string path, int index) => new()
-        {
-            m_indexOfBindingToEnable = -1,
-            m_bindings = [new() { m_bitIndex = -1, m_memberPath = path, m_variableIndex = index }]
-        };
         var root = new hkbBlenderGenerator
         {
             m_indexOfSyncMasterChild = -1,

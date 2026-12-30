@@ -284,7 +284,7 @@ try
                     blender = blender?.Current is { } b ? new
                     {
                         b.Active, b.Weights, b.Elapsed, b.Activated, b.Deactivated, b.Updates, b.Seeks,
-                        b.Frequency, b.SyncTime, blender.Inputs
+                        b.Frequency, b.SyncTime, b.Rates, b.Order, blender.Inputs
                     } : null,
                     machine = machine == null ? null : new
                     {

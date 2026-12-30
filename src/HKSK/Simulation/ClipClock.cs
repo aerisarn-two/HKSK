@@ -98,11 +98,11 @@ public sealed class ClipClock
         float end = Local + delta, duration = clip.Animation.Duration;
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + end)) throw new ArgumentOutOfRangeException(nameof(dt));
-        // BF61F0 keeps the endpoint when exactly equal, but truncates the
-        // quotient when greater (including exact multiples of the period).
-        int wraps = clip.Loop && end > duration ? checked((int)(end / duration)) : 0;
-        if (wraps > 10000) throw new InvalidOperationException("Excessive cycle count.");
-        if (wraps != 0) end -= wraps * duration;
+        // AE7CF3 passes maxCycles=2 to BF5CA0. BF6257 clamps a prediction
+        // spanning two or more periods to one wrap and the far endpoint.
+        // This is a per-update limit; the elapsed clock still gets the full delta.
+        int wraps = clip.Loop && end > duration ? 1 : 0;
+        if (wraps != 0) end = end / duration >= 2 ? duration : end - duration;
         if (!clip.Loop && end >= duration) end = duration;
         bool done = !clip.Loop && end == duration;
         if (clip.Cues.Count > 0)

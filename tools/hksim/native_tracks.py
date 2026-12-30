@@ -203,6 +203,7 @@ class Tracks:
         self.put(clip + 0xf0, "f", start)
         self.put(control, "Q", self.native.base + 0x1a09e38)
         self.put(control + 0x38, "Q", binding)
+        self.put(control + 0x68, "i", 2)  # AE7CF3 -> BF5D09, maxCycles
         self.put(binding + 0x18, "Q", anim)
         self.put(anim, "Q8xIf", self.native.base + 0x1a0b998, 1, duration)
         if reference:
@@ -252,6 +253,7 @@ class Tracks:
         self.put(clip + 0xe0, "QII", 0x13b000, 0, 2)
         self.put(control, "Q", self.native.base + 0x1a09e38)
         self.put(control + 0x10, "f", at)
+        self.put(control + 0x68, "i", 2)
         self.put(effect, "Q", self.native.base + 0x19e2d88)
         self.put(effect + 0x60, "QQ", clip, clip)
         rows = []

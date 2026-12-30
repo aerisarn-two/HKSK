@@ -21,7 +21,8 @@ to get past an intro. This is useful for `SpeedDataGenerator`, but repeating thi
 query would restart the machines and lose event order and multiplicity.
 
 [`HKSK.Simulation`](../tools/hksim/README.md) advances clocks and poses across
-frames given accepted changes. Both paths use the same blender weight functions.
+frames for directed changes, isolated saved machines and live blenders.
+Both paths use the same blender weight functions.
 Joining the two requires persistent machine state, an ordered event queue, timed
 eligibility, interruption and activation rules. In particular `Transitions.Next`
 uses inferred precedence, skips self-transitions and treats unknown conditions as
@@ -292,11 +293,18 @@ It passes the graph's resolved effect delta to the machine separately from
 the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
 
 **A blend is one of two quite different things**, and the flag says which.
-`FLAG_PARAMETRIC_BLEND` (16) means the children are not mixed: each child's
-weight is a position on an axis and `blendParameter` picks the two it falls
-between. An ordinary blend mixes all its children, normalised to sum to one.
+`FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
+on an axis. `blendParameter` selects and interpolates adjacent keys. An
+ordinary blend uses the individual weights directly before normalization.
 Treating a parametric blend as an ordinary one gives weights in the thousands
 and every arm live at once.
+
+For time-varying input use
+[`BlenderPlayer.FromGenerator`](../tools/hksim/README.md#live-blender-replay)
+with a `Variables` table and a direct clip resolver. Each active clip copies
+its own bound speed after step mapping. The blender copies its parameter
+and child descriptors after the old clips run, then rebuilds membership.
+`Current.Order` includes input copies on activation and deactivation.
 
 ### 4.4 Where the speed file joins the graph
 

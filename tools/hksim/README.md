@@ -192,7 +192,7 @@ a `seek` in sync seconds with zero elapsed playback. Keep-active children
 continue updating at zero weight, including triggers. `agent` samples the
 published entries **before** the next control is applied.
 
-Use distinct direct normal clips at fixed rates, at least one contributor
+Use distinct direct normal clips, at least one contributor
 and a complete pose. Synchronization and explicit masters require looping
 clips at rates ≥0.001. No nested live children or subtraction. The
 [gait example](cases/gait-blender.json) uses the clean PineCat bank from
@@ -206,10 +206,15 @@ variable writes (use `{}` to keep the initial values). See
 graph's initial words. Changes persist; input N first affects row N+1.
 The adapter checks every child, including inactive ones. It supports
 graph-local REAL bindings to `blendParameter`, `referencePoseWeightThreshold`,
-ordinary child `weight` and `worldFromModelWeight`. The `blender.inputs`
+ordinary child `weight`, `worldFromModelWeight` and clip `playbackSpeed`
+(≥0.001). Explicit `mix.live` uses fixed rates. The `blender.inputs`
 trace records the published fields before smoothing or parameter selection.
-Unknown writes, property or bit bindings, changing parameter keys, bound
-clips and shared generators are rejected.
+`blender.rates` contains the last rate copied to each clip, including
+inactive slots. `blender.order` records operations: `Copy` indexes graph
+variables, `Blend` denotes the root update and other actions index children.
+The [steering case](cases/bound-steering.json) changes rate and direction
+on the same frame. Unknown writes, property or bit bindings, changing
+parameter keys, other clip bindings and shared generators are rejected.
 
 ### Material measurements
 
@@ -252,8 +257,8 @@ also require Python `lz4`. No game code is shipped.
 | 59303 `AED200` → 59302 `AECF00` → 64112 `BF1D70` | Complete transform tracks: linear translation/scale, hemisphere-corrected normalized quaternion lerp. |
 | 65508 `C4A170` → 65509 `C4A1B0` → 65517 `C4AC00` | Interleaved animation sampling, tested separately from blending. |
 | 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
-| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [461 live blender sequences](native_blender.py), including 256 synchronized. 12,005 exact snapshots including initialization: 5,794 activations, 4,873 deactivations, 23,374 update deltas, 2,888 seeks, 24,295 local/elapsed clocks, 6,766 events and 23,479 playing entries. |
-| 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 64 of these sequences use REAL inputs, 7,296 native copies across 1,216 exact order and member snapshots. |
+| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [525 live blender sequences](native_blender.py), including 304 synchronized. 13,221 exact snapshots including initialization: 6,658 activations, 5,609 deactivations, 25,526 update deltas, 3,432 seeks, 26,575 local/elapsed clocks, 7,602 events and 25,759 playing entries. |
+| 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -316,6 +321,19 @@ when the common marker count is unchanged. The fixture checks frequency
 and time on every row and calls `65237` with a 25 ms prediction offset.
 It compares scheduling and playing entries; the pose kernel is checked
 separately by the generator-output fixture.
+
+`AD0EA0` maps the step with the **previous** clocks. Each active clip
+then copies its own speed just before update (`ACBFBC`). The default
+control advances by this mapped step times the **new** rate. Newly
+activated clips copy inputs at `AF130D` before `AE7B20`; outgoing clips
+copy inputs again at `B2A21E` before `AE85B0`. A rate change can therefore
+produce a large jump, even for an effectively weightless child.
+
+`AE7CF3` passes `maxCycles=2` to `BF5CA0` (`BF5D09`). If local time plus
+the scaled delta reaches two periods, `BF6257`–`BF6279` returns one wrap
+and the far endpoint. `elapsed` still receives the full delta. The next
+update can wrap again. The isolated control fixture sets the same limit
+as native activation; leaving that field zero permits extra wraps.
 
 For independent fades the graph fixture uses the engine's active list and
 effect timers. A stub class registry identifies the children as ordinary

@@ -61,12 +61,12 @@ internal sealed class SkyrimProject
         return variables;
     }
 
-    private MotionClip DirectClip(hkbClipGenerator g, Dictionary<string, MotionClip> clips)
+    private MotionClip DirectClip(hkbClipGenerator g, Dictionary<string, MotionClip> clips, bool boundRate = false)
     {
-        RequirePaths(g);
+        RequirePaths(g, boundRate ? ["playbackSpeed"] : []);
         if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
             throw new NotSupportedException($"Clip event payload on {g.m_name}.");
-        var clip = Read(g.m_name);
+        var clip = Read(g.m_name, boundRate);
         if (Additive.Contains(g.m_name))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
         clips.Add(clip.Name, clip);
@@ -92,7 +92,7 @@ internal sealed class SkyrimProject
     {
         var root = nodes.OfType<hkbBlenderGenerator>().Single(b => b.m_name == name);
         var variables = InitialWords(initial);
-        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips));
+        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, boundRate: true));
         return (player, variables);
     }
 
@@ -164,14 +164,14 @@ internal sealed class SkyrimProject
         if (unused.Length != 0) throw new InvalidDataException($"Unused variables: {string.Join(", ", unused)}");
     }
 
-    public MotionClip Read(string name)
+    public MotionClip Read(string name, bool boundRate = false)
     {
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
         if (g.m_mode is not (0 or 1) || g.m_flags != 0 || g.m_cropStartAmountLocalTime != 0 ||
             g.m_cropEndAmountLocalTime != 0 || g.m_enforcedDuration != 0)
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
-        else foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
+        else if (!boundRate) foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
             Bindings.Add($"{name}.{b.m_memberPath}");
         var animation = UncompressedAnimation.Read(Resolve(g.m_animationName), out var hint, out var embedded) ??
             throw new NotSupportedException($"Expected an uncompressed animation: {name}.");

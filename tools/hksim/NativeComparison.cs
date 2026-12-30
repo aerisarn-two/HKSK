@@ -139,8 +139,10 @@ internal static class NativeComparison
                 return new BlenderChild(clip, initial[1][i].GetSingle(), test.GetProperty("world")[i].GetSingle());
             }).ToArray();
             bool bound = test.GetProperty("bound").GetBoolean(), parametric = (flags & 16) != 0;
+            bool rates = initial.GetArrayLength() == 5;
             int master = test.GetProperty("master").GetInt32();
             int count = parametric ? 2 + children.Length : 1 + 2 * children.Length;
+            if (rates) count += children.Length;
             var variables = Variables.Of(Enumerable.Range(0, count).Select(i => ($"v{i}", 0f)).ToArray());
             void Set(JsonElement values)
             {
@@ -152,6 +154,8 @@ internal static class NativeComparison
                     if (!parametric) variables.Set(index++, values[1][i].GetSingle());
                     variables.Set(index++, values[3][i].GetSingle());
                 }
+                if (rates)
+                    foreach (var speed in values[4].EnumerateArray()) variables.Set(index++, speed.GetSingle());
             }
             BlenderPlayer BoundPlayer()
             {
@@ -177,6 +181,8 @@ internal static class NativeComparison
                         m_variableBindingSet = Bind(parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"])
                     }).ToList()
                 };
+                if (rates)
+                    foreach (var child in root.m_children) child.m_generator!.m_variableBindingSet = Bind("playbackSpeed");
                 Set(initial);
                 return BlenderPlayer.FromGenerator(root, variables, c => children[int.Parse(c.m_name)].Clip);
             }
@@ -219,8 +225,13 @@ internal static class NativeComparison
                     var fields = player.Inputs;
                     Match<float>("60016 bound members", "members", [fields.Threshold, fields.Parameter,
                         .. fields.Keys.SelectMany((k, i) => new[] { k, fields.WorldWeights[i] })]);
-                    Match<int>("58522 copy order", "order", [.. result.Updates.Select(d => -2-d.Child),
-                        .. player.Bindings!.Indices, .. step > 0 ? new[] { -1 } : Array.Empty<int>()]);
+                    if (rates) Match("58522 clip rates", "rates", result.Rates);
+                    var order = row.GetProperty("order").EnumerateArray().Select(e =>
+                        new BlenderOperation(Enum.Parse<BlenderAction>(e[0].GetString()!), e[1].GetInt32())).ToArray();
+                    if (!result.Order.SequenceEqual(order))
+                        throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("order")}, " +
+                            $"managed {string.Join(", ", result.Order)}");
+                    check("58522 copy order", result.Order.Length, order.Length, 0);
                 }
                 Match("59534 activation", "entered", result.Activated);
                 Match("59534 deactivation", "exited", result.Deactivated);
@@ -802,7 +813,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 120 : 115) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 121 : 116) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

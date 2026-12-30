@@ -12,11 +12,13 @@ public sealed class BlenderBindings
 {
     private readonly Variables variables;
     private readonly List<(int Index, string Path, int Child)> copies = [];
-    public IEnumerable<int> Indices => copies.Select(c => c.Index);
+    private readonly int[] rateIndices;
+    public IEnumerable<int> Indices => copies.Select(c => c.Index).Concat(rateIndices.Where(i => i >= 0));
 
     internal BlenderBindings(hkbBlenderGenerator root, Variables variables)
     {
         this.variables = variables;
+        rateIndices = Enumerable.Repeat(-1, root.m_children.Count).ToArray();
         if (root.m_subtractLastChild)
             throw new NotSupportedException("Live subtraction is not supported.");
         void Add(hkbBindable? target, int child, params string[] paths)
@@ -31,7 +33,8 @@ public sealed class BlenderBindings
                     b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
                     (uint)index >= variables.Count || variables.TypeOf(index) != VariableType.VARIABLE_TYPE_REAL)
                     throw new NotSupportedException($"Unsupported live binding {target.GetType().Name}.{b.m_memberPath}.");
-                copies.Add((index, b.m_memberPath, child));
+                if (b.m_memberPath == "playbackSpeed") rateIndices[child] = index;
+                else copies.Add((index, b.m_memberPath, child));
             }
         }
         bool parametric = (root.m_flags & 16) != 0;
@@ -44,16 +47,28 @@ public sealed class BlenderBindings
                 throw new NotSupportedException("Saved live blenders require distinct direct clip generators.");
             Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
             Add(child.m_boneWeights, i);
-            Add(clip, i);
+            Add(clip, i, "playbackSpeed");
         }
     }
 
-    internal BlenderInputs Copy(BlenderInputs previous)
+    internal void CopyRate(int child, float[] rates, List<BlenderOperation> order)
+    {
+        int index = rateIndices[child];
+        if (index < 0) return;
+        float rate = variables.Real(index);
+        if (!(rate >= .001f && float.IsFinite(rate)))
+            throw new NotSupportedException($"Expected a bound playback speed >= .001 for child {child}.");
+        order.Add(new(BlenderAction.Copy, index));
+        rates[child] = rate;
+    }
+
+    internal BlenderInputs Copy(BlenderInputs previous, List<BlenderOperation> order)
     {
         float threshold = previous.Threshold, parameter = previous.Parameter;
         float[] keys = [.. previous.Keys], world = [.. previous.WorldWeights];
         foreach (var (index, path, child) in copies)
         {
+            order.Add(new(BlenderAction.Copy, index));
             float value = variables.Real(index);
             if (!float.IsFinite(value)) throw new InvalidDataException($"Invalid binding value for {path}.");
             switch (path)

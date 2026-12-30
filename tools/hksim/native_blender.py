@@ -7,19 +7,20 @@ from native_machine import graph_nodes, HEAP, STUB, QUEUE
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 
-def real_inputs(put, graph, root, descriptors, parametric):
+def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
     """Resolved REAL input bindings: root members, then cached child bindables."""
     variables, words, infos, cache = 0x139000, 0x139100, 0x139200, 0x139300
     fields = [[0x48, 0x4c] if parametric else [0x48]]
     fields += [[0x44] if parametric else [0x40, 0x44] for _ in descriptors]
+    fields += [[0x64] for _ in rate_clips]
     count = sum(map(len, fields))
     put(graph + 0xd8, "Q", variables)
     put(variables + 16, "QII", words, count, count)
     put(graph + 0x620, "QII", infos, count, count)
     put(root + 0x18, "QII", cache, len(descriptors), len(descriptors))
     index = 0
-    for i, (node, offsets) in enumerate(zip([root, *descriptors], fields)):
-        if i:
+    for i, (node, offsets) in enumerate(zip([root, *descriptors, *rate_clips], fields)):
+        if 0 < i <= len(descriptors):
             put(cache + (i-1)*16, "Q", node)
         bindings = 0x139400 + i*256
         put(node + 16, "Q", bindings)
@@ -55,13 +56,14 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         put(children + 8*i, "Q", descriptors[i])
         put(descriptors[i] + 0x30, "Q8xff", node, 0, world[i])
     if bound:
-        words, count = real_inputs(put, graph, root, descriptors, flags & 16)
+        rates = len(initial) == 5
+        words, count = real_inputs(put, graph, root, descriptors, flags & 16, clips if rates else [])
 
     def control(values):
         parameter, keys = values[:2]
         assert len(keys) == n
         if bound:
-            limit, world_weights = values[2:]
+            limit, world_weights = values[2:4]
             inputs = [limit]
             if flags & 16:
                 inputs += [parameter, *world_weights]
@@ -70,6 +72,8 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
             else:
                 for pair in zip(keys, world_weights):
                     inputs.extend(pair)
+            if rates:
+                inputs.extend(values[4])
             put(words, f"{count}f", *inputs)
             return
         put(root + 0x4c, "f", parameter)
@@ -81,10 +85,10 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
 
     def observe(u, address, size, data):
         if address == native.base + 0xb1ecb0:
-            order.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_RDX) + 28, 4))[0])
+            order.append(("Copy", struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_RDX) + 28, 4))[0]))
             return
         if address == native.base + 0xb01990:
-            order.append(-1)
+            order.append(("Blend", -1))
             return
         if address == native.base + 0xacfc70:
             dispatched.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
@@ -92,13 +96,15 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         index = clips.index(u.reg_read(x.UC_X86_REG_RCX))
         if address == native.base + 0xae7b20:
             entered.append(index)
+            order.append(("Activate", index))
         elif address == native.base + 0xae85b0:
             exited.append(index)
+            order.append(("Deactivate", index))
         else:
             dt, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
             (updates if address == native.base + 0xae8210 else seeks).append((index, dt))
             if address == native.base + 0xae8210:
-                order.append(-2-index)
+                order.append(("Update", index))
 
     def snapshot():
         array, = struct.unpack("<Q", u.mem_read(graph + 0x98, 8))
@@ -127,6 +133,8 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
             row["members"] = [*struct.unpack("<ff", u.mem_read(root+0x48, 8))]
             for desc in descriptors:
                 row["members"].extend(struct.unpack("<ff", u.mem_read(desc+0x40, 8)))
+            if rates:
+                row["rates"] = [struct.unpack("<f", u.mem_read(node+0x64, 4))[0] for node in clips]
         for log in (entered, exited, updates, dispatched, seeks, order):
             log.clear()
         return row
@@ -199,3 +207,8 @@ def vectors(native):
                         (.9, [.6, 0, .4], .5, [0, .1, 1]))]
         yield blend_steps(native, specs, [.1, .2, .3], flags, -1, controls[0],
                           [(v, dt) for v in controls*3], bound=True)
+        speeds = [(.7, 1, 1.2), (1.3, .6, .9), (.5, .8, 1.1),
+                  (1, 1.4, 1.5), (.7, .7, .7), (1.25, 1.25, 1.25)]
+        changing = [(*v, speed) for v, speed in zip(controls, speeds)]
+        yield blend_steps(native, specs, [.1, .2, .3], flags, -1, changing[0],
+                          [(v, dt) for v in changing*3], bound=True)

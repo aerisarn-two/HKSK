@@ -1,0 +1,16 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "initial": "WalkArc",
+  "subtree": true,
+  "variables": { "WalkSteer": 0, "WalkRate": 1 },
+  "variableFrames": {
+    "10": { "WalkSteer": 45, "WalkRate": 1.2 },
+    "15": { "WalkSteer": 90 },
+    "25": { "WalkSteer": -45, "WalkRate": 0.75 },
+    "40": { "WalkSteer": 0, "WalkRate": 1 }
+  },
+  "changes": [],
+  "frames": 60,
+  "trace": true,
+  "agent": {}
+}

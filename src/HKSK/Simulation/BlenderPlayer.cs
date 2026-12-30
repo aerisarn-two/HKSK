@@ -7,9 +7,12 @@ namespace HKSK.Simulation;
 
 public sealed record BlenderChild(MotionClip Clip, float Key, float WorldWeight = 1, float[]? Mask = null);
 public readonly record struct BlenderDelta(int Child, float Seconds);
+public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate }
+/// <summary>Index is a graph variable for Copy, −1 for Blend, otherwise a child slot.</summary>
+public readonly record struct BlenderOperation(BlenderAction Action, int Index);
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
-    float Frequency, float SyncTime);
+    float Frequency, float SyncTime, float[] Rates, BlenderOperation[] Order);
 
 /// <summary>One persistent hkbBlenderGenerator root with distinct direct clip children.
 /// Parameters and weights are supplied at the blender's update, after the old children ran.</summary>
@@ -65,7 +68,7 @@ public sealed class BlenderPlayer
         if (children.Any(c => c.Clip.Rig != rig || !(c.WorldWeight >= 0 && c.WorldWeight <= 1)))
             throw new ArgumentException("Blender children require one rig and valid world weights.");
         if ((Sync || master >= 0) && children.Any(c => !c.Clip.Loop || c.Clip.Rate < .001))
-            throw new NotSupportedException("Clock propagation requires cyclic clips with fixed rates >= .001.");
+            throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
         if (Sync)
             for (int i = 0; i < children.Length; i++)
                 for (int j = 0; j < i; j++)
@@ -115,7 +118,7 @@ public sealed class BlenderPlayer
         foreach (int i in Current.Active)
         {
             var c = children[i];
-            var value = AnimationMovement.Collect(new(cache(c.Clip), controls[i]!.Local, (float)c.Clip.Rate, 1),
+            var value = AnimationMovement.Collect(new(cache(c.Clip), controls[i]!.Local, Current.Rates[i], 1),
                 offset, Current.Weights[i], Inputs.WorldWeights[i], KeepActive);
             if (value is { } e) playing.Add(new(c.Clip.Name, e.PoseWeight, e.Motion));
         }
@@ -127,6 +130,8 @@ public sealed class BlenderPlayer
         List<BlenderDelta> updates = [], seeks = [];
         List<int> entered = [], exited = [], active = [];
         List<Crossing> events = [];
+        List<BlenderOperation> order = [];
+        float[] rates = dt == 0 ? children.Select(c => (float)c.Clip.Rate).ToArray() : [.. Current.Rates];
         var deltas = new BoneTransform[children.Length];
         var speeds = new double[children.Length];
         Array.Fill(deltas, BoneTransform.Identity);
@@ -136,17 +141,21 @@ public sealed class BlenderPlayer
             if (controls[i] is not { } control) continue;
             var clip = children[i].Clip;
             float step = Sync || i == master ? parent.ChildStep(clocks[i], dt) : dt;
+            // AD0EA0 has already computed the step with last frame's rate.
+            Bindings?.CopyRate(i, rates, order);
+            order.Add(new(BlenderAction.Update, i));
             updates.Add(new(i, step));
             double before = control.Local;
             long cycles = control.Cycles;
-            control.Advance(step, (float)clip.Rate, events);
+            control.Advance(step, rates[i], events);
             double after = (control.Cycles - cycles) * clip.Duration + control.Local;
             deltas[i] = clip.Delta(before, after);
             speeds[i] = (after - before) / dt;
         }
         // ACBFBC: the root copies its own inputs and its cached bindables
         // after the old children have run, just before virtual update.
-        if (Bindings != null) Inputs = Bindings.Copy(Inputs);
+        if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
+        if (dt != 0) order.Add(new(BlenderAction.Blend, -1));
         float threshold = Inputs.Threshold;
         var weights = Resolve(Inputs.Keys, Inputs.Parameter);
         // B01990 -> B027F0, then active-list rebuild. A newly active clip
@@ -156,17 +165,18 @@ public sealed class BlenderPlayer
             if (weights[i] == 0 && !KeepActive && i != master)
             {
                 if (controls[i] != null) exited.Add(i);
-                controls[i] = null;
                 continue;
             }
             active.Add(i);
             var clip = children[i].Clip;
             if (controls[i] == null)
             {
+                Bindings?.CopyRate(i, rates, order);
+                order.Add(new(BlenderAction.Activate, i));
                 controls[i] = new(clip);
                 entered.Add(i);
             }
-            clocks[i] = GraphClock.From(clip, controls[i]!.Local);
+            clocks[i] = GraphClock.From(clip, controls[i]!.Local, rate: rates[i]);
         }
         if (Sync)
         {
@@ -183,10 +193,18 @@ public sealed class BlenderPlayer
                     seeks.Add(new(i, seek));
                     clocks[i] = clocks[i] with { Local = seek };
                     var clip = children[i].Clip;
-                    controls[i] = new(clip, GraphClock.SeekSeconds(clip, seek));
+                    controls[i] = new(clip, GraphClock.SeekSeconds(clip, seek, rates[i]));
                 }
         }
         else parent = master < 0 ? GraphClock.Inactive : clocks[master];
+
+        // B2A21E copies inputs again immediately before deactivation.
+        foreach (int i in exited)
+        {
+            Bindings?.CopyRate(i, rates, order);
+            order.Add(new(BlenderAction.Deactivate, i));
+            controls[i] = null;
+        }
 
         var inputs = new BlendChild[active.Count];
         var samples = new ClockSample[active.Count];
@@ -208,6 +226,7 @@ public sealed class BlenderPlayer
         var frame = MotionPlayer.Frame(rig, time, pose.Local, root, samples, events) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
         return new(frame, active.ToArray(), weights, active.Select(i => controls[i]!.Elapsed).ToArray(),
-            entered.ToArray(), exited.ToArray(), updates.ToArray(), seeks.ToArray(), parent.Frequency, parent.Local);
+            entered.ToArray(), exited.ToArray(), updates.ToArray(), seeks.ToArray(), parent.Frequency, parent.Local,
+            rates, order.ToArray());
     }
 }
