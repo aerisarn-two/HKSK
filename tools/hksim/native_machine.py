@@ -27,7 +27,11 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            # ACDD0D allocates one prediction delta per active record plus
+            # the AA3A10 header. Keep the 144-byte effect allocator distinct.
+            prediction = (length in range(20, 144, 4) and
+                          int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") == native.base+0xaa3a28)
+            if prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -207,14 +211,17 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers and "speed" in modifiers:
-        from native_speed import SpeedProbe
+    if modifiers and ("speed" in modifiers or "damping" in modifiers):
+        if "speed" in modifiers:
+            from native_speed import SpeedProbe as ScalarProbe
+        else:
+            from native_damping import DampingProbe as ScalarProbe
         if tree:
-            # The two ladders consume speedOut, not external per-step parameters.
+            # The two ladders consume the modifier output.
             for i in range(len(nodes)):
                 put(0x13f300 + 1024 + i*256 + 64 + 28, "i", 3)
             words = None
-        probe = SpeedProbe(native, graph, states, modifiers, clips if tree else [])
+        probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
         states = probe.wrappers
     elif modifiers and "edgeSlots" in modifiers:
         from native_edges import EdgeProbe

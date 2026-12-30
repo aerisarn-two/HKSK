@@ -194,6 +194,7 @@ try
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
+        coverage.assumptions.Add("One current-pose generation per step after both event passes for scalar damping");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
         if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
         if (plan.PassThroughSpeed) coverage.assumptions.Add("Speed sampler passes goalSpeed through");
@@ -313,6 +314,8 @@ try
                         enables = step?.Enables ?? machine.InitialEnables,
                         signals = step?.Signals ?? machine.InitialSignals, edges = step?.Edges,
                         speedWrites = step?.SpeedWrites ?? machine.InitialSpeedWrites,
+                        dampingWrites = step?.DampingWrites ?? machine.InitialDampingWrites,
+                        dampingWritesBeforeGenerate = step?.DampingWritesBeforeGenerate,
                         randomState = words!.Space.RandomState,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,

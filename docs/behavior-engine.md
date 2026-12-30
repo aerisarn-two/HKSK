@@ -427,6 +427,27 @@ for an in-place graph without clone maps. There, `userData` bit 0 can
 start clear. The first enabled default update sets it, and the player
 retains it across re-entry without modifying the saved nodes.
 
+**Scalar damping runs during pose generation.** The `hkbDampingModifier`
+clone also skips update, but `AEEF80` copies inputs again at generation.
+`B07130` clears the output and both error terms on activation. Each
+current-pose call then applies AE 60055 in float32:
+
+```text
+error = rawValue - dampedValue
+sum = error + sum
+dampedValue = sum*kI + error*kP + (error - previous)*kD + dampedValue
+previous = error
+```
+
+There is no time multiplier or clamp. With gains `(0.2, 0.015, −0.1)`
+and constant input 45, calls 1 and 10 return 5.175 and 51.434925.
+Doubling the generation rate halves the time to the same overshoot.
+`MachinePlayer.Step` runs one current-pose pass after the second event
+drain unless `generateModifiers: false` is specified. `Snapshot()` and
+the movement visitor never advance the filter. During a fade the
+destination writes first, then the still-active source. `DampingWrites`
+preserves both results even when the bindings target the same word.
+
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position
 on an axis. `blendParameter` selects and interpolates adjacent keys. An

@@ -30,6 +30,44 @@ internal static class NativeComparison
                 };
             return new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
         }
+        if (spec.TryGetProperty("damping", out var gains))
+        {
+            var bindings = new hkbVariableBindingSet
+                { m_indexOfBindingToEnable = -1, m_bindings = new List<hkbVariableBindingSetBinding>() };
+            void Bind(string path, int word) => bindings.m_bindings.Add(new()
+                { m_memberPath = path, m_variableIndex = word, m_bitIndex = -1 });
+            if (spec.GetProperty("enableLeaf").GetBoolean())
+            {
+                bindings.m_indexOfBindingToEnable = 0;
+                Bind("enable", 4);
+            }
+            if (spec.GetProperty("dynamic").GetBoolean()) Bind("kP", 1);
+            Bind("rawValue", 0);
+            Bind("dampedValue", 3);
+            var leaf = new hkbDampingModifier
+            {
+                m_enable = true, m_enableScalarDamping = true, m_name = index.ToString(),
+                m_kP = gains[0].GetSingle(), m_kI = gains[1].GetSingle(), m_kD = gains[2].GetSingle(),
+                m_userData = spec.GetProperty("userData").GetUInt64(), m_variableBindingSet = bindings,
+                m_dampedValue = spec.TryGetProperty("stock", out _) ? 0 : 11
+            };
+            if (!spec.TryGetProperty("reverse", out var reverseList)) return Wrapped(leaf);
+            var feedback = new hkbDampingModifier
+            {
+                m_enable = true, m_enableScalarDamping = true, m_name = $"feedback{index}",
+                m_kP = .5f, m_userData = 1, m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = new[] { "rawValue", "dampedValue" }.Select(path => new hkbVariableBindingSetBinding
+                        { m_memberPath = path, m_variableIndex = 3, m_bitIndex = -1 }).ToList()
+                }
+            };
+            return Wrapped(new hkbModifierList
+            {
+                m_enable = true, m_userData = 1,
+                m_modifiers = reverseList.GetBoolean() ? [feedback, leaf] : [leaf, feedback]
+            });
+        }
         if (spec.TryGetProperty("speed", out _))
         {
             bool stored = spec.GetProperty("stored").GetBoolean();
@@ -179,6 +217,7 @@ internal static class NativeComparison
             test.TryGetProperty("modifiers", out var spec);
             if (nested) spec = hierarchy.GetProperty("wrapper");
             bool wrapped = spec.ValueKind == JsonValueKind.Object;
+            bool damping = wrapped && spec.TryGetProperty("damping", out _);
             float[] elapsed = new float[4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             var selectors = trees && tree.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<bool[]>() : null;
@@ -211,7 +250,7 @@ internal static class NativeComparison
                     {
                         m_indexOfBindingToEnable = -1,
                         m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter",
-                            m_variableIndex = speedBlock != null ? 3 : j }]
+                            m_variableIndex = speedBlock != null || damping ? 3 : j }]
                     }
                 }).ToArray();
                 hkbGenerator Node(int id) => id < 0 ? blends[-1-id] : nodes[id];
@@ -277,20 +316,22 @@ internal static class NativeComparison
             }
             else if (wrapped)
             {
-                if (speed)
+                if (speed || damping)
                 {
+                    sbyte[] types = damping ? [4, 4, 4, 4, 0] : [3, 4, 4, 4, 0];
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
                         m_data = new()
                         {
-                            m_stringData = new() { m_variableNames = ["state", "heading", "speed", "out", "enabled"] },
-                            m_variableInfos = new sbyte[] { 3, 4, 4, 4, 0 }.Select(t =>
+                            m_stringData = new() { m_variableNames = damping ? ["raw", "p", "unused", "out", "enabled"]
+                                : ["state", "heading", "speed", "out", "enabled"] },
+                            m_variableInfos = types.Select(t =>
                                 new hkbVariableInfo { m_type = t }).ToArray()
                         }
                     });
-                    variables.Set(0, 7);
-                    variables.Set(1, .125f);
-                    variables.Set(2, 6f);
+                    if (speed) variables.Set(0, 7);
+                    variables.Set(1, damping ? .2f : .125f);
+                    variables.Set(2, damping ? 0 : 6f);
                     variables.Set(3, .25f);
                     variables.Set(4, 1);
                 }
@@ -346,10 +387,12 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
+                var pose = damping && trees && index % 2 == 1
+                    ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
                 return new(index.ToString(), rig, new()
                 {
                     Duration = duration, TrackCount = 1, FrameCount = 2,
-                    FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+                    FrameDuration = duration, Transforms = [pose, pose]
                 }, loop: test.GetProperty("loop").GetBoolean(), start: starts?[index] ?? 0,
                     rate: synchronized ? sync[index][1].GetSingle() : test.GetProperty("rate").GetSingle(),
                     points: synchronized ? sync[index][2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle()))
@@ -415,7 +458,13 @@ internal static class NativeComparison
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
-                if (trees && !speed)
+                if (damping)
+                {
+                    variables.Set(0, frame[2][0].GetSingle());
+                    variables.Set(1, frame[2][1].GetSingle());
+                    variables.Set(4, frame[2][2].GetInt32());
+                }
+                else if (trees && !speed)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
                 else if (speed)
                 {
@@ -438,7 +487,8 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetInt32());
                 }
                 else if (wrapped && !nested && !signals) variables.Set(0, frame[2].GetInt32());
-                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
+                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
+                    generateModifiers: !damping || frame[2][3].GetSingle() == 0);
                 var row = test.GetProperty("rows")[i++];
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
@@ -500,6 +550,36 @@ internal static class NativeComparison
                         check("59336 nested dispatch", delivery.First.EventId, delivery.Second[1].GetInt32(), 0);
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
                         check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
+                }
+                if (damping)
+                {
+                    var observed = row[trees ? 14 : 13];
+                    var samples = result.DampingWrites.Where(w => w.RawValue.HasValue).ToArray();
+                    static uint Bits(DampingWrite w) => BitConverter.SingleToUInt32Bits(w.Value);
+                    var expected = observed[1].Deserialize<uint[]>()!;
+                    if (samples.Length != observed[0].GetArrayLength() ||
+                        !result.DampingWrites.Select(Bits).SequenceEqual(expected) ||
+                        (i == 1 && !player.InitialDampingWrites.Select(Bits).SequenceEqual(observed[2].Deserialize<uint[]>()!)) ||
+                        unchecked((uint)variables.Word(3)) != observed[3].GetUInt32() ||
+                        result.DampingWritesBeforeGenerate != observed[4].GetInt32())
+                        throw new InvalidDataException($"Damping frame {i}, {spec}, {frame}: native {observed}, managed " +
+                            JsonSerializer.Serialize(new { player.InitialDampingWrites, result.DampingWrites, result.DampingWritesBeforeGenerate }));
+                    check("65198 damping graph", samples.Length, observed[0].GetArrayLength(), 0);
+                    for (int j = 0; j < expected.Length; j++)
+                        check("59309 damping writes", Bits(result.DampingWrites[j]), expected[j], 0);
+                    for (int j = 0; j < samples.Length; j++)
+                    {
+                        var v = observed[0][j];
+                        var sample = samples[j];
+                        if (sample.Modifier != v[0].GetString() ||
+                            BitConverter.SingleToInt32Bits(sample.RawValue!.Value) != v[1].GetInt32())
+                            throw new InvalidDataException($"Damping input mismatch: {v}");
+                        check("60055 damping value", BitConverter.SingleToInt32Bits(sample.Value), v[2].GetInt32(), 0);
+                        check("60055 damping sum", BitConverter.SingleToInt32Bits(sample.ErrorSum), v[3].GetInt32(), 0);
+                        check("60055 damping previous", BitConverter.SingleToInt32Bits(sample.PreviousError), v[4].GetInt32(), 0);
+                    }
+                    if (!trees) continue;
+                    check("58376 damping pose", result.Pose.Local[0].Translation.X, observed[5].GetSingle(), 0);
                 }
                 if (speed)
                 {
@@ -594,7 +674,7 @@ internal static class NativeComparison
                         check("59696 assignments", writes[j].Item2, observed[1][j][1].GetUInt32(), 0);
                     continue;
                 }
-                if (wrapped && !speed)
+                if (wrapped && !speed && !damping)
                 {
                     var expected = nested ? row[14][5] : row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
@@ -651,10 +731,10 @@ internal static class NativeComparison
                         check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
                     if (!trees && !nested) continue;
                 }
-                else if (!nested && !speed) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                else if (!nested && !speed && !damping) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested)
                 {
-                    string label = speed ? "speed ladder" : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
+                    string label = damping ? "damping ladder" : speed ? "speed ladder" : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
                     if ((!wrapped && !nested) || selectors != null)
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
@@ -1055,6 +1135,7 @@ internal static class NativeComparison
         }
         var speed = data.GetProperty("speed");
         Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
+        Graphs(data.GetProperty("machineDamping"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
@@ -1466,7 +1547,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 186 : 176) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 194 : 184) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

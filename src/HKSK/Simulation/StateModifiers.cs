@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 
 public readonly record struct TimerUpdate(string Modifier, float Delta, float Elapsed, bool Reset,
     int? Alarm, bool Suppressed);
-public enum ModifierPass { Activate, Update, Deactivate }
+public enum ModifierPass { Activate, Update, Deactivate, Generate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
 public readonly record struct ModifierSignal(string Modifier, int? Input, int? Raised, int? Seen, int? Threshold);
@@ -14,6 +14,8 @@ public readonly record struct ModifierEdge(string Modifier, int Slot, bool Enabl
 public readonly record struct SpeedQuery(int State, float Direction, float GoalSpeed);
 public readonly record struct SpeedWrite(string Modifier, ModifierPass Pass, string Variable,
     float Value, SpeedQuery? Query);
+public readonly record struct DampingWrite(string Modifier, ModifierPass Pass, string Variable,
+    float Value, float? RawValue, float ErrorSum, float PreviousError);
 public enum EnableOperation { Copy, Activate, Deactivate }
 public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
@@ -23,6 +25,7 @@ public readonly record struct ExpressionUpdate(string Modifier, int Statement, i
 internal sealed class StateModifiers
 {
     private readonly List<Action<ModifierPass, float, bool>> leaves = [];
+    private readonly List<ModifierLifetime> generators = [];
     private readonly List<Action<int>> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
     private readonly ModifierLifetime? outer;
@@ -121,6 +124,37 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbDampingModifier damping when context != null:
+                {
+                    if (damping.m_enableVectorDamping || !damping.m_enableScalarDamping ||
+                        context.SkipGenerate(damping))
+                        throw new NotSupportedException($"Expected scalar damping on {node.m_name}.");
+                    int raw = Binding("rawValue", VariableType.VARIABLE_TYPE_REAL);
+                    int gain = Binding("kP", VariableType.VARIABLE_TYPE_REAL);
+                    int output = Binding("dampedValue", VariableType.VARIABLE_TYPE_REAL);
+                    if (output < 0) throw new NotSupportedException($"Expected bound dampedValue on {node.m_name}.");
+                    float value = 0, sum = 0, previous = 0;
+                    actions += (pass, _, _, publish) =>
+                    {
+                        float? input = null;
+                        if (pass == ModifierPass.Activate) value = sum = previous = 0;
+                        if (pass == ModifierPass.Generate)
+                        {
+                            // 60055 is a discrete recurrence per modify call, independent of dt.
+                            float sample = raw < 0 ? damping.m_rawValue : words.Real(raw);
+                            float p = gain < 0 ? damping.m_kP : words.Real(gain);
+                            float error = sample - value;
+                            sum = error + sum;
+                            value = sum * damping.m_kI + error * p + (error - previous) * damping.m_kD + value;
+                            previous = error;
+                            input = sample;
+                        }
+                        if (!publish) return;
+                        words.Set(output, value);
+                        context.DampingWrites.Add(new(node.m_name, pass, words.NameOf(output), value, input, sum, previous));
+                    };
+                    break;
+                }
                 case BSSpeedSamplerModifier sampler when context != null:
                 {
                     var speeds = context.Speeds ?? throw new NotSupportedException(
@@ -320,7 +354,7 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
-            if (!bound && node.m_enable && context?.SkipUpdate(node) != true)
+            if (!bound && node.m_enable && context?.SkipUpdate(node) != true && node is not hkbDampingModifier)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
                 return;
@@ -335,6 +369,7 @@ internal sealed class StateModifiers
             }
             Func<bool>? read = bound ? () => property ?? words.Bool(enable) : null;
             var lifetime = new ModifierLifetime(node, read, enables, context, actions);
+            if (node is hkbDampingModifier) generators.Add(lifetime);
             if (container)
             {
                 control = lifetime;
@@ -371,6 +406,14 @@ internal sealed class StateModifiers
         }
         else Add(wrapper.m_modifier);
         outer = control;
+        if (generators.Count != 0 && (outer != null || Nodes.Any(n =>
+            n is (hkbModifierList or hkbEventDrivenModifier) && context!.SkipGenerate(n))))
+            throw new NotSupportedException($"Unsupported dynamic damping container on {wrapper.m_name}.");
+    }
+
+    public void Generate()
+    {
+        if (active) foreach (var leaf in generators) leaf.Run(ModifierPass.Generate, 0, false);
     }
 
     // B09B60 changes membership, but AF10B0 applies it only after dispatch

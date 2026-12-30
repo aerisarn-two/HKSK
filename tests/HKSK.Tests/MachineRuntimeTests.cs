@@ -607,6 +607,57 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SteeringAdvancesPerCurrentPoseAfterUpdateAndResetsOnGateReentry()
+    {
+        var graph = Machine();
+        var words = Variables.Of(("TurnDelta", 45f), ("TurnDeltaDamped", -1f));
+        var steering = new hkbDampingModifier
+        {
+            m_name = "Steering", m_enable = true, m_enableScalarDamping = true,
+            m_kP = .2f, m_kI = .015f, m_kD = -.1f, m_dampedValue = 11,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings =
+                [
+                    new() { m_memberPath = "rawValue", m_bitIndex = -1, m_variableIndex = 0 },
+                    new() { m_memberPath = "dampedValue", m_bitIndex = -1, m_variableIndex = 1 }
+                ]
+            }
+        };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "idle" },
+            m_modifier = new hkbEventDrivenModifier
+            {
+                m_enable = true, m_activeByDefault = true, m_activateEventId = 7, m_deactivateEventId = 8,
+                m_modifier = steering
+            }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer Player() => new(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        var player = Player();
+        Assert.Equal(0, Assert.Single(player.InitialDampingWrites).Value);
+        Assert.Empty(player.Step(.1f, [], generateModifiers: false).DampingWrites);
+        var first = player.Step(1f / 60, [], predictionOffset: .03f);
+        Assert.Equal(0, first.DampingWritesBeforeGenerate);
+        Assert.Equal(new DampingWrite("Steering", ModifierPass.Generate, "TurnDeltaDamped",
+            5.175f, 45, 45, 45), Assert.Single(first.DampingWrites));
+        for (int i = 1; i < 10; i++) player.Step(1f / 30, []);
+        Assert.Equal(51.434925f, words.Real(1));
+        var reopened = player.Step(.05f, [8, 7]);
+        Assert.Equal(2, reopened.DampingWritesBeforeGenerate);
+        Assert.Equal([51.434925f, 0, 5.175f], reopened.DampingWrites.Select(w => w.Value));
+        Assert.Equal(11, steering.m_dampedValue);
+        steering.m_enableVectorDamping = true;
+        Assert.Throws<NotSupportedException>(() => Player());
+    }
+
+    [Fact]
     public void WrappedLadderReadsPreviousSpeedBeforeItsSamplerPublishesTheNextOne()
     {
         var graph = Machine();

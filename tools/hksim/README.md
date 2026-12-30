@@ -129,7 +129,7 @@ The state generator can be an `hkbModifierGenerator` around a direct clip
 or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier` or a list of these, with distinct nodes
+`BSSpeedSamplerModifier`, scalar `hkbDampingModifier` or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable`.
@@ -172,6 +172,14 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   `state` is an INT32; `direction` and `goalSpeed` are REAL. Each input
   can be stored or bound. `query` is null when activation or retirement
   publishes an existing member rather than computing a new one.
+* `machine.dampingWrites` records each REAL `dampedValue` publication,
+  including activation and retirement. `dampingWritesBeforeGenerate` is
+  the number of writes before the current-pose pass. Only `Generate`
+  has a `rawValue`; `errorSum` and `previousError` are the filter state.
+  Bind `rawValue` and `kP` to graph REALs or use stored values. `kI` and
+  `kD` are fixed. The output must be bound. The replay supports leaf
+  `enable`, fixed lists and event gates, but rejects graph-controlled
+  container enables around damping and vector damping.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -458,6 +466,8 @@ also require Python `lz4`. No game code is shipped.
 | 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
 | 63306 `BBBA20` → 63823 `BDD870` → 63831 `BDDEC0` | [Speed sampler](native_speed.py): 233 synthetic queries; `--stock` adds 40,410 across 49 projects. Compared as raw float bits. |
 | 58510 → 59311 → 63306, 65237 | 136 schedules, 2,640 steps, 2,942 sampler updates and 4,446 ordered graph writes including activation. 380 ladder playing entries, maximum weight error 5.97e−8. |
+| 65198 `C41730` → 58343 `ACD1D0` → 58376 `ACF480` → 59566 `B03D40` | [Current-pose generation](native_damping.py) after 58510. With `--stock`: 219 schedules, 4,682 steps, 6,622 ordered writes plus 187 at initialization. |
+| 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -638,6 +648,25 @@ converts a goal of 0.75 to 0.375. The **next** update draws weights
 0.625/0.375 while the sampler publishes 0.125. During a fade a newer
 branch can write the same word before the older blender reads it.
 Do not impose a global one-frame delay or precompute all speed samples.
+
+The damping fixture calls the generation job after the second FIFO pass.
+It substitutes constant one-bone outputs at clip generation, keeping the
+native graph traversal, input copies, blender weights, transition effects
+and modifier callbacks. The two arms have X translations 0 and 1 so the
+generated pose reveals the actual blend. `ACF984` recopies generator
+inputs before `ACF9EF` calls generate. During a fade a newer filter can
+therefore change the older blender's copied parameter. The tested
+parametric blenders still draw with the weights selected at update.
+
+`B03E24` skips modify for nonzero local prediction offsets. The 288
+positive-offset controls and 144 update-only controls ran no filter
+iterations. The comparison checks their graph writes and subsequent
+history, not predicted bone poses. `B137FE` visits list members in order:
+a second filter can immediately read the first one's new output. The
+stock cases reuse gains and binding layouts from all 43 saved instances
+in 38 graphs, with synthetic inputs on isolated wrappers. The schedule
+is explicit; game-side job frequency and controller response are outside
+the test.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

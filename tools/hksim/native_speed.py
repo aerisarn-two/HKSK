@@ -102,23 +102,36 @@ def query(native, raw):
     return dict(cache=base64.b64encode(raw).decode(), rows=rows)
 
 
-class SpeedProbe(Probe):
+class ScalarProbe(Probe):
+    """Five graph words, output at index 3, optional enable at index 4."""
+    def bind(self, native, node, bindings, fields):
+        put = native.movement.put
+        put(node+16, "Q", bindings)
+        put(node+0x28, "B", 1)
+        put(bindings+16, "QIIiB", bindings+64, len(fields), len(fields),
+            next((j for j, (_, name) in enumerate(fields) if name == "enable"), -1), 1)
+        for j, (index, name) in enumerate(fields):
+            offset, kind, output = native.modifier_roles[name]
+            put(bindings+64+40*j+16, "iiiibBBBB", offset+1, 0, 0, index, -1, 0, kind, self.kinds[index], output)
+
+    def wrap_leaf(self, native, node, spec, i):
+        return node
+
     def __init__(self, native, graph, states, spec, clips):
         u, put = native.u, native.movement.put
-        install(native, graph, spec["speed"])
         self.wrappers, self.names, self.samples = [], {}, []
         self.collect = bool(clips)
         gates, nodes = [], {SM, *states, *clips}
         put(SM+0x7c, "i", -1)
         arena = 0x13f300
         self.inputs = arena+256
-        kinds = [3, 4, 4, 4, 0]
+        kinds = self.kinds
         put(graph+0xd8, "Q", arena)
         put(arena+16, "QII", self.inputs, 5, 5)
         put(graph+0x620, "QII", arena+512, 5, 5)
         for j, kind in enumerate(kinds):
             put(arena+516+6*j, "B", kind)
-        put(self.inputs, "ifffi", 7, .125, 6, .25, 1)
+        put(self.inputs, *self.initial_words)
         for i, state in enumerate(states):
             root = 0x134010 + i*0x400
             u.mem_write(root, bytes(0x3f0))
@@ -126,19 +139,11 @@ class SpeedProbe(Probe):
             node, bindings = root+128, root+384
             nodes.update((root, node))
             self.names[node] = str(i)
-            put(node, "Q", native.base+0x1a04d08)
+            put(node, "Q", native.base+self.vtable)
             put(node+0x48, "B", 1)
-            put(node+0x50, "ifff", [0, 7, -3, 99][i], 0, 0, -10-i)
-            fields = list(enumerate(("state", "direction", "goalSpeed", "speedOut", "enable")))
-            fields = fields[int(spec["stored"]):5 if spec["enableLeaf"] else 4]
-            put(node+16, "Q", bindings)
-            put(node+0x28, "B", 1)
-            put(bindings+16, "QIIiB", bindings+64, len(fields), len(fields),
-                len(fields)-1 if spec["enableLeaf"] else -1, 1)
-            for j, (index, name) in enumerate(fields):
-                offset, kind, output = native.modifier_roles[name]
-                put(bindings+64+40*j+16, "iiiibBBBB", offset+1, 0, 0, index, -1, 0, kind, kinds[index], output)
-            child = node
+            fields = self.fields(put, node, spec, i)
+            self.bind(native, node, bindings, fields)
+            node = child = self.wrap_leaf(native, node, spec, i)
             if "gate" in spec:
                 child = root+0x380
                 gates.append(child)
@@ -153,9 +158,24 @@ class SpeedProbe(Probe):
             put(root+0x48, "QQ", child, state)
         super().__init__(native, self.inputs+12, [], gates)
         if spec["clone"]:
-            self.clone_nodes(graph, nodes, self.names, 2)
+            self.clone_nodes(graph, nodes, self.names, self.flags)
+
+
+class SpeedProbe(ScalarProbe):
+    kinds = [3, 4, 4, 4, 0]
+    initial_words = ("ifffi", 7, .125, 6, .25, 1)
+    vtable, flags = 0x1a04d08, 2
+
+    def fields(self, put, node, spec, i):
+        put(node+0x50, "ifff", [0, 7, -3, 99][i], 0, 0, -10-i)
+        fields = list(enumerate(("state", "direction", "goalSpeed", "speedOut", "enable")))
+        return fields[int(spec["stored"]):5 if spec["enableLeaf"] else 4]
+
+    def __init__(self, native, graph, states, spec, clips):
+        install(native, graph, spec["speed"])
+        super().__init__(native, graph, states, spec, clips)
         at = native.base+0xbbba95
-        self.hooks.append(u.hook_add(UC_HOOK_CODE, self.observe_sample, begin=at, end=at))
+        self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.observe_sample, begin=at, end=at))
 
     def observe_sample(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RBX)

@@ -20,6 +20,12 @@ def member_roles(native, pe):
                (0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcd50, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcda0, "resetAlarm", 0x68, 1, 0)]
+    fields.extend((0x19cfd20 + 40*i, name, offset, kind, output)
+                  for i, (name, offset, kind, output) in enumerate([
+                      ("kP", 80, 11, 0), ("kI", 84, 11, 0), ("kD", 88, 11, 0),
+                      ("enableScalarDamping", 92, 1, 0), ("enableVectorDamping", 93, 1, 0),
+                      ("rawValue", 96, 11, 0), ("dampedValue", 100, 11, 1),
+                      ("rawVector", 112, 12, 0), ("dampedVector", 128, 12, 1)]))
     roles = {}
     stack, group, record = native.stack - 0x48, 0x134000, 0x134080
     for rva, name, offset, kind, output in fields:

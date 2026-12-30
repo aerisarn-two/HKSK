@@ -175,6 +175,17 @@ public sealed class MotionPlayer
         }
     }
 
+    internal void GenerateModifiers()
+    {
+        // ACF9EF visits surviving wrappers in active-record order, even
+        // when their events are suppressed or their pose weight is zero.
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            layers[i].Nested?.Player.GenerateModifiers();
+            layers[i].Modifiers?.Generate();
+        }
+    }
+
     internal bool DispatchModifiers(int id, List<ModifierEvent> trace)
     {
         Span<bool> suppressed = stackalloc bool[layers.Count];

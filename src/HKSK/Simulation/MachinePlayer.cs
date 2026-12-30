@@ -26,6 +26,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierSignal[] Signals { get; init; } = [];
     public ModifierEdge[] Edges { get; init; } = [];
     public SpeedWrite[] SpeedWrites { get; init; } = [];
+    public DampingWrite[] DampingWrites { get; init; } = [];
+    public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
@@ -69,6 +71,7 @@ public sealed class MachinePlayer
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
     public IReadOnlyList<SpeedWrite> InitialSpeedWrites { get; }
+    public IReadOnlyList<DampingWrite> InitialDampingWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -112,6 +115,7 @@ public sealed class MachinePlayer
         InitialEnables = enables.ToArray();
         InitialSignals = modifierContext.Signals.ToArray();
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
+        InitialDampingWrites = modifierContext.DampingWrites.ToArray();
         Runtime.Nested = player.Nested?.Runtime;
     }
 
@@ -246,7 +250,11 @@ public sealed class MachinePlayer
         Runtime.Nested = Child(Runtime.Current.m_generator) is hkbStateMachine ? current?.Runtime : null;
     }
 
-    public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null)
+    /// <summary>Advance both event passes. By default run one current-pose modifier pass.
+    /// Set generateModifiers to false for an update without current-pose generation.
+    /// predictionOffset only controls the movement visitor.</summary>
+    public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null,
+        bool generateModifiers = true)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         peak = Runtime.ActiveCount;
@@ -259,6 +267,7 @@ public sealed class MachinePlayer
         modifierContext.Signals.Clear();
         modifierContext.Edges.Clear();
         modifierContext.SpeedWrites.Clear();
+        modifierContext.DampingWrites.Clear();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
@@ -288,6 +297,8 @@ public sealed class MachinePlayer
         if (initiated != null || after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
             modifierEvents.Any(e => e.WasActive != e.Active))
             pose = player.Snapshot(pose.Crossings);
+        int beforeGenerate = modifierContext.DampingWrites.Count;
+        if (generateModifiers) player.GenerateModifiers();
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
@@ -295,6 +306,7 @@ public sealed class MachinePlayer
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
+            DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),

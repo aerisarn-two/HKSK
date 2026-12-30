@@ -65,6 +65,7 @@ class Native:
             ("BSEventOnDeactivateModifier", 0x1a04280, 0xad20d0, 0xad21e0, 0xbb75c0),
             ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
             ("BSSpeedSamplerModifier", 0x1a04d08, 0xad20d0, 0xbbba20, 0xad20e0),
+            ("hkbDampingModifier", 0x19df728, 0xb07130, 0xad21e0, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -74,6 +75,7 @@ class Native:
         if base + 0x1a080c8 not in pe.rtti_vftables("BSSpeedSamplerDBManager"):
             raise ValueError("BSSpeedSamplerDBManager")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
                                       (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
                                       (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
             if pe.qword(base + table + slot * 8) != base + function:
@@ -163,6 +165,9 @@ class Native:
                            (0xbb722e, 0xbb7340), (0xbb76ce, 0xbb7720), (0xbb71d9, 0xbb72f0),
                            (0xbb7d0e, 0xbb7d70), (0xbb7d85, 0xadbd30), (0xbb7a44, 0xacb130),
                            (0xbb7b20, 0xacb130), (0xbb7c0b, 0xacb130),
+                           (0xc417a0, 0xacd1d0), (0xacd3f4, 0xacf480), (0xacf984, 0xadba30),
+                           (0xb03e71, 0xaeef80), (0xaef019, 0xadba30), (0xaef0c8, 0xadba30),
+                           (0xb0719e, 0xb07090), (0xb071f3, 0xb277c0), (0xb137fe, 0xaeef80),
                            (0xbbba0e, 0xbbbae0), (0xbbbaf0, 0xadbd30), (0xbdd8d4, 0xbddec0),
                            (0xbddee0, 0xce25f0), (0xbddb21, 0xbde200),
                            (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
@@ -216,13 +221,15 @@ class Native:
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
-                       (0x19dd000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
+                       (0x19db000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
+                       (0x19c2000, 0x19c4000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
+                       (0x19cf000, 0x19d0000),
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
                        (0xb07000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
-                       (0xae3000, 0xae5000),
+                       (0xae2000, 0xae5000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
@@ -437,6 +444,8 @@ if __name__ == "__main__":
     result["machineEdges"] = list(edges(native, args.stock))
     from native_speed import vectors as speeds
     result["speed"] = speeds(native, args.stock)
+    from native_damping import vectors as damping
+    result["machineDamping"] = list(damping(native, args.stock))
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations
