@@ -137,6 +137,7 @@ internal static class NativeComparison
             bool wrapped = spec.ValueKind == JsonValueKind.Object;
             float[] elapsed = new float[4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
+            var selectors = trees && tree.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<bool[]>() : null;
             if (trees)
             {
                 var groups = tree.GetProperty("groups").Deserialize<int[][]>()!;
@@ -150,7 +151,15 @@ internal static class NativeComparison
                         };
                 variables = Variables.Of(tree.GetProperty("initial").EnumerateArray()
                     .Select((value, j) => ($"v{j}", value.GetSingle())).ToArray());
-                var blends = groups.Select((_, j) => new hkbBlenderGenerator
+                var blends = groups.Select((_, j) => selectors?[j] == true ? (hkbGenerator)new hkbManualSelectorGenerator
+                {
+                    m_name = $"selector{j}",
+                    m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex", m_variableIndex = j }]
+                    }
+                } : new hkbBlenderGenerator
                 {
                     m_name = $"group{j}", m_flags = tree.GetProperty("blendFlags").GetInt16(),
                     m_indexOfSyncMasterChild = -1,
@@ -162,8 +171,11 @@ internal static class NativeComparison
                 }).ToArray();
                 hkbGenerator Node(int id) => id < 0 ? blends[-1-id] : nodes[id];
                 for (int j = 0; j < groups.Length; j++)
-                    blends[j].m_children = groups[j].Select((child, k) => new hkbBlenderGeneratorChild
-                        { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
+                    if (blends[j] is hkbManualSelectorGenerator selector)
+                        selector.m_generators = groups[j].Select(Node).ToArray();
+                    else
+                        ((hkbBlenderGenerator)blends[j]).m_children = groups[j].Select((child, k) => new hkbBlenderGeneratorChild
+                            { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
             }
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
@@ -513,8 +525,9 @@ internal static class NativeComparison
                 else if (!nested) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested)
                 {
-                    if (!wrapped && !nested) check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
-                    string label = nested ? "nested" : wrapped ? "wrapped" : "machine tree";
+                    string label = nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
+                    if ((!wrapped && !nested) || selectors != null)
+                        check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
                     if (entries.Length != row[13].GetArrayLength())
                         throw new InvalidDataException($"Graph step {i}, tree {tree}: unexpected entry count.");
@@ -904,6 +917,9 @@ internal static class NativeComparison
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
+        NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
+        NativeTreeComparison.Run(data.GetProperty("selectorTrees"), rig, Check);
+        Graphs(data.GetProperty("selectorMachines"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
         {
             Duration = (float)duration, TrackCount = 1, FrameCount = 2,
@@ -1306,7 +1322,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 165 : 157) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 175 : 167) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

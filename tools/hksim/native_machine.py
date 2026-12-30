@@ -187,16 +187,24 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     words = None
     states = clips
     if tree:
-        from native_tree import blender_node
+        from native_tree import blender_node, selector_binding, selector_node
         from native_blender import bind_reals
         put(SM + 0x7c, "i", -1)
         nodes = [0x13a910, 0x13ac20, 0x13b830][:len(tree["groups"])]
-        for node, group in zip(nodes, tree["groups"]):
-            blender_node(native, node, [clips[i] if i >= 0 else nodes[-1-i] for i in group],
-                         tree["blendFlags"], [.7, 1])
+        selectors = tree.get("selectors", [False]*len(nodes))
+        for node, group, selector in zip(nodes, tree["groups"], selectors):
+            children = [clips[i] if i >= 0 else nodes[-1-i] for i in group]
+            if selector:
+                selector_node(native, node, children)
+            else:
+                blender_node(native, node, children, tree["blendFlags"], [.7, 1])
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
         bound = clips if tree.get("rates") else []
-        words, count = bind_reals(put, graph, nodes + bound, [[0x4c]]*len(nodes) + [[0x64]]*len(bound), 0x13f300)
+        fields = [[0x58 if s else 0x4c] for s in selectors] + [[0x64]]*len(bound)
+        words, count = bind_reals(put, graph, nodes + bound, fields, 0x13f300)
+        for i, selector in enumerate(selectors):
+            if selector:
+                selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
     if modifiers and "counter" in modifiers:
@@ -222,7 +230,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         native.call(0xae7b20, states[0], CONTEXT)
     elif tree and not modifiers:
         native.call(0xadba30, states[0], CONTEXT)
-        native.call(0xb018b0, states[0], CONTEXT)
+        native.call(0xb034e0 if selectors[nodes.index(states[0])] else 0xb018b0, states[0], CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,

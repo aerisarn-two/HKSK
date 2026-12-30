@@ -16,12 +16,9 @@ public sealed class BlenderBindings
     public IEnumerable<int> Indices => copies.Select(c => c.Index)
         .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
-    internal BlenderBindings(hkbBlenderGenerator root, Variables variables)
+    internal BlenderBindings(hkbGenerator generator, Variables variables)
     {
         this.variables = variables;
-        clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
-        if (root.m_subtractLastChild)
-            throw new NotSupportedException("Live subtraction is not supported.");
         void Add(hkbBindable? target, int child, params string[] paths)
         {
             if (target?.m_variableBindingSet is not { } set || set.m_bindings.Count == 0) return;
@@ -38,6 +35,29 @@ public sealed class BlenderBindings
                 else copies.Add((index, b.m_memberPath, child));
             }
         }
+        if (generator is hkbManualSelectorGenerator selector)
+        {
+            clipCopies = selector.m_generators.Select(_ => new List<(int, string)>()).ToArray();
+            if (selector.m_variableBindingSet is { m_bindings.Count: > 0 } set)
+            {
+                var b = set.m_bindings[0];
+                int index = b.m_variableIndex;
+                if (set.m_bindings.Count != 1 || set.m_indexOfBindingToEnable != -1 ||
+                    b.m_memberPath != "selectedGeneratorIndex" || b.m_bitIndex != -1 ||
+                    b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
+                    (uint)index >= variables.Count || variables.TypeOf(index) is
+                        < VariableType.VARIABLE_TYPE_BOOL or > VariableType.VARIABLE_TYPE_REAL)
+                    throw new NotSupportedException($"Unsupported manual selector binding on {selector.m_name}.");
+                copies.Add((index, b.m_memberPath, -1));
+            }
+            for (int i = 0; i < selector.m_generators.Count; i++)
+                if (selector.m_generators[i] is hkbClipGenerator clip) Add(clip, i, "playbackSpeed", "startTime");
+            return;
+        }
+        var root = (hkbBlenderGenerator)generator;
+        clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
+        if (root.m_subtractLastChild)
+            throw new NotSupportedException("Live subtraction is not supported.");
         bool parametric = (root.m_flags & 16) != 0;
         Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
         for (int i = 0; i < root.m_children.Count; i++)
@@ -47,6 +67,12 @@ public sealed class BlenderBindings
             Add(child.m_boneWeights, i);
             if (child.m_generator is hkbClipGenerator clip) Add(clip, i, "playbackSpeed", "startTime");
         }
+    }
+
+    internal ManualSelection Select(hkbManualSelectorGenerator node, List<BlenderOperation> order)
+    {
+        if (copies.Count != 0) order.Add(new(BlenderAction.Copy, copies[0].Index));
+        return ManualSelection.Read(node, variables);
     }
 
     internal void CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation> order)

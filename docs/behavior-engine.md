@@ -139,9 +139,9 @@ generators the graph is evaluating at rest.
 | `hkbBehaviorGraph` | its `rootGenerator` | reflection |
 | `hkbStateMachine` | the state whose id is named — §4.1 | **measured** |
 | `hkbBlenderGenerator` | every child whose weight, bound or stored, is above zero | reflection |
-| `hkbPoseMatchingGenerator` | **derives from `hkbBlenderGenerator`**, so the same rule | census |
+| `hkbPoseMatchingGenerator` | steady-state blender approximation only; temporal replay rejects it | census |
 | `hkbModifierGenerator` | passes through to its generator | reflection |
-| `hkbManualSelectorGenerator` | `selectedGeneratorIndex`, bound or stored | reflection |
+| `hkbManualSelectorGenerator` | signed byte `selectedGeneratorIndex`, then clamp to the slot range | **measured** |
 | `BSiStateTaggingGenerator` | its default generator | reflection |
 | `BSCyclicBlendTransitionGenerator` | its blender | reflection |
 | `BSBoneSwitchGenerator` | its default plus every bone-data child | reflection |
@@ -151,6 +151,14 @@ generators the graph is evaluating at rest.
 Supporting: `hkbVariableBindingSet` for the members that select,
 `hkbBehaviorGraphData` / `StringData` / `VariableValueSet` / `VariableInfo` for the
 variable table.
+
+`ManualSelection.Read` returns both the copied member and the current slot.
+The BOOL conversion tests the entire graph word; integers use the low byte;
+REAL truncates to a signed integer before narrowing. AE 59555 clamps the
+signed result. For example, 127 picks the last arm of a four-slot selector,
+but 128 picks the first. The [live player](../tools/hksim/README.md#manual-selectors)
+also retains arm identity: AE 59546 requests a rebuild only if the new
+slot points to a different generator. Slots are not separate clip clocks.
 
 Held by `ActiveGeneratorTests`: all 49 projects resolve, **no state machine
 anywhere fails to pick a state**, and every project selects down to at least one

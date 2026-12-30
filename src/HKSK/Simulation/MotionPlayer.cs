@@ -584,7 +584,12 @@ public sealed class MotionPlayer
                         seek = wrapper.MapTo(destination);
                         layer.SeekClocks = (wrapper, destination with { Local = seek });
                     }
-                    if (layer.Tree is { } tree) tree.SeekFromEffect(seek, Seeked);
+                    if (layer.Tree is { } tree)
+                    {
+                        tree.SeekFromEffect(seek, Seeked);
+                        if (layer.SeekClocks is { } clocks) layer.SeekClocks = (clocks.Wrapper, tree.Sync);
+                        else layer.Sync.PublishDestination(tree.Sync);
+                    }
                     else
                     {
                         Seeked?.Invoke(layer.Clip, seek);

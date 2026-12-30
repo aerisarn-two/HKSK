@@ -1,0 +1,18 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "subtree": true,
+  "initial": "ReviveFlank",
+  "variables": { "pcFallPose": 0 },
+  "variableFrames": {
+    "3": { "pcFallPose": 2 },
+    "6": { "pcFallPose": 1 },
+    "9": { "pcFallPose": 3 },
+    "12": { "pcFallPose": 128 },
+    "15": { "pcFallPose": 127 },
+    "18": { "pcFallPose": 16777217 }
+  },
+  "changes": [],
+  "frames": 21,
+  "trace": true,
+  "agent": {}
+}

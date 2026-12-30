@@ -38,6 +38,7 @@ class Native:
         for table, tag, generate, sync in (
             (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
             (0x19de110, "hkbBlenderGenerator", 0xb01df0, 0xb01e50),
+            (0x19de528, "hkbManualSelectorGenerator", 0xb037f0, 0xb03820),
             (0x19e3418, "hkbClipGenerator", 0xae87d0, 0xae8d00),
             (0x19de798, "hkbModifierGenerator", 0xb03d40, 0xb03f00),
             (0x19e37f0, "hkbStateMachine", 0xaf3710, 0xaf3740),
@@ -94,6 +95,9 @@ class Native:
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940), (7, 0xaf2950), (9, 0xaf2aa0)):
             if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbStateMachine", slot))
+        for slot, function in ((4, 0xb034e0), (5, 0xb03500), (9, 0xb03600)):
+            if pe.qword(base + 0x19de528 + 8 * slot) != base + function:
+                raise ValueError(("hkbManualSelectorGenerator", slot))
         for slot, function in ((4, 0xb018b0), (5, 0xb01990), (7, 0xb01b00), (9, 0xb01bb0), (26, 0xadc050)):
             if pe.qword(base + 0x19de110 + 8 * slot) != base + function:
                 raise ValueError(("hkbBlenderGenerator", slot))
@@ -129,6 +133,7 @@ class Native:
                            (0xbc1801, 0xbcfbc0), (0xbcfbe2, 0xbdfcb0), (0xbdfcf1, 0xc43270),
                            (0xc43411, 0xc436b0), (0xc4393b, 0xb236f0), (0xc439fc, 0xc436b0),
                            (0xc444de, 0xad7280), (0xc44592, 0xc436b0), (0xc44485, 0xc436b0),
+                           (0xb034e9, 0xb03970), (0xb0351a, 0xb03970), (0xb0385f, 0xaa6960),
                            (0xb0194a, 0xb027f0), (0xb02822, 0xb028e0), (0xb02997, 0xb02d20),
                            (0xb02867, 0xb236f0), (0xb1b90f, 0xb002f0),
                            (0xb01a8a, 0xb027f0), (0xb0209f, 0xb236f0), (0xb021d0, 0xadc520),
@@ -212,7 +217,7 @@ class Native:
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
-                       (0x19c8000, 0x19c9000),
+                       (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
@@ -428,6 +433,11 @@ if __name__ == "__main__":
     result["blenders"] = list(blenders(native))
     from native_tree import vectors as trees
     result["trees"] = list(trees(native))
+    import native_selectors
+    native_selectors.forward_outputs(native)
+    result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))
+    result["selectorTrees"] = list(native_selectors.trees(native))
+    result["selectorMachines"] = list(native_selectors.machines(native))
     subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
                    input=json.dumps(result, allow_nan=False), text=True)
     if args.bank:

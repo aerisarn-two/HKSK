@@ -7,17 +7,20 @@ namespace HKSK.Simulation;
 
 public sealed record BlenderChild(MotionClip Clip, float Key, float WorldWeight = 1, float[]? Mask = null);
 public readonly record struct BlenderDelta(int Child, float Seconds);
-public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek }
-/// <summary>Copy indexes graph variables. Other actions index leaves from 0, blenders from −1 down.</summary>
+public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek, Select }
+/// <summary>Copy indexes graph variables. Other actions index leaves from 0, groups from −1 down.</summary>
 public readonly record struct BlenderOperation(BlenderAction Action, int Index, float Seconds = 0);
 public sealed record BlenderNodeState(int Index, string Name, float Frequency, float SyncTime,
-    int[] Children, float[] Weights, BlenderInputs? Inputs);
+    int[] Children, float[] Weights, BlenderInputs? Inputs)
+{
+    public ManualSelection? Selection { get; init; }
+}
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
     float Frequency, float SyncTime, float[] Rates, BlenderOperation[] Order,
     float[] Starts, BlenderNodeState[] Nodes);
 
-/// <summary>Persistent tree of hkbBlenderGenerator nodes with distinct clip leaves.</summary>
+/// <summary>Persistent tree of blenders and manual selectors with clip leaves.</summary>
 public sealed class BlenderPlayer
 {
     private abstract class Node(int index, string name)
@@ -46,6 +49,8 @@ public sealed class BlenderPlayer
         BlenderInputs inputs, BlenderBindings? bindings) : Node(index, name)
     {
         public readonly BlenderBindings? Bindings = bindings;
+        public hkbManualSelectorGenerator? Selector;
+        public ManualSelection? Selection;
         public BlenderInputs Inputs = inputs;
         public Node[] Children = [];
         public int[] Slots = [];
@@ -55,29 +60,45 @@ public sealed class BlenderPlayer
         public bool Parametric => (flags & 16) != 0;
         public int Master => master;
 
-        public void Validate()
+        public void Validate(bool needsSync)
         {
+            if (needsSync && Selector == null && !Synchronized)
+                throw new NotSupportedException($"Expected a synchronized child group: {Name}.");
+            if (Children.OfType<Branch>().Any(c => master >= 0 || c.Master >= 0))
+                throw new NotSupportedException("Nested masters are not supported.");
+            if (needsSync || Synchronized || master >= 0)
+                foreach (var leaf in Children.OfType<Leaf>())
+                    if (!leaf.Clip.Loop || leaf.Clip.Rate < .001)
+                        throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
+            if (Selector != null)
+            {
+                if (Children.Length is < 1 or > 128)
+                    throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
+                return;
+            }
             if (Children.Length < 2 || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
             if ((flags & ~(1 | 4 | 8 | 16 | 32)) != 0 || (flags & 48) == 32)
                 throw new NotSupportedException($"Unsupported blender flags {flags}.");
-            if (Children.OfType<Branch>().Any(c => master >= 0 || c.Master >= 0 || (Synchronized && !c.Synchronized)))
-                throw new NotSupportedException("Nested masters or independent groups under synchronized blenders.");
-            if (Synchronized || master >= 0)
-                foreach (var leaf in Children.OfType<Leaf>())
-                    if (!leaf.Clip.Loop || leaf.Clip.Rate < .001)
-                        throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
         }
 
         public override void Copy(List<BlenderOperation> order)
         {
-            if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
+            if (Selector != null) Selection = Bindings!.Select(Selector, order);
+            else if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
         }
 
         public void Resolve()
         {
+            if (Selection is { } choice)
+            {
+                Slots = [choice.Current];
+                Weights = new float[Children.Length];
+                Weights[choice.Current] = 1;
+                return;
+            }
             var (_, at, keys, _) = Inputs;
             if (keys.Length != Children.Length || !keys.All(float.IsFinite) || !float.IsFinite(at))
                 throw new ArgumentException("Supply one finite key per child and a finite parameter.");
@@ -121,8 +142,13 @@ public sealed class BlenderPlayer
         };
 
     public static BlenderPlayer FromGenerator(hkbBlenderGenerator root, Variables variables,
+        Func<hkbClipGenerator, MotionClip> resolve) => FromGenerator((hkbGenerator)root, variables, resolve);
+
+    public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve)
     {
+        if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
+            throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot)
@@ -130,7 +156,25 @@ public sealed class BlenderPlayer
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
             if (node is hkbClipGenerator clip) return new Leaf(leaf++, resolve(clip), parent, slot);
-            if (node is not hkbBlenderGenerator b)
+            if (node is hkbManualSelectorGenerator selector)
+            {
+                var controls = new BlenderBindings(selector, variables);
+                var manual = new Branch(--group, selector.m_name, 0, -1, 0, 0,
+                    new(0, 0, [], Enumerable.Repeat(1f, selector.m_generators.Count).ToArray()), controls)
+                    { Selector = selector };
+                // B0356D compares pointers. Two slots on this selector may
+                // name the same arm without reactivating its generator.
+                Dictionary<hkbGenerator, Node> arms = new(ReferenceEqualityComparer.Instance);
+                manual.Children = selector.m_generators.Select((child, i) =>
+                {
+                    if (child != null && arms.TryGetValue(child, out var arm)) return arm;
+                    var result = Visit(child, controls, i);
+                    arms.Add(child!, result);
+                    return result;
+                }).ToArray();
+                return manual;
+            }
+            if (node is not hkbBlenderGenerator b || b is hkbPoseMatchingGenerator)
                 throw new NotSupportedException($"Unsupported live generator: {node.m_name} ({node.GetType().Name}).");
             var bindings = new BlenderBindings(b, variables);
             var branch = new Branch(--group, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild,
@@ -153,11 +197,12 @@ public sealed class BlenderPlayer
     {
         this.root = root;
         List<int> indices = [];
-        IEnumerable<Leaf> Validate(Branch b)
+        IEnumerable<Leaf> Validate(Branch b, bool needsSync = false)
         {
-            b.Validate();
+            b.Validate(needsSync);
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
-            var list = b.Children.SelectMany(c => c is Branch group ? Validate(group) : [(Leaf)c]).ToArray();
+            var list = b.Children.Distinct().SelectMany(c => c is Branch group ?
+                Validate(group, needsSync || b.Synchronized) : [(Leaf)c]).ToArray();
             if (b.Synchronized)
                 for (int i = 0; i < list.Length; i++)
                     for (int j = 0; j < i; j++)
@@ -225,7 +270,10 @@ public sealed class BlenderPlayer
                 foreach (int i in b.Slots)
                 {
                     var child = b.Children[i];
-                    child.Step = b.Synchronized || i == b.Master ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
+                    // B03820 aliases the clock, but B03600 doesn't mark the
+                    // arm synchronized. AD0FF6 passes the selector step through.
+                    child.Step = b.Synchronized || i == b.Master
+                        ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
                 }
     }
 
@@ -244,6 +292,9 @@ public sealed class BlenderPlayer
         {
             var child = b.Children[b.Slots[j]];
             Seek(child, b.Sync.MapTo(child.Sync), order);
+            // ACE0D4 and ACE10A resolve to the same storage for a selector.
+            // Its child's phase round trip overwrites the original seek.
+            if (b.Selector != null) b.Sync = child.Sync;
         }
     }
 
@@ -270,7 +321,8 @@ public sealed class BlenderPlayer
         {
             var b = (Branch)node;
             foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);
-            if (b.Synchronized)
+            if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
+            else if (b.Synchronized)
             {
                 var weights = b.Slots.Select(i => b.Master < 0 ? b.Weights[i] : i == b.Master ? 1f : 0f).ToArray();
                 b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
@@ -297,6 +349,8 @@ public sealed class BlenderPlayer
             return (c.Clip.Generate(c.Clock.Local, BoneTransform.Identity, c.Clock.Extracted), c.Delta);
         }
         var b = (Branch)node;
+        // 59551 forwards the selected output without another blend/normalization.
+        if (b.Selector != null) return Generate(b.Children[b.Slots[0]], weight, weights, clocks);
         var inputs = new BlendChild[b.Slots.Length];
         var deltas = new BoneTransform[inputs.Length];
         for (int j = 0; j < inputs.Length; j++)
@@ -348,7 +402,7 @@ public sealed class BlenderPlayer
             node.Copy(order);
             if (node is Branch b)
             {
-                order.Add(new(BlenderAction.Blend, b.Index, b.Step));
+                order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
                 b.Resolve();
                 continue;
             }
@@ -397,7 +451,8 @@ public sealed class BlenderPlayer
             .Select(o => new BlenderDelta(o.Index, o.Seconds)).ToArray();
         var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
-            (n as Branch)?.Weights ?? [], (n as Branch)?.Inputs)).ToArray();
+            (n as Branch)?.Weights ?? [], n is Branch { Selector: null } blend ? blend.Inputs : null)
+            { Selection = (n as Branch)?.Selection }).ToArray();
         return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
             Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),

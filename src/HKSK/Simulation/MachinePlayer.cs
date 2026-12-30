@@ -90,7 +90,7 @@ public sealed class MachinePlayer
         InitialGenerator = first.m_name;
         player = Child(first) is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
-            Child(first) is hkbBlenderGenerator group ?
+            Child(first) is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
             new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = defaultEvents };
@@ -142,7 +142,7 @@ public sealed class MachinePlayer
         return Resolve(clip, resolve);
     }
 
-    private BlenderPlayer Tree(hkbBlenderGenerator group) =>
+    private BlenderPlayer Tree(hkbGenerator group) =>
         BlenderPlayer.FromGenerator(group, variables, c => Resolve(c, resolveLeaf));
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
@@ -182,7 +182,7 @@ public sealed class MachinePlayer
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
-        if (Child(state.m_generator) is hkbBlenderGenerator group)
+        if (Child(state.m_generator) is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group)
         {
             player.Transition(Tree(group), fade, edge.m_toStateId, Activate(state.m_generator));
             peak = Math.Max(peak, Runtime.ActiveCount);

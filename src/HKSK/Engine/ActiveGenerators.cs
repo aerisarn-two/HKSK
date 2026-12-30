@@ -315,13 +315,9 @@ public static class ActiveGenerators
 
             case hkbManualSelectorGenerator selector:
             {
-                IList<hkbGenerator> arms = selector.m_generators ?? [];
-                int pick = Bindings.IntOf(
-                    selector, "selectedGeneratorIndex", selector.m_selectedGeneratorIndex,
-                    variables, properties);
-
-                if (pick >= 0 && pick < arms.Count)
-                    Visit(arms[pick], weight, depth + 1, tables, trace, seen, motion);
+                if (selector.m_generators is not { Count: > 0 } arms) break;
+                int pick = ManualSelection.Read(selector, variables, properties).Current;
+                Visit(arms[pick], weight, depth + 1, tables, trace, seen, motion);
 
                 break;
             }

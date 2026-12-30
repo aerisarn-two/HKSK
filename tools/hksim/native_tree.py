@@ -22,7 +22,21 @@ def blender_node(native, node, children, flags, world):
         put(desc + 0x30, "Q8xff", child, j, world[j])
 
 
-def tree_steps(native, specs, groups, flags, initial, frames):
+def selector_node(native, node, children):
+    put = native.movement.put
+    put(node, "Q", native.base + 0x19de528)
+    put(node + 0x28, "B", 1)
+    put(node + 0x48, "QII", node+256, len(children), len(children))
+    put(node + 256, f"{len(children)}Q", *children)
+
+
+def selector_binding(put, arena, index, kind):
+    # B1ECB0 reads the graph word's type separately from the INT8 member.
+    put(arena + 512 + 6*index + 4, "B", kind)
+    put(arena + 1024 + index*256 + 64 + 34, "B", 3)
+
+
+def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True):
     t = Tracks(native, [IDENTITY])
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -36,24 +50,35 @@ def tree_steps(native, specs, groups, flags, initial, frames):
     put(CHARACTER + 0x80, "Q", QUEUE)
     put(QUEUE, "QI", QUEUE + 64, 128)
     cues = [(0, 5), (.08, 10), (.37, 15)]
-    graph_nodes(native, graph, [root], clips, [0]*len(clips), True, specs, cues, True)
+    graph_nodes(native, graph, [root], clips, [0]*len(clips), loop, specs, cues, True)
     world = []
     assert len(groups) == len(flags) <= 3
+    kinds = selectors or [None]*len(groups)
     for i, (node, children) in enumerate(zip(blends, groups)):
         n = len(children)
+        if kinds[i] is not None:
+            world.append([1]*n)
+            selector_node(native, node, [nodes[child] for child in children])
+            continue
         world.append([.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [nodes[child] for child in children], flags[i], world[i])
-    fields = [[0x4c] for _ in blends] + [[0x60, 0x64] if i % 2 else [0x64, 0x60] for i in range(len(clips))]
+    fields = [[0x4c if k is None else 0x58] for k in kinds]
+    fields += [[0x60, 0x64] if i % 2 else [0x64, 0x60] for i in range(len(clips))]
     words, count = bind_reals(put, graph, [*blends, *clips], fields)
+    for i, kind in enumerate(kinds):
+        if kind is not None:
+            selector_binding(put, 0x139000, i, kind)
 
     def control(values):
         parameters, rates, starts = values
         inputs = list(parameters)
         for i, (rate, start) in enumerate(zip(rates, starts)):
             inputs.extend((start, rate) if i % 2 else (rate, start))
-        put(words, f"{count}f", *inputs)
+        fmt = "".join("f" if k in (None, 4) else "i" for k in kinds)
+        put(words, fmt + f"{count-len(kinds)}f", *inputs)
 
     calls = {0xb1ecb0: "Copy", 0xb018b0: "Activate", 0xae7b20: "Activate",
+             0xb034e0: "Activate", 0xb03500: "Select", 0xad20e0: "Deactivate",
              0xb01990: "Update", 0xae8210: "Update", 0xae90a0: "Seek",
              0xb01b00: "Deactivate", 0xae85b0: "Deactivate", 0xacfc70: "Event"}
     log, events = [], []
@@ -68,7 +93,7 @@ def tree_steps(native, specs, groups, flags, initial, frames):
         else:
             index = ids[u.reg_read(x.UC_X86_REG_RCX)]
         seconds = 0
-        if op in ("Update", "Seek"):
+        if op in ("Update", "Seek", "Select"):
             reg = x.UC_X86_REG_XMM1 if op == "Seek" else x.UC_X86_REG_XMM2
             seconds, = struct.unpack("<f", struct.pack("<I", u.reg_read(reg) & 0xffffffff))
         log.append((op, index, seconds))
@@ -82,7 +107,14 @@ def tree_steps(native, specs, groups, flags, initial, frames):
             node, = struct.unpack("<Q", u.mem_read(record + 0x58, 8))
             index = ids[node]
             freq, sync = struct.unpack("<ff", u.mem_read(record + 0x40, 8))
-            if index < 0:
+            if index < 0 and kinds[-1-index] is not None:
+                assert u.mem_read(record+0x89, 1)[0]
+                alias, = struct.unpack("<i", u.mem_read(record+0x68, 4))
+                assert 0 <= alias < i
+                freq, sync = struct.unpack("<ff", u.mem_read(records + alias*144 + 0x40, 8))
+                selected, current = struct.unpack("<bb", u.mem_read(node+0x58, 2))
+                active.append([index, freq, sync, selected, current])
+            elif index < 0:
                 weights = [native.call(0xb236f0, node, j) for j in range(len(groups[-1-index]))]
                 active.append([index, freq, sync, *weights])
             else:
@@ -103,7 +135,7 @@ def tree_steps(native, specs, groups, flags, initial, frames):
         control(initial)
         put(CONTEXT + 8, "Q", graph)
         native.call(0xadba30, root, CONTEXT)
-        native.call(0xb018b0, root, CONTEXT)
+        native.call(0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
         native.call(0xb29f40, graph, CONTEXT)
         put(CONTEXT + 8, "Q", 0)
         rows = [snapshot()]
@@ -115,7 +147,7 @@ def tree_steps(native, specs, groups, flags, initial, frames):
         for hook in hooks:
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
-                world=world, cues=cues, rows=rows)
+                world=world, cues=cues, rows=rows, selectors=selectors, loop=loop)
 
 
 def vectors(native):

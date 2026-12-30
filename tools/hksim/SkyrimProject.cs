@@ -52,12 +52,23 @@ internal sealed class SkyrimProject
     public string EventName(int id) => (uint)id < graph.Strings.m_eventNames.Count ?
         graph.Strings.m_eventNames[id] : throw new InvalidDataException($"Invalid event ID: {id}");
 
-    private Variables InitialWords(Dictionary<string, float> initial)
+    public static void SetInput(Variables words, string name, double value)
+    {
+        int index = words.IndexOf(name);
+        if (index < 0) throw new InvalidDataException($"Unknown graph input: {name}.");
+        var type = words.TypeOf(index);
+        if (type == VariableType.VARIABLE_TYPE_REAL && float.IsFinite((float)value))
+            words.Set(index, (float)value);
+        else if (type is >= VariableType.VARIABLE_TYPE_BOOL and <= VariableType.VARIABLE_TYPE_INT32 &&
+                 value is >= int.MinValue and <= int.MaxValue && value == Math.Truncate(value))
+            words.Set(index, (int)value);
+        else throw new InvalidDataException($"Invalid graph input {name} ({type}): {value}.");
+    }
+
+    private Variables InitialWords(Dictionary<string, double> initial)
     {
         var variables = Variables.Of(graph.Graph);
-        foreach (var (key, value) in initial)
-            if (!float.IsFinite(value) || !variables.Set(key, value))
-                throw new InvalidDataException($"Invalid initial variable: {key}");
+        foreach (var (key, value) in initial) SetInput(variables, key, value);
         return variables;
     }
 
@@ -73,7 +84,7 @@ internal sealed class SkyrimProject
         return clip;
     }
 
-    public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, float> initial,
+    public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
@@ -91,10 +102,11 @@ internal sealed class SkyrimProject
         return effects.Select(Fade.FromEffect).Distinct().Single();
     }
 
-    public (BlenderPlayer Player, Variables Words) LiveSubtree(string name, Dictionary<string, float> initial,
+    public (BlenderPlayer Player, Variables Words) LiveSubtree(string name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips)
     {
-        var root = nodes.OfType<hkbBlenderGenerator>().Single(b => b.m_name == name);
+        var root = nodes.OfType<hkbGenerator>().Single(b =>
+            b is hkbBlenderGenerator or hkbManualSelectorGenerator && b.m_name == name);
         var variables = InitialWords(initial);
         var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true));
         return (player, variables);
@@ -119,13 +131,15 @@ internal sealed class SkyrimProject
                 throw new NotSupportedException($"Unsupported binding {node!.GetType().Name}.{b.m_memberPath}.");
     }
 
-    public MixPlan Subtree(string name, Dictionary<string, float> variables)
+    public MixPlan Subtree(string name, Dictionary<string, double> variables)
     {
         resolve = true;
-        foreach (var pair in variables) values.Add(pair.Key, pair.Value);
+        foreach (var pair in variables) values.Add(pair.Key, (float)pair.Value);
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         MixPlan Visit(hkbBlenderGenerator b)
         {
+            if (b is hkbPoseMatchingGenerator)
+                throw new NotSupportedException($"Pose matching is not a fixed blender: {b.m_name}.");
             if (!seen.Add(b)) throw new NotSupportedException($"Shared or cyclic generator {b.m_name}.");
             if ((b.m_flags & ~(4 | 8 | 16 | 32)) != 0 || b.m_children.Count == 0)
                 throw new NotSupportedException($"Expected an independent blender: {b.m_name}, flags {b.m_flags}.");

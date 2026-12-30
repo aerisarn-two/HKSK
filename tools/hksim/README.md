@@ -50,16 +50,16 @@ Set `randomState` to the graph's unsigned 32-bit RNG word **before**
 activation for randomized event counters or random expressions. Zero
 is valid. `machine.randomState` shows the resulting state at each row.
 The simulator does not infer a seed from an animation or a character.
-`variableFrames` can change REAL words before the first event pass of a
+`variableFrames` can change scalar words before the first event pass of a
 step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
-state on entry. Use direct unbound clips or [live blender trees](#live-blender-replay),
+state on entry. Use direct unbound clips or [live blender and selector trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
 children. Use disjoint trees without a destination start fraction.
 Synchronized effects require synchronized tree roots with cyclic leaves
 and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
-report creation. `machine.destinationElapsed` is null for a blender.
+report creation. `machine.destinationElapsed` is null for a tree.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
@@ -323,7 +323,7 @@ clips at rates ≥0.001. No subtraction. The
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
 
-For a saved blender tree set `subtree:true`, `initial` to the root blender
+For a saved tree set `subtree:true`, `initial` to the root blender or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See
 [bound-blender.json](cases/bound-blender.json). `variables` overrides the
@@ -337,18 +337,41 @@ Explicit `mix.live` uses fixed rates and starts. The `blender.inputs`
 trace records the published fields before smoothing or parameter selection.
 `blender.rates` and `blender.starts` retain the last values copied to each
 leaf, including inactive slots. `blender.order` records operations: `Copy`
-indexes graph variables. Other operations index nodes: blenders from −1
+indexes graph variables. Other operations index nodes: groups from −1
 down in preorder, clips from 0 in file traversal order. `blender.nodes`
 lists active records child first, with each group's child IDs, local weights,
 inputs and sync clock. Top-level `weights` are products along each leaf path.
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
-parameter keys, other clip bindings and shared generators are rejected.
+parameter keys, other clip bindings and sharing across groups are rejected.
 Nested trees require distinct clip leaves, no master indices and synchronized
 groups below any synchronized parent. In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
 are first sought to zero in slot order, then to 0.3 s in reverse order.
 With a 0.125 s start both draw at 0.425 s. Neither has elapsed playback yet.
+
+#### Manual selectors
+
+`hkbManualSelectorGenerator` can be a root or a child, including under a
+synchronized blender. Each of its 1–128 slots must name a supported clip
+or tree. Multiple slots **on the same selector** may name the same arm.
+`hkbPoseMatchingGenerator` needs a pose search and is rejected, including
+on inactive arms. The selector accepts a stored `selectedGeneratorIndex`
+or a single graph-local BOOL, INT8, INT16, INT32 or REAL binding. Supply
+integer and BOOL words as signed 32-bit integers. REAL inputs are float32.
+
+`blender.nodes[].selection` shows the copied signed byte (`selected`) and
+the clamped slot (`current`). `children[current]` identifies the active
+generator. The previous generator finishes its update and can fire cues.
+When the pointer changes, the new generator activates before the old one
+deactivates. A slot change alone keeps the clock running.
+
+In the historical [ReviveFlank case](cases/revive-selector.json), slots
+0 and 2 share `ReturnToLife`, and 1 and 3 share `ReturnToLifeR`. At row 4
+the slot changes to 2 with no restart. Row 7 draws the other clip at zero.
+Row 13 copies 128 as −128 and selects slot 0. Row 19 copies 16777217 as
+1; passing the integer through float32 would incorrectly select slot 0.
+This tests the isolated selector, not ragdoll recovery.
 
 ### Material measurements
 
@@ -394,6 +417,9 @@ also require Python `lz4`. No game code is shipped.
 | `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [525 live blender sequences](native_blender.py), including 304 synchronized. 13,221 exact snapshots including initialization: 6,658 activations, 5,609 deactivations, 25,526 update deltas, 3,432 seeks, 26,575 local/elapsed clocks, 7,602 events and 25,759 playing entries. |
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
+| 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
+| 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
+| 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -581,6 +607,17 @@ In 90 gated steps a leaf was sought more than once. One step with events
 `[1,8,7]` entered a synchronized two-clip blender, closed and reopened the
 gate. The leaves received eight seeks in total: two on blender entry and
 two per rebuild through the age-zero transition.
+
+The selector fixture retains slot counts, repeated child identities and
+graph word types from `Skyrim - Animations.bsa`, substituting opaque
+pointers for those children. Of the 582 objects, 357 repeat a pointer.
+`B0356D` compares identities before setting the rebuild bit. Separate
+scheduler fixtures use actual clip, blender and selector nodes.
+`B03820` aliases the selected child's sync record. During updates the
+child inherits the selector delta directly (`AD0FF6`); during seeks
+`ACE0D4` and `ACE10A` resolve the same storage. A phase round trip on the
+child can overwrite the parent's target: in the one-marker 30 Hz control,
+0.122857213 becomes 0.122857094 s. The next update uses the latter value.
 
 The machine-tree fixture alternates between direct clips, sibling blenders
 and nested groups. It changes parameters and rates during fades and at

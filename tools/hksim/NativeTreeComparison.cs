@@ -6,12 +6,49 @@ using HKX2;
 
 internal static class NativeTreeComparison
 {
+    public static void Selectors(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            sbyte kind = test.GetProperty("kind").GetSByte();
+            var words = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new() { m_variableInfos = [new() { m_type = kind }] }
+            });
+            int[] slots = test.GetProperty("slots").Deserialize<int[]>()!;
+            var arms = slots.Select(_ => new hkbClipGenerator()).ToArray();
+            var node = new hkbManualSelectorGenerator
+            {
+                m_generators = slots.Select(i => (hkbGenerator)arms[i]).ToArray(),
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "selectedGeneratorIndex", m_bitIndex = -1 }]
+                }
+            };
+            hkbGenerator? previous = null;
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                if (kind == 4) words.Set(0, row[0].GetSingle());
+                else words.Set(0, row[0].GetInt32());
+                var selection = ManualSelection.Read(node, words);
+                var active = node.m_generators[selection.Current];
+                check("60016 selector byte", selection.Selected, row[1].GetInt32(), 0);
+                check("59555 selector slot", selection.Current, row[2].GetInt32(), 0);
+                check("59546 selector rebuild", previous != null && !ReferenceEquals(active, previous) ? 1 : 0,
+                    row[3].GetInt32(), 0);
+                previous = active;
+            }
+        }
+    }
+
     public static void Run(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
     {
         int index = 0;
         foreach (var test in cases.EnumerateArray())
         {
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
+            var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
             var world = test.GetProperty("world").Deserialize<float[][]>()!;
             var clips = test.GetProperty("specs").EnumerateArray().Select((s, i) =>
@@ -21,15 +58,25 @@ internal static class NativeTreeComparison
                 {
                     Duration = duration, TrackCount = 1, FrameCount = 2,
                     FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-                }, points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
+                }, loop: !test.TryGetProperty("loop", out var loop) || loop.GetBoolean(),
+                    points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())));
             }).ToArray();
-            var words = Variables.Of(Enumerable.Range(0, groups.Length + clips.Length*2).Select(i => ($"v{i}", 0f)).ToArray());
+            var words = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new()
+                {
+                    m_variableInfos = Enumerable.Range(0, groups.Length + clips.Length*2).Select(i =>
+                        new hkbVariableInfo { m_type = selectors?.ElementAtOrDefault(i) ?? 4 }).ToArray()
+                }
+            });
             void Set(JsonElement values)
             {
                 int k = 0;
-                foreach (var p in values[0].EnumerateArray()) words.Set(k++, p.GetSingle());
+                foreach (var p in values[0].EnumerateArray())
+                    if (selectors?[k] is null or 4) words.Set(k++, p.GetSingle());
+                    else words.Set(k++, p.GetInt32());
                 for (int i = 0; i < clips.Length; i++)
                 {
                     words.Set(k++, values[1 + i%2][i].GetSingle());
@@ -44,16 +91,23 @@ internal static class NativeTreeComparison
                     m_memberPath = p, m_variableIndex = first+i, m_bitIndex = -1
                 }).ToList()
             };
+            var leaves = new hkbClipGenerator?[clips.Length];
             hkbGenerator Build(int id)
             {
                 if (id >= 0)
-                    return new hkbClipGenerator
+                    return leaves[id] ??= new hkbClipGenerator
                     {
                         m_name = id.ToString(), m_playbackSpeed = 1, m_mode = 1,
                         m_variableBindingSet = Bind(groups.Length + 2*id, id%2 == 0 ?
                             ["playbackSpeed", "startTime"] : ["startTime", "playbackSpeed"])
                     };
                 int i = -1-id;
+                if (selectors?[i] != null)
+                    return new hkbManualSelectorGenerator
+                    {
+                        m_name = id.ToString(), m_generators = groups[i].Select(Build).ToArray(),
+                        m_variableBindingSet = Bind(i, "selectedGeneratorIndex")
+                    };
                 return new hkbBlenderGenerator
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = -1,
@@ -65,7 +119,7 @@ internal static class NativeTreeComparison
                 };
             }
             Set(test.GetProperty("initial"));
-            var player = BlenderPlayer.FromGenerator((hkbBlenderGenerator)Build(-1), words, c => clips[int.Parse(c.m_name)]);
+            var player = BlenderPlayer.FromGenerator(Build(-1), words, c => clips[int.Parse(c.m_name)]);
             int step = 0;
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
@@ -85,7 +139,8 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                Match("58510 tree order", result.Order, row.GetProperty("log").EnumerateArray().Select(op =>
+                string label = selectors == null ? "tree" : "selector";
+                Match($"58510 {label} order", result.Order, row.GetProperty("log").EnumerateArray().Select(op =>
                 {
                     var action = Enum.Parse<BlenderAction>(op[0].GetString()!);
                     int id = op[1].GetInt32();
@@ -95,16 +150,18 @@ internal static class NativeTreeComparison
                 float[] Record(BlenderNodeState node)
                 {
                     int id = node.Index;
+                    if (node.Selection is { } choice)
+                        return [id, node.Frequency, node.SyncTime, choice.Selected, choice.Current];
                     if (id < 0) return [id, node.Frequency, node.SyncTime, .. node.Weights];
                     int j = Array.IndexOf(result.Active, id);
                     return [id, node.Frequency, node.SyncTime, (float)result.Pose.Clocks[j].Local,
                         result.Elapsed[j], result.Starts[id], result.Rates[id]];
                 }
-                Match("59530 tree records", result.Nodes.SelectMany(Record),
+                Match(selectors == null ? "59530 tree records" : "59553 selector records", result.Nodes.SelectMany(Record),
                     row.GetProperty("active").Deserialize<float[][]>()!.SelectMany(r => r));
-                Match("58510 tree events", result.Pose.Crossings.Select(c => int.Parse(c.Event)),
+                Match($"58510 {label} events", result.Pose.Crossings.Select(c => int.Parse(c.Event)),
                     row.GetProperty("events").Deserialize<int[]>()!);
-                Match("65237 tree entries", player.Collect(_ => null, .025f).SelectMany(e =>
+                Match($"65237 {label} entries", player.Collect(_ => null, .025f).SelectMany(e =>
                     new[] { e.Motion.Rate, e.PoseWeight, e.Motion.Weight, e.Motion.LocalTime }),
                     row.GetProperty("playing").Deserialize<float[][]>()!.SelectMany(r => r));
                 step++;

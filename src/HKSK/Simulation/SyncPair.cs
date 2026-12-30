@@ -21,6 +21,8 @@ internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
     public (float Source, float Destination) Steps(float dt) =>
         (Parent.ChildStep(left, dt), Parent.ChildStep(right, dt));
 
+    public void PublishDestination(GraphClock clock) => right = clock;
+
     public void Update(GraphClock source, GraphClock destination, float step, float age, float remaining)
     {
         left = source;

@@ -318,6 +318,60 @@ public sealed class SimulationTests
     };
 
     [Fact]
+    public void ManualSelectorKeepsAliasedArmsAndFinishesTheOutgoingUpdateBeforeSwitching()
+    {
+        var words = HKSK.Engine.Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_INT32 }] }
+        });
+        var left = new hkbClipGenerator { m_name = "left" };
+        var right = new hkbClipGenerator { m_name = "right" };
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [left, right, left, right], m_variableBindingSet = Bind("selectedGeneratorIndex", 0)
+        };
+        var player = BlenderPlayer.FromGenerator(selector, words, g => g == left
+            ? Clip("left", x: 8, cues: [new("touch", .15)]) : Clip("right", x: 4));
+        player.Step(.0625f);
+        words.Set(0, 2);
+        var alias = player.Step(.0625f);
+        Assert.Equal(2, alias.Nodes[^1].Selection!.Value.Current);
+        Assert.Empty(alias.Activated);
+        Assert.Empty(alias.Deactivated);
+        Assert.Equal(.125, Assert.Single(alias.Pose.Clocks).Local);
+        words.Set(0, 16777217); // Low byte 1; float32 would lose it.
+        var change = player.Step(.0625f);
+        Assert.Equal("touch", Assert.Single(change.Pose.Crossings).Event);
+        Assert.Equal([0], change.Deactivated);
+        Assert.Equal([1], change.Activated);
+        Assert.Equal(0, Assert.Single(change.Elapsed));
+        Assert.Equal(4, change.Pose.Local[0].Translation.X);
+        words.Set(0, 127);
+        Assert.Equal(3, player.Step(.0625f).Nodes[^1].Selection!.Value.Current);
+        words.Set(0, 128);
+        var back = player.Step(.0625f);
+        Assert.Equal(new HKSK.Engine.ManualSelection(-128, 0), back.Nodes[^1].Selection);
+        Assert.Equal(8, back.Pose.Local[0].Translation.X);
+        Assert.Equal(0, selector.m_currentGeneratorIndex);
+    }
+
+    [Fact]
+    public void ManualSelectorChecksInactiveArmsAndDoesNotTreatPoseMatchingAsOrdinaryBlending()
+    {
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [new hkbClipGenerator { m_name = "clip" }, new hkbPoseMatchingGenerator
+            {
+                m_name = "matcher", m_indexOfSyncMasterChild = -1,
+                m_children = [new() { m_weight = 1, m_generator = new hkbClipGenerator { m_name = "pose" } },
+                    new() { m_generator = new hkbClipGenerator { m_name = "other" } }]
+            }]
+        };
+        Assert.Throws<NotSupportedException>(() =>
+            BlenderPlayer.FromGenerator(selector, HKSK.Engine.Variables.Empty, g => Clip(g.m_name)));
+    }
+
+    [Fact]
     public void SpeedChangeUsesPublishedSyncStepThenCopiesTheNewRate()
     {
         var words = HKSK.Engine.Variables.Of(("rate", 1), ("direction", 0));

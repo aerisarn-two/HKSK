@@ -65,7 +65,7 @@ try
             plan.Phases != 1 || plan.DestinationPhases != 1 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Controls.Count != 0 || plan.Inputs.Count != 0 ||
             plan.VariableFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
-            throw new InvalidDataException("variableFrames requires a saved blender, in-range inputs and no directed overrides.");
+            throw new InvalidDataException("variableFrames requires a saved blender or selector, in-range inputs and no directed overrides.");
         (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips);
         var namesUsed = savedBlender.VariableIndices.Select(words.NameOf).ToHashSet();
         foreach (var key in plan.Variables.Keys.Concat(plan.VariableFrames.Values.SelectMany(v => v.Keys)))
@@ -86,12 +86,6 @@ try
             {
                 if (frame < 0 || frame >= plan.Frames || values == null)
                     throw new InvalidDataException($"Invalid variable frame {frame}.");
-                foreach (var (key, value) in values)
-                {
-                    int index = words.IndexOf(key);
-                    if (index < 0 || words.TypeOf(index) != HKX2.VariableType.VARIABLE_TYPE_REAL || !float.IsFinite(value))
-                        throw new InvalidDataException($"Expected a graph REAL input: {key}.");
-                }
             }
         events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
     }
@@ -194,7 +188,7 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one child machine");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
         coverage.assumptions.Add("State-local timers, expressions, counters, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
@@ -213,7 +207,7 @@ try
         coverage.assumptions.Add("caller-selected transition chain; no event arbitration or activation scheduling");
     if (changes.Length > 1 && changes.Any(c => c.TargetState == null))
         coverage.assumptions.Add("missing targetState IDs treated as distinct on retirement");
-    if (savedBlender != null) coverage.assumptions.Add("AE blender tree with graph-local REAL inputs copied at each node");
+    if (savedBlender != null) coverage.assumptions.Add("AE blender/selector tree with graph-local scalar inputs copied at each node");
     else if (live != null) coverage.assumptions.Add("AE blender root; externally supplied controls, previous active children update first");
     else if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
     if (machine == null && (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) ||
@@ -323,7 +317,7 @@ try
                 });
             if (frame == plan.Frames) break;
             if (plan.VariableFrames?.TryGetValue(frame, out var writes) == true)
-                foreach (var (key, value) in writes) words!.Set(key, value);
+                foreach (var (key, value) in writes) SkyrimProject.SetInput(words!, key, value);
             if (machine != null)
             {
                 float dt = 1f / plan.Hz;
@@ -434,8 +428,8 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public bool Subtree { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
     public uint? RandomState { get; init; }
-    public Dictionary<int, Dictionary<string, float>>? VariableFrames { get; init; }
-    public Dictionary<string, float> Variables { get; init; } = [];
+    public Dictionary<int, Dictionary<string, double>>? VariableFrames { get; init; }
+    public Dictionary<string, double> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }
     public double? InitialTime { get; init; }
     public AgentPlan? Agent { get; init; }

@@ -10,7 +10,8 @@ def member_roles(native, pe):
     """59474 after path lookup. Supply the actual hkClassMember, observe both direction flags."""
     u, base, put = native.u, native.base, native.movement.put
     fields = [(0x19fba70 + 80*i, f"bIsActive{i}", 0x50 + 2*i, 1, 1) for i in range(5)]
-    fields += [(0x19c8bc0, "enable", 0x48, 1, 0),
+    fields += [(0x19cebe8, "selectedGeneratorIndex", 0x58, 3, 0),
+               (0x19c8bc0, "enable", 0x48, 1, 0),
                (0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcd50, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcda0, "resetAlarm", 0x68, 1, 0)]
