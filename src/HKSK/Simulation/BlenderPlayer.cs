@@ -335,9 +335,12 @@ public sealed class BlenderPlayer
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
     public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset) => Collect(cache, offset, 1, 1);
 
-    internal PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float poseWeight, float motionWeight)
+    /// <summary>Visit this subtree with independent incoming pose and movement weights.</summary>
+    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float poseWeight, float motionWeight)
     {
         if (!float.IsFinite(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (!float.IsFinite(poseWeight)) throw new ArgumentOutOfRangeException(nameof(poseWeight));
+        if (!float.IsFinite(motionWeight)) throw new ArgumentOutOfRangeException(nameof(motionWeight));
         List<PlayingClip> playing = [];
         void Visit(Branch b, float pose, float motion)
         {

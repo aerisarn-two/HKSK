@@ -181,9 +181,13 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             children, length = read(matcher+96, "QI")
             weights = [read(read(children+8*j, "Q")[0]+64, "f")[0] for j in range(length)]
             put(CONTEXT+8, "Q", graph)
-            entries = tracks.visit(sm if owner else root, .025, 0x134000)
+            def visit(pose, motion):
+                entries = tracks.visit(sm if owner else root, .025, 0x134000, pose, motion)
+                return [read(OUTPUT+264+32*k, "4f") for k in range(entries)]
+            playing = visit(1, 1)
+            parent = ((0, 0), (0, 1), (1, 0), (.1, .8), (.75, .125))[i%5]
+            inherited = visit(*parent)
             put(CONTEXT+8, "Q", 0)
-            playing = [read(OUTPUT+264+32*k, "4f") for k in range(entries)]
             rows.append([*read(root+89, "b"), *read(matcher+208, "B3xiiffB"), weights,
                          clocks, updates.copy(), seeks.copy(), events.copy(), playing])
             if alarm is not None and i:
@@ -202,6 +206,7 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
                 rows[-1].append([*read(sm+128, "i"), *read(timer+104, "f"), *read(getup+112, "ffB"),
                                  read(drive, "f")[0] if drive else None, read(mode+6, "b")[0] if mode else None,
                                  read(track(0), "12f")])
+            rows[-1].append([*parent, inherited])
         for hook in hooks:
             u.hook_del(hook)
         return rows

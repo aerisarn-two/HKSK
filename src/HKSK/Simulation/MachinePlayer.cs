@@ -152,6 +152,14 @@ public sealed class MachinePlayer
     /// <summary>Inspect the currently published entries outside the two event passes.</summary>
     public PlayingClip[] Collect(float offset) => player.Collect(c => c.Cache, offset);
 
+    /// <summary>Visit a machine subtree with the weights supplied by its parent.</summary>
+    public PlayingClip[] Collect(float offset, float poseWeight, float motionWeight)
+    {
+        if (!float.IsFinite(poseWeight)) throw new ArgumentOutOfRangeException(nameof(poseWeight));
+        if (!float.IsFinite(motionWeight)) throw new ArgumentOutOfRangeException(nameof(motionWeight));
+        return player.Collect(c => c.Cache, offset, poseWeight, motionWeight);
+    }
+
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;

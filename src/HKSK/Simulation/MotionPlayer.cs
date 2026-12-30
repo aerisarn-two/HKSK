@@ -323,7 +323,7 @@ public sealed class MotionPlayer
     /// <summary>AE 65237, active transition stack. Visit destinations newest first.</summary>
     public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset) => Collect(cache, offset, 1, 1);
 
-    private PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float pose, float motion)
+    internal PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float pose, float motion)
     {
         if (!nativeClocks || !float.IsFinite(offset))
             throw new InvalidOperationException("Expected native clocks and a finite prediction offset.");

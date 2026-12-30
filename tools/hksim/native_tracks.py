@@ -328,13 +328,13 @@ class Tracks:
         assert count == (1 if same else 2)
         return [mode, project, same, *self.u.mem_read(STATES + 24, 16*count)[::16]]
 
-    def visit(self, root, offset, scratch=0x13c000):
+    def visit(self, root, offset, scratch=0x13c000, pose=1, motion=1):
         options, visitor, weights, seen = scratch, scratch + 0x100, scratch + 0x200, scratch + 0x300
         self.u.mem_write(seen, bytes(0x400))
         self.put(options, "fQ", offset, 1)
         self.put(visitor, "QQ", self.native.base + 0x1a08ea0, OUTPUT)
         self.put(OUTPUT + 8, "QIII", OUTPUT + 0x100, 8, 0, 0)
-        self.put(weights, "ffI", 1, 1, 0)
+        self.put(weights, "ffI", pose, motion, 0)
         self.put(seen + 0xc, "IIIQ8xQ", 32, 32, 32, 1, seen + 0x100)
         self.put(self.native.stack + 40, "QQ", weights, seen)
         self.native.call(0xc436b0, CONTEXT, options, visitor, root)

@@ -1478,17 +1478,24 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Recovery FIFO {i}: {row[11]} vs {string.Join(',', delivered)}");
                 for (int j = 0; j < delivered.Length; j++)
                     check("58510 recovery event", delivered[j], row[11][j].GetInt32(), 0);
-                var playing = machine?.Collect(.025f) ?? tree!.Collect(_ => null, .025f);
-                if (playing.Length != row[12].GetArrayLength()) throw new InvalidDataException($"Recovery visitor count {i}");
-                for (int j = 0; j < playing.Length; j++)
+                void Visitor(string metric, PlayingClip[] playing, JsonElement entries)
                 {
-                    var p = playing[j];
-                    float[] actual = [p.Motion.Rate, p.PoseWeight, p.Motion.Weight, p.Motion.LocalTime];
-                    var expected = row[12][j].Deserialize<float[]>()!;
-                    if (!actual.SequenceEqual(expected))
-                        throw new InvalidDataException($"Recovery visitor {i}/{j}: {row[12][j]} vs {string.Join(',', actual)}");
-                    check("65237 recovery entry", p.Motion.Weight, expected[2], 0);
+                    if (playing.Length != entries.GetArrayLength()) throw new InvalidDataException($"{metric} count {i}");
+                    for (int j = 0; j < playing.Length; j++)
+                    {
+                        var p = playing[j];
+                        float[] actual = [p.Motion.Rate, p.PoseWeight, p.Motion.Weight, p.Motion.LocalTime];
+                        var expected = entries[j].Deserialize<float[]>()!;
+                        if (!actual.SequenceEqual(expected))
+                            throw new InvalidDataException($"{metric} {i}/{j}: {entries[j]} vs {string.Join(',', actual)}");
+                        check(metric, p.Motion.Weight, expected[2], 0);
+                    }
                 }
+                Visitor("65237 recovery entry", machine?.Collect(.025f) ?? tree!.Collect(_ => null, .025f), row[12]);
+                var parent = row[row.GetArrayLength()-1];
+                float poseWeight = parent[0].GetSingle(), motionWeight = parent[1].GetSingle();
+                Visitor("65237 inherited recovery", machine?.Collect(.025f, poseWeight, motionWeight) ??
+                    tree!.Collect(_ => null, .025f, poseWeight, motionWeight), parent[2]);
             }
         }
     }
@@ -2202,7 +2209,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 248 : 238) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 249 : 239) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

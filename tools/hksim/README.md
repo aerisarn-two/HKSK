@@ -497,6 +497,14 @@ entries agree exactly, including 404 two-leaf snapshots and zero world
 weight controls. In the example, row 19 draws a 0.2667/0.7333 pose. Both
 pre-step entries in row 20 have weight 1. Neither clip has a movement block.
 
+Use `MachinePlayer.Collect(offset, poseWeight, motionWeight)` or
+`BlenderPlayer.Collect(cache, offset, poseWeight, motionWeight)` to replay
+an incoming parent contribution. Across all 72 schedules, the second
+native visit of each row used one of `(0,0)`, `(0,1)`, `(1,0)`, `(.1,.8)`
+or `(.75,.125)`. All 4,340 entries matched, including 872 with both inputs
+zero. The visitor still emits them; the movement request ignores entries
+with zero movement weight.
+
 For already mapped candidates,
 `BlenderPlayer.FromPoseMatching` takes a saved `hkbPoseMatchingGenerator`,
 a clip resolver, character up, one `MatchPoints` per child in ragdoll model
