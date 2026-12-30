@@ -122,8 +122,8 @@ These are graph writes, not observations of the controller reading them.
 ### State-local modifiers
 
 The state generator can be an `hkbModifierGenerator` around a direct clip
-or a supported blender tree. Use an enabled timer, `BSIsActiveModifier`
-or a list of these, with distinct nodes across active branches and zero
+or a supported blender tree. Use an enabled timer, `BSIsActiveModifier`,
+`hkbEvaluateExpressionModifier` or a list of these, with distinct nodes across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
 bound enable flags, event payloads, property bindings and bit fields.
 
@@ -140,6 +140,15 @@ bound enable flags, event payloads, property bindings and bit fields.
   with both slots bound to the same word, the retirement step wrote
   **true, true, false**. The surviving branch restored true on the next
   update. Check writer lifetimes before using such a word for movement.
+* `machine.expressions` records each statement in order. `resultBits` is
+  the raw float as a signed 32-bit word, so the trace can represent NaN
+  and infinities. For an assignment, `word` is the stored value **after**
+  conversion and limits. Later statements see it immediately. `raised`
+  is the graph-local event ID before suppression. For `Event if value`,
+  the test is **positive**, not merely nonzero. Mode 0 sends once, 1
+  whenever positive, 2 on a rising edge, and 3 every update after the
+  first positive value, including that update. Activation clears the
+  history. Use graph-local names. See [expression semantics](../../docs/behavior-engine.md#skyrim-expression-semantics).
 * `machine.modifierEvents` records each event received by a state-local
   `hkbEventDrivenModifier`, including its active bit before and after the
   handler. One unbound gate can surround the modifier or its whole list.
@@ -363,6 +372,7 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
+| 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 316 sequences, 2,660 steps, 7,796 statement evaluations, 6,150 ordered word writes and 579 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [333 two-machine sequences](native_nested.py), 7,041 exact steps, 16,217 ordered deliveries, 3,737 child updates, 459 activations and 459 deactivations. 10,589 playing entries, peak weight error 2.39e−7. |
 | Nested modifiers in the same fixture | 120 sequences, 2,856 steps, 1,026 timer updates, 1,616 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
@@ -412,11 +422,21 @@ fixture supplies CRT string and math imports and graph-local input words.
 It checks float bits (all NaNs treated alike), the condition result and
 the final RNG word. `--stock` follows HKX fixups throughout the animation
 BSA, yielding 93 distinct conditions and 266 distinct modifier statements.
-It tests the expression part of each statement with synthetic REAL inputs,
-not the modifier's assignment or event scheduling. The troll condition
+This first check tests the expression part with synthetic REAL inputs.
+The troll condition
 containing `staggerMagnitude > .3 , < .7` produces zero tokens and a false
 native condition. HKSK rejects that syntax. The 261-statement census in
 the engine guide is limited to the 49 speed projects.
+
+The second check compiles the **whole statement** through `59688` with
+both assignment indices initially −1. It replays 268 distinct pairs of
+statement and saved event mode from those 266 strings, one at a time
+with synthetic REAL inputs. Another 48 scenarios exercise word conversion,
+limits, chained writes, all four event modes, repeated activation, cuts,
+fades and event-driven transitions. The hook at `B082C0` observes requests
+before suppression: 82 of 579 were not delivered. The fixture compares
+both FIFO passes as well as the raw results, ordered writes and final words.
+These are isolated graph tests, not playback of the original owning graphs.
 
 `MachinePlayer` follows the single-character path in 58510. Each pass takes
 the queue length once. Events generated during the first pass wait until the

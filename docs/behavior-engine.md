@@ -218,7 +218,24 @@ nonzero operator IDs. There are several differences from C#:
   Set `variables.Space.RandomState` explicitly for these calls. A missing
   seed makes evaluation fail; the simulator cannot infer the game's seed.
 
-Modifiers run on the way down, before the generator they sit above, and the walk
+#### Expression modifiers during playback
+
+`MachinePlayer` runs a state-local `hkbEvaluateExpressionModifier` in graph
+update order, after the child clip. `59688` resolves variable and event
+targets from text. `59686` evaluates each statement against the preceding
+writes. `59696` converts to the destination type: BOOL uses ordered nonzero,
+signed integers truncate and narrow **before** applying the graph's optional
+limits, and REAL uses float bounds. A stored INT8 thus gets 2 from 258,
+even with bounds −3 and 5. This conversion is specific to assignments.
+
+Event statements test `value > 0`. For example, −0.25 is a true transition
+guard and writes true to a BOOL, but `Mark if value` does not send `Mark`.
+The [trace and native comparison](../tools/hksim/README.md#state-local-modifiers)
+cover all four event modes. Each activation gets fresh `raisedEvent` and
+`wasTrueInPreviousFrame` bits. An outgoing branch can still write variables
+when its event delivery is suppressed.
+
+In the steady-state query, modifiers run on the way down, before the generator they sit above, and the walk
 iterates to a fixed point because what a modifier writes decides what the machines
 below it select.
 

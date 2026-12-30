@@ -8,6 +8,8 @@ from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 SM, EVENT, STATES, TABLE = 0x138000, 0x138110, 0x138200, 0x138300
 HEAP, STUB = 0x800000, 0x120300
+# Long expressions allocate a temporary string for every token.
+HEAP_SIZE = 0x40000
 QUEUE, NOTIFY = 0x136000, 0x137000
 CLONES = [0x13d010 + i*0x110 for i in range(7)]
 
@@ -16,7 +18,7 @@ def allocator(native):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
     native.machine_scratch = HEAP
-    u.mem_map(HEAP, 0x10000)
+    u.mem_map(HEAP, HEAP_SIZE)
     put(native.base + 0x20bce08, "Q", STUB + 64)
     put(STUB + 64 + 8, "Q", STUB + 24)
     put(STUB + 64 + 16, "QQQQ", STUB + 8, STUB, STUB + 8, STUB + 16)
@@ -27,7 +29,7 @@ def allocator(native):
             length = u.reg_read(x.UC_X86_REG_EDX)
             if length in (16, 56, 96, 128, 192, 256, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
-                assert HEAP <= cursor <= HEAP + 0x10000 - length
+                assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
                 u.reg_write(x.UC_X86_REG_RAX, cursor)
                 return
@@ -42,7 +44,7 @@ def allocator(native):
         ptr = u.reg_read(x.UC_X86_REG_R9 if resize else x.UC_X86_REG_RDX)
         length, = struct.unpack("<I", u.mem_read(ptr, 4))
         cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
-        assert 0 < length <= 8192 and cursor + length <= HEAP + 0x10000
+        assert 0 < length <= 8192 and HEAP <= cursor <= HEAP + HEAP_SIZE - length
         if resize:
             old = u.reg_read(x.UC_X86_REG_RDX)
             count = u.reg_read(x.UC_X86_REG_R8D)
@@ -197,7 +199,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         words, count = bind_reals(put, graph, nodes + bound, [[0x4c]]*len(nodes) + [[0x64]]*len(bound), 0x13f300)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers:
+    if modifiers and "expressions" in modifiers:
+        from native_evaluate import Probe
+        probe = Probe(native, graph, states, modifiers)
+        states = probe.wrappers
+    elif modifiers:
         from native_modifiers import wrap
         states, probe = wrap(native, graph, states, modifiers)
     for i, node in enumerate(states):

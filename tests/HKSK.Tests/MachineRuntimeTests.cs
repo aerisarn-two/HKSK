@@ -104,6 +104,49 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ExpressionEventsTestPositiveValuesAndReadEarlierAssignmentsInTheSamePass()
+    {
+        var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "rest" },
+            m_modifier = new hkbEvaluateExpressionModifier
+            {
+                m_enable = true, m_name = "drive",
+                m_expressions = new() { m_expressionsData =
+                [
+                    new() { m_expression = "driven = speed" },
+                    new() { m_expression = "start if speed", m_eventMode = 2 },
+                    new() { m_expression = "mark if driven", m_eventMode = 2 }
+                ] }
+            }
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_stringData = new() { m_variableNames = ["speed", "driven"], m_eventNames = ["none", "mark", "start"] },
+                m_variableInfos = [new() { m_type = 4 }, new() { m_type = 0 }]
+            }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        words.Set(0, -.25f);
+        var first = player.Step(.1f, []);
+        Assert.True(words.Bool(1));
+        Assert.Equal([1], first.After.Select(e => e.EventId));
+        Assert.Empty(player.Step(.1f, []).After);
+        words.Set(0, .25f);
+        var next = player.Step(.1f, []);
+        Assert.Equal(2, Assert.Single(next.After).EventId);
+        Assert.Equal(1, player.Runtime.Current.m_stateId);
+    }
+
+    [Fact]
     public void ChildAlarmStartsParentExitButTheOwnerWritesUntilRetirement()
     {
         var parent = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });

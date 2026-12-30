@@ -8,6 +8,8 @@ public readonly record struct TimerUpdate(string Modifier, float Delta, float El
 public enum ModifierPass { Activate, Update, Deactivate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
+public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
+    string? Variable, int? Word, int? Raised, bool Suppressed);
 
 /// <summary>One activation of a state-local modifier generator. The saved nodes are immutable.</summary>
 internal sealed class StateModifiers
@@ -18,7 +20,7 @@ internal sealed class StateModifiers
     public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
-        List<TimerUpdate> timers, List<ModifierWrite> writes)
+        List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions)
     {
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
@@ -75,6 +77,51 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbEvaluateExpressionModifier evaluate:
+                    var statements = evaluate.m_expressions?.m_expressionsData;
+                    if (statements == null || statements.Count > 127)
+                        throw new NotSupportedException($"Expected an expression array on {node.m_name}.");
+                    for (int i = 0; i < statements.Count; i++)
+                    {
+                        int ordinal = i;
+                        var data = statements[i];
+                        var expression = Expression.Parse(data.m_expression);
+                        int mode = data.m_eventMode;
+                        if (expression == null || expression.Effect == default || (uint)mode > 3)
+                            throw new NotSupportedException($"Unsupported statement: {data.m_expression}.");
+                        var target = expression.Effect.Target;
+                        int index = target != null ? words.IndexOf(target) : words.EventIndex(expression.Effect.Event!);
+                        if (index < 0)
+                            throw new NotSupportedException($"Unresolved expression target: {data.m_expression}.");
+                        bool raised = false, previous = false;
+                        actions.Add((pass, _, suppressed) =>
+                        {
+                            if (pass == ModifierPass.Activate) raised = previous = false;
+                            if (pass != ModifierPass.Update) return;
+                            if (!expression.TryEvaluate(words, out float value))
+                                throw new NotSupportedException($"Unresolved statement: {expression}.");
+                            // 59686 tests > 0, unlike a transition guard. Suppression
+                            // discards the queued event, not the modifier's history.
+                            bool positive = value > 0;
+                            int? signal = null;
+                            if (target == null && (mode switch
+                            {
+                                0 => positive && !raised,
+                                1 => positive,
+                                2 => positive && !previous,
+                                _ => positive || raised
+                            }))
+                            {
+                                raised = true;
+                                signal = index;
+                                if (!suppressed) events.Enqueue(index);
+                            }
+                            previous = positive;
+                            expressions.Add(new(node.m_name, ordinal, BitConverter.SingleToInt32Bits(value),
+                                target, target == null ? null : words.Word(index), signal, suppressed));
+                        });
+                    }
+                    break;
                 case hkbModifierList list:
                     foreach (var child in list.m_modifiers) Add(child);
                     break;

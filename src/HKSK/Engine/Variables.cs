@@ -24,14 +24,17 @@ public sealed class Variables
     private readonly VariableSpace _space;
     private readonly string[] _propertyNames;
     private readonly string[] _eventNames;
+    private readonly int[] _minimum, _maximum;
 
     private Variables(int[] words, VariableType[] types, string[] names,
                       VariableSpace? space = null, string[]? propertyNames = null,
-                      string[]? eventNames = null)
+                      string[]? eventNames = null, int[]? minimum = null, int[]? maximum = null)
     {
         _names = names;
         _propertyNames = propertyNames ?? [];
         _eventNames = eventNames ?? [];
+        _minimum = minimum ?? [];
+        _maximum = maximum ?? [];
         _space = space ?? new VariableSpace();
 
         _byName = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -71,7 +74,9 @@ public sealed class Variables
 
         return new Variables(words, types, named, space,
             [.. data?.m_stringData?.m_characterPropertyNames ?? []],
-            [.. data?.m_stringData?.m_eventNames ?? []]);
+            [.. data?.m_stringData?.m_eventNames ?? []],
+            data?.m_wordMinVariableValues.Select(v => v.m_value).ToArray(),
+            data?.m_wordMaxVariableValues.Select(v => v.m_value).ToArray());
     }
 
     /// <summary>A table built directly, for a graph assembled rather than read.</summary>
@@ -165,6 +170,52 @@ public sealed class Variables
         Set(at, value);
         return true;
     }
+
+    // 59696 is specific to expression assignments. External inputs and
+    // binding copies do not go through this conversion.
+    internal bool Assign(string name, float value)
+    {
+        int index = IndexOf(name);
+        if (index < 0) return false;
+        var type = TypeOf(index);
+        bool bounded = _minimum.Length != 0 && type != VariableType.VARIABLE_TYPE_BOOL;
+        if (bounded && (index >= _minimum.Length || index >= _maximum.Length)) return false;
+        int word;
+        if (type == VariableType.VARIABLE_TYPE_REAL)
+        {
+            if (bounded)
+            {
+                float lo = BitConverter.Int32BitsToSingle(_minimum[index]);
+                float hi = BitConverter.Int32BitsToSingle(_maximum[index]);
+                value = !(value >= lo) ? lo : value > hi ? hi : value;
+            }
+            word = BitConverter.SingleToInt32Bits(value);
+        }
+        else if (type == VariableType.VARIABLE_TYPE_BOOL)
+            word = Expression.IsTrue(value) ? 1 : 0;
+        else
+        {
+            if (type is not (VariableType.VARIABLE_TYPE_INT8 or VariableType.VARIABLE_TYPE_INT16
+                or VariableType.VARIABLE_TYPE_INT32)) return false;
+            int Narrow(int x) => type switch
+            {
+                VariableType.VARIABLE_TYPE_INT8 => unchecked((sbyte)x),
+                VariableType.VARIABLE_TYPE_INT16 => unchecked((short)x),
+                _ => x
+            };
+            // CVTTSS2SI, then narrow before comparing to the signed limits.
+            word = Narrow(Expression.Truncate(value));
+            if (bounded)
+            {
+                int lo = Narrow(_minimum[index]), hi = Narrow(_maximum[index]);
+                word = word < lo ? lo : Math.Min(word, hi);
+            }
+        }
+        _space.Set(name, word);
+        return true;
+    }
+
+    internal int EventIndex(string name) => Array.IndexOf(_eventNames, name);
 
     /// <summary>Every name, in index order.</summary>
     public IReadOnlyList<string> Names => _names;

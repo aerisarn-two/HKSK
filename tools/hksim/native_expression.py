@@ -129,7 +129,7 @@ def evaluate(native, source, variables, types, inputs, stock=False):
 def corpus(archive):
     """Extract unique condition and modifier strings, following HKX fixups."""
     from reference_audit import inspect, members, payload
-    sources = set()
+    sources = {}
     with archive.open("rb") as stream:
         for name, entry in list(members(stream)):
             if not name.endswith(".hkx"):
@@ -149,10 +149,12 @@ def corpus(archive):
                 for slot in slots:
                     if slot in links:
                         pos = base + links[slot]
-                        sources.add((kind, data[pos:data.index(0, pos)].decode("ascii")))
+                        key = kind, data[pos:data.index(0, pos)].decode("ascii")
+                        mode = data[base + slot + 16] if kind == "hkbExpressionDataArray" else 0
+                        sources.setdefault(key, set()).add(mode)
     assert sum(kind == "hkbExpressionCondition" for kind, _ in sources) == 93
     assert len(sources) == 359
-    return sorted(sources)
+    return dict(sorted(sources.items()))
 
 
 def vectors(native, archive=None):
@@ -181,7 +183,8 @@ def vectors(native, archive=None):
     assert native.operators == set(range(1, 44)), native.operators
     if archive:
         rejected = 0
-        for kind, text in corpus(archive):
+        native.expression_sources = corpus(archive)
+        for kind, text in native.expression_sources:
             source = text.strip()
             if kind == "hkbExpressionDataArray":
                 source, = re.findall(r"^[\w.]+\s*(?:=|if\b)\s*(.+)$", source)

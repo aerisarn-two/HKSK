@@ -192,8 +192,8 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one direct child machine");
-        coverage.assumptions.Add("State-local timer and BSIsActive modifiers on clips or blenders; resolved graph-local bindings");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one child machine");
+        coverage.assumptions.Add("State-local timers, expressions and BSIsActive modifiers; resolved graph-local bindings");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -307,7 +307,7 @@ try
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
-                        modifierEvents = step?.ModifierEvents,
+                        modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),

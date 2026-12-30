@@ -60,8 +60,9 @@ public sealed class Expression
 
     /// <summary>
     /// Evaluates it. For an assignment the value is written to the target and
-    /// returned; for an event form the condition is returned, non-zero when it
-    /// fires (NaN is false). All operands must resolve. Random functions require
+    /// returned before destination conversion. For an event form the raw
+    /// condition is returned; the modifier tests for a positive value.
+    /// All operands must resolve. Random functions require
     /// an explicit <see cref="VariableSpace.RandomState"/>.
     /// </summary>
     public bool TryEvaluate(Variables variables, out float value)
@@ -69,7 +70,7 @@ public sealed class Expression
         value = 0f;
         uint? seed = variables.Space.RandomState;
         if (!_root.TryEvaluate(variables, out value) ||
-            (Effect.Target is { } target && !variables.Set(target, value)))
+            (Effect.Target is { } target && !variables.Assign(target, value)))
         {
             variables.Space.RandomState = seed;
             return false;
@@ -82,6 +83,8 @@ public sealed class Expression
 
     // B00F4F and the VM's UCOMISS / JE pairs also branch on unordered.
     public static bool IsTrue(float value) => value != 0 && !float.IsNaN(value);
+
+    internal static int Truncate(float x) => x >= int.MinValue && x < 2147483648f ? (int)x : int.MinValue;
 
     // ---- syntax tree -------------------------------------------------------
 
@@ -143,7 +146,6 @@ public sealed class Expression
             if (op == "%")
             {
                 // B20A07: two CVTTSS2SI, then signed IDIV. Reject faults.
-                static int Truncate(float x) => x >= int.MinValue && x < 2147483648f ? (int)x : int.MinValue;
                 int dividend = Truncate(a), divisor = Truncate(b);
                 if (divisor == 0 || (dividend == int.MinValue && divisor == -1)) return false;
                 result = dividend % divisor;

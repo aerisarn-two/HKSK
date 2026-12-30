@@ -22,6 +22,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
+    public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
     public NestedLifetime[] NestedLifetimes { get; init; } = [];
     /// <summary>Effect deltas, oldest first, before retirement.</summary>
@@ -52,6 +53,7 @@ public sealed class MachinePlayer
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
     private readonly List<ModifierEvent> modifierEvents = [];
+    private readonly List<ExpressionUpdate> expressions = [];
     private readonly List<NestedLifetime> lifetimes = [];
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
@@ -109,7 +111,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var group = new StateModifiers(wrapper, variables, queue, timers, writes);
+        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions);
         if (player.SharesModifiers(group))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
@@ -236,6 +238,7 @@ public sealed class MachinePlayer
         timers.Clear();
         writes.Clear();
         modifierEvents.Clear();
+        expressions.Clear();
         lifetimes.Clear();
         nestedUpdates.Clear();
         foreach (int id in external)
@@ -263,6 +266,7 @@ public sealed class MachinePlayer
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
+            Expressions = expressions.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
             DestinationElapsed = player.DestinationClock?.Elapsed,

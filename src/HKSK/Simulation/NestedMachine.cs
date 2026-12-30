@@ -58,7 +58,7 @@ internal sealed class NestedMachine
         if (state.m_generator is not hkbModifierGenerator wrapper) return null;
         if (wrapper.m_modifier is not hkbTimerModifier)
             throw new NotSupportedException($"Expected a timer in {machine.m_name}/{state.m_name}.");
-        var group = new StateModifiers(wrapper, words, queue, timers, []);
+        var group = new StateModifiers(wrapper, words, queue, timers, [], []);
         if (Player.SharesModifiers(group))
             throw new NotSupportedException($"Shared nested timer on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);

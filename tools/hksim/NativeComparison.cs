@@ -118,7 +118,47 @@ internal static class NativeComparison
                         { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
             }
-            if (wrapped)
+            bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
+            if (evaluate)
+            {
+                var types = spec.GetProperty("types").Deserialize<sbyte[]>()!;
+                hkbVariableValue[] Bounds(int n) => !spec.GetProperty("limits").GetBoolean() ? [] :
+                    types.Select(kind => new hkbVariableValue
+                    {
+                        m_value = kind == 4 ? BitConverter.SingleToInt32Bits(n) : n
+                    }).ToArray();
+                variables = Variables.Of(new hkbBehaviorGraph
+                {
+                    m_data = new()
+                    {
+                        m_stringData = new()
+                        {
+                            m_variableNames = spec.GetProperty("variables").Deserialize<string[]>()!,
+                            m_eventNames = spec.GetProperty("events").Deserialize<string[]>()!
+                        },
+                        m_variableInfos = types.Select(t => new hkbVariableInfo { m_type = t }).ToArray(),
+                        m_wordMinVariableValues = Bounds(-3), m_wordMaxVariableValues = Bounds(5)
+                    }
+                });
+                states = nodes.Select((node, j) => new hkbModifierGenerator
+                {
+                    m_generator = node,
+                    m_modifier = new hkbEvaluateExpressionModifier
+                    {
+                        m_enable = true, m_name = j.ToString(),
+                        m_expressions = new()
+                        {
+                            m_expressionsData = spec.GetProperty("expressions")[j].EnumerateArray()
+                                .Select(v => new hkbExpressionData
+                                {
+                                    m_expression = v[0].GetString()!, m_eventMode = v[1].GetSByte(),
+                                    m_assignmentVariableIndex = -1, m_assignmentEventIndex = -1
+                                }).ToArray()
+                        }
+                    }
+                }).ToArray();
+            }
+            else if (wrapped)
             {
                 if (!trees)
                     variables = Variables.Of(new hkbBehaviorGraph
@@ -200,6 +240,12 @@ internal static class NativeComparison
             {
                 if (trees)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
+                else if (evaluate)
+                {
+                    if (frame[2].ValueKind == JsonValueKind.Array)
+                        for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
+                    else variables.Set(0, frame[2].GetSingle());
+                }
                 else if (wrapped && !nested) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0);
                 var row = test.GetProperty("rows")[i++];
@@ -263,6 +309,31 @@ internal static class NativeComparison
                         check("59336 nested dispatch", delivery.First.EventId, delivery.Second[1].GetInt32(), 0);
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
                         check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
+                }
+                if (evaluate)
+                {
+                    var observed = row[13];
+                    var writers = result.Expressions.Where(e => e.Statement == 0).Select(e => int.Parse(e.Modifier));
+                    var raised = result.Expressions.Select((e, k) => (k, e.Raised)).Where(e => e.Raised.HasValue)
+                        .Select(e => (e.k, e.Raised!.Value)).ToArray();
+                    var writes = result.Expressions.Where(e => e.Variable != null)
+                        .Select(e => (variables.IndexOf(e.Variable!), unchecked((uint)e.Word!.Value))).ToArray();
+                    if (!writers.SequenceEqual(observed[0].Deserialize<int[]>()!) ||
+                        !result.Expressions.Select(e => e.ResultBits).SequenceEqual(observed[3].Deserialize<int[]>()!) ||
+                        !raised.SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
+                        !writes.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetUInt32()))) ||
+                        !Enumerable.Range(0, variables.Count).Select(k => unchecked((uint)variables.Word(k)))
+                            .SequenceEqual(observed[2].Deserialize<uint[]>()!))
+                        throw new InvalidDataException($"Graph step {i}, statements {spec}: native {observed}, managed " +
+                            JsonSerializer.Serialize(result.Expressions));
+                    check("58510 expression graph", result.After.Length, row[5].GetArrayLength(), 0);
+                    for (int j = 0; j < result.Expressions.Length; j++)
+                        check("59686 evaluations", result.Expressions[j].ResultBits, observed[3][j].GetInt32(), 0);
+                    for (int j = 0; j < raised.Length; j++)
+                        check("59686 events", raised[j].Value, observed[4][j][1].GetInt32(), 0);
+                    for (int j = 0; j < writes.Length; j++)
+                        check("59696 assignments", writes[j].Item2, observed[1][j][1].GetUInt32(), 0);
+                    continue;
                 }
                 if (wrapped)
                 {
@@ -681,6 +752,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
@@ -1086,7 +1158,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 147 : 140) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 151 : 144) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

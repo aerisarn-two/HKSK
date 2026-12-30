@@ -459,8 +459,8 @@ machine with direct clips, blender trees or a [child machine](tools/hksim/README
 transitions from external events, clip cues, state notifications and timer
 alarms. [Expression conditions](docs/behavior-engine.md#skyrim-expression-semantics)
 follow Skyrim's operator precedence and typed word reads. State-local
-`BSIsActiveModifier` outputs are visible to later
-modifiers in the same step. The
+`BSIsActiveModifier` outputs and expression assignments are visible to later
+statements in the same step. Expression events support all four send modes. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.
 
 ## Fidelity

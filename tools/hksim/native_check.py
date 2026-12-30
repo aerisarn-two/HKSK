@@ -74,6 +74,11 @@ class Native:
                 pe.qword(base + 0x19ddbb0 + 24) != base + 0xb00f20 or
                 base + 0x19ddb90 not in pe.rtti_vftables("hkbCompiledExpressionSet")):
             raise ValueError("hkbExpressionCondition")
+        if base + 0x19dfc78 not in pe.rtti_vftables("hkbEvaluateExpressionModifier"):
+            raise ValueError("hkbEvaluateExpressionModifier")
+        for slot, function in ((4, 0xb083f0), (5, 0xb08130), (11, 0xb084a0)):
+            if pe.qword(base + 0x19dfc78 + 8 * slot) != base + function:
+                raise ValueError(("hkbEvaluateExpressionModifier", slot))
         if pe.qword(base + 0x19de798 + 8 * 9) != base + 0xb03bb0:
             raise ValueError(("hkbModifierGenerator", 9))
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940), (7, 0xaf2950), (9, 0xaf2aa0)):
@@ -149,6 +154,8 @@ class Native:
                            (0xace82b, 0xad03a0), (0xad0c77, 0xad03a0), (0xad06af, 0xaa6a60),
                            (0xb0114d, 0xb1f920), (0xb1fa17, 0xb21150), (0xb00f40, 0xb206b0),
                            (0xb20df1, 0xb21b70), (0xb01074, 0xab5b10),
+                           (0xb0869d, 0xb08c90), (0xb086be, 0xb1f920),
+                           (0xb081fa, 0xb206b0), (0xb08224, 0xb08f90),
                            (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
                            (0x5487f0, 0xbc1770), (0x5488c8, 0x53fa80), (0x53fab9, 0x5414f0),
                            (0x53f7b6, 0x541600), (0x53f7ce, 0x540780), (0x541e04, 0x540550),
@@ -182,7 +189,7 @@ class Native:
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
-                       (0xb09000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xb08000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),
@@ -200,7 +207,7 @@ class Native:
                        (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
                        (0x1a08000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
-                       (0xae7000, 0xae8000), (0x19de000, 0x19df000), (0xadd000, 0xae2000),
+                       (0xae7000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
                        (0xbfb000, 0xbfc000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0d000),
                        (0x17f3000, 0x17f5000), (0xaa4000, 0xaa5000),
                        (0x1a49000, 0x1a4a000), (0xef8000, 0xef9000), (0xfde000, 0xfdf000),
@@ -387,6 +394,8 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
+    from native_evaluate import vectors as evaluations
+    result["machineExpressions"] = list(evaluations(native))
     from native_nested import vectors as nested
     result["nestedMachines"] = list(nested(native))
     from native_blender import vectors as blenders
