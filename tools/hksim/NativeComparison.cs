@@ -26,13 +26,21 @@ internal static class NativeComparison
                 m_flags = flags?[i] ?? (ushort)(synchronized ? 2 : 0),
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
             };
-            var nodes = Enumerable.Range(0, 4).Select(_ => new hkbClipGenerator()).ToArray();
+            var nodes = Enumerable.Range(0, starts?.Length ?? 4).Select(_ => new hkbClipGenerator()).ToArray();
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             if (trees)
             {
                 var groups = tree.GetProperty("groups").Deserialize<int[][]>()!;
+                if (tree.TryGetProperty("rates", out var rates) && rates.GetBoolean())
+                    for (int j = 0; j < nodes.Length; j++)
+                        nodes[j].m_variableBindingSet = new()
+                        {
+                            m_indexOfBindingToEnable = -1,
+                            m_bindings = [new() { m_bitIndex = -1, m_memberPath = "playbackSpeed",
+                                m_variableIndex = groups.Length + j }]
+                        };
                 variables = Variables.Of(tree.GetProperty("initial").EnumerateArray()
                     .Select((value, j) => ($"v{j}", value.GetSingle())).ToArray());
                 var blends = groups.Select((_, j) => new hkbBlenderGenerator
@@ -119,6 +127,12 @@ internal static class NativeComparison
                             clocks.Select(c => new[] { c.Item1, c.Item2 }), result.Queued, result.Before.Select(e => e.EventId),
                             result.After.Select(e => e.EventId), entered, exited, updates, player.Runtime.ActiveTargets,
                             player.Runtime.ActiveAges, deltas, result.EffectSteps }));
+                var seekRow = row[row.GetArrayLength() - 1];
+                var seeks = seekRow.EnumerateArray().Select(v => new ClipSeek(v[0].ToString(), v[1].GetSingle()));
+                if (!result.Seeks.SequenceEqual(seeks))
+                    throw new InvalidDataException($"Graph step {i}, sync {sync}, fraction {test.GetProperty("fraction")}, " +
+                        $"seeks: native {seekRow}, managed {JsonSerializer.Serialize(result.Seeks)}.");
+                check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees)
                 {
                     check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
@@ -859,7 +873,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 128 : 123) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 130 : 125) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

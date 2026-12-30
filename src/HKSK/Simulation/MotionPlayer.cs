@@ -94,6 +94,9 @@ public sealed class MotionPlayer
         public readonly MotionClip? Leaf = clip;
         public readonly BlenderPlayer? Tree = tree;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
+        public IEnumerable<MotionClip> Clips => Tree?.Clips ?? [Clip];
+        public GraphClock Published(IReadOnlyCollection<string>? markers) =>
+            Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Age;
         public Fade? Fade;
@@ -129,6 +132,7 @@ public sealed class MotionPlayer
         }
     }
     internal Action<MotionClip, bool>? ActivationChanged { get; set; }
+    internal Action<MotionClip, float>? Seeked { get; set; }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip || l.Tree?.Clips.Contains(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
@@ -256,18 +260,25 @@ public sealed class MotionPlayer
             return;
         }
         if (entry == null && fade.StartFraction != 0)
-            entry = nativeClocks ? GraphClock.Seek(destination, (float)fade.StartFraction)
-                : destination.Duration * fade.StartFraction;
+        {
+            if (nativeClocks)
+            {
+                float seconds = GraphClock.From(destination, 0).Period * (float)fade.StartFraction;
+                Seeked?.Invoke(destination, seconds);
+                entry = GraphClock.SeekSeconds(destination, seconds);
+            }
+            else entry = destination.Duration * fade.StartFraction;
+        }
         var next = Create(destination, entry);
         next.Fade = fade;
         next.TargetState = targetState;
         var active = layers.FindLast(l => l.Leaf == destination);
         if (nativeClocks && active != null)
             throw new NotSupportedException("Native effects require distinct active generators.");
-        if (fade.Timing != Timing.Independent)
+        if (fade.Timing != Timing.Independent && previous.Tree != null)
+            ConnectTree(previous, next);
+        else if (fade.Timing != Timing.Independent)
         {
-            if (previous.Tree != null)
-                throw new NotSupportedException("Synchronized transitions from blenders are not supported.");
             if (!previous.Clip.Loop || !destination.Loop)
                 throw new NotSupportedException("Sync requires two cyclic clips.");
             IEnumerable<SyncPoint> Points(MotionClip c) => fade.Timing == Timing.Markers
@@ -282,7 +293,7 @@ public sealed class MotionPlayer
                     throw new NotSupportedException("Native sync requires fixed rates >= .001 and no start fraction.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
-                next.Sync = new(destination, fade.Timing == Timing.Duration ? [] : markers);
+                next.Sync = new(fade.Timing == Timing.Duration ? [] : markers);
             }
             else
             {
@@ -306,15 +317,32 @@ public sealed class MotionPlayer
     {
         if (tree.Rig != Rig || tree.Clips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
-        if (fade != null && (fade.Timing != Timing.Independent || fade.StartFraction != 0 ||
+        if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
-            throw new NotSupportedException("Blender destinations require an independent effect with no start fraction.");
+            throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
+        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState };
         if (fade == null)
         {
             Deactivate(layers.Count);
             layers.Clear();
         }
-        Append(new(null, 0, tree) { Fade = fade, TargetState = targetState });
+        else if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
+        Append(next);
+    }
+
+    private static void ConnectTree(Layer from, Layer to)
+    {
+        if (to.Fade is not { Timing: Timing.Markers, StartFraction: 0 } ||
+            from.Tree?.Sync.Frequency == 0 || to.Tree?.Sync.Frequency == 0)
+            throw new NotSupportedException("Expected synchronized trees and no destination start fraction.");
+        foreach (var a in from.Clips)
+            foreach (var b in to.Clips)
+            {
+                if (!a.Loop || !b.Loop || a.Rate < .001 || b.Rate < .001)
+                    throw new NotSupportedException("Expected cyclic leaves with positive sync rates.");
+                _ = new PhaseMap(a.Duration, a.Points, b.Duration, b.Points);
+            }
+        to.Sync = new();
     }
 
     private void Append(Layer next)
@@ -332,6 +360,7 @@ public sealed class MotionPlayer
         if (next.Tree is { } tree)
         {
             foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
+            foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(next.Clip, true);
         if (nativeClocks) RefreshSync([]);
@@ -428,8 +457,8 @@ public sealed class MotionPlayer
 
     // A clip has its own clock. An independent effect explicitly clears
     // its frequency (B1BEAF), even when its destination is a cyclic clip.
-    private static GraphClock? SourceClock(Layer source) =>
-        source.Fade == null ? null : source.Sync?.Parent ?? GraphClock.Inactive;
+    private static GraphClock SourceClock(Layer source, IReadOnlyCollection<string>? markers) =>
+        source.Fade == null ? source.Published(markers) : source.Sync?.Parent ?? GraphClock.Inactive;
 
     // Rebuild and post-update both refresh sync info, children first.
     private void RefreshSync(ReadOnlySpan<float> steps)
@@ -438,21 +467,26 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             if (layer.Sync == null) continue;
-            var source = layers[i - 1];
+            var source = SourceClock(layers[i - 1], layer.Sync.Markers);
+            var destination = layer.Published(layer.Sync.Markers);
             // B1C300 tests age, not whether the effect was already activated.
             // A second rebuild before update can change the source and seek again.
             if (layer.Age == 0)
             {
-                if (layer.Sync.Initialize(SourceClock(source), source.Clip, source.Clock!.Local) is float seek)
+                if (layer.Sync.Initialize(source, destination) is float seek)
                 {
-                    layer.Clock = new(layer.Clip, seek);
-                    layer.Time = seek;
+                    if (layer.Tree is { } tree) tree.SeekFromEffect(seek, Seeked);
+                    else
+                    {
+                        Seeked?.Invoke(layer.Clip, seek);
+                        layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, seek));
+                        layer.Time = layer.Clock.Local;
+                    }
                 }
                 continue;
             }
             float remaining = steps.IsEmpty ? (float)layer.Fade!.Seconds - layer.Age : layer.Remaining;
-            layer.Sync.Update(SourceClock(source), source.Clip, source.Clock!.Local, layer.Clock!.Local,
-                steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);
+            layer.Sync.Update(source, destination, steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);
         }
     }
 
@@ -505,7 +539,7 @@ public sealed class MotionPlayer
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
-                var info = sharedClock ?? layer.Tree?.Sync ?? GraphClock.From(layer.Clip, clock.Local);
+                var info = sharedClock ?? layer.Published(null);
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
@@ -515,6 +549,7 @@ public sealed class MotionPlayer
                 if (i >= retire)
                 {
                     foreach (int j in current.Activated) ActivationChanged?.Invoke(tree.ClipAt(j), true);
+                    foreach (var seek in current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
                     foreach (int j in current.Deactivated) ActivationChanged?.Invoke(tree.ClipAt(j), false);
                 }
             }

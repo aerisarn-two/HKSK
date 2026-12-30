@@ -303,7 +303,7 @@ try
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
-                        clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps,
+                        clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),

@@ -318,6 +318,16 @@ public sealed class BlenderPlayer
         Rebuild(root, [], []);
     }
 
+    internal void SeekFromEffect(float seconds, Action<MotionClip, float>? seeked)
+    {
+        List<BlenderOperation> order = [.. Current.Order];
+        int first = order.Count;
+        Seek(root, seconds, order);
+        for (int i = first; i < order.Count; i++)
+            seeked?.Invoke(ClipAt(order[i].Index), order[i].Seconds);
+        Current = Publish(0, order, []);
+    }
+
     internal void Deactivate()
     {
         List<BlenderOperation> order = [];
@@ -366,6 +376,11 @@ public sealed class BlenderPlayer
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;
+        return Current = Publish(frameTime, order, events);
+    }
+
+    private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events)
+    {
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
         var (pose, delta) = Generate(root, 1, weights, samples);
@@ -383,7 +398,7 @@ public sealed class BlenderPlayer
         var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
             (n as Branch)?.Weights ?? [], (n as Branch)?.Inputs)).ToArray();
-        return Current = new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
+        return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
             Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),
             Steps(BlenderAction.Update), Steps(BlenderAction.Seek), root.Sync.Frequency, root.Sync.Local,

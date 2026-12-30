@@ -156,7 +156,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None):
-    """65200 -> 58510. One shared clip or four distinct clip generators."""
+    """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
@@ -181,20 +181,22 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             put(template, "Q", native.base + 0x19e2d88)
             put(template + 0x48, "BB", reentry, mode)
             put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
-    clips = [clip + (i*0x210 if starts else 0) for i in range(4)]
+    clips = [clip + (i*0x210 if starts else 0) for i in range(len(starts) if tree else 4)]
     words = None
     states = clips
     if tree:
         from native_tree import blender_node
         from native_blender import bind_reals
         put(SM + 0x7c, "i", -1)
-        nodes = [0x13a910, 0x13ac20][:len(tree["groups"])]
+        nodes = [0x13a910, 0x13ac20, 0x13b830][:len(tree["groups"])]
         for node, group in zip(nodes, tree["groups"]):
             blender_node(native, node, [clips[i] if i >= 0 else nodes[-1-i] for i in group],
                          tree["blendFlags"], [.7, 1])
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
-        words, _ = bind_reals(put, graph, nodes, [[0x4c]]*len(nodes), 0x138800)
-        put(words, f"{len(nodes)}f", *tree["initial"])
+        bound = clips if tree.get("rates") else []
+        words, count = bind_reals(put, graph, nodes + bound, [[0x4c]]*len(nodes) + [[0x64]]*len(bound), 0x13f300)
+        assert count <= 9
+        put(words, f"{count}f", *tree["initial"])
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
@@ -214,10 +216,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
-    """Initialized active-node rebuild path (60079 -> 59319), up to four clip bindings."""
+    """Initialized active-node rebuild path (60079 -> 59319), up to six clip bindings."""
     u, put = native.u, native.movement.put
-    infos, binding, anim, triggers = 0x132000, 0x13e400, 0x13e600, 0x13e800
-    assert 0 < len(clips) <= 4
+    infos, binding, anim, triggers = 0x132000, 0x13e100, 0x13e500, 0x13e800
+    assert 0 < len(clips) <= 6
     put(native.base + 0x3260f60, "B", 1)
     put(0x121090, "Q", STUB + 8)
     put(graph, "Q", native.base + 0x19c09f0)
@@ -239,7 +241,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
         put(node + 0x28, "B", 1)  # binding cache initialized, empty
         put(graph + 0x300 + 16*((node >> 4) & 7), "QQ", node, i)
     put(CHARACTER + 0x68, "Q", binding - 512)
-    put(binding - 496, "QII", binding - 480, 4, 4)
+    put(binding - 496, "QII", binding - 480, len(clips), len(clips))
     for i, node in enumerate(dict.fromkeys(clips)):
         length, speed, points = specs[i]
         put(node, "Q", native.base + 0x19e3418)
@@ -271,12 +273,15 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
     rows = []
     passes = []
     activated, deactivated, updates = [], [], []
-    clip_steps, effect_steps = [], []
+    clip_steps, effect_steps, seeks = [], [], []
     def observe(u, address, size, data):
         if address == native.base + 0xacd4b0:
             passes.append([])
         elif address == native.base + 0xaf2940:
             passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
+        elif address == native.base + 0xae90a0:
+            target, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
+            seeks.append((clips.index(u.reg_read(x.UC_X86_REG_RCX)), target))
         elif address in (native.base + 0xae8210, native.base + 0xb1b7c0):
             delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
             if address == native.base + 0xae8210:
@@ -288,7 +293,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
             log = activated if address == native.base + 0xae7b20 else deactivated
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0)]
+             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
     for events, dt, *inputs in frames:
         if words:
             put(words, f"{len(inputs[0])}f", *inputs[0])
@@ -298,6 +303,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
         updates.clear()
         clip_steps.clear()
         effect_steps.clear()
+        seeks.clear()
         for event in events:
             tail = word(QUEUE + 16) % 128
             put(QUEUE + 64 + tail*24, "i20x", event)
@@ -329,7 +335,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
             put(CONTEXT + 8, "Q", graph)
             n = tracks.visit(SM, .025, 0x134000)
             put(CONTEXT + 8, "Q", 0)
-            assert 0 < n <= 4
+            assert 0 < n <= len(clips)
             row.append([struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(n)])
             u.mem_write(OUTPUT, saved)
         if starts is None and seconds:
@@ -337,6 +343,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks)
             assert 0 <= count <= 2
             row.append(struct.unpack("<f", u.mem_read(clip + 0xf4, 4))[0])
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
+        row.append(seeks.copy())
         rows.append(row)
     for hook in hooks:
         u.hook_del(hook)
@@ -362,8 +369,41 @@ def tree_machine_vectors(native):
                    [control[(i+j*3) % len(control)] for j in range(len(groups))])
                   for i in range(22 if schedule else 8)]
         tree = dict(groups=groups, states=states, blendFlags=blend, initial=[.5]*len(groups))
-        yield graph_steps(native, [(0, 5 if schedule else 1), (.08, 10), (.37, 15)], frames, [0, .125, .2, 0],
-                          seconds=.2, mode=mode, sync=specs, flags=[0]*4, tree=tree)
+        effects = [[0]*4]
+        if blend == 17:
+            effects.append([2]*4)
+            if schedule == (2, 4) and dt < .1:
+                effects.extend([[0, 2, 0, 0], [2, 0, 0, 0]])
+        for flags in effects:
+            yield graph_steps(native, [(0, 5 if schedule else 1), (.08, 10), (.37, 15)], frames, [0, .125, .2, 0],
+                              seconds=.2, mode=mode, sync=specs, flags=flags, tree=tree)
+    # Three disjoint groups overlap. A changed parameter and a rate write
+    # can reach the same leaf at different stages of this step.
+    for pair, dt, mode, markers, delay in itertools.product(
+            ((0, 0), (0, 2), (2, 0), (2, 2)), (1/30, .1), (1, 2, 3), (0, 1, 2), (0, 2)):
+        tree = dict(groups=[[0, 1], [2, 3], [4, 5]], states=[-1, -2, -3, -1], blendFlags=17,
+                    rates=True, initial=[.5]*3 + [1]*6)
+        durations = (1, 1.2, 2, 1.375, .875, 1.5)
+        specs = [(d, 1, [(i % 2, .125), (1-i % 2, d*.75)][:markers]) for i, d in enumerate(durations)]
+        frames = []
+        for i in range(20):
+            params = [[.25, .6, .75, .4, .5, .25, 1, 0, .5][(i+j) % 9] for j in range(3)]
+            rates = [[.8, 1, 1.3, .9][(i//2+j) % 4] for j in range(6)]
+            frames.append(([1]*[2, 2+delay].count(i), dt, params + rates))
+        def replay(shape, controls):
+            return graph_steps(native, [(0, 5), (.08, 12), (.37, 18)], controls, [0, .125, .2, 0, .1, .2],
+                               seconds=.35, mode=mode, sync=shape, flags=[*pair, 0, 0], tree=tree)
+        case = replay(specs, frames)
+        yield case
+        if pair == (2, 2) and dt == 1/30 and mode == 3 and markers == 1 and not delay:
+            # Only change the marker IDs, then repeat both schedules at unit speed.
+            common = [(d, 1, [(0, .125)]) for d in durations]
+            fixed = [(events, step, values[:3] + [1]*6) for events, step, values in frames]
+            controls = [case, replay(common, frames), replay(specs, fixed), replay(common, fixed)]
+            for test, expected in zip(controls, (1.92760515, .05260518, 1.93089175, .05589181)):
+                row = test["rows"][8]
+                assert abs(row[11][row[8].index(2)] - expected) < 1e-7
+            yield from controls[1:]
 
 
 def graph_vectors(native):

@@ -6,6 +6,7 @@ namespace HKSK.Simulation;
 /// <summary>One graph-local FIFO pass, including ignored and repeated events.</summary>
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect);
 public readonly record struct ClipUpdate(string Clip, float Delta);
+public readonly record struct ClipSeek(string Clip, float SyncSeconds);
 
 /// <summary>Movement entries are collected after the first pass, before advancing the clocks.</summary>
 public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, DispatchResult[] Before,
@@ -13,6 +14,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
 {
     /// <summary>Actual update order, including children retired before the final snapshot.</summary>
     public ClipUpdate[] ClipUpdates { get; init; } = [];
+    public ClipSeek[] Seeks { get; init; } = [];
     /// <summary>Effect deltas, oldest first, before retirement.</summary>
     public float[] EffectSteps { get; init; } = [];
     public string[] Activated { get; init; } = [];
@@ -38,6 +40,7 @@ public sealed class MachinePlayer
     private readonly Queue<int> queue = [];
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
+    private readonly List<ClipSeek> seeks = [];
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -61,6 +64,7 @@ public sealed class MachinePlayer
             new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = defaultEvents };
         player.ActivationChanged = (clip, entering) => (entering ? activated : deactivated).Add(clip.Name);
+        player.Seeked = (clip, seconds) => seeks.Add(new(clip.Name, seconds));
         EnqueueNotifications();
     }
 
@@ -148,6 +152,7 @@ public sealed class MachinePlayer
         peak = Runtime.ActiveCount;
         activated.Clear();
         deactivated.Clear();
+        seeks.Clear();
         foreach (int id in external)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(id);
@@ -175,7 +180,7 @@ public sealed class MachinePlayer
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
-            ClipUpdates = updates.ToArray(), EffectSteps = effectSteps,
+            ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
             DestinationElapsed = player.DestinationClock?.Elapsed,
             DestinationEchoes = player.DestinationClock?.Echoes.ToArray() ?? []

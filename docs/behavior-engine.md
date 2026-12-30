@@ -291,7 +291,10 @@ For synchronized cyclic clip transitions use
 [`MachinePlayer`](../tools/hksim/README.md#single-machine-event-replay).
 It passes the graph's resolved effect delta to the machine separately from
 the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
-States can also own disjoint blender trees with independent transitions.
+States can also own disjoint blender trees with independent or synchronized
+transitions. In the latter case the effect maps its seek to the destination
+tree clock, then through the active descendants. `MachineFrame.Seeks`
+retains the order, including repeated seeks through an age-zero effect.
 `MachinePlayer.ActiveClocks` follows the active-record order (destination
 first, file order within each tree). `PoseFrame.Clocks` instead follows
 pose composition from source to destination.

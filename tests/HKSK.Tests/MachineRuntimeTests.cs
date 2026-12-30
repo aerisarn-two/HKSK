@@ -66,6 +66,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CueDrivenSynchronizedTransitionSeeksTheWholeDestinationBeforeDrawing()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_flags = 2, m_duration = .5f } });
+        graph.m_states[0].m_generator!.m_name = "source";
+        graph.m_states[1].m_generator = new hkbBlenderGenerator
+        {
+            m_name = "pair", m_flags = 17, m_indexOfSyncMasterChild = -1, m_blendParameter = .5f,
+            m_children = [
+                new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "short" } },
+                new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "long" } }
+            ]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            float duration = g.m_name == "long" ? 2 : 1;
+            return new(g.m_name, rig, new()
+            {
+                Duration = duration, TrackCount = 1, FrameCount = 2, FrameDuration = duration,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }, cues: g.m_name == "source" ? [new("1", .125)] : []);
+        }
+        var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
+        var step = player.Step(.25f, [], 0);
+        Assert.Equal("source", Assert.Single(step.Entries).Clip);
+        Assert.Null(step.DestinationElapsed);
+        Assert.Equal([new ClipSeek("short", 0), new("long", 0), new("long", .5f), new("short", .25f)], step.Seeks);
+        Assert.Equal([.25, .25, .5], step.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal([.25f, .5f, .25f], player.Collect(0).Select(c => c.Motion.LocalTime));
+        Assert.Equal([.125f, .25f, .125f], player.Step(.125f, []).ClipUpdates.Select(c => c.Delta));
+    }
+
+    [Fact]
     public void RetiringBlenderUpdatesOldLeavesWithoutActivatingNewOnes()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

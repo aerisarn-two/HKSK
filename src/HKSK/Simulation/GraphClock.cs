@@ -11,14 +11,6 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
 
     // Independent destination seek: B1BF8D -> ACDFE0 -> AE90A0.
     // The effect supplies sync seconds, not an absolute animation time.
-    public static float Seek(MotionClip clip, float fraction)
-    {
-        float rate = (float)clip.Rate;
-        float duration = clip.Animation.Duration;
-        float frequency = 1 / (duration * (1 / rate));
-        return SeekSeconds(clip, (1 / frequency) * fraction);
-    }
-
     public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
     {
         float duration = clip.Animation.Duration;

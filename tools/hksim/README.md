@@ -50,14 +50,19 @@ step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
 state on entry. Use direct unbound clips or [live blender trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
-children. Use independent transitions between disjoint trees, without
-a destination start fraction. Unsupported active paths stop the run before
+children. Use disjoint trees without a destination start fraction.
+Synchronized effects require synchronized tree roots with cyclic leaves
+and compatible marker order. Independent and synchronized effects can
+interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a blender.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
 `pending` alongside the clip crossings. `activated` and `deactivated`
 include even the clips that entered and left within a single frame.
+`machine.seeks` lists every leaf seek in execution order, in sync seconds
+before the clip's rate and start are applied. `machine.clipUpdates` shows
+the mapped step before multiplication by the new playback speed.
 A received event can have a null
 target. Agent entries are collected after the first pass, before the clocks
 advance. A cue accepted in the second pass can thus introduce a new clip
@@ -288,7 +293,8 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 240 additional machine sequences with live blenders, 4,272 exact steps including 7,920 clip deltas, 1,344 effect deltas, 2,220 activations and 2,124 deactivations. 7,536 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 5.97e−8. |
+| `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
+| 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -332,13 +338,31 @@ uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
 
 The machine-tree fixture alternates between direct clips, sibling blenders
-and nested groups. It changes parameters during fades and at retirement.
+and nested groups. It changes parameters and rates during fades and at
+retirement. Three disjoint groups can keep six leaves playing through two
+effects. The fixture checks independent, synchronized and mixed chains.
 All old leaves run before `AF2690`, including those under a retiring branch.
 Only surviving branches rebuild their new membership. A departing leaf
 can fire one last event, but its replacement in a retired group never
 activates. The fixture compares both event passes, active records, leaf
 lifetimes and update order. It also calls `65237` on the machine **after**
 each step, separately from the pre-update collection used by `agent`.
+
+**Changing membership can move a clip by nearly a cycle.** In the
+six-leaf control in `tree_machine_vectors`, two synchronized transitions
+start at frame 2. Each leaf has a single marker at 0.125 s. With alternating
+marker IDs the common set changes as children enter and leave. At frame
+8→9, the 30 Hz update maps to the following deltas for leaf 2 (period 2 s
+at unit speed). Each column changes only the marker IDs:
+
+| Rates | Alternating IDs | One common ID |
+|---|---:|---:|
+| Changing | 1.92760515 s | 0.05260518 s |
+| Unit | 1.93089175 s | 0.05589181 s |
+
+These are inputs to the animation control, not displacements. The fixture
+checks the four native values as well as the managed replay. Match markers
+to physical contact phases before interpreting any reduction as better support.
 
 The blender fixture runs the same scheduler with two to four clips and
 externally supplied parameters or ordinary weights. The bound cases
