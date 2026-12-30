@@ -189,7 +189,7 @@ try
     if (machine != null)
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
-        coverage.assumptions.Add("State-local timers, expressions, counters, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
+        coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -305,7 +305,8 @@ try
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
                         modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
                         enables = step?.Enables ?? machine.InitialEnables,
-                        signals = step?.Signals ?? machine.InitialSignals, randomState = words!.Space.RandomState,
+                        signals = step?.Signals ?? machine.InitialSignals, edges = step?.Edges,
+                        randomState = words!.Space.RandomState,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),

@@ -9,6 +9,8 @@ public enum ModifierPass { Activate, Update, Deactivate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
 public readonly record struct ModifierSignal(string Modifier, int? Input, int? Raised, int? Seen, int? Threshold);
+public readonly record struct ModifierEdge(string Modifier, int Slot, bool Enabled, bool Value,
+    bool Previous, bool Active, int? Raised, bool Suppressed);
 public enum EnableOperation { Copy, Activate, Deactivate }
 public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
@@ -116,6 +118,39 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case BSEventOnFalseToTrueModifier rising when context != null:
+                {
+                    // This callback follows membership, not the enable lifecycle.
+                    // A gate reopens with a fresh clone; a disabled leaf retains it.
+                    bool[] previous = null!;
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) previous = context.EdgeHistory(rising);
+                    });
+                    void Slot(int slot, bool enabled, bool value, hkbEventProperty signal)
+                    {
+                        if (signal.m_payload != null || signal.m_id < -1)
+                            throw new NotSupportedException($"Invalid edge event on {node.m_name}, slot {slot}.");
+                        int gateIndex = Binding($"bEnableEvent{slot}", VariableType.VARIABLE_TYPE_BOOL);
+                        int testIndex = Binding($"bVariableToTest{slot}", VariableType.VARIABLE_TYPE_BOOL);
+                        actions += (pass, _, suppressed, _) =>
+                        {
+                            if (pass != ModifierPass.Update) return;
+                            bool open = gateIndex < 0 ? enabled : words.Bool(gateIndex);
+                            bool test = testIndex < 0 ? value : words.Bool(testIndex);
+                            bool was = previous[slot - 1];
+                            bool current = open && test;
+                            int? raised = !was && current && signal.m_id != -1 ? signal.m_id : null;
+                            if (raised.HasValue && !suppressed) events.Enqueue(raised.Value);
+                            previous[slot - 1] = current;
+                            context.Edges.Add(new(node.m_name, slot, open, test, was, current, raised, suppressed));
+                        };
+                    }
+                    Slot(1, rising.m_bEnableEvent1, rising.m_bVariableToTest1, rising.m_EventToSend1);
+                    Slot(2, rising.m_bEnableEvent2, rising.m_bVariableToTest2, rising.m_EventToSend2);
+                    Slot(3, rising.m_bEnableEvent3, rising.m_bVariableToTest3, rising.m_EventToSend3);
+                    break;
+                }
                 case BSEventEveryNEventsModifier counter when !bound && bindings.Count == 0 && node.m_enable && context != null:
                 {
                     int max = counter.m_numberOfEventsBeforeSend, min = counter.m_minimumNumberOfEventsBeforeSend;

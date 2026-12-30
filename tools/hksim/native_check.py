@@ -63,6 +63,7 @@ class Native:
             ("BSIsActiveModifier", 0x1a04618, 0xbb8550, 0xbb8590, 0xbb85a0),
             ("BSEventEveryNEventsModifier", 0x1a04088, 0xbb7090, 0xad21e0, 0xad20e0),
             ("BSEventOnDeactivateModifier", 0x1a04280, 0xad20d0, 0xad21e0, 0xbb75c0),
+            ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -70,7 +71,7 @@ class Native:
                 if pe.qword(base + table + 8 * slot) != base + function:
                     raise ValueError((tag, slot))
         for table, slot, function in ((0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
-                                      (0x1a04280, 12, 0xbb7690)):
+                                      (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
             if pe.qword(base + table + slot * 8) != base + function:
                 raise ValueError((table, slot))
         for slot, function in ((5, 0xacbc60), (6, 0xacc300)):
@@ -156,6 +157,8 @@ class Native:
                            (0xb137a8, 0xb13400), (0xb13415, 0xadbd30), (0xb09c0e, 0xb09a60),
                            (0xb09a70, 0xb07380), (0xb07390, 0xadbd30), (0xb2a24b, 0xace5d0),
                            (0xbb722e, 0xbb7340), (0xbb76ce, 0xbb7720), (0xbb71d9, 0xbb72f0),
+                           (0xbb7d0e, 0xbb7d70), (0xbb7d85, 0xadbd30), (0xbb7a44, 0xacb130),
+                           (0xbb7b20, 0xacb130), (0xbb7c0b, 0xacb130),
                            (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
                            (0xad1091, 0xadc520), (0xad10e2, 0xadc8d0),
                            (0xb26854, 0xb264a0), (0xb268c8, 0xadc6b0), (0xb26d97, 0xadc8d0),
@@ -423,6 +426,8 @@ if __name__ == "__main__":
     result["machineContainers"] = list(container_vectors(native))
     from native_signals import vectors as signals
     result["machineSignals"] = list(signals(native, args.stock))
+    from native_edges import vectors as edges
+    result["machineEdges"] = list(edges(native, args.stock))
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations

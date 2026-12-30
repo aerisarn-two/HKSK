@@ -227,6 +227,59 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CastingEdgesRememberLeafDisableButRearmWhenTheGateRecreatesTheClone()
+    {
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "idle" },
+            m_modifier = new hkbEventDrivenModifier
+            {
+                m_enable = true, m_activeByDefault = true, m_activateEventId = 7, m_deactivateEventId = 8,
+                m_modifier = new BSEventOnFalseToTrueModifier
+                {
+                    m_enable = true, m_bEnableEvent1 = true, m_bEnableEvent2 = true,
+                    m_EventToSend1 = new() { m_id = 40 }, m_EventToSend2 = new() { m_id = 41 },
+                    m_EventToSend3 = new() { m_id = -1 },
+                    m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = 2,
+                        m_bindings =
+                        [
+                            new() { m_memberPath = "bVariableToTest1", m_bitIndex = -1, m_variableIndex = 0 },
+                            new() { m_memberPath = "bVariableToTest2", m_bitIndex = -1, m_variableIndex = 1 },
+                            new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = 2 }
+                        ]
+                    }
+                }
+            }
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = Enumerable.Range(0, 3).Select(_ =>
+                new hkbVariableInfo { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }).ToArray() }
+        });
+        for (int i = 0; i < 3; i++) words.Set(i, 1);
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Equal([40, 41], player.Step(.125f, []).After.Select(e => e.EventId));
+        words.Set(2, 0);
+        Assert.Empty(player.Step(.125f, []).Edges);
+        words.Set(2, 1);
+        var resumed = player.Step(.125f, []);
+        Assert.Empty(resumed.After);
+        Assert.True(resumed.Edges[0].Previous);
+        var reopened = player.Step(.125f, [8, 7]);
+        Assert.Equal([40, 41], reopened.After.Select(e => e.EventId));
+        Assert.False(reopened.Edges[0].Previous);
+        Assert.Equal(.5f, reopened.DestinationElapsed);
+    }
+
+    [Fact]
     public void RandomIdleCounterHonorsRepeatedEventsAndExitFollowsTheRetirementNotice()
     {
         var graph = Machine(new Edge

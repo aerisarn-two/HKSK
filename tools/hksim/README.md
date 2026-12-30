@@ -126,9 +126,9 @@ These are graph writes, not observations of the controller reading them.
 ### State-local modifiers
 
 The state generator can be an `hkbModifierGenerator` around a direct clip
-or a supported blender tree. Use a timer, `BSIsActiveModifier`,
+or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
-`BSEventOnDeactivateModifier` or a list of these, with distinct nodes
+`BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier` or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable`.
@@ -156,6 +156,13 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   `threshold` are null for exit events. Both modifiers require a fixed
   enabled flag, no bindings and no payloads. Counters require
   `1 <= minimumNumberOfEventsBeforeSend <= numberOfEventsBeforeSend`.
+* `machine.edges` shows all three `BSEventOnFalseToTrueModifier` slots
+  on each update, in slot order. `enabled` and `value` are the stored or
+  graph BOOL inputs `bEnableEventN` and `bVariableToTestN`. `active` is
+  their conjunction. The event fires when `previous` was false and `active`
+  is true. `raised` is the event ID before suppression. An ID of −1
+  disables that send but still updates the slot's history. A suppressed
+  edge is consumed even though it never reaches the machine's FIFO.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -439,6 +446,7 @@ also require Python `lz4`. No game code is shipped.
 | `AD21E0`, `ACBF23`, `ACC1C2` → `B29F40` | Same schedules in place with `userData` 0 and 1: 6,048 exact steps, 3,932 copies, 4,442 lifecycle calls, 6,876 gate deliveries and 590 seeks. |
 | 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 64 in-place controls and 99 cloned stock list bindings, 1,956 steps, 2,484 remapped copies and 2,106 lifecycle calls exact. |
 | 63207 `BB7020`, 63209 `BB7090`, 63210 `BB70C0`, 63213 `BB72F0`, 63218 `BB75C0` | [Counter and exit events](native_signals.py) with `--stock`: 324 sequences, 4,968 exact steps, 1,128 initial thresholds, 5,042 matching events, 1,943 counter sends and 838 exit sends. |
+| 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -590,6 +598,21 @@ interrupted fades, suppressed branches and counter-driven transitions.
 `--stock` adds the periods and randomization settings of all 84 unbound,
 payload-free counters in `Skyrim - Animations.bsa`, remapping their events
 to fixture IDs. The bound sabrecat counter with a string payload is excluded.
+
+The rising-edge fixture checks all six input roles, observes the three
+queue stores at `BB7A6E`, `BB7B4A` and `BB7C35`, and reads the latches
+before and after each update. `BB7E8D` clears them on clone construction.
+Reopening a gate can therefore send again on a held input. The in-place
+control keeps the same object. The two runs differ on 309 of 2,592 paired
+steps. Disabling the leaf's own `enable` binding leaves the clone intact.
+
+`--stock` adds all 23 such objects in `Skyrim - Animations.bsa`, retaining
+their local event IDs and binding the BOOLs to fixture words in slot order.
+The 29 active slots pair `bWantCastVoice` with `BeginCastVoice` (9),
+`bWantCastLeft` with `BeginCastLeft` (8), `bWantCastRight` with
+`BeginCastRight` (7), and `NotCasting` with `CastStop` (5). The test
+drives each input through two rising edges in an isolated machine. It
+does not test the AI decision or spell release.
 
 `B03F00` copies the child sync record to the wrapper. `AD0EA0` maps the
 step through that extra generator edge but passes the wrapper delta to

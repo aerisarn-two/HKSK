@@ -7,6 +7,18 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 {
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
+    public List<ModifierEdge> Edges { get; } = [];
+    private readonly Dictionary<BSEventOnFalseToTrueModifier, bool[]> history = new(ReferenceEqualityComparer.Instance);
+
+    // BB7E8D clears all three latches when a new clone is constructed.
+    // Neither virtual activation nor deactivation clears an existing node.
+    public bool[] EdgeHistory(BSEventOnFalseToTrueModifier node)
+    {
+        if (cloneModifiers) return new bool[3];
+        if (!history.TryGetValue(node, out var saved)) history[node] = saved = new bool[3];
+        return saved;
+    }
+
     private readonly HashSet<hkbModifier> skipped = new(ReferenceEqualityComparer.Instance);
 
     // 58340 creates the clone maps. The base copy clears userData, then

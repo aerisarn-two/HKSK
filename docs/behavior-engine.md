@@ -398,6 +398,14 @@ an outer event gate can also deactivate the modifier without leaving the
 state. These two event modifiers currently require fixed enable, no
 bindings and payload-free events.
 
+`BSEventOnFalseToTrueModifier` sends in slot order on a rising edge of
+`bEnableEventN && bVariableToTestN`. Each slot keeps its own history,
+even if two slots send the same ID. `MachineFrame.Edges` records both
+the requested event and whether the branch suppressed it. Disabling a
+slot updates its history to false. Disabling the whole leaf skips its
+update and preserves history. Closing and reopening a surrounding gate
+replaces the runtime clone, so a held casting input can fire again.
+
 For a leaf with `enable` bound to a graph BOOL, distinguish the graph
 word, the modifier's last input copy and the active record's lifecycle
 bit. `MachinePlayer.InitialEnables` and `MachineFrame.Enables` show

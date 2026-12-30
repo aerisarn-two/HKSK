@@ -23,6 +23,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierWrite[] Writes { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
     public ModifierSignal[] Signals { get; init; } = [];
+    public ModifierEdge[] Edges { get; init; } = [];
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
@@ -251,6 +252,7 @@ public sealed class MachinePlayer
         writes.Clear();
         modifierEvents.Clear();
         modifierContext.Signals.Clear();
+        modifierContext.Edges.Clear();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
@@ -285,6 +287,7 @@ public sealed class MachinePlayer
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
+            Edges = modifierContext.Edges.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),

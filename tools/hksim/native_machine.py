@@ -27,7 +27,7 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (8, 16, 56, 96, 104, 128, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -207,7 +207,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers and "counter" in modifiers:
+    if modifiers and "edgeSlots" in modifiers:
+        from native_edges import EdgeProbe
+        probe = EdgeProbe(native, graph, states, modifiers)
+        states = probe.wrappers
+    elif modifiers and "counter" in modifiers:
         from native_signals import SignalProbe
         probe = SignalProbe(native, graph, states, modifiers)
         states = probe.wrappers
