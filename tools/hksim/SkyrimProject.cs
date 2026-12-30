@@ -2,6 +2,7 @@ using HKFBX.Hkx;
 using HKFBX.Model;
 using HKSK.Behavior;
 using HKSK.Cache;
+using HKSK.Engine;
 using HKSK.Fbx;
 using HKSK.Havok;
 using HKSK.Model;
@@ -41,6 +42,36 @@ internal sealed class SkyrimProject
 
     public int Capacity(string machine) =>
         nodes.OfType<hkbStateMachine>().Single(m => m.m_name == machine).m_maxSimultaneousTransitions;
+
+    public int EventId(string name)
+    {
+        int id = graph.EventIndex(name);
+        return id >= 0 ? id : throw new InvalidDataException($"Unknown graph event: {name}");
+    }
+
+    public string EventName(int id) => (uint)id < graph.Strings.m_eventNames.Count ?
+        graph.Strings.m_eventNames[id] : throw new InvalidDataException($"Invalid event ID: {id}");
+
+    public MachinePlayer Machine(string name, Dictionary<string, float> initial, Dictionary<string, MotionClip> clips)
+    {
+        var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
+        var variables = Variables.Of(graph.Graph);
+        foreach (var (key, value) in initial)
+            if (!float.IsFinite(value) || !variables.Set(key, value))
+                throw new InvalidDataException($"Invalid initial variable: {key}");
+        MotionClip ResolveClip(hkbClipGenerator g)
+        {
+            RequirePaths(g);
+            if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
+                throw new NotSupportedException($"Clip event payload on {g.m_name}.");
+            var clip = Read(g.m_name);
+            if (Additive.Contains(g.m_name))
+                throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
+            clips.Add(clip.Name, clip);
+            return clip;
+        }
+        return new(machine, variables, ResolveClip, EventId, DefaultEvents);
+    }
 
     public Fade Effect(string name)
     {

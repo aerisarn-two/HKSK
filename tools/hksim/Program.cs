@@ -32,6 +32,8 @@ try
         MaterialTrack.Replay(plan.Skin ?? throw new InvalidDataException("Specify skin."), json);
         return 0;
     }
+    if (plan.Changes == null || string.IsNullOrEmpty(plan.Initial))
+        throw new InvalidDataException("Specify initial and changes (use [] for event replay).");
     if (plan.Hz is < 1 or > 1000 || plan.Frames < 1 || plan.Phases < 1 || plan.DestinationPhases < 1 ||
         plan.Changes.Any(c => c.Frame < 0 || c.Frame >= plan.Frames) ||
         plan.Controls.Keys.Any(f => f < 0 || f >= plan.Frames) ||
@@ -45,13 +47,28 @@ try
     if (File.Exists(Path.Combine(args[0], "bank.json"))) bank = new(args[0]);
     else if (Directory.Exists(args[0])) sample = new(args[0]);
     else project = new(args[0], plan.Cache ?? throw new InvalidDataException("Specify cache."), plan.Behavior);
-    if (plan.Subtree)
+    var clips = new Dictionary<string, MotionClip>();
+    MachinePlayer? machine = null;
+    Dictionary<int, int[]> events = [];
+    if (plan.Events != null)
+    {
+        if (project == null || plan.Machine == null || plan.Capacity != null || !plan.Trace ||
+            plan.Subtree || plan.Mix != null || plan.Blend != null || plan.Changes.Length != 0 ||
+            plan.Controls.Count != 0 || plan.Inputs.Count != 0 || plan.Compare.Length != 0 ||
+            plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
+            throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
+        machine = project.Machine(plan.Machine, plan.Variables, clips);
+        if (!clips.ContainsKey(plan.Initial))
+            throw new InvalidDataException($"Expected initial clip {plan.Initial}, machine selected {clips.Keys.Single()}.");
+        events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
+    }
+    else if (plan.Subtree)
     {
         if (project == null || plan.Mix != null || plan.Inputs.Count != 0 || plan.Controls.Count != 0)
             throw new InvalidDataException("A saved subtree requires a Skyrim project and fixed variables only.");
         plan = plan with { Mix = project.Subtree(plan.Initial, plan.Variables) };
     }
-    else if (plan.Variables.Count > 0) throw new InvalidDataException("variables requires subtree.");
+    else if (plan.Variables.Count > 0) throw new InvalidDataException("variables requires subtree or events.");
     int capacity = plan.Subtree ? 32 : plan.Capacity ?? sample?.Capacity ?? project?.Capacity(plan.Machine ??
         throw new InvalidDataException("Specify machine or capacity.")) ?? 32;
     var rig = bank?.Rig ?? sample?.Rig ?? project!.Rig;
@@ -62,7 +79,6 @@ try
     int[] supports = Indices(plan.Supports);
     if (supports.Length > 0 && plan.ContactZ == null)
         throw new InvalidDataException("Provide contactZ in asset units.");
-    var clips = new Dictionary<string, MotionClip>();
     var required = plan.Changes.Select(c => c.To).Prepend(plan.Initial);
     if (plan.Blend != null) required = required.Append(plan.Blend.Other);
     if (plan.Mix is { } group)
@@ -77,7 +93,7 @@ try
     }
     else if (plan.Controls.Values.Any(c => c.Weights != null))
         throw new InvalidDataException("weights requires a mix.");
-    foreach (string name in required.Distinct())
+    foreach (string name in required.Distinct().Where(n => !clips.ContainsKey(n)))
     {
         var clip = bank?.Read(name) ?? sample?.Read(name) ?? project!.Read(name);
         var edit = plan.Inputs.GetValueOrDefault(name);
@@ -125,13 +141,20 @@ try
         throw new InvalidDataException("Agent trace requires independent native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
-        scope = "directed pre-IK kinematics", fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
+        scope = machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
+        fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
         agentRequest = plan.Agent != null,
         defaultEvents = project?.DefaultEvents ?? TransitionEvents.Default,
-        excluded = new[] { "graph scheduling and event acceptance", "controller and collisions",
+        excluded = new[] { machine == null ? "graph scheduling and event acceptance" :
+            "other machines, modifiers, external event pumps and cross-file routing", "controller and collisions",
             "scene IK and terrain", "AI and packages" },
         assumptions = new List<string>()
     };
+    if (machine != null)
+    {
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct independent clips");
+        coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
+    }
     if (project != null)
     {
         coverage.assumptions.Add("AnimationData by clip name and remapped cache key; actor movement policy supplied externally");
@@ -148,7 +171,8 @@ try
     if (changes.Length > 1 && changes.Any(c => c.TargetState == null))
         coverage.assumptions.Add("missing targetState IDs treated as distinct on retirement");
     if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
-    if (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) || plan.Controls.Values.Any(c => c.Rates.Count > 0))
+    if (machine == null && (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) ||
+        plan.Controls.Values.Any(c => c.Rates.Count > 0)))
         coverage.assumptions.Add("playback rates and continuous blend clock schedule supplied by caller");
     if (plan.RequireFullGraph)
         throw new NotSupportedException("Full graph verification unavailable: " + string.Join(", ", coverage.excluded));
@@ -179,10 +203,11 @@ try
     {
         double start = plan.Phases == 1 ? first.Start : phase * first.Duration / plan.Phases;
         double? entry = plan.DestinationPhases == 1 ? null : target * clips[changes[0].To].Duration / plan.DestinationPhases;
-        var player = plan.Blend is { } mix
+        var player = machine != null ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
             : new MotionPlayer(first, start, capacity, nativeClocks) { DefaultEvents = coverage.defaultEvents };
-        var players = new Dictionary<string, MotionPlayer> { [first.Name] = player };
+        var players = new Dictionary<string, MotionPlayer>();
+        if (player != null) players.Add(first.Name, player);
         MotionMixer? mixer = null;
         MotionMixer Build(MixPlan mixPlan)
         {
@@ -197,12 +222,17 @@ try
             return new MotionMixer(children, mixPlan.ReferenceThreshold, mixPlan.SubtractLast);
         }
         if (plan.Mix != null) mixer = Build(plan.Mix);
-        var caches = plan.Agent == null ? null : clips.Values.ToDictionary(c => c,
+        var caches = plan.Agent == null || machine != null ? null : clips.Values.ToDictionary(c => c,
             c => bank == null ? c.Cache : new CacheSampler(c.Animation.RootMotion, false, false));
         var mixerCaches = plan.Agent == null || mixer == null ? null :
             players.ToDictionary(p => p.Value, p => caches![clips[p.Key]]);
         object? request = null;
-        var pose = mixer?.Snapshot() ?? player.Snapshot();
+        var pose = machine?.Snapshot() ?? mixer?.Snapshot() ?? player!.Snapshot();
+        MachineFrame? step = null;
+        object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
+        {
+            name = project!.EventName(e.EventId), e.EventId, e.TargetState, e.Effect
+        }).ToArray();
         var measure = new Continuity(pose, plan.ContactZ);
         var track = material == null ? null : new MaterialTrack(material);
         int next = 0, depth = 0;
@@ -213,29 +243,44 @@ try
                 trace.Add(new
                 {
                     timing, markers, frame, pose.Time, pose.Clocks, pose.Crossings, request,
+                    machine = machine == null ? null : new
+                    {
+                        id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
+                        machine.Runtime.PreviousId, machine.Runtime.TimeInState,
+                        active = machine.Runtime.ActiveTargets.ToArray(), pending = machine.Runtime.PendingTargets.ToArray(),
+                        before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,
+                        after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray()
+                    },
                     worldFromIdentity = Transform(pose.WorldFromIdentity), extracted = Transform(pose.Extracted),
                     root = Matrix(pose.Root), model = pose.Model.Select(Matrix).ToArray()
                 });
             if (frame == plan.Frames) break;
+            if (machine != null)
+            {
+                float dt = 1f / plan.Hz;
+                step = machine.Step(dt, events.GetValueOrDefault(frame) ?? [],
+                    plan.Agent == null ? null : dt - plan.Agent.Lag);
+                depth = Math.Max(depth, step.PeakDepth);
+            }
             while (next < changes.Length && changes[next].Frame == frame)
             {
                 var change = changes[next++];
                 var fade = change.Fade;
                 if (timing.HasValue && fade != null) fade = fade with { Timing = timing.Value };
-                player.Transition(clips[change.To], fade, markers, entry, change.TargetState);
+                player!.Transition(clips[change.To], fade, markers, entry, change.TargetState);
                 depth = Math.Max(depth, player.ActiveTransitions);
             }
             if (plan.Controls.TryGetValue(frame, out var control))
             {
-                if (control.Weight.HasValue) player.SetBlendWeight(control.Weight.Value);
+                if (control.Weight.HasValue) player!.SetBlendWeight(control.Weight.Value);
                 if (control.Weights != null) mixer!.SetWeights(control.Weights);
                 foreach (var (name, rate) in control.Rates)
-                    (mixer == null ? player : players[name]).SetRate(clips[name], rate);
+                    (mixer == null ? player! : players[name]).SetRate(clips[name], rate);
             }
             if (plan.Agent is { } agent)
             {
                 float dt = 1f / plan.Hz, offset = dt - agent.Lag;
-                var stack = mixer == null ? player.Collect(c => caches![c], offset) : null;
+                var stack = step?.Entries ?? (mixer == null ? player!.Collect(c => caches![c], offset) : null);
                 PlayingMotion[] entries = mixer?.Collect(p => mixerCaches![p], offset) ??
                     stack!.Select(e => e.Motion).ToArray();
                 var r = AnimationMovement.Request(entries, dt, agent.Scale);
@@ -248,7 +293,7 @@ try
                         e.LocalTime, e.Rate, e.Weight, resolved = e.Cache != null })
                 };
             }
-            pose = mixer?.Step(1d / plan.Hz) ?? player.Step(1d / plan.Hz);
+            pose = step?.Pose ?? mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
             measure.Add(pose);
         }
         object Worst(Func<JointPeaks, Peak> metric, IEnumerable<int> indices)
@@ -273,7 +318,8 @@ try
     if (runs.Count == 0) throw new InvalidDataException("No matching marker subsets.");
     var report = new
     {
-        model = "HKSK directed kinematics v2; pre-IK, no controller", coverage,
+        model = machine == null ? "HKSK directed kinematics v2; pre-IK, no controller" :
+            "HKSK machine kinematics v1; pre-IK, no controller", coverage,
         source = args[0], bankDigest = bank?.Digest, capacity, plan, changes, bindingsNotEvaluated = project?.Bindings,
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
         clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.Points,
@@ -285,7 +331,7 @@ try
     using var output = new FileStream(args[2], FileMode.CreateNew);
     JsonSerializer.Serialize(output, report, json);
     Console.WriteLine($"{rig.Count} bones, {runs.Count} runs x {plan.Frames} steps in {watch.Elapsed.TotalMilliseconds:F1} ms -> {args[2]}");
-    Console.Error.WriteLine("Directed pre-IK replay only. Excluded: " + string.Join(", ", coverage.excluded));
+    Console.Error.WriteLine(coverage.scope + ". Excluded: " + string.Join(", ", coverage.excluded));
     foreach (string assumption in coverage.assumptions) Console.Error.WriteLine(assumption);
     return 0;
 }
@@ -314,6 +360,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Blender? Blend { get; init; }
     public MixPlan? Mix { get; init; }
     public bool Subtree { get; init; }
+    public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<string, float> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }
     public AgentPlan? Agent { get; init; }

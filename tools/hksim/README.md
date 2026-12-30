@@ -1,11 +1,11 @@
-# Directed motion simulation
+# Offline motion simulation
 
-`hksim` answers a conditional question: **given these active clips, clocks
-and accepted changes, what happens to the body?** It does not decide which
-behavior branch Skyrim will take. [`HKSK.Engine`](../../docs/behavior-engine.md)
-already resolves steady states from variables and raised event names. Its
-settling passes do not represent frames. A report lists `coverage`, assumptions
-and exclusions. `requireFullGraph:true` rejects a directed run.
+`hksim` measures what happens to the body during playback. Supply changes
+directly or replay events through a saved state machine. Both paths use
+the same clip, pose, movement and contact calculations. The separate
+[`HKSK.Engine`](../../docs/behavior-engine.md) steady-state queries use
+settling passes that do not represent frames. A report lists `coverage`,
+assumptions and exclusions. `requireFullGraph:true` rejects both paths.
 
 ## Run
 
@@ -29,6 +29,40 @@ limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed single-play/looping animations with
 no flags, trimming or enforced duration. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
+
+### Single-machine event replay
+
+```json
+{
+  "cache":"meshes/animationdatasinglefile.txt",
+  "machine":"Postures", "initial":"SitDown", "trace":true,
+  "frames":180, "hz":30, "agent":{}, "changes":[],
+  "events":{"132":["IdleStop"]}
+}
+```
+
+`events` selects persistent playback. Use `{}` to rely on generated events
+alone. Frame N inputs are appended in order before step N→N+1. Repeats
+are significant. `initial` checks the machine's selected clip; it cannot
+force entry. `variables` initializes declared graph words. The adapter loads
+clips on entry and requires direct, unbound clip generators, independent
+effects, one phase and no directed overrides. Unsupported active paths
+stop the run before report creation.
+
+Each trace row shows the state **after** both dispatch passes. Inspect
+`machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
+`pending` alongside the clip crossings. A received event can have a null
+target. Agent entries are collected after the first pass, before the clocks
+advance. A cue accepted in the second pass can thus introduce a new clip
+at time zero in the pose before it appears in the next movement request.
+
+The [historical posture case](cases/posture-events.json) runs 180 steps
+from the saved `PineCatPostures` machine. At 30 Hz, `pcSeated` selects
+`SitLoop1` on row 31 and `pcSitBeat` selects `SitLoop2` on row 131. The
+only external event, `IdleStop` at frame 132, interrupts `JoinPostures`
+with `ShiftWeight` on row 133. Two effects and three movement entries
+are live. `pcStanding` on row 168 has no local target. This is an offline
+integration case; the native graph comparison below uses a synthetic graph.
 
 ### Input before assembly
 
