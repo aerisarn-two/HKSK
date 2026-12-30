@@ -199,7 +199,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         words, count = bind_reals(put, graph, nodes + bound, [[0x4c]]*len(nodes) + [[0x64]]*len(bound), 0x13f300)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
-    if modifiers and "expressions" in modifiers:
+    if modifiers and "counter" in modifiers:
+        from native_signals import SignalProbe
+        probe = SignalProbe(native, graph, states, modifiers)
+        states = probe.wrappers
+    elif modifiers and "expressions" in modifiers:
         from native_evaluate import Probe
         probe = Probe(native, graph, states, modifiers)
         states = probe.wrappers

@@ -74,10 +74,11 @@ internal sealed class SkyrimProject
     }
 
     public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, float> initial,
-        Dictionary<string, MotionClip> clips)
+        Dictionary<string, MotionClip> clips, uint? randomState = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = InitialWords(initial);
+        variables.Space.RandomState = randomState;
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data)), variables);
     }

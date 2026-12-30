@@ -456,8 +456,10 @@ replay nested saved trees with changing weights, parameters, clip rates
 and starts, including synchronized entry and reactivation. For a saved
 machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
-transitions from external events, clip cues, state notifications and timer
-alarms. [Expression conditions](docs/behavior-engine.md#skyrim-expression-semantics)
+transitions from external events, clip cues, state notifications, timer
+alarms, event counters and modifier exit events. Randomized counters and
+[expressions](docs/behavior-engine.md#skyrim-expression-semantics) share
+an explicit RNG state. Expression conditions
 follow Skyrim's operator precedence and typed word reads. State-local
 `BSIsActiveModifier` outputs and expression assignments are visible to later
 statements in the same step. Expression events support all four send modes.

@@ -8,6 +8,7 @@ public readonly record struct TimerUpdate(string Modifier, float Delta, float El
 public enum ModifierPass { Activate, Update, Deactivate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
+public readonly record struct ModifierSignal(string Modifier, int? Input, int? Raised, int? Seen, int? Threshold);
 public enum EnableOperation { Copy, Activate, Deactivate }
 public readonly record struct ModifierEnable(string Modifier, EnableOperation Operation, bool Enabled);
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
@@ -17,7 +18,7 @@ public readonly record struct ExpressionUpdate(string Modifier, int Statement, i
 internal sealed class StateModifiers
 {
     private readonly List<Action<ModifierPass, float, bool>> leaves = [];
-    private readonly List<Action> onEvent = [];
+    private readonly List<Action<int>> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
     private readonly ModifierLifetime? outer;
     private bool active = true, requested = true;
@@ -115,6 +116,56 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case BSEventEveryNEventsModifier counter when !bound && bindings.Count == 0 && node.m_enable && context != null:
+                {
+                    int max = counter.m_numberOfEventsBeforeSend, min = counter.m_minimumNumberOfEventsBeforeSend;
+                    var input = counter.m_eventToCheckFor;
+                    var output = counter.m_eventToSend;
+                    if (min < 1 || max < min || input.m_id < 0 || output.m_id < 0 ||
+                        input.m_payload != null || output.m_payload != null)
+                        throw new NotSupportedException($"Invalid event counter or payload: {node.m_name}.");
+                    int NextThreshold()
+                    {
+                        // BB7065 initializes the fixed period. BB72F0 uses bits
+                        // 13..31 of the graph RNG, including for a singleton range.
+                        if (!counter.m_randomizeNumberOfEvents) return max;
+                        uint draw = words.Space.NextRandom() ??
+                            throw new NotSupportedException($"Random counter {node.m_name} requires a graph RNG state.");
+                        return min + (int)((draw >> 13) % (uint)(max - min + 1));
+                    }
+                    int seen = 0, threshold = 0;
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass != ModifierPass.Activate) return;
+                        seen = 0;
+                        threshold = NextThreshold();
+                        context.Signals.Add(new(node.m_name, null, null, seen, threshold));
+                    });
+                    onEvent.Add(id =>
+                    {
+                        if (id != input.m_id) return;
+                        seen = (seen + 1) % threshold;
+                        if (seen == 0)
+                        {
+                            events.Enqueue(output.m_id);
+                            threshold = NextThreshold();
+                        }
+                        context.Signals.Add(new(node.m_name, id, seen == 0 ? output.m_id : null, seen, threshold));
+                    });
+                    return;
+                }
+                case BSEventOnDeactivateModifier exit when !bound && bindings.Count == 0 && node.m_enable && context != null:
+                {
+                    if (exit.m_event.m_id < 0 || exit.m_event.m_payload != null)
+                        throw new NotSupportedException($"Invalid exit event or payload: {node.m_name}.");
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass != ModifierPass.Deactivate) return;
+                        events.Enqueue(exit.m_event.m_id);
+                        context.Signals.Add(new(node.m_name, null, exit.m_event.m_id, null, null));
+                    });
+                    return;
+                }
                 case hkbEventDrivenModifier when container:
                 case hkbModifierList:
                     break;
@@ -219,7 +270,7 @@ internal sealed class StateModifiers
                     foreach (var child in root.m_modifiers) Add(child);
                 return;
             }
-            onEvent.Add(lifetime.Receive);
+            onEvent.Add(_ => lifetime.Receive());
             if (node is hkbModifierList list && property == true)
             {
                 // AF131E is parent-first, but the active records are child-first.
@@ -254,7 +305,7 @@ internal sealed class StateModifiers
     // to the old active list (including the state machine) has completed.
     public bool Receive(int id, List<ModifierEvent> trace)
     {
-        if (active) foreach (var action in onEvent) action();
+        if (active) foreach (var action in onEvent) action(id);
         outer?.Receive();
         if (gate == null || outer is { Enabled: false }) return false;
         if (id == (active ? gate.m_deactivateEventId : gate.m_activateEventId)) requested = !active;

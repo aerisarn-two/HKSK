@@ -602,7 +602,7 @@ public sealed class MotionPlayer
     public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
-        GraphClock? sharedClock = null, bool suppressAll = false)
+        GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -722,6 +722,9 @@ public sealed class MotionPlayer
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
+        // AF2690 sends the state-change notification before B2A22F
+        // deactivates the retiring subtree (which can enqueue events too).
+        updateMachine?.Invoke();
         // ACC1C2 rebuilds only after the previous active list has updated.
         // Newly enabled children activate before retiring records deactivate.
         if (machine)

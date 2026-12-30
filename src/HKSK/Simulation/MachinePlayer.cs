@@ -22,6 +22,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
+    public ModifierSignal[] Signals { get; init; } = [];
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
@@ -63,6 +64,7 @@ public sealed class MachinePlayer
     public NestedState? Nested => player.Nested?.State;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
+    public IReadOnlyList<ModifierSignal> InitialSignals { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -103,6 +105,7 @@ public sealed class MachinePlayer
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
         InitialEnables = enables.ToArray();
+        InitialSignals = modifierContext.Signals.ToArray();
         Runtime.Nested = player.Nested?.Runtime;
     }
 
@@ -247,6 +250,7 @@ public sealed class MachinePlayer
         timers.Clear();
         writes.Clear();
         modifierEvents.Clear();
+        modifierContext.Signals.Clear();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();
@@ -261,9 +265,13 @@ public sealed class MachinePlayer
         var effectSteps = new float[Runtime.ActiveCount];
         List<ClipUpdate> updates = [];
         var oldChild = player.Nested;
-        var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock);
+        hkbStateMachineTransitionInfo? initiated = null;
+        var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock, updateMachine: () =>
+        {
+            initiated = Runtime.Update(dt, effectSteps);
+            EnqueueNotifications();
+        });
         sharedClock = null;
-        var initiated = Runtime.Update(dt, effectSteps);
         Apply(initiated);
         CommitChild(oldChild);
         var after = DispatchBatch();
@@ -276,7 +284,7 @@ public sealed class MachinePlayer
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
-            Expressions = expressions.ToArray(),
+            Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),

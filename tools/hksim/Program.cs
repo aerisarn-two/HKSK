@@ -56,6 +56,8 @@ try
     BlenderPlayer? savedBlender = null;
     Variables? words = null;
     Dictionary<int, int[]> events = [];
+    if (plan.RandomState.HasValue && plan.Events == null)
+        throw new InvalidDataException("randomState requires machine event replay.");
     if (plan.VariableFrames != null && plan.Events == null)
     {
         if (project == null || !plan.Subtree || plan.Machine != null || plan.Events != null ||
@@ -76,7 +78,7 @@ try
             plan.Controls.Count != 0 || plan.Inputs.Count != 0 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
-        (machine, words) = project.Machine(plan.Machine, plan.Variables, clips);
+        (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState);
         if (plan.Initial != machine.InitialGenerator)
             throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
         if (plan.VariableFrames != null)
@@ -193,7 +195,7 @@ try
     if (machine != null)
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one child machine");
-        coverage.assumptions.Add("State-local timers, expressions and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
+        coverage.assumptions.Add("State-local timers, expressions, counters, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)
@@ -309,6 +311,7 @@ try
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
                         modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
                         enables = step?.Enables ?? machine.InitialEnables,
+                        signals = step?.Signals ?? machine.InitialSignals, randomState = words!.Space.RandomState,
                         machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
@@ -430,6 +433,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public MixPlan? Mix { get; init; }
     public bool Subtree { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
+    public uint? RandomState { get; init; }
     public Dictionary<int, Dictionary<string, float>>? VariableFrames { get; init; }
     public Dictionary<string, float> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }

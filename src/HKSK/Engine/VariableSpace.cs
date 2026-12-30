@@ -24,9 +24,15 @@ public sealed class VariableSpace
     private readonly Dictionary<string, VariableType> _types = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pinned = new(StringComparer.Ordinal);
 
-    /// <summary>Current expression RNG word (graph +78 → +4). Set explicitly
+    /// <summary>Current graph RNG word (graph +78 → +4). Set explicitly
     /// for reproducible random calls; null refuses to guess the engine seed.</summary>
     public uint? RandomState { get; set; }
+
+    internal uint? NextRandom()
+    {
+        if (RandomState is not uint state) return null;
+        return RandomState = unchecked(state * 1664525u + 1013904223u);
+    }
 
     /// <summary>Declares a name, keeping the first declaration's value and type.</summary>
     public void Declare(string name, int word, VariableType type)

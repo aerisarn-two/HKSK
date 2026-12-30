@@ -374,6 +374,22 @@ An outer `hkbEventDrivenModifier` can gate the modifier or its list.
 and whether it changed membership. Gate changes trigger an active-list
 rebuild between events, including repeated events in the same pass.
 
+For an idle cycle, `BSEventEveryNEventsModifier` counts matching events,
+not frames. `MachinePlayer.InitialSignals` gives the initial period;
+`MachineFrame.Signals` records matching inputs, counts and emitted IDs.
+For example, with `variables.Space.RandomState = 0` and a randomized
+period of 1–3, the first period is 3 and the next is 1. Three matching
+events in one FIFO pass trigger a send in that pass. The new event waits
+for the next drain, just like a state notification. Randomized counters
+and expression calls share one RNG word.
+
+`BSEventOnDeactivateModifier` sends when the modifier actually leaves,
+which can be later than the state change during a fade. On the retirement
+step the machine's transition-change notification comes first. Closing
+an outer event gate can also deactivate the modifier without leaving the
+state. These two event modifiers currently require fixed enable, no
+bindings and payload-free events.
+
 For a leaf with `enable` bound to a graph BOOL, distinguish the graph
 word, the modifier's last input copy and the active record's lifecycle
 bit. `MachinePlayer.InitialEnables` and `MachineFrame.Enables` show

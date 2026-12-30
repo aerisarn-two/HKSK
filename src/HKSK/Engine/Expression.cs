@@ -211,9 +211,7 @@ public sealed class Expression
 
             if ((name, values.Length) is ("rand01", 0) or ("randRange", 2))
             {
-                if (variables.Space.RandomState is not uint state) return false;
-                state = unchecked(state * 1664525u + 1013904223u);
-                variables.Space.RandomState = state;
+                if (variables.Space.NextRandom() is not uint state) return false;
                 result = state * (1f / 4294967296f);
                 if (values.Length == 2) result = Lerp(values[0], values[1], result);
                 return true;

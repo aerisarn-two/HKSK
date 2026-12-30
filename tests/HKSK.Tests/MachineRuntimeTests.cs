@@ -227,6 +227,57 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void RandomIdleCounterHonorsRepeatedEventsAndExitFollowsTheRetirementNotice()
+    {
+        var graph = Machine(new Edge
+        {
+            m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .125f }
+        });
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "idle" },
+            m_modifier = new hkbModifierList
+            {
+                m_enable = true,
+                m_modifiers =
+                [
+                    new BSEventEveryNEventsModifier
+                    {
+                        m_enable = true, m_name = "cycle", m_eventToCheckFor = new() { m_id = 5 },
+                        m_eventToSend = new() { m_id = 1 }, m_numberOfEventsBeforeSend = 3,
+                        m_minimumNumberOfEventsBeforeSend = 1, m_randomizeNumberOfEvents = true
+                    },
+                    new BSEventOnDeactivateModifier
+                    {
+                        m_enable = true, m_name = "done", m_event = new() { m_id = 7 }
+                    }
+                ]
+            }
+        };
+        var words = Variables.Of();
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer Open() => new(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Throws<NotSupportedException>(Open);
+        words.Space.RandomState = 0;
+        var player = Open();
+        Assert.Equal(3, Assert.Single(player.InitialSignals).Threshold);
+        var transition = player.Step(.125f, [5, 5, 9, 5]);
+        Assert.Equal([1, 2, 0], transition.Signals.Select(s => s.Seen!.Value));
+        Assert.Equal(1, transition.Signals.Last().Threshold);
+        Assert.Equal(1196435762u, words.Space.RandomState);
+        Assert.Equal(1, Assert.Single(transition.After).TargetState);
+        Assert.Equal([30, 21], transition.Queued);
+        var retirement = player.Step(.125f, []);
+        Assert.Equal([90, 7], retirement.After.Select(e => e.EventId));
+        Assert.Equal(7, Assert.Single(retirement.Signals).Raised);
+    }
+
+    [Fact]
     public void ClonedListSamplesOnEntryWhileAnInPlaceListCanStartUpdatingLater()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });

@@ -6,6 +6,7 @@ namespace HKSK.Simulation;
 internal sealed class ModifierContext(Properties properties, bool cloneModifiers)
 {
     public Properties Properties { get; } = properties;
+    public List<ModifierSignal> Signals { get; } = [];
     private readonly HashSet<hkbModifier> skipped = new(ReferenceEqualityComparer.Instance);
 
     // 58340 creates the clone maps. The base copy clears userData, then

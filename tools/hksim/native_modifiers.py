@@ -136,8 +136,8 @@ class Probe:
         if self.restore:
             assert self.clones
 
-    def clone_containers(self, graph, nodes):
-        """Leave bound containers for AF1183 to clone. Other objects are fixture-owned."""
+    def clone_nodes(self, graph, nodes, targets, flags):
+        """Leave selected modifiers for AF1183 to clone. Other objects are fixture-owned."""
         u, put = self.native.u, self.native.movement.put
         # 63847 calls 58340. Transplant the two native empty clone maps
         # into the initialized scheduler, retaining its prepared active list.
@@ -147,7 +147,7 @@ class Probe:
         assert all(maps) and maps[0] != maps[1]
         put(graph+0xe0, "QQ", *maps)
         put(self.native.base + 0x325a808, "Q", 0x13f0c0)
-        owned = nodes - self.enabled.keys()
+        owned = nodes - targets.keys()
         for node in owned:
             put(node+0x42, "B", 2)
         # B2A24B drops even pre-existing identity entries on retirement.
@@ -163,7 +163,7 @@ class Probe:
                 pending.add(source)
         at = self.native.base + 0xb2a24b
         self.hooks.append(u.hook_add(UC_HOOK_CODE, retiring, begin=at, end=at))
-        originals = self.enabled.copy()
+        originals = targets.copy()
         gates = self.gates.copy()
         def cloned(u, address, size, data):
             source, clone = u.reg_read(x.UC_X86_REG_RSI), u.reg_read(x.UC_X86_REG_RAX)
@@ -172,8 +172,8 @@ class Probe:
             assert source != clone
             self.clones.add(clone)
             assert u.mem_read(source, 8) == u.mem_read(clone, 8)
-            assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", 1)
-            self.enabled[clone] = self.enabled[source]
+            assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", flags)
+            targets[clone] = originals[source]
             if source in gates:
                 self.gates[gates.index(source)] = clone
             # Binding paths are already resolved in this fixture.
@@ -182,7 +182,7 @@ class Probe:
         self.hooks.append(u.hook_add(UC_HOOK_CODE, cloned, begin=at, end=at))
         def skipped(u, address, size, data):
             node = u.reg_read(x.UC_X86_REG_RDI)
-            if node in self.enabled:
+            if node in targets:
                 assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1
         at = self.native.base + 0xacbf23
         self.hooks.append(u.hook_add(UC_HOOK_CODE, skipped, begin=at, end=at))
@@ -285,7 +285,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     if spec.get("clone"):
         nodes = {SM, *states, *wrappers, *gates}
         nodes.update(root + offset for root in wrappers for offset in (256, 512, 768))
-        probe.clone_containers(graph, nodes)
+        probe.clone_nodes(graph, nodes, enabled, 1)
     return wrappers, probe
 
 
