@@ -457,7 +457,9 @@ and starts, including synchronized entry and reactivation. For a saved
 machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications and timer
-alarms. State-local `BSIsActiveModifier` outputs are visible to later
+alarms. [Expression conditions](docs/behavior-engine.md#skyrim-expression-semantics)
+follow Skyrim's operator precedence and typed word reads. State-local
+`BSIsActiveModifier` outputs are visible to later
 modifiers in the same step. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.
 

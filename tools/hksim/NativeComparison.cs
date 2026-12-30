@@ -483,12 +483,58 @@ internal static class NativeComparison
         }
     }
 
+    private static void Expressions(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            string text = test.GetProperty("text").GetString()!;
+            var expr = Expression.Parse(text);
+            if (test.TryGetProperty("rejected", out var message))
+            {
+                if (expr != null) throw new InvalidDataException($"Skyrim rejected {text}: {message}");
+                check("60024 rejected", 1, 1, 0);
+                continue;
+            }
+            if (expr == null || expr.Effect != default) throw new InvalidDataException(text);
+            var types = test.GetProperty("types").Deserialize<sbyte[]>()!;
+            var variables = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new()
+                {
+                    m_stringData = new() { m_variableNames = test.GetProperty("names").Deserialize<string[]>()! },
+                    m_variableInfos = types.Select(t => new hkbVariableInfo { m_type = t }).ToArray()
+                }
+            });
+            string metric = test.GetProperty("stock").GetBoolean() ? "60025 stock expressions" : "60025 expressions";
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                for (int i = 0; i < types.Length; i++)
+                {
+                    if (types[i] == (sbyte)VariableType.VARIABLE_TYPE_REAL) variables.Set(i, row[0][i].GetSingle());
+                    else variables.Set(i, row[0][i].GetInt32());
+                }
+                variables.Space.RandomState = row[3].GetUInt32();
+                if (!expr.TryEvaluate(variables, out float value)) throw new InvalidDataException(text);
+                int bits = row[1].GetInt32();
+                float expected = BitConverter.Int32BitsToSingle(bits);
+                if ((BitConverter.SingleToInt32Bits(value) != bits && !(float.IsNaN(value) && float.IsNaN(expected))) ||
+                    Expression.IsTrue(value) != (row[2].GetInt32() != 0) || variables.Space.RandomState != row[4].GetUInt32())
+                    throw new InvalidDataException($"{text} at {row}: expected {expected:R}, got {value:R}, RNG {variables.Space.RandomState}.");
+                check(metric, 1, 1, 0);
+                check("59510 condition", Expression.IsTrue(value) ? 1 : 0, row[2].GetInt32(), 0);
+                if (row[3].GetUInt32() != row[4].GetUInt32())
+                    check("60025 random state", variables.Space.RandomState.Value, row[4].GetUInt32(), 0);
+            }
+        }
+    }
+
     private static void Machines(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
         {
             float seconds = test.GetProperty("seconds").GetSingle();
             var edges = test.GetProperty("edges").Deserialize<int[][]>()!;
+            string[] guards = test.TryGetProperty("guards", out var table) ? table.Deserialize<string[]>()! : ["0", "1"];
             var sync = test.GetProperty("syncStart").Deserialize<int?>();
             var variables = Variables.Of(new hkbBehaviorGraph
             {
@@ -502,7 +548,7 @@ internal static class NativeComparison
                     m_toStateId = a[1], m_eventId = a[2], m_priority = (short)a[3], m_flags = (short)a[4],
                     m_triggerInterval = new() { m_enterEventId = a[5], m_exitEventId = a[6] },
                     m_initiateInterval = new() { m_enterEventId = a[7], m_exitEventId = a[8] },
-                    m_condition = a[9] < 0 ? null : new hkbExpressionCondition { m_expression = a[9].ToString() },
+                    m_condition = a[9] < 0 ? null : new hkbExpressionCondition { m_expression = guards[a[9]] },
                     m_transition = seconds == 0 ? null : new hkbBlendingTransitionEffect { m_duration = seconds }
                 }).ToArray();
                 return list.Length == 0 ? null : new() { m_transitions = list };
@@ -627,6 +673,7 @@ internal static class NativeComparison
             if (!double.IsFinite(error)) throw new InvalidDataException(name);
             stats[name] = (count + 1, Math.Max(error, peak));
         }
+        Expressions(data.GetProperty("expressions"), Check);
         Machines(data.GetProperty("machines"), Check);
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
@@ -1039,7 +1086,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 142 : 137) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 147 : 140) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

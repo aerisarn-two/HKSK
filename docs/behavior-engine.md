@@ -165,7 +165,7 @@ clip.
 are optional -- seven functions (`cond`, `fabs`, `clamp`, `max`, `min`, `sind`,
 `cos`) and the usual operators. All 261 parse (`TheWholeCorpusParses`).
 
-**Measured against the runtime.** Every operator and function 6.6 compiles has
+**Measured against Havok 6.6.** Every operator and function in that sample which 6.6 compiles has
 been swept through `hkmeasure states` and compared with the engine, ten
 expressions over six values each. Two results are worth carrying:
 
@@ -191,10 +191,32 @@ Three things about it:
   `sel = cond((Speed < 100), 0, 1)` and `iState = iState_Base + sel` compiles
   **three tokens in total**, and reading the RPN back gives only `iState_Base`,
   `sel`, `OP_ADD`. The first expression contributes none, never assigns `sel`, and
-  the sweep reads 20 at every speed. It is a three-argument select, only the
-  branch taken has to resolve -- a shared file names constants that only some of
-  its creatures declare -- and the engine implements it because Bethesda's runtime
-  does.
+  the sweep reads 20 at every speed. Skyrim instead emits six tokens for the
+  first right-hand side, ending in opcode 43. **Both arms are evaluated**
+  before selection. This matters for variable resolution and random draws.
+
+#### Skyrim expression semantics
+
+The [native fixture](../tools/hksim/native_expression.py) runs Skyrim's
+condition initializer, compiler and stack evaluator. It exercises all 43
+nonzero operator IDs. There are several differences from C#:
+
+- **Parenthesize comparisons.** `a > b && c` means `a > (b && c)`.
+  `&&` and `||` share one level and associate left to right, as do
+  `== != < <= > >=` on the next lower level. Neither logical operator
+  short-circuits. Arithmetic has the usual higher precedence.
+- `%` truncates both operands to signed 32-bit integers before taking the
+  remainder. `TryEvaluate` rejects an integer divide fault. `/` is float
+  division, including infinities and NaNs. `Expression.IsTrue` follows
+  `hkbExpressionCondition`: nonzero, ordered values are true. Unordered
+  comparisons return true for `==` and false for `!=` (`UCOMISS`).
+- A BOOL read normalizes the entire word. INT8 and INT16 sign-extend the
+  low byte or halfword. INT32 converts to float and REAL keeps its bits.
+- `atan2` and `atan2d` use Skyrim's cubic approximation, not the CRT.
+  `lerp` extrapolates; `clerp` takes a cyclic interval as its last two
+  arguments. `rand01()` and `randRange(lo,hi)` advance the same word.
+  Set `variables.Space.RandomState` explicitly for these calls. A missing
+  seed makes evaluation fail; the simulator cannot infer the game's seed.
 
 Modifiers run on the way down, before the generator they sit above, and the walk
 iterates to a fixed point because what a modifier writes decides what the machines
@@ -284,8 +306,9 @@ with explicit child-first steps. Fixed-time gates are rejected: activation
 at `AF24E4` diagnoses them as unsupported by Bethesda. Global wildcards,
 nested state IDs, abut, listeners, payloads, random and next/previous-number
 events, synchronized effects and dynamic effect bindings are outside this
-path. It requires resolvable, side-effect-free expression conditions. Native
-checks supply the condition's boolean result, not a native expression VM.
+path. It requires resolvable expression conditions without assignments or
+event statements. The native machine tests call `hkbExpressionCondition`
+on streams compiled by the game, including reads of the current sync word.
 
 For synchronized cyclic clip transitions use
 [`MachinePlayer`](../tools/hksim/README.md#machine-event-replay).

@@ -44,13 +44,47 @@ public sealed class ExpressionTests
         Assert.Equal(1f, Value("out = a % 2", variables));
 
         // A bare condition, as a transition carries it: its value, nothing written.
-        Assert.Equal(1f, Value("a > 2 && b == 4", variables));
+        Assert.Equal(1f, Value("(a > 2) && (b == 4)", variables));
         Assert.Equal(0f, Value("(a != 3) || !flag", variables));
         Assert.Equal(3f, variables.Real(variables.IndexOf("a")));
 
-        // cond is Bethesda's, and only the branch taken has to resolve.
-        Assert.Equal(3f, Value("out = cond(flag, a, missingVariable)", variables));
-        Assert.Equal(4f, Value("out = cond(!flag, missingVariable, b)", variables));
+        Assert.Equal(3f, Value("out = cond(flag, a, b)", variables));
+        Assert.Equal(4f, Value("out = cond(!flag, a, b)", variables));
+    }
+
+    [Fact]
+    public void SkyrimCompilesBothSelectArmsAndEvaluatesThemInOrder()
+    {
+        var words = Variables.Of(("flag", 1f));
+        var select = Expression.Parse("cond(flag, rand01(), randRange(1,2))")!;
+        Assert.False(select.TryEvaluate(words, out _));
+        words.Space.RandomState = 0;
+        Assert.True(select.TryEvaluate(words, out float result));
+        Assert.Equal(1047641037, BitConverter.SingleToInt32Bits(result));
+        Assert.Equal(1196435762u, words.Space.RandomState);
+        Assert.False(Expression.Parse("cond(flag, rand01(), missing)")!.TryEvaluate(words, out _));
+        Assert.Equal(1196435762u, words.Space.RandomState);
+    }
+
+    [Fact]
+    public void SkyrimLogicalOperatorsShareALevelAboveComparisons()
+    {
+        var words = Variables.Of(("a", 3f), ("b", 4f));
+        Assert.Equal(0f, Value("a > 2 && b == 4", words));
+        Assert.Equal(0f, Value("1 || 0 && 0", words));
+        Assert.Equal(1f, Value("1 || (0 && 0)", words));
+        Assert.Equal(1f, Value("a > b && 0", words));
+    }
+
+    [Fact]
+    public void SkyrimUsesSignedIntegerRemainderAndFloatDivision()
+    {
+        Assert.Equal(-1f, Value("-7.9 % 3.5", Variables.Empty));
+        Assert.False(Expression.Parse("4 % .5")!.TryEvaluate(Variables.Empty, out _));
+        Assert.True(Expression.IsTrue(Value("1 / 0", Variables.Empty)));
+        Assert.False(Expression.IsTrue(Value("0 / 0", Variables.Empty)));
+        Assert.Equal(1f, Value("(0 / 0) == 1", Variables.Empty));
+        Assert.Equal(5f, Value("clamp(2, 5, 1)", Variables.Empty));
     }
 
     /// <summary>

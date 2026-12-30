@@ -70,6 +70,10 @@ class Native:
         for slot, function in ((4, 0xb09ac0), (6, 0xb09b60), (9, 0xb09ad0)):
             if pe.qword(base + 0x19e0040 + 8 * slot) != base + function:
                 raise ValueError(("hkbEventDrivenModifier", slot))
+        if (base + 0x19ddbb0 not in pe.rtti_vftables("hkbExpressionCondition") or
+                pe.qword(base + 0x19ddbb0 + 24) != base + 0xb00f20 or
+                base + 0x19ddb90 not in pe.rtti_vftables("hkbCompiledExpressionSet")):
+            raise ValueError("hkbExpressionCondition")
         if pe.qword(base + 0x19de798 + 8 * 9) != base + 0xb03bb0:
             raise ValueError(("hkbModifierGenerator", 9))
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940), (7, 0xaf2950), (9, 0xaf2aa0)):
@@ -143,6 +147,8 @@ class Native:
                            (0xaf5ac1, 0xaf8b90), (0xaf72b0, 0xaf8b90), (0xaf72c4, 0xace3f0),
                            (0xaf7334, 0xaf4a30), (0xaf7f9d, 0xaf8bc0), (0xaf7fea, 0xaf9570),
                            (0xace82b, 0xad03a0), (0xad0c77, 0xad03a0), (0xad06af, 0xaa6a60),
+                           (0xb0114d, 0xb1f920), (0xb1fa17, 0xb21150), (0xb00f40, 0xb206b0),
+                           (0xb20df1, 0xb21b70), (0xb01074, 0xab5b10),
                            (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
                            (0x5487f0, 0xbc1770), (0x5488c8, 0x53fa80), (0x53fab9, 0x5414f0),
                            (0x53f7b6, 0x541600), (0x53f7ce, 0x540780), (0x541e04, 0x540550),
@@ -171,8 +177,11 @@ class Native:
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bb000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
-                       (0xaff000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2b000),
-                       (0x3260000, 0x3261000), (0xaab000, 0xaac000),
+                       (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
+                       (0x19dd000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
+                       (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
+                       (0x1986000, 0x1987000), (0x1812000, 0x1813000),
+                       (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0xb09000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
@@ -372,6 +381,8 @@ if __name__ == "__main__":
         result["stock"] = stock(native, args.stock)
     from native_machine import vectors as machines, graph_vectors, tree_machine_vectors
     result["machines"] = list(machines(native))
+    from native_expression import vectors as expressions
+    result["expressions"] = list(expressions(native, args.stock))
     result["graphs"] = list(graph_vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers

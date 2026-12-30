@@ -361,7 +361,8 @@ also require Python `lz4`. No game code is shipped.
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
-| `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
+| `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
+| 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [333 two-machine sequences](native_nested.py), 7,041 exact steps, 16,217 ordered deliveries, 3,737 child updates, 459 activations and 459 deactivations. 10,589 playing entries, peak weight error 2.39e−7. |
 | Nested modifiers in the same fixture | 120 sequences, 2,856 steps, 1,026 timer updates, 1,616 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
@@ -395,11 +396,27 @@ fixups; six Fishing tagfiles are listed separately, not counted as nulls.
 `fe6d4b07…`: 125 clips, 641,194 local transforms (XYZ and scale exact, peak
 quaternion error 1.90e−7), 6,907 candidate movement steps (XYZ below 1e−6).
 
-The [machine fixture](native_machine.py) supplies graph-local IDs, boolean
-condition results and a bounded allocator. It executes native selection,
+The [machine fixture](native_machine.py) supplies graph-local IDs and a
+bounded allocator. Skyrim compiles the guards and calls their actual
+condition method. The original 461 traces match the previous fixed
+boolean controls. Another 16 sequences use guards that read the sync word
+between successive events, including `FLAG_DISABLE_CONDITION` controls.
+The fixture executes native selection,
 cloning and retirement. It refreshes independent effect timers before child
 updates and calls the parent last. This tests that schedule, not how the
 graph chooses it. See [temporal queries](../../docs/behavior-engine.md#43-events-transitions-and-the-two-blend-kinds).
+
+For [expression checks](../../docs/behavior-engine.md#skyrim-expression-semantics),
+`59511` builds the name maps and `60024` emits the postfix stream. The
+fixture supplies CRT string and math imports and graph-local input words.
+It checks float bits (all NaNs treated alike), the condition result and
+the final RNG word. `--stock` follows HKX fixups throughout the animation
+BSA, yielding 93 distinct conditions and 266 distinct modifier statements.
+It tests the expression part of each statement with synthetic REAL inputs,
+not the modifier's assignment or event scheduling. The troll condition
+containing `staggerMagnitude > .3 , < .7` produces zero tokens and a false
+native condition. HKSK rejects that syntax. The 261-statement census in
+the engine guide is limited to the 49 speed projects.
 
 `MachinePlayer` follows the single-character path in 58510. Each pass takes
 the queue length once. Events generated during the first pass wait until the

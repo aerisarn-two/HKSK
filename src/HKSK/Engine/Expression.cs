@@ -1,3 +1,5 @@
+using HKX2;
+
 namespace HKSK.Engine;
 
 /// <summary>What an expression does when it runs.</summary>
@@ -19,9 +21,9 @@ public readonly record struct ExpressionEffect(string? Target, string? Event);
 /// <c>|| &amp;&amp; ! == != &lt; &gt; &lt;= &gt;= + - * / %</c>.
 /// </para>
 /// <para>
-/// <c>cond</c> is a Bethesda extension: Havok 6.6's own compiler emits zero tokens
-/// for it, so it cannot be checked against the runtime and is implemented from what
-/// the graphs need it to mean -- a three-argument select.
+/// Skyrim 1.7.104's compiler (60024) and stack evaluator (60025) define
+/// precedence and arithmetic, including the additional functions not used by
+/// the corpus. Unlike Havok 6.6, Skyrim compiles <c>cond</c> as operator 43.
 /// </para>
 /// </remarks>
 public sealed class Expression
@@ -59,19 +61,27 @@ public sealed class Expression
     /// <summary>
     /// Evaluates it. For an assignment the value is written to the target and
     /// returned; for an event form the condition is returned, non-zero when it
-    /// fires. False when a name it reads is not declared.
+    /// fires (NaN is false). All operands must resolve. Random functions require
+    /// an explicit <see cref="VariableSpace.RandomState"/>.
     /// </summary>
     public bool TryEvaluate(Variables variables, out float value)
     {
         value = 0f;
-        if (!_root.TryEvaluate(variables, out value)) return false;
-
-        if (Effect.Target is { } target && !variables.Set(target, value)) return false;
+        uint? seed = variables.Space.RandomState;
+        if (!_root.TryEvaluate(variables, out value) ||
+            (Effect.Target is { } target && !variables.Set(target, value)))
+        {
+            variables.Space.RandomState = seed;
+            return false;
+        }
 
         return true;
     }
 
     public override string ToString() => Text;
+
+    // B00F4F and the VM's UCOMISS / JE pairs also branch on unordered.
+    public static bool IsTrue(float value) => value != 0 && !float.IsNaN(value);
 
     // ---- syntax tree -------------------------------------------------------
 
@@ -94,8 +104,19 @@ public sealed class Expression
         public override bool TryEvaluate(Variables variables, out float result)
         {
             int at = variables.IndexOf(name);
-            result = at < 0 ? 0f : variables.AsReal(at);
-            return at >= 0;
+            result = 0;
+            if (at < 0) return false;
+            // 60036 reads the declared width, not the whole signed word.
+            switch (variables.TypeOf(at))
+            {
+                case VariableType.VARIABLE_TYPE_BOOL: result = variables.Bool(at) ? 1 : 0; break;
+                case VariableType.VARIABLE_TYPE_INT8: result = unchecked((sbyte)variables.Word(at)); break;
+                case VariableType.VARIABLE_TYPE_INT16: result = unchecked((short)variables.Word(at)); break;
+                case VariableType.VARIABLE_TYPE_INT32: result = variables.Int(at); break;
+                case VariableType.VARIABLE_TYPE_REAL: result = variables.Real(at); break;
+                default: return false;
+            }
+            return true;
         }
     }
 
@@ -106,7 +127,7 @@ public sealed class Expression
             result = 0f;
             if (!operand.TryEvaluate(variables, out float x)) return false;
 
-            result = op switch { "!" => x == 0f ? 1f : 0f, "-" => -x, _ => x };
+            result = op switch { "!" => IsTrue(x) ? 0f : 1f, "-" => -x, _ => x };
             return true;
         }
     }
@@ -119,12 +140,22 @@ public sealed class Expression
             if (!left.TryEvaluate(variables, out float a)) return false;
             if (!right.TryEvaluate(variables, out float b)) return false;
 
+            if (op == "%")
+            {
+                // B20A07: two CVTTSS2SI, then signed IDIV. Reject faults.
+                static int Truncate(float x) => x >= int.MinValue && x < 2147483648f ? (int)x : int.MinValue;
+                int dividend = Truncate(a), divisor = Truncate(b);
+                if (divisor == 0 || (dividend == int.MinValue && divisor == -1)) return false;
+                result = dividend % divisor;
+                return true;
+            }
+
             result = op switch
             {
-                "||" => a != 0f || b != 0f ? 1f : 0f,
-                "&&" => a != 0f && b != 0f ? 1f : 0f,
-                "==" => a == b ? 1f : 0f,
-                "!=" => a != b ? 1f : 0f,
+                "||" => IsTrue(a) || IsTrue(b) ? 1f : 0f,
+                "&&" => IsTrue(a) && IsTrue(b) ? 1f : 0f,
+                "==" => a == b || float.IsNaN(a) || float.IsNaN(b) ? 1f : 0f,
+                "!=" => a != b && !float.IsNaN(a) && !float.IsNaN(b) ? 1f : 0f,
                 "<" => a < b ? 1f : 0f,
                 ">" => a > b ? 1f : 0f,
                 "<=" => a <= b ? 1f : 0f,
@@ -132,8 +163,7 @@ public sealed class Expression
                 "+" => a + b,
                 "-" => a - b,
                 "*" => a * b,
-                "/" => b == 0f ? 0f : a / b,
-                "%" => b == 0f ? 0f : a % b,
+                "/" => a / b,
                 _ => 0f,
             };
 
@@ -143,35 +173,86 @@ public sealed class Expression
 
     private sealed class Call(string name, List<Node> arguments) : Node
     {
+        private const float Radians = .01745329238474369f;
+        private const float Degrees = 57.295780181884766f;
+
+        // 57396 uses a cubic on the smaller ratio, including at the origin.
+        private static float Atan2(float y, float x)
+        {
+            float a = Math.Abs(y), b = Math.Abs(x);
+            float r = Math.Min(a, b) / (Math.Max(a, b) + 1.1920928955078125e-7f);
+            float angle = r - r * .12107899785f * r - r * .0935228169f * r * r;
+            if (a > b) angle = MathF.PI / 2 - angle;
+            if (x < 0) angle = MathF.PI - angle;
+            return y < 0 ? -angle : angle;
+        }
+
+        private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+        private static float Cyclic(float a, float b, float t, float lo, float hi)
+        {
+            float distance = Math.Abs(a - b);
+            if (distance <= hi - lo - distance) return Lerp(a, b, t);
+            if (b < a) (a, b, t) = (b, a, 1 - t);
+            float value = a - ((hi - b) + (a - lo)) * t;
+            return value >= lo ? value : hi - (lo - value);
+        }
+
         public override bool TryEvaluate(Variables variables, out float result)
         {
             result = 0f;
-
-            // cond picks a branch, so only the branch taken has to resolve: a graph
-            // may name a constant that the other creature's file declares.
-            if (name == "cond" && arguments.Count == 3)
-            {
-                if (!arguments[0].TryEvaluate(variables, out float test)) return false;
-                return arguments[test != 0f ? 1 : 2].TryEvaluate(variables, out result);
-            }
-
-            float[] values = new float[arguments.Count];
+            // The postfix evaluator consumes every argument, even both arms of cond.
+            if (arguments.Count > 5) return false;
+            Span<float> values = stackalloc float[arguments.Count];
             for (int i = 0; i < arguments.Count; i++)
                 if (!arguments[i].TryEvaluate(variables, out values[i])) return false;
 
-            switch (name)
+            if ((name, values.Length) is ("rand01", 0) or ("randRange", 2))
             {
-                case "fabs" when values.Length == 1: result = Math.Abs(values[0]); return true;
-                case "clamp" when values.Length == 3:
-                    result = Math.Clamp(values[0], values[1], values[2]); return true;
-                case "max" when values.Length == 2: result = Math.Max(values[0], values[1]); return true;
-                case "min" when values.Length == 2: result = Math.Min(values[0], values[1]); return true;
-                case "sind" when values.Length == 1:
-                    result = (float)Math.Sin(values[0] * Math.PI / 180.0); return true;
-                case "cos" when values.Length == 1:
-                    result = (float)Math.Cos(values[0]); return true;
+                if (variables.Space.RandomState is not uint state) return false;
+                state = unchecked(state * 1664525u + 1013904223u);
+                variables.Space.RandomState = state;
+                result = state * (1f / 4294967296f);
+                if (values.Length == 2) result = Lerp(values[0], values[1], result);
+                return true;
+            }
+            if (values.IsEmpty) return false;
+            float a = values[0], b = values.Length > 1 ? values[1] : 0;
+            switch (name, values.Length)
+            {
+                case ("fabs", 1): result = Math.Abs(a); break;
+                case ("ceil", 1): result = MathF.Ceiling(a); break;
+                case ("floor", 1): result = MathF.Floor(a); break;
+                case ("sqrt", 1): result = MathF.Sqrt(a); break;
+                case ("sqrtInverse", 1): result = 1 / MathF.Sqrt(a); break;
+                case ("sign", 1): result = IsTrue(a) ? Math.Sign(a) : 0; break;
+                case ("deg2rad", 1): result = a * Radians; break;
+                case ("rad2deg", 1): result = a * Degrees; break;
+                case ("sin", 1): result = (float)Math.Sin(a); break;
+                case ("cos", 1): result = (float)Math.Cos(a); break;
+                case ("sind", 1): result = (float)Math.Sin(a * Radians); break;
+                case ("cosd", 1): result = (float)Math.Cos(a * Radians); break;
+                case ("asin" or "asind", 1):
+                    result = (float)Math.Asin(Math.Clamp(a, -1, 1));
+                    if (name == "asind") result *= Degrees;
+                    break;
+                case ("acos" or "acosd", 1):
+                    result = (float)Math.Acos(Math.Clamp(a, -1, 1));
+                    if (name == "acosd") result *= Degrees;
+                    break;
+                case ("pow", 2): result = (float)Math.Pow(a, b); break;
+                case ("atan2", 2): result = Atan2(a, b); break;
+                case ("atan2d", 2): result = Atan2(a, b) * Degrees; break;
+                // SSE MINSS/MAXSS choose the second operand on ties or unordered.
+                case ("min", 2): result = a < b ? a : b; break;
+                case ("max", 2): result = a > b ? a : b; break;
+                case ("clamp", 3): result = !(a >= b) ? b : a < values[2] ? a : values[2]; break;
+                case ("cond", 3): result = IsTrue(a) ? b : values[2]; break;
+                case ("lerp", 3): result = Lerp(a, b, values[2]); break;
+                case ("clerp", 5): result = Cyclic(a, b, values[2], values[3], values[4]); break;
                 default: return false;
             }
+            return true;
         }
     }
 
@@ -188,7 +269,7 @@ public sealed class Expression
 
             if (name is not null && Peek("==") is false && Take("="))
             {
-                Node value = ParseOr();
+                Node value = ParseComparison();
                 SkipSpace();
                 return _at == text.Length
                     ? new Expression(value, new ExpressionEffect(name, null), text)
@@ -200,7 +281,7 @@ public sealed class Expression
 
             if (name is not null && TakeWord("if"))
             {
-                Node condition = ParseOr();
+                Node condition = ParseComparison();
                 SkipSpace();
                 return _at == text.Length
                     ? new Expression(condition, new ExpressionEffect(null, name), text)
@@ -211,17 +292,16 @@ public sealed class Expression
             // on a transition -- "iRightHandType > 0", "(iLeftHandType != 5) && ...".
             // It writes nothing and sends nothing; its value is whether it holds.
             _at = save;
-            Node bare = ParseOr();
+            Node bare = ParseComparison();
             SkipSpace();
             return _at == text.Length
                 ? new Expression(bare, new ExpressionEffect(null, null), text)
                 : null;
         }
 
-        private Node ParseOr() => ParseLeft(ParseAnd, "||");
-        private Node ParseAnd() => ParseLeft(ParseEquality, "&&");
-        private Node ParseEquality() => ParseLeft(ParseRelational, "==", "!=");
-        private Node ParseRelational() => ParseLeft(ParseAdditive, "<=", ">=", "<", ">");
+        // 60034: logical operators share one level above all comparisons.
+        private Node ParseComparison() => ParseLeft(ParseLogical, "==", "!=", "<=", ">=", "<", ">");
+        private Node ParseLogical() => ParseLeft(ParseAdditive, "||", "&&");
         private Node ParseAdditive() => ParseLeft(ParseMultiplicative, "+", "-");
         private Node ParseMultiplicative() => ParseLeft(ParseUnary, "*", "/", "%");
 
@@ -243,6 +323,7 @@ public sealed class Expression
         {
             SkipSpace();
             if (Take("!")) return new Unary("!", ParseUnary());
+            if (Take("+")) return new Unary("+", ParseUnary());
             if (Take("-")) return new Unary("-", ParseUnary());
 
             return ParsePrimary();
@@ -254,7 +335,7 @@ public sealed class Expression
 
             if (Take("("))
             {
-                Node inner = ParseOr();
+                Node inner = ParseComparison();
                 SkipSpace();
                 if (!Take(")")) throw new FormatException();
 
@@ -285,7 +366,7 @@ public sealed class Expression
 
             if (!Take(")"))
             {
-                do { arguments.Add(ParseOr()); SkipSpace(); } while (Take(","));
+                do { arguments.Add(ParseComparison()); SkipSpace(); } while (Take(","));
                 if (!Take(")")) throw new FormatException();
             }
 

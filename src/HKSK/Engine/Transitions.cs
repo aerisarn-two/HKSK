@@ -114,7 +114,7 @@ public static class Transitions
         Expression? parsed = Expression.Parse(expression.m_expression);
         if (parsed is null) return true;
 
-        return parsed.TryEvaluate(variables, out float value) ? value != 0f : true;
+        return !parsed.TryEvaluate(variables, out float value) || Expression.IsTrue(value);
     }
 
     private static hkbStateMachineStateInfo? StateOf(hkbStateMachine machine, int stateId)

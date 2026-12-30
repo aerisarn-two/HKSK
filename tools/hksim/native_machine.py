@@ -15,6 +15,7 @@ CLONES = [0x13d010 + i*0x110 for i in range(7)]
 def allocator(native):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
+    native.machine_scratch = HEAP
     u.mem_map(HEAP, 0x10000)
     put(native.base + 0x20bce08, "Q", STUB + 64)
     put(STUB + 64 + 8, "Q", STUB + 24)
@@ -24,10 +25,10 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (16, 96, 128, 192, 256, 512, 1024):  # headers, graph data, control or node map
+            if length in (16, 56, 96, 128, 192, 256, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + 0x10000 - length
-                put(STUB + 32, "Q", cursor + length)
+                put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
                 u.reg_write(x.UC_X86_REG_RAX, cursor)
                 return
             assert u.reg_read(x.UC_X86_REG_EDX) == 144
@@ -59,7 +60,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
     put, u = t.put, native.u
     t.graph([SM, *CLONES])
     put(STUB + 48, "B", 0)
-    put(STUB + 32, "Q", HEAP)
+    put(STUB + 32, "Q", native.machine_scratch)
     put(CONTEXT + 8, "Q", 0x131000)
     put(SM, "Q", native.base + 0x19e37f0)
     put(CONTEXT + 0x18, "Q", QUEUE)
@@ -105,12 +106,10 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
             if seconds:
                 put(addr + 32, "Q", template)
             if condition >= 0:
-                # Only the virtual condition result is supplied, not the expression VM.
-                obj = STUB + 128 + condition*64
-                put(addr + 40, "Q", obj)
-                put(obj, "Q", obj)
-                put(obj + 24, "Q", obj + 32)
-                u.mem_write(obj + 32, bytes((0xb0, condition, 0xc3)))
+                put(addr + 40, "Q", native.conditions[condition])
+                put(0x131088, "Q", 0x131600)
+                put(0x131620, "QII", 0x131700, 1, 1)
+                put(0x131704, "B", 3)  # INT32 state sync word
             put(addr + 48, "iiiihh", event, target, -1, -1, priority, flags)
     def snapshot():
         state, = struct.unpack("<i", u.mem_read(SM + 0x80, 4))
@@ -508,7 +507,9 @@ def graph_vectors(native):
 
 
 def vectors(native):
+    from native_expression import guards, GUARDS
     allocator(native)
+    native.machine_scratch = guards(native)
 
     def edge(target, source=0, event=1, priority=0, flags=0, trigger=(5, 6), initiate=(7, 8), condition=-1):
         return (source, target, event, priority, flags, *trigger, *initiate, condition)
@@ -543,6 +544,12 @@ def vectors(native):
     for initial in (1, 3, 99):
         yield machine(native, [edge(1, 1), edge(2, 3)], [([1], .1), ([], .3)],
                       seconds=.25, sync_start=initial, start=3, change=-1)
+    for condition, flags, seconds in itertools.product(range(2, len(GUARDS)), (0, 256), (0, .25)):
+        # A guard reads the sync word written by the preceding transition.
+        test = machine(native, [edge((i+1)%4, i, condition=condition, flags=flags, priority=1)
+                               for i in range(4)] + [edge((i+2)%4, i) for i in range(4)],
+                       [([1, 1], .125), ([1], .25), ([1, 1], .125)], seconds=seconds)
+        yield dict(test, guards=GUARDS)
     rng = random.Random(59380)
     for i in range(256):
         edges = [edge(rng.randrange(4), source, rng.choice((1, 1, 2)), rng.randint(-1, 1),

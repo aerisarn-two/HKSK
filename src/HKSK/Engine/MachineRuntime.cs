@@ -41,9 +41,9 @@ public sealed class MachineRuntime
         public bool Holds(Variables variables)
         {
             if (condition == null) return true;
-            if (!condition.TryEvaluate(variables, out float value) || !float.IsFinite(value))
+            if (!condition.TryEvaluate(variables, out float value))
                 throw new NotSupportedException($"Unresolved condition: {condition}");
-            return value != 0;
+            return Expression.IsTrue(value);
         }
     }
 
