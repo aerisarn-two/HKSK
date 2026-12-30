@@ -4,7 +4,11 @@ using HKX2;
 namespace HKSK.Simulation;
 
 /// <summary>One graph-local FIFO pass, including ignored and repeated events.</summary>
-public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect);
+public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect)
+{
+    public ChildDispatch? Child { get; init; }
+}
+public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect);
 public readonly record struct ClipUpdate(string Clip, float Delta);
 public readonly record struct ClipSeek(string Clip, float SyncSeconds);
 
@@ -18,6 +22,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
+    public NestedUpdate[] NestedUpdates { get; init; } = [];
+    public NestedLifetime[] NestedLifetimes { get; init; } = [];
     /// <summary>Effect deltas, oldest first, before retirement.</summary>
     public float[] EffectSteps { get; init; } = [];
     public string[] Activated { get; init; } = [];
@@ -28,7 +34,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
 }
 
 /// <summary>
-/// Single machine with direct clips or blender trees. AE 58510 consumes two snapshots of
+/// Machine with direct clips, blender trees or a direct child machine. AE 58510 consumes two snapshots of
 /// the same FIFO, one on each side of the child-first graph update. No event
 /// remapping across files, world listeners or additional game-side pumps.
 /// </summary>
@@ -46,6 +52,10 @@ public sealed class MachinePlayer
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
     private readonly List<ModifierEvent> modifierEvents = [];
+    private readonly List<NestedLifetime> lifetimes = [];
+    private readonly List<NestedUpdate> nestedUpdates = [];
+    private readonly TransitionEvents defaultEvents;
+    public NestedState? Nested => player.Nested?.State;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
@@ -60,15 +70,19 @@ public sealed class MachinePlayer
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
+        this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        Runtime = new(machine, variables, graphClocks: true);
+        Runtime = new(machine, variables, graphClocks: true, allowNested: true);
+        EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
-        player = Child(first) is hkbBlenderGenerator group ?
+        player = first is hkbStateMachine nested ?
+            new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
+            Child(first) is hkbBlenderGenerator group ?
             new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = defaultEvents };
-        player.ActivationChanged = (clip, entering) => (entering ? activated : deactivated).Add(clip.Name);
+        player.ActivationChanged = Activation;
         player.Seeked = (clip, seconds) => seeks.Add(new(clip.Name, seconds));
         player.CueRaised = cue =>
         {
@@ -78,8 +92,13 @@ public sealed class MachinePlayer
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
-        EnqueueNotifications();
+        Runtime.Nested = player.Nested?.Runtime;
     }
+
+    private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
+
+    private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
+        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
@@ -135,6 +154,20 @@ public sealed class MachinePlayer
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
+        if (player.Nested != null || state.m_generator is hkbStateMachine)
+        {
+            if (fade is { Timing: not Timing.Independent } or { StartFraction: not 0 } ||
+                (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
+                throw new NotSupportedException("Nested machines require immediate state changes and independent effects with no start fraction.");
+        }
+        if (state.m_generator is hkbStateMachine nested)
+        {
+            int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
+                edge.m_toNestedStateId : null;
+            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId);
+            peak = Math.Max(peak, Runtime.ActiveCount);
+            return;
+        }
         if (Child(state.m_generator) is hkbBlenderGenerator group)
         {
             player.Transition(Tree(group), fade, edge.m_toStateId, Activate(state.m_generator));
@@ -171,13 +204,26 @@ public sealed class MachinePlayer
         for (int i = 0; i < batch.Length; i++)
         {
             int id = queue.Dequeue();
+            var child = player.Nested;
+            var received = player.NestedSuppressed ? null : child?.Dispatch(id);
             bool rebuild = player.DispatchModifiers(id, modifierEvents);
             var edge = Runtime.Dispatch(id);
-            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name);
+            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received };
             Apply(edge);
+            CommitChild(child);
             if (rebuild) player.RebuildModifiers(edge != null);
         }
         return batch;
+    }
+
+    private void CommitChild(NestedMachine? previous)
+    {
+        var current = player.Nested;
+        if (previous != current) previous?.Runtime.Exit(queue);
+        else current?.Rebuild(player);
+        // A fading child can still receive events, but is no longer the
+        // machine looked up by the current parent state's source guard.
+        Runtime.Nested = Runtime.Current.m_generator is hkbStateMachine ? current?.Runtime : null;
     }
 
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null)
@@ -190,6 +236,8 @@ public sealed class MachinePlayer
         timers.Clear();
         writes.Clear();
         modifierEvents.Clear();
+        lifetimes.Clear();
+        nestedUpdates.Clear();
         foreach (int id in external)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(id);
@@ -199,19 +247,23 @@ public sealed class MachinePlayer
         var entries = predictionOffset is float offset ? Collect(offset) : [];
         var effectSteps = new float[Runtime.ActiveCount];
         List<ClipUpdate> updates = [];
+        var oldChild = player.Nested;
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock);
         sharedClock = null;
         var initiated = Runtime.Update(dt, effectSteps);
         Apply(initiated);
+        CommitChild(oldChild);
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
-        if (initiated != null || after.Any(e => e.TargetState != null) || modifierEvents.Any(e => e.WasActive != e.Active))
+        if (initiated != null || after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
+            modifierEvents.Any(e => e.WasActive != e.Active))
             pose = player.Snapshot(pose.Crossings);
         return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
+            NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
             DestinationElapsed = player.DestinationClock?.Elapsed,
             DestinationEchoes = player.DestinationClock?.Echoes.ToArray() ?? []

@@ -152,7 +152,41 @@ internal static class NativeComparison
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             };
-            if (seconds == 0)
+            bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
+            if (nested)
+            {
+                var child = new hkbStateMachine
+                {
+                    m_name = "child", m_startStateId = 22, m_maxSimultaneousTransitions = 3,
+                    m_syncVariableIndex = -1, m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 98 },
+                    m_states = Enumerable.Range(0, 2).Select(j => new hkbStateMachineStateInfo
+                    {
+                        m_enable = true, m_stateId = 22 + 10*j, m_generator = nodes[j+1],
+                        m_enterNotifyEvents = new() { m_events = [new() { m_id = 60+j }] },
+                        m_exitNotifyEvents = new() { m_events = [new() { m_id = 62+j }] },
+                        m_transitions = new() { m_transitions = [new()
+                        {
+                            m_eventId = 2, m_toStateId = 32 - 10*j,
+                            m_transition = hierarchy.GetProperty("childFade").GetBoolean() ? Effect(3) : null
+                        }] }
+                    }).ToArray()
+                };
+                graph.m_states[1].m_generator = child;
+                graph.m_states[2].m_generator = nodes[3];
+                var enter = graph.m_states[0].m_transitions!.m_transitions[0];
+                var leave = graph.m_states[1].m_transitions!.m_transitions[0];
+                enter.m_toNestedStateId = hierarchy.GetProperty("target").GetInt32();
+                if (enter.m_toNestedStateId >= 0) enter.m_flags = 8192;
+                leave.m_fromNestedStateId = hierarchy.GetProperty("guard").GetInt32();
+                if (leave.m_fromNestedStateId >= 0) leave.m_flags = 4096;
+                leave.m_eventId = hierarchy.GetProperty("event").GetInt32();
+                var back = graph.m_states[2].m_transitions!.m_transitions[0];
+                back.m_eventId = 3;
+                back.m_toStateId = 0;
+            }
+            else if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse);
             int i = 0;
@@ -178,7 +212,8 @@ internal static class NativeComparison
                     updates.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
                 var deltas = result.ClipUpdates.Select(c => c.Delta).ToArray();
                 bool clipSteps = deltas.SequenceEqual(row[11].Deserialize<float[]>()!);
-                bool effectSteps = result.EffectSteps.SequenceEqual(row[12].Deserialize<float[]>()!);
+                bool effectSteps = result.NestedUpdates.SelectMany(u => u.EffectSteps).Concat(result.EffectSteps)
+                    .SequenceEqual(row[12].Deserialize<float[]>()!);
                 bool targets = player.Runtime.ActiveTargets.SequenceEqual(row[9].Deserialize<int[]>()!);
                 bool ages = player.Runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!);
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
@@ -197,7 +232,33 @@ internal static class NativeComparison
                 if (!result.Seeks.SequenceEqual(seeks))
                     throw new InvalidDataException($"Graph step {i}, sync {sync}, fraction {test.GetProperty("fraction")}, " +
                         $"seeks: native {seekRow}, managed {JsonSerializer.Serialize(result.Seeks)}.");
-                if (wrapped)
+                if (nested)
+                {
+                    var observed = row[14];
+                    var stateRow = observed[0];
+                    var child = player.Nested;
+                    var deliveries = result.Before.Concat(result.After).SelectMany(e =>
+                        e.Child == null ? new[] { (false, e.EventId) } : [(true, e.EventId), (false, e.EventId)]);
+                    if (!(child == null ? stateRow.ValueKind == JsonValueKind.Null :
+                        stateRow.ValueKind == JsonValueKind.Array && child.Id == stateRow[0].GetInt32() &&
+                        child.TimeInState == stateRow[1].GetSingle() && child.PreviousId == stateRow[2].GetInt32() &&
+                        child.Active.Zip(child.Ages).SequenceEqual(stateRow[3].EnumerateArray().Select(v =>
+                            (v[0].GetInt32(), v[1].GetSingle())))) ||
+                        !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetBoolean(), v[1].GetInt32()))) ||
+                        !result.NestedUpdates.Select(u => (true, u.Delta)).Append((false, frame[1].GetSingle()))
+                            .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetBoolean(), v[1].GetSingle()))) ||
+                        !result.NestedLifetimes.Select(l => l.Entering).SequenceEqual(observed[3].Deserialize<bool[]>()!) ||
+                        !result.NestedLifetimes.Where(l => l.EntryIndex.HasValue).Select(l => l.EntryIndex!.Value)
+                            .SequenceEqual(observed[4].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
+                            JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
+                    check("58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
+                    foreach (var delivery in deliveries.Zip(observed[1].EnumerateArray()))
+                        check("59336 nested dispatch", delivery.First.EventId, delivery.Second[1].GetInt32(), 0);
+                    for (int j = 0; j < result.NestedUpdates.Length; j++)
+                        check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
+                }
+                else if (wrapped)
                 {
                     var expected = row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
@@ -229,9 +290,10 @@ internal static class NativeComparison
                     if (!trees) continue;
                 }
                 else check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
-                if (trees)
+                if (trees || nested)
                 {
-                    if (!wrapped) check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
+                    if (!wrapped && !nested) check("58510 machine tree", clocks.Length, row[2].GetArrayLength(), 0);
+                    string label = nested ? "nested" : wrapped ? "wrapped" : "machine tree";
                     var entries = player.Collect(.025f);
                     if (entries.Length != row[13].GetArrayLength())
                         throw new InvalidDataException($"Graph step {i}, tree {tree}: unexpected entry count.");
@@ -241,8 +303,8 @@ internal static class NativeComparison
                         var expected = row[13][j];
                         if (entry.Motion.Rate != expected[0].GetSingle() || entry.Motion.LocalTime != expected[3].GetSingle())
                             throw new InvalidDataException($"Graph step {i}, tree {tree}: mismatch at entry {j}.");
-                        check(wrapped ? "65237 wrapped pose" : "65237 machine tree pose", entry.PoseWeight, expected[1].GetSingle(), 0);
-                        check(wrapped ? "65237 wrapped motion" : "65237 machine tree motion", entry.Motion.Weight, expected[2].GetSingle(), 0);
+                        check($"65237 {label} pose", entry.PoseWeight, expected[1].GetSingle(), 0);
+                        check($"65237 {label} motion", entry.Motion.Weight, expected[2].GetSingle(), 0);
                     }
                     continue;
                 }
@@ -566,6 +628,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
@@ -970,7 +1033,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 136 : 131) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 141 : 136) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

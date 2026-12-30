@@ -70,7 +70,7 @@ class Native:
         for slot, function in ((4, 0xb09ac0), (6, 0xb09b60), (9, 0xb09ad0)):
             if pe.qword(base + 0x19e0040 + 8 * slot) != base + function:
                 raise ValueError(("hkbEventDrivenModifier", slot))
-        for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940)):
+        for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940), (7, 0xaf2950)):
             if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbStateMachine", slot))
         for slot, function in ((4, 0xb018b0), (5, 0xb01990), (7, 0xb01b00), (9, 0xb01bb0), (26, 0xadc050)):
@@ -138,6 +138,8 @@ class Native:
                            (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
                            (0xaf5e4d, 0xaf56f0), (0xaf5e96, 0xaf56f0), (0xaf7091, 0xaf71c0),
                            (0xaf7ce0, 0xaf71c0), (0xaf7418, 0xaf7730), (0xaf76e9, 0xaf7e60),
+                           (0xaf5ac1, 0xaf8b90), (0xaf72b0, 0xaf8b90), (0xaf72c4, 0xace3f0),
+                           (0xaf7334, 0xaf4a30), (0xaf7f9d, 0xaf8bc0), (0xaf7fea, 0xaf9570),
                            (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
                            (0x5487f0, 0xbc1770), (0x5488c8, 0x53fa80), (0x53fab9, 0x5414f0),
                            (0x53f7b6, 0x541600), (0x53f7ce, 0x540780), (0x541e04, 0x540550),
@@ -371,6 +373,8 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
+    from native_nested import vectors as nested
+    result["nestedMachines"] = list(nested(native))
     from native_blender import vectors as blenders
     result["blenders"] = list(blenders(native))
     from native_tree import vectors as trees

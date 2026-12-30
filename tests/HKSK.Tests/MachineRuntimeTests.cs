@@ -66,6 +66,44 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ParentGuardSeesTheNewChildStateBeforeActivatingItsClip()
+    {
+        var enter = new Edge { m_eventId = 1, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 32 };
+        var parent = Machine(enter);
+        parent.m_states[0].m_generator!.m_name = "standing";
+        parent.m_states[2].m_generator!.m_name = "moving";
+        var child = Machine();
+        child.m_name = "postures";
+        child.m_states[1].m_stateId = 22;
+        child.m_states[1].m_generator!.m_name = "belly";
+        child.m_states[2].m_stateId = 32;
+        child.m_states[2].m_generator!.m_name = "side";
+        child.m_states[2].m_transitions = new() { m_transitions = [new() { m_eventId = 2, m_toStateId = 22 }] };
+        parent.m_states[1].m_generator = child;
+        parent.m_states[1].m_transitions = new() { m_transitions = [new()
+            { m_eventId = 2, m_toStateId = 2, m_flags = 4096, m_fromNestedStateId = 22 }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(parent, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        var first = player.Step(.1f, [1]);
+        Assert.Equal(2, Assert.Single(first.NestedLifetimes).EntryIndex);
+        Assert.Equal(32, player.Nested!.Id);
+        Assert.Equal("side", Assert.Single(first.Activated));
+        var second = player.Step(.1f, [2]);
+        var dispatch = Assert.Single(second.Before);
+        Assert.Equal(22, dispatch.Child!.Value.TargetState);
+        Assert.Equal(2, dispatch.TargetState);
+        Assert.Equal("moving", Assert.Single(second.Activated));
+        Assert.Equal("side", Assert.Single(second.Deactivated));
+        Assert.Equal([32, 21, 31, 22, 31, 90], second.After.Select(e => e.EventId));
+        Assert.Null(player.Nested);
+        Assert.Throws<NotSupportedException>(() => new MachineRuntime(parent, Variables.Empty));
+    }
+
+    [Fact]
     public void TimerWaitsAtEqualityAndDispatchesAfterTheClipInPassTwo()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });

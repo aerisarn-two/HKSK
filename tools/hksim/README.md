@@ -30,7 +30,8 @@ This adapter accepts dense uncompressed single-play/looping animations with
 no flags, trimming or enforced duration. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
-### Single-machine event replay
+<a id="single-machine-event-replay"></a>
+### Machine event replay
 
 ```json
 {
@@ -83,6 +84,29 @@ The [historical swimming case](cases/swim-events.json) runs the saved
 `SwimReverse` on row 45. Six clips contribute across three synchronized
 blenders and two independent effects. `moveStop` returns to `TreadWater`
 on row 66. This tests scheduling and pose generation, not water physics.
+
+### Nested machines
+
+A parent state may contain an `hkbStateMachine` with unbound direct clip
+states. Use one live child machine, distinct active generators, cuts or
+independent fades with immediate state changes and zero destination start
+fraction. Child transitions must start on dispatch. Synchronized effects
+across machine boundaries, deeper nesting and child modifier chains are
+outside this path.
+
+* `machine.nested` reports the child's current and previous IDs, time and
+  effects. A child can remain live after its parent changes state.
+  `nestedUpdates` records its actual delta and effect steps. `nestedLifetimes`
+  records activation, the optional forced entry **index**, and deactivation.
+* In `before` and `after`, `child` identifies a delivery to the child.
+  A null child means no delivery, while a null target means no transition.
+  Both machines share the queue. An event that selects a child does not
+  also reach that newly activated child.
+* In the native fixture the child starts in ID 32, then event 2 selects
+  ID 22. The parent accepts a guard for 22 on that **same** event. With
+  a cut the child sends entry and exit notifications for 22 but its clip
+  never activates. With a fade the clip activates and can keep playing
+  after the child's state exit notification.
 
 ### State-local modifiers
 
@@ -328,6 +352,7 @@ also require Python `lz4`. No game code is shipped.
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [213 two-machine sequences](native_nested.py), 4,185 exact steps, 11,305 ordered deliveries, 2,301 child updates, 339 activations and 339 deactivations. 6,999 playing entries, peak weight error 2.39e−7. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
@@ -374,6 +399,15 @@ active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+
+The nested fixture supplies the graph's machine descriptors and child
+indices at `graph+0xB0`. Native code looks up the child at `AF72B0`,
+resolves the target ID, stores the index at `AF7339` and consumes it at
+`AF8D6A`. IDs 22 and 32 map to indices 0 and 1. `AF58AC` compares the
+child's current **ID** to the source guard. Fades call `AF9570` at
+`AF7FEA` between parent exit and entry. Cuts defer the child exit until
+deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
+In 419 updates the child's mapped step differed from the parent's step.
 
 The modifier fixture runs the direction check at `AFFBEC`–`AFFC1F` with
 Skyrim's actual `hkClassMember` records. `AB1130` looks up

@@ -156,7 +156,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None):
+                modifiers=None, nested=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
@@ -205,6 +205,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
                 [(duration, rate, list(enumerate(markers)))]*4, cues, bool(seconds))
+    if nested:
+        from native_nested import install
+        probe = install(native, graph, clips, nested)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         native.call(0xae7b20, states[0], CONTEXT)
@@ -214,10 +217,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                          probe if modifiers else None) | dict(
+                          probe if modifiers or nested else None) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
-        tree=tree, modifiers=modifiers)
+        tree=tree, modifiers=modifiers, nested=nested)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -283,7 +286,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         if address == native.base + 0xacd4b0:
             passes.append([])
         elif address == native.base + 0xaf2940:
-            passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
+            if u.reg_read(x.UC_X86_REG_RCX) == SM:
+                passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
         elif address == native.base + 0xae90a0:
             target, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
             seeks.append((clips.index(u.reg_read(x.UC_X86_REG_RCX)), target))
@@ -336,7 +340,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
         row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
                updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
-        if words:
+        if words or getattr(probe, "collect", False):
             # The visitor's output aliases the state notification arrays.
             saved = bytes(u.mem_read(OUTPUT, 512))
             put(CONTEXT + 8, "Q", graph)

@@ -179,7 +179,7 @@ try
         throw new InvalidDataException("Agent trace requires native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
-        scope = livePlayback ? "blender tree replay" : machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
+        scope = livePlayback ? "blender tree replay" : machine == null ? "directed pre-IK kinematics" : "machine subtree event replay",
         fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
         agentRequest = plan.Agent != null,
         defaultEvents = project?.DefaultEvents ?? TransitionEvents.Default,
@@ -192,7 +192,7 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips or blender trees");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one direct child machine");
         coverage.assumptions.Add("State-local timer and BSIsActive modifiers on clips or blenders; resolved graph-local bindings");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
@@ -282,7 +282,7 @@ try
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
-            name = project!.EventName(e.EventId), e.EventId, e.TargetState, e.Effect
+            name = project!.EventName(e.EventId), e.EventId, e.TargetState, e.Effect, e.Child
         }).ToArray();
         var measure = new Continuity(pose, plan.ContactZ);
         var track = material == null ? null : new MaterialTrack(material);
@@ -308,6 +308,7 @@ try
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
                         modifierEvents = step?.ModifierEvents,
+                        machine.Nested, nestedUpdates = step?.NestedUpdates, nestedLifetimes = step?.NestedLifetimes,
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,

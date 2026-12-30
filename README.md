@@ -454,8 +454,8 @@ and skinned support points. They can start with an animation bank before a
 behavior graph exists. [Live blenders](tools/hksim/README.md#live-blender-replay)
 replay nested saved trees with changing weights, parameters, clip rates
 and starts, including synchronized entry and reactivation. For a saved
-machine with direct clips or blender trees,
-[`events` replay](tools/hksim/README.md#single-machine-event-replay) selects
+machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
+[`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications and timer
 alarms. State-local `BSIsActiveModifier` outputs are visible to later
 modifiers in the same step. The

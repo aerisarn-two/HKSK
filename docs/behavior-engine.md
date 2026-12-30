@@ -288,7 +288,7 @@ path. It requires resolvable, side-effect-free expression conditions. Native
 checks supply the condition's boolean result, not a native expression VM.
 
 For synchronized cyclic clip transitions use
-[`MachinePlayer`](../tools/hksim/README.md#single-machine-event-replay).
+[`MachinePlayer`](../tools/hksim/README.md#machine-event-replay).
 It passes the graph's resolved effect delta to the machine separately from
 the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
 States can also own disjoint blender trees with independent or synchronized
@@ -298,6 +298,14 @@ retains the order, including repeated seeks through an age-zero effect.
 `MachinePlayer.ActiveClocks` follows the active-record order (destination
 first, file order within each tree). `PoseFrame.Clocks` instead follows
 pose composition from source to destination.
+
+`MachinePlayer` also schedules [one nested machine](../tools/hksim/README.md#nested-machines)
+with direct clips and independent transitions. `Nested` shows the live
+child, including a fading source. The child receives an event before
+the parent checks flag 4096 against the child's **new** state ID.
+Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
+Do not dispatch the same event separately to two players: both share
+one FIFO and one rebuild after dispatch.
 
 For a state with an `hkbModifierGenerator` around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset

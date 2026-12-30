@@ -89,14 +89,15 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
 /// </summary>
 public sealed class MotionPlayer
 {
-    private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null)
+    private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null, NestedMachine? nested = null)
     {
         public readonly MotionClip? Leaf = clip;
         public readonly BlenderPlayer? Tree = tree;
+        public readonly NestedMachine? Nested = nested;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
-        public IEnumerable<MotionClip> Clips => Tree?.Clips ?? [Clip];
+        public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
+            Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Age;
         public Fade? Fade;
@@ -121,12 +122,30 @@ public sealed class MotionPlayer
     public int ActiveTransitions => layers.Count - 1;
     internal MotionClip? Destination => layers[^1].Leaf;
     internal ClipClock? DestinationClock => layers[^1].Clock;
+    private GraphClock PublishedClock => SourceClock(layers[^1], null);
+    internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);
+    internal NestedMachine? Nested => layers.Find(l => l.Nested != null)?.Nested;
+    internal bool NestedSuppressed
+    {
+        get
+        {
+            int index = layers.FindIndex(l => l.Nested != null);
+            if (index < 0) return false;
+            Span<bool> mask = stackalloc bool[layers.Count];
+            Suppression(mask);
+            return mask[index];
+        }
+    }
     internal IEnumerable<(string Clip, float Local)> ActiveClocks
     {
         get
         {
             for (int i = layers.Count - 1; i >= 0; i--)
-                if (layers[i].Tree is { } tree)
+                if (layers[i].Nested is { } child)
+                {
+                    foreach (var c in child.Player.ActiveClocks) yield return c;
+                }
+                else if (layers[i].Tree is { } tree)
                 {
                     foreach (var c in tree.Current.Pose.Clocks) yield return (c.Clip, (float)c.Local);
                 }
@@ -176,7 +195,8 @@ public sealed class MotionPlayer
         }
         for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(false);
     }
-    internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip || l.Tree?.Clips.Contains(clip) == true);
+    internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
+        l.Tree?.Clips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
@@ -199,6 +219,14 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, initial));
     }
 
+    internal MotionPlayer(NestedMachine initial, int capacity)
+    {
+        Rig = initial.Player.Rig;
+        limit = capacity;
+        nativeClocks = true;
+        layers.Add(new(null, 0, nested: initial));
+    }
+
     private Layer Create(MotionClip clip, double? start)
     {
         var layer = new Layer(clip, start ?? clip.Start);
@@ -219,19 +247,21 @@ public sealed class MotionPlayer
     }
 
     /// <summary>AE 65237, active transition stack. Visit destinations newest first.</summary>
-    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset)
+    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset) => Collect(cache, offset, 1, 1);
+
+    private PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset, float pose, float motion)
     {
         if (!nativeClocks || !float.IsFinite(offset))
             throw new InvalidOperationException("Expected native clocks and a finite prediction offset.");
         List<PlayingClip> result = [];
-        float pose = 1, motion = 1;
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var l = layers[i];
             var fade = l.Fade;
             float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
-            if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
+            if (l.Nested != null) result.AddRange(l.Nested.Player.Collect(cache, offset, pose * w, motion * m));
+            else if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
             else result.Add(new(l.Clip.Name, pose * w,
                 new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m)));
             pose *= 1 - w;
@@ -362,6 +392,18 @@ public sealed class MotionPlayer
         Append(next);
     }
 
+    internal void Transition(NestedMachine nested, Fade? fade, int targetState)
+    {
+        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || Nested != null)
+            throw new NotSupportedException("Expected one disjoint nested machine on the same rig.");
+        if (fade == null)
+        {
+            Deactivate(layers.Count);
+            layers.Clear();
+        }
+        Append(new(null, 0, nested: nested) { Fade = fade, TargetState = targetState });
+    }
+
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
         if (tree.Rig != Rig || tree.Clips.Any(IsActive))
@@ -406,7 +448,9 @@ public sealed class MotionPlayer
         }
         foreach (var l in layers) l.Tree?.RefreshSync();
         layers.Add(next);
-        if (next.Tree is { } tree)
+        if (next.Nested is { } child)
+            ActivationChanged?.Invoke(child.Player.Destination!, true);
+        else if (next.Tree is { } tree)
         {
             foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
@@ -419,7 +463,8 @@ public sealed class MotionPlayer
     {
         for (int i = count - 1; i >= 0; i--)
         {
-            if (layers[i].Tree is { } tree)
+            if (layers[i].Nested is { } child) child.Deactivate();
+            else if (layers[i].Tree is { } tree)
             {
                 tree.Deactivate();
                 foreach (int j in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(j), false);
@@ -607,6 +652,13 @@ public sealed class MotionPlayer
                 step = wrapper.ChildStep(layer.SeekClocks?.Child ?? wrapper, step);
                 layer.SeekClocks = null;
             }
+            if (layer.Nested is { } child)
+            {
+                var pose = child.Advance(step, suppressed[i], i < retire, updates, CueRaised);
+                foreach (var crossing in pose.Crossings)
+                    events.Add(suppressed[i] ? crossing with { Suppressed = true } : crossing);
+                continue;
+            }
             if (layer.Tree is { } tree)
             {
                 var current = tree.Advance(step, (float)dt, events, updates, i < retire);
@@ -642,9 +694,9 @@ public sealed class MotionPlayer
         {
             var l = layers[i];
             if (l.Fade != null && l.FixedWeight == null) l.Age += effectSteps[i - 1];
-            if (l.Tree is { } tree)
+            if (l.Nested != null || l.Tree != null)
             {
-                if (i >= retire) delta = MotionClip.Blend(delta, tree.LastDelta, (float)l.Weight);
+                if (i >= retire) delta = MotionClip.Blend(delta, l.Nested?.Player.LastDelta ?? l.Tree!.LastDelta, (float)l.Weight);
                 continue;
             }
             var clip = l.Clip;
@@ -678,13 +730,14 @@ public sealed class MotionPlayer
     {
         Weights([]);
         var local = new BoneTransform[Rig.Count];
+        var nestedPose = Nested?.Player.Snapshot();
         List<ClockSample> clocks = [];
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
-            if (l.Tree is { } tree)
+            if (l.Nested != null || l.Tree != null)
             {
-                var pose = tree.Current.Pose;
+                var pose = l.Tree?.Current.Pose ?? nestedPose!;
                 for (int j = 0; j < local.Length; j++)
                     local[j] = l.Weight == 1 ? pose.Local[j] : MotionClip.Blend(local[j], pose.Local[j], (float)l.Weight);
                 clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
@@ -697,8 +750,9 @@ public sealed class MotionPlayer
         }
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
         if (!nativeClocks) return frame;
-        static BoneTransform World(Layer l) => l.Tree?.Current.Pose.WorldFromIdentity ?? l.Clock!.Extracted;
-        static BoneTransform Extracted(Layer l) => l.Tree?.Current.Pose.Extracted ?? l.Clock!.Extracted;
+        PoseFrame? Composite(Layer l) => l.Nested != null ? nestedPose : l.Tree?.Current.Pose;
+        BoneTransform World(Layer l) => Composite(l)?.WorldFromIdentity ?? l.Clock!.Extracted;
+        BoneTransform Extracted(Layer l) => Composite(l)?.Extracted ?? l.Clock!.Extracted;
         var world = World(layers[0]);
         var motion = Extracted(layers[0]);
         foreach (var l in layers.Skip(1))

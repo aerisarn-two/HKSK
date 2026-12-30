@@ -64,6 +64,8 @@ public sealed class MachineRuntime
     private readonly List<Candidate> pending = [];
     private readonly Queue<int> notifications = [];
     private bool changed;
+    private bool entered;
+    internal MachineRuntime? Nested { get; set; }
 
     public State Current { get; private set; }
     public int PreviousId { get; private set; }
@@ -77,7 +79,8 @@ public sealed class MachineRuntime
 
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
 
-    internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks)
+    internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks,
+        int? entryId = null, bool allowNested = false)
     {
         this.machine = machine;
         this.variables = variables;
@@ -106,24 +109,26 @@ public sealed class MachineRuntime
                 .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
                 throw new NotSupportedException("State notification payloads require a graph event queue.");
         }
-        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks));
-        wild = Compile(machine.m_wildcardTransitions, graphClocks);
-        int? start = ActiveGenerators.StateIdOf(machine, variables);
-        Current = start is int id && states[id].m_enable ? states[id] :
+        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested));
+        wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested);
+        int? start = entryId ?? ActiveGenerators.StateIdOf(machine, variables);
+        Current = start is int id && states.TryGetValue(id, out var first) && first.m_enable ? first :
             throw new NotSupportedException("Missing or disabled initial state.");
         PreviousId = Current.m_stateId;
-        Enter(Current, false, activation: true);
+        Enter(Current, false);
         Sync(Current.m_stateId);
     }
 
-    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks)
+    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested)
     {
         static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
         return (array?.m_transitions ?? []).Select(edge =>
         {
             if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 || edge.m_flags < 0 ||
-                Has(edge, FLAG_IS_GLOBAL_WILDCARD | FLAG_ABUT_AT_END_OF_FROM_GENERATOR |
-                    FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID) ||
+                Has(edge, FLAG_IS_GLOBAL_WILDCARD | FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
+                (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
+                (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
+                    states[edge.m_toStateId].m_generator is not hkbStateMachine) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
@@ -150,20 +155,28 @@ public sealed class MachineRuntime
         if (machine.m_syncVariableIndex >= 0) variables.Set(machine.m_syncVariableIndex, id);
     }
 
-    private void Enter(State target, bool returning, bool activation = false)
+    // AF9570 clears the low bit of +102. The child may keep updating and
+    // entering states during the fade, but cannot exit the same state twice.
+    internal void Exit(Queue<int> output)
     {
-        void Notify(hkbStateMachineEventPropertyArray? events)
-        {
-            foreach (var e in events?.m_events ?? [])
-                if (e.m_id != -1) notifications.Enqueue(e.m_id);
-        }
-        if (!activation) Notify(Current.m_exitNotifyEvents);
+        if (!entered) return;
+        foreach (var e in Current.m_exitNotifyEvents?.m_events ?? [])
+            if (e.m_id != -1) output.Enqueue(e.m_id);
+        entered = false;
+    }
+
+    private void Enter(State target, bool returning, bool cascade = false)
+    {
+        Exit(notifications);
+        if (cascade) Nested?.Exit(notifications);
         PreviousId = returning ? target.m_stateId : Current.m_stateId;
         Current = target;
         TimeInState = 0;
         foreach (var c in local[target.m_stateId]) c.Reset();
         foreach (var c in wild) c.Reset();
-        Notify(target.m_enterNotifyEvents);
+        foreach (var e in target.m_enterNotifyEvents?.m_events ?? [])
+            if (e.m_id != -1) notifications.Enqueue(e.m_id);
+        entered = true;
     }
 
     private bool Returning(Edge e, int id) => id == machine.m_returnToPreviousStateEventId &&
@@ -179,6 +192,8 @@ public sealed class MachineRuntime
         {
             var e = c.Edge;
             if (!states[e.m_toStateId].m_enable || !c.Triggered || Has(e, FLAG_DISABLED)) continue;
+            if (Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID) && Nested?.Current.m_stateId != e.m_fromNestedStateId)
+                continue;
             if (wildcard && (!Has(e, FLAG_IS_LOCAL_WILDCARD) || (Current.m_stateId == e.m_toStateId &&
                 !Has(e, FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE)))) continue;
             if ((e.m_eventId != id && !Returning(e, id)) || !c.Holds(variables)) continue;
@@ -243,7 +258,7 @@ public sealed class MachineRuntime
             active.Add(new(e, candidate.Returning, Current.m_stateId));
         }
         if (e.m_transition == null || !Has(e, FLAG_DELAY_STATE_CHANGE))
-            Enter(states[e.m_toStateId], candidate.Returning);
+            Enter(states[e.m_toStateId], candidate.Returning, cascade: e.m_transition != null);
         changed = true;
         return e;
     }
