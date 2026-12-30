@@ -69,15 +69,17 @@ public sealed class MachinePlayer
     public string InitialGenerator { get; }
     public PoseFrame Snapshot() => player.Snapshot();
 
+    /// <summary>Use Skyrim's modifier clone semantics by default. Set <c>cloneModifiers</c>
+    /// to false only to replay an in-place graph without clone maps.</summary>
     public MachinePlayer(hkbStateMachine machine, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
-        Properties? properties = null)
+        Properties? properties = null, bool cloneModifiers = true)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
-        modifierContext = new(properties ?? Properties.Empty);
+        modifierContext = new(properties ?? Properties.Empty, cloneModifiers);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);

@@ -41,6 +41,8 @@ class Probe:
         self.updates, self.writes, self.elapsed = [], [], []
         self.gates, self.events = gates, []
         self.enabled, self.enables, self.initial = enabled, [], None
+        self.restore = None
+        self.clones = set()
         self.property_index = prop["character"][0].index(prop["local"][prop["slot"]]) if prop else None
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xb18fa0, 0xbbbd30)]
@@ -96,6 +98,8 @@ class Probe:
                              if address == self.native.base + 0xbbbd30 else 0))
 
     def begin(self, value=None):
+        if self.restore:
+            self.restore()
         if self.enabled and self.initial is None:
             self.initial = [self.enables.copy(), self.writes.copy()]
         self.enables.clear()
@@ -129,6 +133,59 @@ class Probe:
     def close(self):
         for hook in self.hooks:
             self.native.u.hook_del(hook)
+        if self.restore:
+            assert self.clones
+
+    def clone_containers(self, graph, nodes):
+        """Leave bound containers for AF1183 to clone. Other objects are fixture-owned."""
+        u, put = self.native.u, self.native.movement.put
+        # 63847 calls 58340. Transplant the two native empty clone maps
+        # into the initialized scheduler, retaining its prepared active list.
+        self.native.call(0xaccb40, graph)
+        instance = u.reg_read(x.UC_X86_REG_RAX)
+        maps = struct.unpack("<QQ", u.mem_read(instance+0xe0, 16))
+        assert all(maps) and maps[0] != maps[1]
+        put(graph+0xe0, "QQ", *maps)
+        put(self.native.base + 0x325a808, "Q", 0x13f0c0)
+        owned = nodes - self.enabled.keys()
+        for node in owned:
+            put(node+0x42, "B", 2)
+        # B2A24B drops even pre-existing identity entries on retirement.
+        pending = set(owned)
+        def restore():
+            while pending:
+                self.native.call(0xace570, graph, pending.pop())
+        self.restore = restore
+        restore()
+        def retiring(u, address, size, data):
+            source = u.reg_read(x.UC_X86_REG_RDX)
+            if source in owned:
+                pending.add(source)
+        at = self.native.base + 0xb2a24b
+        self.hooks.append(u.hook_add(UC_HOOK_CODE, retiring, begin=at, end=at))
+        originals = self.enabled.copy()
+        gates = self.gates.copy()
+        def cloned(u, address, size, data):
+            source, clone = u.reg_read(x.UC_X86_REG_RSI), u.reg_read(x.UC_X86_REG_RAX)
+            if source not in originals:
+                return
+            assert source != clone
+            self.clones.add(clone)
+            assert u.mem_read(source, 8) == u.mem_read(clone, 8)
+            assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", 1)
+            self.enabled[clone] = self.enabled[source]
+            if source in gates:
+                self.gates[gates.index(source)] = clone
+            # Binding paths are already resolved in this fixture.
+            put(clone+0x28, "B", 1)
+        at = self.native.base + 0xaf1188
+        self.hooks.append(u.hook_add(UC_HOOK_CODE, cloned, begin=at, end=at))
+        def skipped(u, address, size, data):
+            node = u.reg_read(x.UC_X86_REG_RDI)
+            if node in self.enabled:
+                assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1
+        at = self.native.base + 0xacbf23
+        self.hooks.append(u.hook_add(UC_HOOK_CODE, skipped, begin=at, end=at))
 
 
 def wrap(native, graph, states, spec, arena_start=0x134010):
@@ -187,6 +244,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 put(node + 0x48, "B", 0)
             elif key in spec.get("enable", []):
                 enabled[node] = name
+                put(node + 0x30, "Q", spec.get("userData", 0))
                 put(node + 0x48, "B", spec["stored"])
                 if key in ("list", "gate") or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
@@ -223,7 +281,12 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     if enabled:
         put(arena + 512 + 10, "B", 0)
         put(words + 4, "I", spec["initial"])
-    return wrappers, Probe(native, words, timers, gates, enabled, prop)
+    probe = Probe(native, words, timers, gates, enabled, prop)
+    if spec.get("clone"):
+        nodes = {SM, *states, *wrappers, *gates}
+        nodes.update(root + offset for root in wrappers for offset in (256, 512, 768))
+        probe.clone_containers(graph, nodes)
+    return wrappers, probe
 
 
 def enable_vectors(native):
@@ -270,9 +333,13 @@ def container_vectors(native):
         schedule = {0: [7], 1: [8], 3: [7], 4: [7, 1], 6: [1, 7], 8: [8], 9: [7, 1],
                     10: [8, 7], 12: [7], 14: [1], 16: [8, 7]}
         frames = [(schedule.get(i, []), .0625, [i % 2, value ^ alternate]) for i, value in enumerate(values)]
-        yield graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
-                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
-                          sync=shapes, modifiers=spec)
+        def replay(clone, user_data):
+            return graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
+                               seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                               sync=shapes, modifiers=dict(spec, clone=clone, userData=user_data))
+        zero, preset, cloned = replay(False, 0), replay(False, 1), replay(True, 2*initial + int(alternate))
+        assert zero["rows"] != preset["rows"] == cloned["rows"]
+        yield from (zero, preset, cloned)
 
 
 def vectors(native):

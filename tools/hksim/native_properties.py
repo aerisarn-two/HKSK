@@ -78,14 +78,15 @@ def quadrupeds(archive):
                     key = base+links[record]
                     slot, bit, binding = struct.unpack_from("<ibb", data, base+record+28)
                     assert data[key:key+7] == b"enable\0" and (bit, binding, types[slot]) == (-1, 1, 0)
-                    slots.append((slot, data[base+node+72]))
+                    user_data, = struct.unpack_from("<Q", data, base+node+48)
+                    slots.append((slot, data[base+node+72], user_data))
                 assert len(slots) == 9
                 return names, types, slots
             names, types, slots = read(path, True)
             values = read(character, False)
-            for slot, stored in slots:
+            for slot, stored, user_data in slots:
                 yield dict(local=names, localTypes=types, character=values, slot=slot, stored=stored,
-                           path=path, file=character)
+                           path=path, file=character, userData=user_data)
 
 
 def vectors(native, archive=None):
@@ -93,6 +94,8 @@ def vectors(native, archive=None):
     def run(properties, target, reverse=False, fade=0, gate=False):
         spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, enable=target.split("+"),
                     stored=properties["stored"], initial=0, first=not reverse, property=properties)
+        if "path" in properties:
+            spec.update(clone=True, userData=properties["userData"])
         if gate:
             spec["gate"] = [7, 8, True]
         inputs = [[], [8, 7], [], [1], [1], [], [8], [7], [], [1], [], []]

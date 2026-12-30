@@ -193,7 +193,7 @@ try
     if (machine != null)
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender trees or one child machine");
-        coverage.assumptions.Add("State-local timers, expressions and BSIsActive modifiers; resolved graph-local bindings");
+        coverage.assumptions.Add("State-local timers, expressions and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
     }
     if (project != null)

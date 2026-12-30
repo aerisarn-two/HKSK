@@ -27,7 +27,7 @@ def allocator(native):
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (16, 56, 96, 128, 192, 256, 384, 512, 768, 1024, 1536):
+            if length in (8, 16, 56, 96, 104, 128, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

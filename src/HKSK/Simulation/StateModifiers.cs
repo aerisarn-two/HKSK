@@ -197,7 +197,7 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
-            if (!bound && node.m_enable)
+            if (!bound && node.m_enable && context?.SkipUpdate(node) != true)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
                 return;

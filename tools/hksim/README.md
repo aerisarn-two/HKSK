@@ -167,9 +167,9 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   deactivation. Equal IDs toggle. `-1` disables that direction. Reopening
   starts the timer at zero without restarting the underlying animation.
   A branch whose events are suppressed cannot receive the gate event.
-* **A list or gate does not poll its BOOL forever.** After its first
-  enabled update, changing the word alone no longer controls membership.
-  A gate still responds to events. Use a leaf binding for a timer that
+* **A cloned list or gate samples `enable` on entry.** Changing the
+  graph word afterward does not affect membership until re-entry.
+  An enabled gate still responds to events. Bind the timer itself if it
   must keep reading the word. See the [native checks](#native-checks-skyrim-se-17104).
 
 The [historical jump case](cases/jump-events.json) runs `JumpPhysics` at
@@ -397,8 +397,9 @@ also require Python `lz4`. No game code is shipped.
 | 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 10,655 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59711–59713 `B09AC0`, `B09AD0`, `B09B60` | 276 of those sequences use event gates. 11,346 exact dispatches with 1,794 changes of the active bit. |
 | 60022 `B1F750`, 59310–59313 `AEF0F0`–`AEF420` | [Leaf enables](native_modifiers.py): 224 bound sequences plus 12 disabled controls, 4,248 exact steps. 11,810 BOOL input copies and 7,368 activation/deactivation calls, including the initial rebuild. |
-| `AD21E0`, `ACBF23`, `ACC1C2` → `B29F40` | [Outer list and gate enables](native_modifiers.py): 168 sequences, 3,024 exact steps, 2,776 copies, 2,708 lifecycle calls, 4,490 gate deliveries and 298 seeks. |
-| 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 163 sequences, 1,956 steps, 3,582 remapped copies and 2,106 lifecycle calls exact. |
+| 58340 `ACCB40`, 58360 `ACE3F0`, `ACBF23` | [Cloned lists and gates](native_modifiers.py): 168 sequences, 3,024 exact steps, 1,156 copies, 1,734 lifecycle calls, 2,386 gate deliveries and 292 seeks. |
+| `AD21E0`, `ACBF23`, `ACC1C2` → `B29F40` | Same schedules in place with `userData` 0 and 1: 6,048 exact steps, 3,932 copies, 4,442 lifecycle calls, 6,876 gate deliveries and 590 seeks. |
+| 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 64 in-place controls and 99 cloned stock list bindings, 1,956 steps, 2,484 remapped copies and 2,106 lifecycle calls exact. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
@@ -510,16 +511,27 @@ tables. Of 99 bindings, 48 change index. Ten sets select one list each;
 the DLC02 boar selects none. These isolated controls replace the list
 contents with an observable timer and latch, not the original creature AI.
 
-`B13630`/`B13650` omit a disabled list's children. Once an enabled list
-runs its default update, `AD21E0` sets bit 0 at node +30. `ACBF23`
-then skips the list's own update and input copy, even on a later visit.
-The children keep updating. Activation and retirement can still copy
-the list's bindings. The skip bit belongs to a player, not the saved HKX.
+`B13630`/`B13650` omit a disabled list's children. The game calls
+`ACCB40` at `BDEDEF` to create a graph instance with clone maps at
++E0/+E8. `AF1183` → `ACE3F0` looks up or creates a runtime node.
+`ADBD88` clears `userData` in the copy; `B13445` (bound list) and
+`B09A9E` (gate) set bit 0. `ACBF23` checks the **runtime** node at +30
+and skips its own update and input copy from the very first step.
+Activation and live retirement can still copy the bindings. The children
+of an enabled list keep updating.
+
+The fixture takes both maps from `ACCB40` and lets the scheduler clone
+the bound containers. Other nodes use fixture-owned identity entries;
+binding paths are pre-resolved. All 168 cloned traces matched in-place
+controls with bit 0 set, even for source words 0, 2 and 3. All differed
+from the zero-word controls: timer updates differed on 1,376 steps and
+seeks on six. With no maps and bit 0 clear, `AD21E0` sets it only on the
+first enabled default update. It then persists across re-entry.
 
 The same default update is installed on `hkbEventDrivenModifier`. Its
 `enable` member controls whether `B09B60` receives events; the separate
 active bit controls child membership. `B09AC0` restores `activeByDefault`
-on activation. A change at update rebuilds the surviving branches at
+on activation. An in-place change at update rebuilds the surviving branches at
 `ACC1C2`: a newly selected timer starts at zero and first advances on
 the following step. A change during dispatch rebuilds between events.
 

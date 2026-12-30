@@ -74,6 +74,7 @@ internal static class NativeComparison
                     _ => throw new InvalidDataException()
                 };
                 node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
+                if (spec.TryGetProperty("userData", out var flags)) node.m_userData = flags.GetUInt64();
                 var set = node.m_variableBindingSet ??= new();
                 int position = spec.GetProperty("first").GetBoolean() ? 0 : set.m_bindings.Count;
                 set.m_indexOfBindingToEnable = position;
@@ -147,6 +148,7 @@ internal static class NativeComparison
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
             bool enables = wrapped && spec.TryGetProperty("enable", out _);
             bool container = wrapped && spec.TryGetProperty("container", out _);
+            bool clone = wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
             {
@@ -295,7 +297,8 @@ internal static class NativeComparison
             }
             else if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
-            var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties);
+            var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
+                cloneModifiers: clone);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
@@ -417,7 +420,8 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Graph step {i}, enable {spec}: native {records}, managed " +
                                     JsonSerializer.Serialize(log));
                             for (int j = 0; j < log.Count; j++)
-                                check(container ? "59311 container lifecycle" : properties != null ? "60016 property lifecycle" :
+                                check(container && clone ? "58360 clone lifecycle" :
+                                    container ? "59311 container lifecycle" : properties != null ? "60016 property lifecycle" :
                                     log[j].Operation == EnableOperation.Copy ? "60022 enable" : "59311 lifecycle",
                                     log[j].Enabled ? 1 : 0, records[j][2].GetInt32(), 0);
                         }
@@ -444,7 +448,8 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = container ? "58510 container graph" : properties != null ? "58510 property graph" :
+                    string metric = container && clone ? "58510 cloned containers" :
+                        container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
                         enables || spec.TryGetProperty("disabled", out _) ? "58510 enable graph" : "58510 modifier graph";
                     check(metric, result.Seeks.Length, seekRow.GetArrayLength(), 0);
@@ -1251,7 +1256,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 158 : 151) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 160 : 153) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

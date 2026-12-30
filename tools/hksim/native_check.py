@@ -52,7 +52,7 @@ class Native:
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
-        for slot, function in ((8, 0xb13630), (9, 0xb13650)):
+        for slot, function in ((8, 0xb13630), (9, 0xb13650), (12, 0xb13750)):
             if pe.qword(base + 0x19e0e00 + 8 * slot) != base + function:
                 raise ValueError(("hkbModifierList", slot))
         for tag, table, activate, update, deactivate in (
@@ -71,7 +71,7 @@ class Native:
                 raise ValueError(("hkbBehaviorGraph", slot))
         if base + 0x19e0040 not in pe.rtti_vftables("hkbEventDrivenModifier"):
             raise ValueError("hkbEventDrivenModifier")
-        for slot, function in ((4, 0xb09ac0), (5, 0xad21e0), (6, 0xb09b60), (9, 0xb09ad0)):
+        for slot, function in ((4, 0xb09ac0), (5, 0xad21e0), (6, 0xb09b60), (9, 0xb09ad0), (12, 0xb09bd0)):
             if pe.qword(base + 0x19e0040 + 8 * slot) != base + function:
                 raise ValueError(("hkbEventDrivenModifier", slot))
         if (base + 0x19ddbb0 not in pe.rtti_vftables("hkbExpressionCondition") or
@@ -141,6 +141,9 @@ class Native:
                            (0xadba87, 0xaff450), (0xadbacc, 0xaff450), (0xaff654, 0xb1ecb0),
                            (0xb1edfb, 0xb1f120), (0xb1efa2, 0xb1f540),
                            (0xaf130d, 0xadba30), (0xaf133c, 0xadba30), (0xb2a21e, 0xadba30),
+                           (0xbdedef, 0xaccb40), (0xaccb92, 0xacf070), (0xaf1183, 0xace3f0),
+                           (0xb137a8, 0xb13400), (0xb13415, 0xadbd30), (0xb09c0e, 0xb09a60),
+                           (0xb09a70, 0xb07380), (0xb07390, 0xadbd30), (0xb2a24b, 0xace5d0),
                            (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
                            (0xad1091, 0xadc520), (0xad10e2, 0xadc8d0),
                            (0xb26854, 0xb264a0), (0xb268c8, 0xadc6b0), (0xb26d97, 0xadc8d0),
@@ -196,7 +199,8 @@ class Native:
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
-                       (0xb08000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xb07000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xae3000, 0xae5000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb8000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb05000),

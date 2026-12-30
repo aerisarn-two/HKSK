@@ -383,13 +383,17 @@ expression can therefore disable a later leaf in the same update;
 writing its own flag does not interrupt the current statement array.
 Reactivation resets the timer or expression history without a clip seek.
 
-For an outer `hkbModifierList` or `hkbEventDrivenModifier`, Skyrim's
-default update sets a skip bit. Consider a list with `enable` initially
-false. Set the word true: the list activates its children after the old
-records finish. Set it false on the next step: the timer still advances,
-because the list now skips its own update. Re-entering the state reads
-the flag again but does not clear the skip bit. An event gate continues
-to handle events using the last copied value.
+For a bound `hkbModifierList` or `hkbEventDrivenModifier`, the runtime
+clone already has its update-skip bit set. Enter a state with `enable`
+false, then change the word to true: the list stays disabled. Re-enter
+with the word true and its children run immediately. A gate still handles
+events using its cached enable flag. To poll a BOOL each step, bind it
+to a timer or expression modifier instead.
+
+`MachinePlayer` defaults to this clone path. `cloneModifiers: false` is
+for an in-place graph without clone maps. There, `userData` bit 0 can
+start clear. The first enabled default update sets it, and the player
+retains it across re-entry without modifying the saved nodes.
 
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means each child's stored weight is a position

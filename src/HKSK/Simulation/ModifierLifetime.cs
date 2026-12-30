@@ -3,11 +3,18 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
-// Runtime node flag +30 survives active-record rebuilds and state re-entry.
-internal sealed class ModifierContext(Properties properties)
+internal sealed class ModifierContext(Properties properties, bool cloneModifiers)
 {
     public Properties Properties { get; } = properties;
-    public HashSet<hkbModifier> SkipUpdate { get; } = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<hkbModifier> skipped = new(ReferenceEqualityComparer.Instance);
+
+    // 58340 creates the clone maps. The base copy clears userData, then
+    // B13445 and B09A9E set bit 0 before even the first update.
+    public bool SkipUpdate(hkbModifier node) => cloneModifiers
+        ? node is hkbModifierList or hkbEventDrivenModifier
+        : (node.m_userData & 1) != 0 || skipped.Contains(node);
+
+    public void DefaultUpdate(hkbModifier node) => skipped.Add(node);
 }
 
 internal delegate void ModifierAction(ModifierPass pass, float delta, bool suppressed, bool publish);
@@ -37,8 +44,7 @@ internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,
     public void Run(ModifierPass pass, float delta, bool suppressed)
     {
         if (pass == ModifierPass.Deactivate && !live) return;
-        bool defaultUpdate = node is hkbModifierList or hkbEventDrivenModifier;
-        if (pass == ModifierPass.Update && defaultUpdate && context!.SkipUpdate.Contains(node)) return;
+        if (pass == ModifierPass.Update && context?.SkipUpdate(node) == true) return;
         bool previous = Enabled;
         if (read != null)
         {
@@ -52,7 +58,7 @@ internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,
         {
             if (!live) Lifetime(true, false);
             // AD21E0 sets bit 0; ACBF23 skips future updates and input copies.
-            if (defaultUpdate) context!.SkipUpdate.Add(node);
+            if (node is hkbModifierList or hkbEventDrivenModifier) context!.DefaultUpdate(node);
             action?.Invoke(pass, delta, suppressed, true);
         }
         else if (live) Lifetime(false, previous); // AEF315 publishes only on a falling edge.

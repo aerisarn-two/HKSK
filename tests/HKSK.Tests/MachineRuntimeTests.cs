@@ -227,7 +227,7 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
-    public void ListEnableAddsChildrenAfterUpdateThenStopsSamplingUntilReentry()
+    public void ClonedListSamplesOnEntryWhileAnInPlaceListCanStartUpdatingLater()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
         graph.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 2, m_toStateId = 0 }] };
@@ -251,11 +251,23 @@ public sealed class MachineRuntimeTests
         var words = Variables.Of(new hkbBehaviorGraph
             { m_data = new() { m_variableInfos = [new() { m_type = 0 }] } });
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
-        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        MotionClip Resolve(hkbClipGenerator g) => new(g.m_name, rig, new()
         {
             Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
             Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-        }), int.Parse);
+        });
+        var clone = new MachinePlayer(graph, words, Resolve, int.Parse);
+        words.Set(0, 1);
+        Assert.Empty(clone.Step(.125f, []).Timers);
+        Assert.Empty(clone.Step(.125f, []).Enables);
+        clone.Step(.125f, [1]);
+        var entered = clone.Step(.125f, [2]);
+        Assert.True(entered.Enables.First().Enabled);
+        Assert.Equal(.125f, Assert.Single(entered.Timers).Elapsed);
+        words.Set(0, 0);
+        Assert.Equal(7, Assert.Single(clone.Step(.125f, []).After).EventId);
+
+        var player = new MachinePlayer(graph, words, Resolve, int.Parse, cloneModifiers: false);
         Assert.Empty(player.Step(.125f, []).Timers);
         words.Set(0, 1);
         Assert.Empty(player.Step(.125f, []).Timers);
@@ -275,7 +287,7 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
-    public void CharacterListUsesGraphNameAndSkipsTheListUpdateAfterItsFirstEnabledStep()
+    public void CharacterListUsesGraphNameAndCopiesOnlyOnCloneActivation()
     {
         var graph = Machine();
         graph.m_states[0].m_generator = new hkbModifierGenerator
@@ -321,11 +333,12 @@ public sealed class MachineRuntimeTests
         }), int.Parse, properties: values);
         Assert.Throws<NotSupportedException>(() => Open(Properties.Empty));
         var player = Open(properties);
-        Assert.True(Assert.Single(player.Step(.125f, []).Enables).Enabled);
+        Assert.True(player.InitialEnables.First().Enabled);
+        Assert.Empty(player.Step(.125f, []).Enables);
         var second = player.Step(.125f, []);
         Assert.Empty(second.Enables);
         Assert.Equal(7, Assert.Single(second.After).EventId);
-        Assert.Single(Open(properties).Step(.125f, []).Enables);
+        Assert.Equal(player.InitialEnables, Open(properties).InitialEnables);
     }
 
     [Fact]
