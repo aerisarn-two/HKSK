@@ -1,0 +1,9 @@
+{
+  "initial": "walk clip",
+  "hz": 60,
+  "frames": 96,
+  "trace": true,
+  "compare": ["Independent", "Duration", "Markers"],
+  "inputs": { "walk clip": { "start": 1.1 } },
+  "changes": [{ "frame": 4, "to": "sneak clip", "effect": "sample" }]
+}

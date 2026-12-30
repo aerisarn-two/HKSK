@@ -1,0 +1,171 @@
+using HKFBX.Hkx;
+using HKFBX.Model;
+using HKSK.Behavior;
+using HKSK.Cache;
+using HKSK.Fbx;
+using HKSK.Havok;
+using HKSK.Model;
+using HKSK.Simulation;
+using HKX2;
+
+internal sealed class SkyrimProject
+{
+    private readonly ActorProject project;
+    private readonly string folder;
+    private readonly GraphEditor graph;
+    private readonly IHavokObject[] nodes;
+    public Skeleton Rig { get; }
+    public List<string> Bindings { get; } = [];
+    public HashSet<string> Additive { get; } = [];
+    public Dictionary<string, MovementBinding> Movements { get; } = [];
+    public TransitionEvents DefaultEvents => (TransitionEvents)project.ProjectFile!.Data.m_defaultEventMode;
+    private readonly Dictionary<string, float> values = [];
+    private readonly HashSet<string> used = [];
+    private bool resolve;
+
+    public SkyrimProject(string path, string cache, string? behavior)
+    {
+        folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var data = AnimationDataFile.Load(cache).Projects.Single(p =>
+            p.Stem.Equals(Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+        project = ActorProject.Open(data, projectHkx: path);
+        var character = project.Character ?? throw new InvalidDataException("Missing character.");
+        Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
+        graph = new GraphEditor(project.Behaviors.Single(b => behavior == null ||
+            Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase)).File);
+        nodes = graph.Reachable().ToArray();
+    }
+
+    private string Resolve(string stored) =>
+        HavokPath.Resolve(folder, stored) ?? throw new FileNotFoundException(stored);
+
+    public int Capacity(string machine) =>
+        nodes.OfType<hkbStateMachine>().Single(m => m.m_name == machine).m_maxSimultaneousTransitions;
+
+    public Fade Effect(string name)
+    {
+        var effects = nodes.OfType<hkbBlendingTransitionEffect>().Where(e => e.m_name == name).ToArray();
+        if (effects.Any(e => e.m_variableBindingSet?.m_bindings.Count > 0))
+            throw new NotSupportedException($"Provide a resolved effect for bound transition {name}.");
+        return effects.Select(Fade.FromEffect).Distinct().Single();
+    }
+
+    private float Value(hkbBindable node, string path, float stored)
+    {
+        var binding = node.m_variableBindingSet?.m_bindings.SingleOrDefault(b => b.m_memberPath == path);
+        if (!resolve || binding == null) return stored;
+        if (binding.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE || binding.m_bitIndex != -1)
+            throw new NotSupportedException($"Expected a scalar variable for {path}.");
+        var variable = graph.Strings.m_variableNames[binding.m_variableIndex];
+        used.Add(variable);
+        return values.TryGetValue(variable, out float value) && float.IsFinite(value) ? value :
+            throw new InvalidDataException($"Missing variable {variable} for {path}.");
+    }
+
+    private static void RequirePaths(hkbBindable? node, params string[] paths)
+    {
+        foreach (var b in node?.m_variableBindingSet?.m_bindings ?? [])
+            if (!paths.Contains(b.m_memberPath))
+                throw new NotSupportedException($"Unsupported binding {node!.GetType().Name}.{b.m_memberPath}.");
+    }
+
+    public MixPlan Subtree(string name, Dictionary<string, float> variables)
+    {
+        resolve = true;
+        foreach (var pair in variables) values.Add(pair.Key, pair.Value);
+        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        MixPlan Visit(hkbBlenderGenerator b)
+        {
+            if (!seen.Add(b)) throw new NotSupportedException($"Shared or cyclic generator {b.m_name}.");
+            if ((b.m_flags & ~(4 | 8 | 16 | 32)) != 0 || b.m_children.Count == 0)
+                throw new NotSupportedException($"Expected an independent blender: {b.m_name}, flags {b.m_flags}.");
+            RequirePaths(b, "blendParameter", "referencePoseWeightThreshold");
+            var keys = b.m_children.Select(c => Value(c, "weight", c.m_weight)).ToArray();
+            bool cyclic = (b.m_flags & 32) != 0;
+            var weights = (b.m_flags & 16) != 0
+                ? GeneratorBlend.Parametric(keys, Value(b, "blendParameter", b.m_blendParameter),
+                    cyclic ? b.m_minCyclicBlendParameter : null, cyclic ? b.m_maxCyclicBlendParameter : null)
+                : keys.Select(k => GeneratorBlend.Weight(k, (b.m_flags & 4) != 0)).ToArray();
+            List<MixItem> active = [];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var c = b.m_children[i];
+                RequirePaths(c, "weight", "worldFromModelWeight");
+                if (weights[i] == 0 && b.m_indexOfSyncMasterChild != i && (b.m_flags & 8) == 0)
+                {
+                    if (b.m_subtractLastChild && i == keys.Length - 1)
+                        throw new NotSupportedException($"Inactive subtractive child in {b.m_name}.");
+                    continue;
+                }
+                RequirePaths(c.m_boneWeights);
+                var g = c.m_generator ?? throw new InvalidDataException("Null blend child.");
+                var group = g is hkbBlenderGenerator child ? Visit(child) : null;
+                if (group == null && (g is not hkbClipGenerator || !seen.Add(g)))
+                    throw new NotSupportedException($"Shared or unsupported generator {g.m_name}: {g.GetType().Name}.");
+                active.Add(new(g.m_name, weights[i], Value(c, "worldFromModelWeight", c.m_worldFromModelWeight),
+                    c.m_boneWeights?.m_boneWeights.ToArray(), Group: group));
+            }
+            if (active.Count == 0) throw new NotSupportedException($"No active children in {b.m_name}.");
+            return new(active.ToArray(), Value(b, "referencePoseWeightThreshold", b.m_referencePoseWeightThreshold),
+                b.m_subtractLastChild);
+        }
+        return Visit(nodes.OfType<hkbBlenderGenerator>().Single(b => b.m_name == name));
+    }
+
+    public void CheckVariables()
+    {
+        var unused = values.Keys.Except(used).ToArray();
+        if (unused.Length != 0) throw new InvalidDataException($"Unused variables: {string.Join(", ", unused)}");
+    }
+
+    public MotionClip Read(string name)
+    {
+        var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
+        if (g.m_mode is not (0 or 1) || g.m_flags != 0 || g.m_cropStartAmountLocalTime != 0 ||
+            g.m_cropEndAmountLocalTime != 0 || g.m_enforcedDuration != 0)
+            throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
+        if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
+        else foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
+            Bindings.Add($"{name}.{b.m_memberPath}");
+        var animation = UncompressedAnimation.Read(Resolve(g.m_animationName), out var hint, out var embedded) ??
+            throw new NotSupportedException($"Expected an uncompressed animation: {name}.");
+        AnimatedReference? reference = embedded switch
+        {
+            null => null,
+            hkaDefaultAnimatedReferenceFrame f => new(f.m_duration, new(f.m_up.X, f.m_up.Y, f.m_up.Z),
+                f.m_referenceFrameSamples),
+            _ => throw new NotSupportedException($"Unsupported embedded motion on {name}.")
+        };
+        if (hint == 1) Additive.Add(name);
+        else if (hint != 0) throw new NotSupportedException($"Unsupported blend hint {hint} on {name}.");
+        var entry = project.Data.Block.Clips.SingleOrDefault(c => c.Name == name)
+            ?? throw new InvalidDataException($"Missing cache entry: {name}.");
+        // The agent looks up the clip name, even if the animation path points elsewhere.
+        var binding = AnimationMovement.Resolve(project.Data, entry);
+        Movements.Add(name, binding);
+        var movement = binding.Movement;
+        animation = animation with { RootMotion = movement.ToFbx() };
+        List<SyncPoint> points = [];
+        List<Cue> cues = [];
+        void Trigger(int id, double time, bool once)
+        {
+            string tag = graph.Strings.m_eventNames[id];
+            uint flags = graph.Data.m_eventInfos[id].m_flags;
+            if ((flags & 2) != 0) points.Add(new(tag, time == animation.Duration ? 0 : time));
+            if ((flags & 1) == 0) cues.Add(new(tag, time, once));
+        }
+        foreach (var t in g.m_triggers?.m_triggers ?? [])
+            if (!t.m_isAnnotation)
+                Trigger(t.m_event.m_id, t.m_acyclic ? t.m_localTime : Math.Clamp(
+                    t.m_localTime + (t.m_relativeToEndOfClip ? animation.Duration : 0), 0, animation.Duration), t.m_acyclic);
+        foreach (var annotation in animation.Annotations.SelectMany(a => a.Events))
+        {
+            int id = graph.EventIndex(annotation.Text);
+            if (id >= 0) Trigger(id, annotation.Time, false);
+        }
+        return new(name, Rig, animation, g.m_mode == 1, Value(g, "startTime", g.m_startTime),
+            Value(g, "playbackSpeed", g.m_playbackSpeed),
+            points.OrderBy(p => p.Time), cues, movement == null ? null : CacheSampler.FromBlock(movement),
+            reference);
+    }
+}

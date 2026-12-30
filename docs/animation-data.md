@@ -17,10 +17,9 @@ the game needs at once, before any file is open, are in this cache:
   announces at a time -- so the engine can bind a clip generator to a file by
   name, and combat, magic and the set data can know when `HitFrame` or
   `arrowRelease` falls without decoding the animation;
-- **the root motion of every animation**: where the root has travelled to and how
-  it has turned by the end. Skyrim's animations carry no extracted motion of their
-  own (`hkaAnimation.m_extractedMotion` is null on every shipped clip); this block
-  is the only place the travel exists. Combat measures an attack's reach from it
+- **movement blocks**: where the root has travelled to and how it has turned.
+  The animation-driven movement agent samples these independently of the
+  Havok animation's optional reference frame. Combat measures an attack's reach from the cache
   (§4.3), and the speed table was sampled from it.
 
 ## 1. Layout
@@ -232,10 +231,8 @@ the combat query above, three of them ask the actor's graph which clips are acti
   caller is slot 3 of **`MovementTweenerAgentAnimationDriven`** (`0x140797ed0`,
   vftable `0x1418b43b8`), which rotates the delta into the world by the actor's
   heading and hands it to the controller. That agent is what `AnimationDriven`
-  installs (`docs/animation-events.md` §2), so **a clip in animation-driven mode
-  moves the actor by this file's movement block and by nothing else** -- the Havok
-  animation's `extractedMotion` is null on every shipped clip and is never
-  consulted;
+  installs (`docs/animation-events.md` §2). Its input is the **cached movement
+  delta**; controller response determines the realized displacement;
 - `0x14053fd20`, `0x140540680` and their wrappers (`0x14053fa70`, `0x14053fbe0`)
   are end-of-clip queries -- the travel a clip will have made -- used by callers
   this pass did not name (`0x140783020`, `0x1407c51c0`, `0x1403b2230`, the
@@ -248,6 +245,30 @@ measured another. In motion-driven mode -- the controller's velocity from the
 movement type or, for the dragon in the air, from the flight follower
 (`docs/flight.md` §2) -- the block is not applied, and the shipped cruise clips
 accordingly carry none.
+
+### 4.4 Differential check on 1.7.104
+
+These are RVAs for the hashed executable in the [native checks](../tools/hksim/README.md#native-checks-skyrim-se-17104).
+`541600` calls `540550` to pack the curves with binary16 key times. `540780`
+rewrites the clip table; `53FA80` resolves project and clip to a movement block.
+The remap agrees on all 10,597 clip entries across 49 projects. A missing
+block is different from a valid stationary block: only the latter contributes
+weight to the average.
+
+`C436B0` → `BE1C00` collects playing clips. `5486E0` samples each block at
+`localTime - dt * rate` and `localTime`, clamping each time separately. It
+rotates the translation into the previous sample's frame and combines weighted
+deltas and angles. A pose fade can have a different movement weight: transition
+flags 1 and 4 select destination and source movement respectively.
+
+`Skyrim - Animations.bsa` has 6,113 null `hkaAnimation.m_extractedMotion`
+pointers and 13 non-null ones, all on dragon animations. `AEA3C0` can read that
+pointer to produce a generator delta. In an isolated test with those curves and
+the 15 referencing generators, clearing the pointer made that delta identity
+but left all 1,344 agent requests identical. Switching the same visitor entry
+to a stationary cache returned zero; removing the association returned unavailable.
+This tests the movement routine with the dragon data, not whether a dragon state
+installs that agent or how the controller responds.
 
 ## 5. Authoring
 

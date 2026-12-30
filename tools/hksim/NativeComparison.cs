@@ -1,0 +1,480 @@
+using System.Numerics;
+using System.Text.Json;
+using HKFBX.Model;
+using HKSK.Simulation;
+using HKX2;
+
+internal static class NativeComparison
+{
+    public static int Bank(string directory)
+    {
+        var bank = new MotionBank(directory);
+        using var reader = new BinaryReader(Console.OpenStandardInput());
+        if (Convert.ToHexStringLower(reader.ReadBytes(32)) != bank.Digest)
+            throw new InvalidDataException("Native bank digest mismatch.");
+        int frames = 0;
+        float translation = 0, rotation = 0, scale = 0;
+        string worst = "exact";
+        int requests = 0;
+        float travel = 0, angles = 0;
+        foreach (var name in bank.Names)
+        {
+            var source = bank.Read(name);
+            // Test the inclusive last sample, independent of wrapping policy.
+            var clip = new MotionClip(name, bank.Rig, source.Animation, loop: false);
+            for (int i = 0; i < clip.Animation.FrameCount * 2 - 1; i++)
+            {
+                var time = reader.ReadSingle();
+                var pose = clip.Generate(time, BoneTransform.Identity, BoneTransform.Identity);
+                frames++;
+                for (int j = 0; j < pose.Local.Length; j++)
+                {
+                    Vector4 Next() => new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    var p = Next();
+                    var q = Next();
+                    var s = Next();
+                    var a = pose.Local[j];
+                    float error = Vector3.Distance(a.Translation, new(p.X, p.Y, p.Z));
+                    if (error > translation) worst = $"{name}@{time:G6}/{bank.Rig.Bones[j].Name}";
+                    translation = Math.Max(translation, error);
+                    var b = new Quaternion(q.X, q.Y, q.Z, q.W);
+                    rotation = Math.Max(rotation, Math.Min((a.Rotation - b).Length(), (a.Rotation + b).Length()));
+                    scale = Math.Max(scale, Vector3.Distance(a.Scale, new(s.X, s.Y, s.Z)));
+                }
+            }
+            var motion = source.Animation.RootMotion;
+            var cache = new CacheSampler(motion, false, false);
+            for (int i = 1; i < clip.Animation.FrameCount; i++)
+            {
+                float local = reader.ReadSingle(), dt = reader.ReadSingle();
+                if (local != motion.Translations[i].Time || dt != source.Animation.FrameDuration)
+                    throw new InvalidDataException($"Movement sample grid mismatch: {name}/{i}.");
+                var request = AnimationMovement.Request([new(cache, local, 1, 1)], dt);
+                Vector3 Next() => new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                travel = Math.Max(travel, Vector3.Distance(request.Translation, Next()));
+                angles = Math.Max(angles, Vector3.Distance(request.Angles, Next()));
+                requests++;
+            }
+        }
+        if (reader.BaseStream.ReadByte() != -1) throw new InvalidDataException("Extra native data.");
+        Console.WriteLine($"59257 bank {bank.Digest}: {bank.Names.Count()} clips, {frames} samples, " +
+            $"{frames * bank.Rig.Count} transforms. Peak XYZ {translation:G6} ({worst}), quaternion {rotation:G6}, scale {scale:G6}");
+        Console.WriteLine($"32703 bank: {requests} dense movement steps. Peak XYZ {travel:G6}, angles {angles:G6}");
+        return translation < 2e-6 && rotation < 2e-6 && scale < 2e-6 && travel < 2e-6 && angles < 2e-6 ? 0 : 1;
+    }
+
+    public static int Run()
+    {
+        using var doc = JsonDocument.Parse(Console.OpenStandardInput());
+        var data = doc.RootElement;
+        Dictionary<string, (int Count, double Peak)> stats = [];
+        void Check(string name, double value, double expected, double period = 0)
+        {
+            var (count, peak) = stats.GetValueOrDefault(name);
+            double error = Math.Abs(value - expected);
+            if (period > 0) error = Math.Min(error, Math.Abs(error - period));
+            if (!double.IsFinite(error)) throw new InvalidDataException(name);
+            stats[name] = (count + 1, Math.Max(error, peak));
+        }
+        static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
+            .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
+        var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
+        {
+            Duration = (float)duration, TrackCount = 1, FrameCount = 2,
+            FrameDuration = (float)duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, points: points);
+        foreach (var row in data.GetProperty("curves").EnumerateArray())
+        {
+            var fade = new Fade(1, Curve: (BlendCurve)row[0].GetInt32());
+            Check("58448 curve", fade.Weight(row[1].GetDouble()), row[2].GetDouble());
+        }
+        foreach (var pair in data.GetProperty("pairs").EnumerateArray())
+        {
+            double b = pair.GetProperty("b").GetDouble();
+            double a = pair.GetProperty("a").GetDouble();
+            var pa = Points(pair.GetProperty("pa"));
+            var pb = Points(pair.GetProperty("pb"));
+            var map = new PhaseMap(a, pa, b, pb);
+            foreach (var row in pair.GetProperty("rows").EnumerateArray())
+            {
+                double t = row.GetProperty("t").GetDouble();
+                double target = map.At(t).Time;
+                Check("60047 local", target - b * Math.Floor(target / b), row.GetProperty("mapped").GetDouble(), b);
+                var parent = map.Parent(t, row.GetProperty("w").GetDouble());
+                Check("60046 duration", parent.Duration, row.GetProperty("duration").GetDouble());
+                Check("60046 local", parent.Local, row.GetProperty("local").GetDouble(), parent.Duration);
+                var points = Points(row.GetProperty("points"));
+                if (!points.Select(p => p.Name).SequenceEqual(map.Shared))
+                    throw new InvalidDataException("Common marker IDs differ.");
+                for (int i = 0; i < points.Length; i++)
+                    Check("60046 points", parent.Points[i].Time, points[i].Time);
+            }
+            var player = new MotionPlayer(Clip("A", a, pa), a * .81);
+            player.Transition(Clip("B", b, pb), new Fade(2, Timing.Markers));
+            var clocks = pair.GetProperty("clocks");
+            int step = 0;
+            foreach (var expected in clocks.EnumerateArray())
+            {
+                var frame = player.Step(1d / 30);
+                if ((++step == clocks.GetArrayLength()) != (player.ActiveTransitions == 0))
+                    throw new InvalidDataException($"Sync completion at step {step} differs.");
+                Check("composed clocks", frame.Clocks[^1].Local, expected[1].GetDouble(), b);
+                if (frame.Clocks.Length == 2)
+                    Check("composed clocks", frame.Clocks[0].Local, expected[0].GetDouble(), a);
+            }
+        }
+        foreach (var end in data.GetProperty("ends").EnumerateArray())
+        {
+            double dt = 1d / end.GetProperty("hz").GetInt32();
+            int steps = end.GetProperty("steps").GetInt32();
+            var player = new MotionPlayer(Clip("A", 2, []));
+            player.Transition(Clip("B", 1, []), new Fade(end.GetProperty("seconds").GetSingle()));
+            for (int i = 1; i <= steps; i++)
+            {
+                player.Step(dt);
+                Check("59955 done", player.ActiveTransitions == 0 ? 1 : 0, i == steps ? 1 : 0);
+            }
+        }
+        static BoneTransform Read(JsonElement row)
+        {
+            float[] a = row.Deserialize<float[]>()!;
+            return new(new(a[0], a[1], a[2]), new(a[4], a[5], a[6], a[7]), new(a[8], a[9], a[10]));
+        }
+        static GeneratorPose Pose(JsonElement values, bool additive = false)
+        {
+            var t = values.EnumerateArray().Select(Read).ToArray();
+            return new(t[0], t[1], t[2..], additive);
+        }
+        void Compare(string path, GeneratorPose pose, JsonElement result)
+        {
+            var native = Pose(result.GetProperty("tracks"), result.GetProperty("additive").GetBoolean());
+            if (native.Additive != pose.Additive) throw new InvalidDataException($"{path} additive flag");
+            ulong valid = result.GetProperty("valid").GetUInt64();
+            void Match(BoneTransform a, BoneTransform b, string track)
+            {
+                var error = Math.Max(Vector3.Distance(a.Translation, b.Translation),
+                    Math.Max(Vector3.Distance(a.Scale, b.Scale),
+                        Math.Min((a.Rotation - b.Rotation).Length(), (a.Rotation + b.Rotation).Length())));
+                Check($"{path} {track}", error, 0);
+            }
+            Match(pose.World, native.World, "world");
+            Match(pose.Extracted, native.Extracted, "motion");
+            for (int i = 0; i < native.Local.Length; i++)
+            {
+                if (pose.Has(i) != ((valid & (1UL << i)) != 0))
+                    throw new InvalidDataException($"{path} validity of bone {i}");
+                if (pose.Has(i)) Match(pose.Local[i], native.Local[i], "pose");
+            }
+        }
+        foreach (var row in data.GetProperty("clips").EnumerateArray())
+        {
+            var mapping = row.GetProperty("mapping").Deserialize<short[]>()!;
+            var skeleton = new Skeleton { Name = "bound", Bones = mapping.Select((_, i) =>
+                new Bone($"bone{i}", i - 1, BoneTransform.Identity)).ToArray() };
+            var clip = new MotionClip("bound", skeleton, new()
+            {
+                Duration = 1, TrackCount = mapping.Length, FrameCount = 5, TrackToBone = mapping,
+                FrameDuration = .25f, Transforms = row.GetProperty("keys").EnumerateArray().Select(Read).ToArray()
+            }, loop: false);
+            Compare("59257", clip.Generate(row.GetProperty("time").GetSingle(), Read(row.GetProperty("world")),
+                Read(row.GetProperty("delta")), row.GetProperty("scale").GetSingle()), row.GetProperty("result"));
+        }
+        foreach (var row in data.GetProperty("caches").EnumerateArray())
+        {
+            var times = row.GetProperty("times").Deserialize<float[]>()!;
+            bool origin = row.GetProperty("implicit").GetBoolean();
+            var sampler = new CacheSampler(new RootMotion
+            {
+                Translations = row.GetProperty("points").Deserialize<float[][]>()!.Select((p, i) =>
+                    new TranslationKey(times[i], new(p[0], p[1], p[2]))).ToArray(),
+                Rotations = row.GetProperty("rotations").Deserialize<float[][]>()!.Select((q, i) =>
+                    new RotationKey(times[i], new(q[1], q[2], q[3], q[0]))).ToArray()
+            }, origin, origin);
+            foreach (var values in row.GetProperty("samples").EnumerateArray())
+            {
+                float[] a = values.Deserialize<float[]>()!;
+                Check("32578 cache XYZ", Vector3.Distance(sampler.Translation(a[0]), new(a[1], a[2], a[3])), 0);
+                Check("32579 cache WXYZ", (sampler.Rotation(a[0]) - new Quaternion(a[5], a[6], a[7], a[4])).Length(), 0);
+            }
+        }
+        foreach (var row in data.GetProperty("clocks").EnumerateArray())
+        {
+            var cues = row.GetProperty("cues").EnumerateArray().Select((c, i) =>
+                new Cue(i.ToString(), c[0].GetSingle(), c[1].GetInt32() != 0)).Where(c => c.Name != "6");
+            var duration = row.GetProperty("duration").GetSingle();
+            var samples = row.GetProperty("reference").Deserialize<float[][]>();
+            var clip = new MotionClip("native", rig, Clip("test", duration, []).Animation,
+                row.GetProperty("loop").GetInt32() != 0, row.GetProperty("start").GetSingle(),
+                row.GetProperty("rate").GetSingle(), cues: cues, reference: samples == null ? null :
+                    new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))));
+            var clock = new ClipClock(clip);
+            int i = 0;
+            foreach (var dt in row.GetProperty("steps").EnumerateArray())
+            {
+                List<Crossing> events = [];
+                clock.Advance(dt.GetSingle(), (float)clip.Rate, events, row.GetProperty("scale").GetSingle());
+                var native = row.GetProperty("result")[i++];
+                Check("59253 time", clock.Local, native[0].GetSingle());
+                Check("59253 elapsed", clock.Elapsed, native[1].GetSingle());
+                Check("59253 finished", clock.Finished ? 1 : 0, native[2].GetInt32());
+                Check("59253 queued", events.Select(e => e.Event).SequenceEqual(
+                    native[3].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
+                var delta = Read(native[4]);
+                Check("59274 extracted XYZ", Vector3.Distance(delta.Translation, clock.Extracted.Translation), 0);
+                Check("59274 extracted quaternion", (delta.Rotation - clock.Extracted.Rotation).Length(), 0);
+            }
+        }
+        foreach (var run in data.GetProperty("reentries").EnumerateArray())
+        {
+            var clip = new MotionClip("self", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 5, FrameDuration = .25f,
+                Transforms = run.GetProperty("keys").EnumerateArray().Select(Read).ToArray()
+            }, run.GetProperty("loop").GetInt32() != 0, run.GetProperty("start").GetSingle(),
+                run.GetProperty("rate").GetSingle());
+            var clock = new ClipClock(clip, run.GetProperty("at").GetSingle());
+            var player = new MotionPlayer(clip, clock.Local, nativeClocks: true);
+            var modes = run.GetProperty("modes");
+            float dt = run.GetProperty("dt").GetSingle();
+            int i = 0;
+            foreach (var row in run.GetProperty("rows").EnumerateArray())
+            {
+                if (i < modes.GetArrayLength())
+                {
+                    var mode = (Reentry)modes[i][0].GetInt32();
+                    float seconds = modes[i][1].GetSingle();
+                    clock.Reenter(mode, seconds);
+                    player.Transition(clip, new(seconds, Reentry: mode));
+                }
+                i++;
+                clock.Advance(dt, (float)clip.Rate, []);
+                var frame = player.Step(dt);
+                Check("59490 time", frame.Clocks.Single().Local, row.GetProperty("local").GetSingle());
+                Check("59490 elapsed", clock.Elapsed, row.GetProperty("elapsed").GetSingle());
+                var echoes = row.GetProperty("echoes");
+                if (echoes.GetArrayLength() != clock.Echoes.Count) throw new InvalidDataException("Echo count");
+                for (int j = 0; j < echoes.GetArrayLength(); j++)
+                {
+                    Check("AE9230 offset", clock.Echoes[j].Offset, echoes[j][0].GetSingle());
+                    Check("AE9230 weight", clock.Echoes[j].Weight, echoes[j][1].GetSingle());
+                    Check("AE9230 slope", clock.Echoes[j].Slope, echoes[j][2].GetSingle());
+                }
+                Compare("59278 echo", new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local),
+                    row.GetProperty("pose"));
+            }
+        }
+        foreach (var row in data.GetProperty("collections").EnumerateArray())
+        {
+            int flags = row.GetProperty("flags").GetInt32(), i = 0;
+            var rows = row.GetProperty("rows");
+            foreach (var c in row.GetProperty("children").EnumerateArray())
+            {
+                var entry = AnimationMovement.Collect(new(null, c[0].GetSingle(), c[1].GetSingle(), 1, c[4].GetInt32() != 0),
+                    row.GetProperty("offset").GetSingle(), GeneratorBlend.Weight(c[2].GetSingle(), (flags & 4) != 0),
+                    c[3].GetSingle(), (flags & 8) != 0);
+                if (entry is not { } collected) continue;
+                var e = collected.Motion;
+                float[] a = rows[i++].Deserialize<float[]>()!;
+                Check("65237 rate", e.Rate, a[0]);
+                Check("65237 pose weight", collected.PoseWeight, a[1]);
+                Check("65237 movement weight", e.Weight, a[2]);
+                Check("65237 prediction", e.LocalTime, a[3]);
+                Check("65237 mirror", e.Mirrored ? 1 : 0, a[4]);
+            }
+            if (i != rows.GetArrayLength()) throw new InvalidDataException("Playing entry count differs.");
+        }
+        foreach (var row in data.GetProperty("eventMasks").EnumerateArray())
+        {
+            var fade = new Fade(1, Events: (TransitionEvents)row[0].GetInt32());
+            bool same = row[2].GetBoolean();
+            var (from, to) = fade.EventMask((TransitionEvents)row[1].GetInt32(), same);
+            Check("59491 event mask", to ? 0 : 1, row[3].GetInt32());
+            if (!same) Check("59491 event mask", from ? 0 : 1, row[4].GetInt32());
+        }
+        foreach (var row in data.GetProperty("stacks").EnumerateArray())
+        {
+            var player = new MotionPlayer(Clip("0", 2, []), nativeClocks: true);
+            int i = 0;
+            foreach (var layer in row.GetProperty("layers").EnumerateArray())
+            {
+                var target = Clip((++i).ToString(), 2, []);
+                var root = layer[3].GetInt32() switch { 1 => RootSource.To, 4 => RootSource.From, _ => RootSource.Blend };
+                player.Transition(target, new(1, Curve: (BlendCurve)layer[2].GetInt32(), Root: root), entry: .125*i);
+                player.SetRate(target, 1 + .25*i);
+                player.Step(.125);
+            }
+            var stack = player.Collect(_ => null, row.GetProperty("offset").GetSingle());
+            var expected = row.GetProperty("rows");
+            if (stack.Length != expected.GetArrayLength()) throw new InvalidDataException("Transition stack size.");
+            for (int j = 0; j < stack.Length; j++)
+            {
+                var e = stack[j];
+                Check("65237 stack rate", e.Motion.Rate, expected[j][0].GetSingle());
+                Check("65237 stack pose", e.PoseWeight, expected[j][1].GetSingle());
+                Check("65237 stack movement", e.Motion.Weight, expected[j][2].GetSingle());
+                Check("65237 stack prediction", e.Motion.LocalTime, expected[j][3].GetSingle());
+            }
+        }
+        var movement = data.GetProperty("movement");
+        var curves = movement.GetProperty("curves").EnumerateArray().Select(c =>
+        {
+            var times = c.GetProperty("times").Deserialize<float[]>()!;
+            var origin = c.GetProperty("origin").GetBoolean();
+            return new CacheSampler(new RootMotion
+            {
+                Translations = c.GetProperty("xyz").Deserialize<float[][]>()!.Select((p, i) =>
+                    new TranslationKey(times[i], new(p[0], p[1], p[2]))).ToArray(),
+                Rotations = c.GetProperty("wxyz").Deserialize<float[][]>()!.Select((q, i) =>
+                    new RotationKey(times[i], new(q[1], q[2], q[3], q[0]))).ToArray()
+            }, origin, origin);
+        }).ToArray();
+        foreach (var row in movement.GetProperty("rows").EnumerateArray())
+        {
+            var entries = row.GetProperty("entries").EnumerateArray().Select(e =>
+                new PlayingMotion(curves.ElementAtOrDefault(e[0].GetInt32()), e[1].GetSingle(),
+                    e[2].GetSingle(), e[3].GetSingle(), e[4].GetInt32() != 0)).ToArray();
+            var request = AnimationMovement.Request(entries, row.GetProperty("dt").GetSingle(),
+                row.GetProperty("scale").GetSingle() * .01f);
+            var a = row.GetProperty("result").Deserialize<float[]>()!;
+            Check("32703 available", request.Available ? 1 : 0, a[0]);
+            Check("32703 translation", Vector3.Distance(request.Translation, new(a[1], a[2], a[3])), 0);
+            Check("32703 angles", Vector3.Distance(request.Angles, new(a[4], a[5], a[6])), 0);
+        }
+        bool stock = data.TryGetProperty("stock", out var archive);
+        if (stock)
+        {
+            var cache = HKSK.Cache.AnimationDataFile.Parse(archive.GetProperty("cache").Deserialize<string[]>()!);
+            foreach (var table in archive.GetProperty("projects").EnumerateArray())
+            {
+                var p = cache.Projects.Single(p => p.Name == table.GetProperty("name").GetString());
+                var dense = table.GetProperty("dense").Deserialize<int[]>()!;
+                if (dense.Length != p.Block.Clips.Count) throw new InvalidDataException(p.Name);
+                for (int i = 0; i < dense.Length; i++)
+                    Check("32585 dense index", AnimationMovement.Resolve(p, p.Block.Clips[i]).DenseIndex, dense[i]);
+                var requests = table.GetProperty("requests").EnumerateArray();
+                foreach (var movementBlock in p.Movements!.Movements)
+                {
+                    var sampler = CacheSampler.FromBlock(movementBlock);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        if (!requests.MoveNext()) throw new InvalidDataException(p.Name);
+                        var a = requests.Current.Deserialize<float[]>()!;
+                        var r = AnimationMovement.Request([new(sampler, a[0], 1, 1)], 1f / 30);
+                        Check("32584 -> 32703 stock XYZ", Vector3.Distance(r.Translation, new(a[1], a[2], a[3])), 0);
+                        Check("32584 -> 32703 stock angles", Vector3.Distance(r.Angles, new(a[4], a[5], a[6])), 0);
+                    }
+                }
+                if (requests.MoveNext()) throw new InvalidDataException(p.Name);
+            }
+            var project = cache.Projects.Single(p => p.Stem == "DragonProject");
+            float dt = archive.GetProperty("dt").GetSingle();
+            foreach (var item in archive.GetProperty("cases").EnumerateArray())
+            {
+                var name = item.GetProperty("clip").GetString()!;
+                var binding = AnimationMovement.Resolve(project, project.Block.Clips.Single(c => c.Name == name));
+                if (binding.CacheIndex != item.GetProperty("slot").GetInt32() || binding.Movement == null)
+                    throw new InvalidDataException($"Missing or mismatched movement slot for {name}");
+                var sampler = CacheSampler.FromBlock(binding.Movement);
+                foreach (var row in item.GetProperty("rows").EnumerateArray())
+                {
+                    var request = AnimationMovement.Request([new(sampler, row[0].GetSingle(), 1, 1)], dt);
+                    float[] a = row[1].Deserialize<float[]>()!;
+                    Check("32703 Dragon XYZ", Vector3.Distance(request.Translation, new(a[0], a[1], a[2])), 0);
+                    Check("32703 Dragon angles", Vector3.Distance(request.Angles, new(a[3], a[4], a[5])), 0);
+                }
+            }
+        }
+        foreach (var row in data.GetProperty("weights").EnumerateArray())
+        {
+            int flags = row.GetProperty("flags").GetInt32(), master = row.GetProperty("master").GetInt32();
+            float[] keys = row.GetProperty("keys").Deserialize<float[]>()!;
+            var w = (flags & 16) == 0 ? keys.Select(k => GeneratorBlend.Weight(k, (flags & 4) != 0)).ToArray()
+                : GeneratorBlend.Parametric(keys, row.GetProperty("at").GetSingle(),
+                    (flags & 32) == 0 ? null : -1, (flags & 32) == 0 ? null : 1);
+            for (int i = 0; i < w.Length; i++)
+            {
+                Check("60040 weights", w[i], row.GetProperty("values")[i].GetSingle());
+                bool active = w[i] != 0 || master == i || (flags & 8) != 0;
+                Check("59534 active", active ? 1 : 0, row.GetProperty("active")[i].GetInt32());
+            }
+        }
+        foreach (var row in data.GetProperty("blends").EnumerateArray())
+        {
+            var children = row.GetProperty("children").EnumerateArray().Select(c => new BlendChild(
+                Pose(c.GetProperty("tracks"), c.GetProperty("additive").GetBoolean()), c.GetProperty("weight").GetSingle(),
+                c.GetProperty("world").GetSingle(), c.GetProperty("mask").Deserialize<float[]>())).ToArray();
+            var reference = row.GetProperty("reference").EnumerateArray().Select(Read).ToArray();
+            var pose = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle(),
+                row.GetProperty("subtract").GetBoolean());
+            Compare("59528 " + row.GetProperty("types").GetString(), pose, row.GetProperty("result"));
+        }
+        foreach (var chain in data.GetProperty("transitions").EnumerateArray())
+        {
+            var pose = Pose(chain.GetProperty("source"));
+            int depth = 0;
+            foreach (var row in chain.GetProperty("layers").EnumerateArray())
+            {
+                var fade = Fade.FromEffect(new hkbBlendingTransitionEffect
+                {
+                    m_blendCurve = row.GetProperty("curve").GetSByte(), m_flags = row.GetProperty("flags").GetUInt16()
+                });
+                pose = GeneratorBlend.Transition(pose, Pose(row.GetProperty("dest")), fade,
+                    row.GetProperty("age").GetSingle(), row.GetProperty("remaining").GetSingle(),
+                    row.GetProperty("offset").GetSingle(), row.GetProperty("same").GetBoolean());
+                Compare($"59952 depth {++depth}", pose, row.GetProperty("result"));
+            }
+        }
+        foreach (var row in data.GetProperty("retirements").EnumerateArray())
+        {
+            int done = row.GetProperty("done").GetInt32(), detached = row.GetProperty("detached").GetInt32();
+            var effects = row.GetProperty("targets").EnumerateArray().Select((id, i) =>
+                new ActiveEffect(id.GetInt32(), (done & (1 << i)) != 0, detached != i)).ToArray();
+            Check("59398 retired", MotionPlayer.RetiredPrefix(effects), row.GetProperty("retired").GetInt32());
+        }
+        foreach (var row in data.GetProperty("modifiers").EnumerateArray())
+        {
+            static LegFeedback Leg(JsonElement a) => new(new(a[0].GetSingle(), a[1].GetSingle(),
+                a[2].GetSingle(), a[3].GetSingle()), a[4].GetSingle(), a[5].GetInt32() != 0, a[6].GetInt32() != 0);
+            int enabled = row.GetProperty("enabled").GetInt32();
+            var modifiers = row.GetProperty("gains").EnumerateArray().Select((g, i) =>
+                new FootControl((enabled & (1 << i)) != 0, g.Deserialize<float[]>()!, new LegFeedback[4])).ToArray();
+            var result = FootControls.Apply(new(Enumerable.Repeat(.125f, 12).ToArray(), .5f),
+                row.GetProperty("order").EnumerateArray().Select(i => modifiers[i.GetInt32()]),
+                row.GetProperty("feedback").EnumerateArray().Select(Leg).ToArray(), row.GetProperty("offset").GetSingle());
+            Check("60056 fraction", result.Fraction, row.GetProperty("fraction").GetSingle());
+            for (int i = 0; i < 12; i++)
+                Check("60056 controls", result.Gains[i], row.GetProperty("output")[i].GetSingle());
+            for (int i = 0; i < modifiers.Length; i++)
+                for (int j = 0; j < modifiers[i].Legs.Length; j++)
+                    Check("60056 legs", modifiers[i].Legs[j] == Leg(row.GetProperty("legs")[i][j]) ? 1 : 0, 1);
+        }
+        foreach (var row in data.GetProperty("poses").EnumerateArray())
+        {
+            var a = Read(row.GetProperty("a"));
+            var b = Read(row.GetProperty("b"));
+            var w = row.GetProperty("w").GetSingle();
+            var blended = MotionClip.Blend(a, b, w);
+            var native = Read(row.GetProperty("result"));
+            Check("64112 position", Vector3.Distance(blended.Translation, native.Translation), 0);
+            Check("64112 quaternion", (blended.Rotation - native.Rotation).Length(), 0);
+            Check("64112 scale", Vector3.Distance(blended.Scale, native.Scale), 0);
+            var clip = new MotionClip("sample", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2,
+                FrameDuration = 1, Transforms = [a, b]
+            }, loop: false);
+            var sampled = new MotionPlayer(clip, w).Snapshot().Local[0];
+            var key = Read(row.GetProperty("sample"));
+            Check("65508 position", Vector3.Distance(sampled.Translation, key.Translation), 0);
+            Check("65508 quaternion", Math.Min((sampled.Rotation - key.Rotation).Length(),
+                (sampled.Rotation + key.Rotation).Length()), 0);
+            Check("65508 scale", Vector3.Distance(sampled.Scale, key.Scale), 0);
+        }
+        Console.WriteLine($"PE {data.GetProperty("sha256")}");
+        foreach (var (key, stat) in stats)
+            Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
+        return stats.Count == (stock ? 89 : 84) && stats.All(s => s.Value.Count > 0 &&
+            s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+}

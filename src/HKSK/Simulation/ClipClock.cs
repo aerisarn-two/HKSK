@@ -1,0 +1,140 @@
+using HKFBX.Model;
+
+namespace HKSK.Simulation;
+
+public readonly record struct PoseEcho(float Offset, float Weight, float Slope);
+
+/// <summary>Ordinary single/loop playback, positive rates. AE 59253 with default animation control.</summary>
+public sealed class ClipClock
+{
+    private readonly MotionClip clip;
+    private readonly List<PoseEcho> echoes = new(2);
+    public IReadOnlyList<PoseEcho> Echoes => echoes;
+    public float Local { get; private set; }
+    public float Elapsed { get; private set; }
+    public long Cycles { get; private set; }
+    public bool Finished { get; private set; }
+    public BoneTransform Extracted { get; private set; } = BoneTransform.Identity;
+
+    public ClipClock(MotionClip clip, double? start = null)
+    {
+        this.clip = clip;
+        double time = start ?? clip.Start;
+        if (!(time >= 0 && time <= clip.Duration)) throw new ArgumentOutOfRangeException(nameof(start));
+        Local = (float)time;
+    }
+
+    // AE 59490 -> ACE230 -> AE9230. One generator, one event clock.
+    // Echoes are offsets sampled by 59278, not extra playing entries.
+    public void Reenter(Reentry mode, float seconds)
+    {
+        if (!Enum.IsDefined(mode) || !(seconds >= 0 && float.IsFinite(seconds)))
+            throw new ArgumentOutOfRangeException();
+        if (mode == Reentry.Continue || (mode == Reentry.Default && clip.Loop)) return;
+        float duration = clip.Animation.Duration, start = (float)clip.Start;
+        float offset = Local - start;
+        if (offset < 0) offset += duration;
+        Local = start == duration ? 0 : start;
+        Elapsed = 0;
+        Cycles = 0;
+        Finished = false;
+        Extracted = BoneTransform.Identity;
+        if (mode == Reentry.Reset || seconds == 0)
+        {
+            echoes.Clear();
+            return;
+        }
+        float sum = 0;
+        int weakest = 0;
+        for (int i = 0; i < echoes.Count; i++)
+        {
+            var e = echoes[i];
+            float shift = e.Offset + offset;
+            if (clip.Loop && shift > duration) shift -= duration;
+            echoes[i] = e with { Offset = shift };
+            sum += e.Weight;
+            if (e.Weight < echoes[weakest].Weight) weakest = i;
+        }
+        PoseEcho next = new(offset, 1 - sum, -1 / seconds);
+        if (echoes.Count < 2) echoes.Add(next);
+        else if (echoes[weakest].Weight < next.Weight) echoes[weakest] = next;
+    }
+
+    internal void Sample(BoneTransform[] pose, float weight)
+    {
+        if (echoes.Count == 0)
+        {
+            clip.Sample(Local, pose, weight, resolved: true);
+            return;
+        }
+        var sums = new GeneratorBlend.Sum[pose.Length];
+        var sample = new BoneTransform[pose.Length];
+        float total = 0;
+        for (int i = 0; i <= echoes.Count; i++)
+        {
+            bool current = i == echoes.Count;
+            float w = current ? 1 - total : echoes[i].Weight;
+            float time = current ? Local : Local + echoes[i].Offset;
+            float duration = clip.Animation.Duration;
+            if (time > duration) time = clip.Loop ? time - (int)(time / duration) * duration : duration;
+            clip.Sample(time, sample, 1, resolved: true);
+            for (int j = 0; j < pose.Length; j++) sums[j].Add(sample[j], w);
+            total += w;
+        }
+        for (int j = 0; j < pose.Length; j++)
+        {
+            var value = sums[j].Finish(BoneTransform.Identity, 0);
+            pose[j] = weight == 1 ? value : MotionClip.Blend(pose[j], value, weight);
+        }
+    }
+
+    public void Advance(float dt, float rate, List<Crossing> events, float scale = 1)
+    {
+        if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
+            throw new ArgumentOutOfRangeException();
+        float delta = dt * Math.Max(.001f, rate);
+        float end = Local + delta, duration = clip.Animation.Duration;
+        float elapsed = Elapsed + delta;
+        if (!float.IsFinite(elapsed + end)) throw new ArgumentOutOfRangeException(nameof(dt));
+        // BF61F0 keeps the endpoint when exactly equal, but truncates the
+        // quotient when greater (including exact multiples of the period).
+        int wraps = clip.Loop && end > duration ? checked((int)(end / duration)) : 0;
+        if (wraps > 10000) throw new InvalidOperationException("Excessive cycle count.");
+        if (wraps != 0) end -= wraps * duration;
+        if (!clip.Loop && end >= duration) end = duration;
+        bool done = !clip.Loop && end == duration;
+        if (clip.Cues.Count > 0)
+        {
+            // 59270/59272: native trigger-array order per segment. Include
+            // the right endpoint only on a wrap or single-play completion.
+            if (!Finished)
+                for (int i = 0; i <= wraps; i++)
+                {
+                    float a = i == 0 ? Local : 0, b = i == wraps ? end : duration;
+                    foreach (var cue in clip.Cues)
+                    {
+                        float t = (float)cue.Time;
+                        if (!cue.Once && a <= t && (t < b || (t == b && (i < wraps || done))))
+                            events.Add(new(clip.Name, cue.Name, cue.Time));
+                    }
+                }
+            // 59271 runs after regular triggers on a separate elapsed clock.
+            foreach (var cue in clip.Cues)
+                if (cue.Once && Elapsed <= (float)cue.Time && (float)cue.Time < elapsed)
+                    events.Add(new(clip.Name, cue.Name, cue.Time));
+        }
+        Extracted = !Finished && clip.Reference != null ?
+            clip.Reference.Delta(Local, end, wraps, scale) : BoneTransform.Identity;
+        Local = end;
+        Elapsed = elapsed;
+        Cycles += wraps;
+        Finished = done;
+        for (int i = echoes.Count - 1; i >= 0; i--)
+        {
+            var e = echoes[i];
+            float w = e.Weight + dt * e.Slope;
+            if (w <= 0) echoes.RemoveAt(i);
+            else echoes[i] = e with { Weight = w };
+        }
+    }
+}

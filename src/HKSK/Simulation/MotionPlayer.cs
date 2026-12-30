@@ -1,0 +1,445 @@
+using System.Numerics;
+using HKFBX.Model;
+using HKX2;
+
+namespace HKSK.Simulation;
+
+public enum Timing { Independent, Duration, Markers }
+/// <summary>Overrides track 0 and the agent's movement weight, independently of track 1.</summary>
+public enum RootSource { Blend, From, To }
+public enum Reentry { Default, Continue, Reset, Blend }
+public enum TransitionEvents { Default, Both, IgnoreFrom, IgnoreTo }
+
+/// <summary>Resolved values, not variable bindings. Use null for a hard cut.</summary>
+public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
+    BlendCurve Curve = BlendCurve.BLEND_CURVE_SMOOTH, RootSource Root = RootSource.Blend,
+    Reentry Reentry = Reentry.Default, double StartFraction = 0, TransitionEvents Events = TransitionEvents.Default)
+{
+    public static Fade FromEffect(hkbBlendingTransitionEffect effect)
+    {
+        int flags = effect.m_flags;
+        if (effect.m_endMode != 0 || (flags & ~7) != 0 || (flags & 5) == 5)
+            throw new NotSupportedException($"Unsupported transition settings: {effect.m_name}");
+        return new(effect.m_duration, (flags & 2) != 0 ? Timing.Markers : Timing.Independent,
+            (BlendCurve)effect.m_blendCurve, (flags & 1) != 0 ? RootSource.To :
+            (flags & 4) != 0 ? RootSource.From : RootSource.Blend,
+            (Reentry)effect.m_selfTransitionMode, effect.m_toGeneratorStartTimeFraction,
+            (TransitionEvents)effect.m_eventMode);
+    }
+
+    /// <summary>AE 59491 and B1B7F0. A shared generator is enumerated once, never suppressed.</summary>
+    public (bool From, bool To) EventMask(TransitionEvents project, bool same = false) =>
+        (same ? TransitionEvents.Both : Events == TransitionEvents.Default ? project : Events) switch
+        {
+            TransitionEvents.IgnoreFrom => (false, true),
+            TransitionEvents.IgnoreTo => (true, false),
+            TransitionEvents.Default or TransitionEvents.Both => (true, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(project))
+        };
+
+    public double Weight(double age)
+    {
+        if (Seconds == 0) return age == 0 ? 0 : 1;
+        double t = Math.Clamp(age / Seconds, 0, 1);
+        return Evaluate(t);
+    }
+
+    internal float PoseWeight(float age, float remaining, float offset)
+    {
+        float total = age + remaining;
+        return total == 0 ? 0 : (float)Evaluate(Math.Min(age + offset, total) / total);
+    }
+
+    internal float PredictedWeight(float age, float offset)
+    {
+        float total = age + ((float)Seconds - age);
+        return total == 0 ? 0 : (float)Evaluate(Math.Clamp((age + offset) / total, 0, 1));
+    }
+
+    private double Evaluate(double t)
+    {
+        return Curve switch
+        {
+            BlendCurve.BLEND_CURVE_LINEAR => t,
+            BlendCurve.BLEND_CURVE_SMOOTH => t * t * (3 - 2 * t),
+            BlendCurve.BLEND_CURVE_LINEAR_TO_SMOOTH => t * (1 + t * (1 - t)),
+            BlendCurve.BLEND_CURVE_SMOOTH_TO_LINEAR => t * t * (2 - t),
+            _ => throw new NotSupportedException(Curve.ToString())
+        };
+    }
+}
+
+public readonly record struct ClockSample(string Clip, double Local, double Weight, double Rate);
+public readonly record struct Crossing(string Clip, string Event, double Local, bool Suppressed = false);
+public readonly record struct PlayingClip(string Clip, float PoseWeight, PlayingMotion Motion);
+public readonly record struct ActiveEffect(int? TargetState, bool Done, bool LinkedToPrevious = true);
+public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] Model,
+    Matrix4x4 Root, ClockSample[] Clocks, IReadOnlyList<Crossing> Crossings)
+{
+    public Vector3 World(int bone) => Vector3.Transform(Model[bone].Translation, Root);
+    /// <summary>Generator tracks for a step with an identity input world. Null for analytical clocks.</summary>
+    public BoneTransform? WorldFromIdentity { get; init; }
+    public BoneTransform? Extracted { get; init; }
+}
+
+/// <summary>
+/// Driven, fixed-step pose player. A new transition blends the whole still
+/// live chain into its target. The caller supplies accepted transitions;
+/// there is no event routing, actor AI, collision or IK in this layer.
+/// </summary>
+public sealed class MotionPlayer
+{
+    private sealed class Layer(MotionClip clip, double time)
+    {
+        public readonly MotionClip Clip = clip;
+        public double Time = time, Weight, Share, Speed, Before, Rate = clip.Rate;
+        public float Age;
+        public Fade? Fade;
+        public PhaseMap? Link;
+        public double? FixedWeight;
+        public int Master = -1;
+        public int? TargetState;
+        public ClipClock? Clock;
+    }
+
+    private readonly List<Layer> layers = [];
+    private readonly int limit;
+    private readonly bool nativeClocks;
+    private Matrix4x4 root = Matrix4x4.Identity;
+    public Skeleton Rig { get; }
+    public double Time { get; private set; }
+    public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
+    public int ActiveTransitions => layers.Count - 1;
+    public TransitionEvents DefaultEvents { get; init; }
+
+    public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
+    {
+        if (capacity is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(capacity));
+        if (start.HasValue && !(start >= 0 && start <= initial.Duration))
+            throw new ArgumentOutOfRangeException(nameof(start));
+        Rig = initial.Rig;
+        limit = capacity;
+        this.nativeClocks = nativeClocks;
+        layers.Add(Create(initial, start ?? initial.Start));
+    }
+
+    private Layer Create(MotionClip clip, double start)
+    {
+        var layer = new Layer(clip, start);
+        if (nativeClocks)
+        {
+            layer.Clock = new(clip, start);
+            layer.Time = layer.Clock.Local;
+        }
+        return layer;
+    }
+
+    /// <summary>AE 65237 leaf input, before the next update. Caller resolves the prediction offset.</summary>
+    public PlayingMotion Playing(CacheSampler? cache, float offset, float weight = 1, bool mirrored = false)
+    {
+        if (layers.Count != 1 || layers[0].Clock is not { } clock)
+            throw new InvalidOperationException("Expected one native clip clock.");
+        return new(cache, clock.Local + offset, (float)layers[0].Rate, weight, mirrored);
+    }
+
+    /// <summary>AE 65237, active independent transition stack. Visit destinations newest first.</summary>
+    public PlayingClip[] Collect(Func<MotionClip, CacheSampler?> cache, float offset)
+    {
+        if (!nativeClocks || !float.IsFinite(offset))
+            throw new InvalidOperationException("Expected native clocks and a finite prediction offset.");
+        var result = new PlayingClip[layers.Count];
+        float pose = 1, motion = 1;
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            var l = layers[i];
+            var fade = l.Fade;
+            float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
+            float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
+            result[layers.Count - 1 - i] = new(l.Clip.Name, pose * w,
+                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m));
+            pose *= 1 - w;
+            motion *= 1 - m;
+        }
+        return result;
+    }
+
+    /// <summary>A two-child blend, useful for testing one interval of a speed ladder.</summary>
+    public static MotionPlayer Blend(MotionClip a, MotionClip b, double weight, Timing timing, int master = -1)
+    {
+        if (!(weight >= 0 && weight <= 1) || master is < -1 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(weight));
+        var player = new MotionPlayer(a);
+        player.Transition(b, new Fade(1, timing));
+        player.layers[1].FixedWeight = weight;
+        player.layers[1].Master = master;
+        return player;
+    }
+
+    /// <summary>Supply a resolved speed for every active instance of this clip until changed.</summary>
+    public void SetRate(MotionClip clip, double rate)
+    {
+        if (!(rate > 0 && double.IsFinite(rate))) throw new ArgumentOutOfRangeException(nameof(rate));
+        if (!layers.Any(l => l.Clip == clip)) throw new ArgumentException("Inactive clip.");
+        foreach (var l in layers)
+            if (l.Clip == clip) l.Rate = rate;
+    }
+
+    /// <summary>Change the resolved second-child weight of a live two-child blender.</summary>
+    public void SetBlendWeight(double weight)
+    {
+        if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weight));
+        if (layers.Count < 2 || layers[1].FixedWeight == null)
+            throw new InvalidOperationException("No active two-child blender.");
+        layers[1].FixedWeight = weight;
+    }
+
+    public void Transition(MotionClip destination, Fade? fade, IReadOnlyCollection<string>? markers = null,
+        double? entry = null, int? targetState = null)
+    {
+        if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
+        if (markers != null && fade?.Timing != Timing.Markers)
+            throw new ArgumentException("Marker selection requires marker synchronization.");
+        if (entry.HasValue && (fade?.Timing != Timing.Independent || !(entry >= 0 && entry <= destination.Duration)))
+            throw new ArgumentException("Invalid independent destination time.");
+        if (fade == null)
+        {
+            layers.Clear();
+            layers.Add(Create(destination, destination.Start));
+            return;
+        }
+        if (!(fade.Seconds >= 0 && fade.Seconds <= float.MaxValue) ||
+            !(fade.StartFraction >= 0 && fade.StartFraction <= 1) ||
+            !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Timing) ||
+            !Enum.IsDefined(fade.Root) || !Enum.IsDefined(fade.Reentry) || !Enum.IsDefined(fade.Events))
+            throw new ArgumentException("Invalid blending effect.");
+        Layer previous = layers[^1];
+        if (nativeClocks && layers.Count == 1 && destination == previous.Clip &&
+            fade.Timing == Timing.Independent && entry == null && fade.StartFraction == 0)
+        {
+            previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds);
+            previous.Time = previous.Clock.Cycles * destination.Duration + previous.Clock.Local;
+            return;
+        }
+        var next = Create(destination, entry ?? (fade.StartFraction == 0 ? destination.Start :
+            destination.Duration * fade.StartFraction));
+        next.Fade = fade;
+        next.TargetState = targetState;
+        var active = layers.FindLast(l => l.Clip == destination);
+        if (nativeClocks && (fade.Timing != Timing.Independent || active != null))
+            throw new NotSupportedException("Native clip clocks require independent, distinct active generators.");
+        if (fade.Timing != Timing.Independent)
+        {
+            if (!previous.Clip.Loop || !destination.Loop)
+                throw new NotSupportedException("Sync requires two cyclic clips.");
+            IEnumerable<SyncPoint> Points(MotionClip c) => fade.Timing == Timing.Markers
+                ? c.Points.Where(p => markers == null || markers.Contains(p.Name)) : [];
+            next.Link = new(previous.Clip.Duration, Points(previous.Clip), destination.Duration, Points(destination));
+            if (markers != null && next.Link.Shared.Count != markers.Count)
+                throw new ArgumentException("Expected distinct markers present in both clips.");
+            next.Time = destination.Local(next.Link.At(previous.Time).Time);
+        }
+        else if (active != null && (fade.Reentry == Reentry.Continue ||
+            (fade.Reentry == Reentry.Default && destination.Loop)))
+        {
+            if (layers.Count == 1) return; // identical generators share a clock and emit each cue once
+            next.Time = active.Time;
+            next.Rate = active.Rate;
+        }
+        if (active != null && fade.Reentry == Reentry.Reset)
+            active.Time = next.Time;
+        if (ActiveTransitions == limit) Retire(1);
+        layers.Add(next);
+    }
+
+    private void Retire(int count)
+    {
+        layers.RemoveRange(0, count);
+        layers[0].Link = null;
+        layers[0].Fade = null;
+        layers[0].FixedWeight = null;
+        layers[0].Master = -1;
+    }
+
+    /// <summary>AE 59398 → 59384. Oldest first. Unknown state IDs never imply equality.</summary>
+    public static int RetiredPrefix(ReadOnlySpan<ActiveEffect> effects)
+    {
+        for (int i = effects.Length - 1; i >= 0; i--)
+        {
+            if (!effects[i].Done && (i + 1 == effects.Length || effects[i + 1].LinkedToPrevious)) continue;
+            int count = i + 1;
+            if (effects[i].TargetState is int id)
+                while (count < effects.Length && effects[count].TargetState == id) count++;
+            return count;
+        }
+        return 0;
+    }
+
+    private void Weights(double offset)
+    {
+        double remaining = 1;
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            Layer l = layers[i];
+            l.Weight = l.FixedWeight ?? (l.Fade is { Seconds: > 0 } fade
+                ? fade.PoseWeight(l.Age, (float)fade.Seconds - l.Age, (float)offset)
+                : l.Fade?.Weight(l.Age + (float)offset) ?? 1);
+            l.Share = l.Weight * remaining;
+            remaining *= 1 - l.Weight;
+        }
+    }
+
+    // Work in seconds of the first clock of each linked group. Slopes
+    // convert to each child's local seconds. Split at every marker so that
+    // a large step and many small ones agree for constant blend weights.
+    private void Advance(int first, int end, double dt)
+    {
+        if (end == first + 1)
+        {
+            var l = layers[first];
+            l.Time += dt * l.Rate;
+            if (!l.Clip.Loop) l.Time = Math.Min(l.Time, l.Clip.Duration);
+            return;
+        }
+        int parts = 0;
+        while (dt > 1e-12)
+        {
+            if (++parts > 10000) throw new InvalidOperationException("Excessive sync subdivisions.");
+            double slope = 1, boundary = double.PositiveInfinity;
+            double duration = 1 / layers[first].Rate;
+            layers[first].Speed = 1;
+            for (int i = first + 1; i < end; i++)
+            {
+                var l = layers[i];
+                var segment = l.Link!.At(layers[i - 1].Time);
+                boundary = Math.Min(boundary, segment.Remaining / slope);
+                slope *= segment.Slope;
+                l.Speed = slope;
+                // AE 59960 uses linear progress for the sync weights, not
+                // the blend curve used later by the pose generator.
+                double w = l.Master >= 0 ? l.Master : l.FixedWeight ??
+                    (l.Fade!.Seconds == 0 ? 0 : Math.Min(1, l.Age / l.Fade.Seconds));
+                duration = duration * (1 - w) + w * slope / l.Rate;
+            }
+            double amount = Math.Min(dt / duration, boundary);
+            for (int i = first; i < end; i++) layers[i].Time += amount * layers[i].Speed;
+            dt -= amount * duration;
+        }
+    }
+
+    public PoseFrame Step(double dt)
+    {
+        if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        Weights(dt);
+        foreach (var l in layers) l.Before = l.Time;
+        List<Crossing> events = [];
+        Span<bool> suppressed = stackalloc bool[layers.Count];
+        bool inherited = true;
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            var (from, to) = layers[i].Fade?.EventMask(DefaultEvents) ?? (true, true);
+            suppressed[i] = !inherited || !to;
+            inherited &= from;
+        }
+        for (int i = 0; i < layers.Count;)
+        {
+            if (layers[i].Clock is { } clock)
+            {
+                var layer = layers[i];
+                int firstEvent = events.Count;
+                clock.Advance((float)dt, (float)layer.Rate, events);
+                if (suppressed[i])
+                    for (int j = firstEvent; j < events.Count; j++)
+                        events[j] = events[j] with { Suppressed = true };
+                i++;
+                layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
+                continue;
+            }
+            int end = i + 1;
+            while (end < layers.Count && layers[end].Link != null) end++;
+            Advance(i, end, dt);
+            i = end;
+        }
+        Span<ActiveEffect> effects = stackalloc ActiveEffect[ActiveTransitions];
+        var delta = BoneTransform.Identity;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var l = layers[i];
+            var clip = l.Clip;
+            l.Speed = (l.Time - l.Before) / dt;
+            if (l.Clock == null && clip.Cues.Count > 0)
+            {
+                double a = Math.Floor(l.Before / clip.Duration);
+                double b = Math.Floor(l.Time / clip.Duration);
+                if (b - a > 10000) throw new InvalidOperationException("Excessive cycle count.");
+                for (double cycle = a; cycle <= b; cycle++)
+                    foreach (var cue in clip.Cues)
+                    {
+                        if (cycle > 0 && (cue.Once || !clip.Loop)) continue;
+                        double t = cycle * clip.Duration + cue.Time;
+                        if (t > l.Before && t <= l.Time) events.Add(new(clip.Name, cue.Name, cue.Time, suppressed[i]));
+                    }
+            }
+            delta = MotionClip.Blend(delta, clip.Delta(l.Before, l.Time), (float)l.Weight);
+            if (l.FixedWeight == null && l.Fade != null)
+            {
+                // UpdateSync (59962, END_MODE_NONE) refreshes remaining time
+                // before Update (59961) advances the two float fields.
+                float remaining = (float)l.Fade.Seconds - l.Age - (float)dt;
+                l.Age += (float)dt;
+                effects[i - 1] = new(l.TargetState, remaining <= 0);
+            }
+        }
+        LastDelta = delta;
+        root = MotionClip.Matrix(delta) * root;
+        int retire = RetiredPrefix(effects);
+        if (retire > 0) Retire(retire);
+        Time += dt;
+        return Snapshot(events);
+    }
+
+    public PoseFrame Snapshot() => Snapshot([]);
+
+    private PoseFrame Snapshot(IReadOnlyList<Crossing> events)
+    {
+        Weights(0);
+        var local = new BoneTransform[Rig.Count];
+        var clocks = new ClockSample[layers.Count];
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var l = layers[i];
+            double time = l.Clock?.Local ?? l.Clip.Local(l.Time);
+            if (l.Clock != null) l.Clock.Sample(local, (float)l.Weight);
+            else l.Clip.Sample(time, local, (float)l.Weight, resolved: true);
+            clocks[i] = new(l.Clip.Name, time, l.Share, l.Speed);
+        }
+        var frame = Frame(Rig, Time, local, root, clocks, events);
+        if (!nativeClocks) return frame;
+        var world = layers[0].Clock!.Extracted;
+        var motion = world;
+        foreach (var l in layers.Skip(1))
+        {
+            var delta = l.Clock!.Extracted;
+            world = l.Fade!.Root switch
+            {
+                RootSource.From => world,
+                RootSource.To => delta,
+                _ => MotionClip.Blend(world, delta, (float)l.Weight)
+            };
+            motion = MotionClip.Blend(motion, delta, (float)l.Weight);
+        }
+        return frame with { WorldFromIdentity = world, Extracted = motion };
+    }
+
+    internal static PoseFrame Frame(Skeleton rig, double time, BoneTransform[] local, Matrix4x4 root,
+        ClockSample[] clocks, IReadOnlyList<Crossing> events)
+    {
+        var model = new Matrix4x4[rig.Count];
+        for (int i = 0; i < rig.Count; i++)
+        {
+            int parent = rig.Bones[i].ParentIndex;
+            model[i] = MotionClip.Matrix(local[i]);
+            if (parent >= 0) model[i] *= model[parent];
+        }
+        return new(time, local, model, root, clocks, events);
+    }
+}

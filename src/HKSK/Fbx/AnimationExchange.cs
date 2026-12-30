@@ -521,12 +521,9 @@ public sealed partial class AnimationExchange
     /// Drops any reference frame the template brought with it.
     /// </summary>
     /// <remarks>
-    /// A new animation is built from an existing one, which carries more than
-    /// curves. Almost no Skyrim animation has an extracted motion -- 1,196 of
-    /// 1,200 sampled from the game have none, because the travel is in the cache
-    /// -- but if the template is one of the few that does, the imported
-    /// animation would inherit a reference frame belonging to a different
-    /// animation and move by it.
+    /// A template with a reference frame (for example a dragon take-off)
+    /// would otherwise supply an unrelated generator delta. The actor's
+    /// animation-driven movement request comes from AnimationData separately.
     /// </remarks>
     private static void ClearExtractedMotion(string path)
     {
@@ -546,26 +543,6 @@ public sealed partial class AnimationExchange
         HKX2.Util.WriteHKX(root, HKX2.HKXHeader.SkyrimSE(), stream);
     }
 
-    /// <summary>
-    /// Takes the root motion back out of the root bone's track.
-    /// </summary>
-    /// <remarks>
-    /// In Skyrim an animation's root bone does not move: of 1,200 animations
-    /// sampled from the game, 1,196 carry no extracted motion at all, and the
-    /// root track of a run that travels 251 units sits at the origin for every
-    /// frame. The travel lives in the cache, and the game applies it.
-    ///
-    /// FBX has nowhere to put that, so the exporter drives the root bone with it
-    /// -- an animator needs to see the travel. Reading it back therefore finds it
-    /// twice: once as the root bone's animation and once as root motion. Left
-    /// alone, the imported animation carries the travel <em>and</em> the cache
-    /// records it, and the actor moves twice as far.
-    ///
-    /// So it is subtracted here, which returns the root to where Skyrim keeps
-    /// it. For an animation that came from the game this yields exactly the
-    /// original static root; for one an animator moved by hand it moves all the
-    /// travel into the root motion, which is where it belongs.
-    /// </remarks>
     /// <summary>The rig a project's animations are bound to, where it can be read.</summary>
     private static HkFbx.Skeleton? Rig(ActorProject project)
     {

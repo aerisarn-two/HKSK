@@ -1,0 +1,320 @@
+"""Differential checks against isolated AE 1.7.104 routines, without launching the game."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_WRITE, UcError
+from unicorn import x86_const as x
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "exe-re"))
+from pe import PE
+from native_tracks import bank_samples, track_vectors
+from native_movement import Movement
+
+SHA = "30af638e6b0fa0d310985eb71e97e77bd5a0c3b22a6bf47baffcd59ed1a12ac7"
+STACK = 0x10fff8
+RETURN = 0x120000
+TLS = 0x121000
+A, B, OUT = 0x130000, 0x130100, 0x130200
+EFFECT, CONTEXT, GRAPH, INFOS = 0x131000, 0x132000, 0x133000, 0x134000
+
+
+def bits(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+class Native:
+    def __init__(self, path):
+        pe = PE(path)
+        if hashlib.sha256(pe.d).hexdigest() != SHA:
+            raise ValueError("Expected the verified 1.7.104 unpacked executable")
+        base = self.base = pe.image_base
+        for table, tag, generate, sync in (
+            (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
+            (0x19de110, "hkbBlenderGenerator", 0xb01df0, 0xb01e50),
+            (0x19e3418, "hkbClipGenerator", 0xae87d0, 0xae8d00),
+            (0x19de798, "hkbModifierGenerator", 0xb03d40, 0xb03f00),
+            (0x19e37f0, "hkbStateMachine", 0xaf3710, 0xaf3740),
+        ):
+            if base + table not in pe.rtti_vftables(tag):
+                raise ValueError(tag)
+            for slot, function in ((0x17, generate), (0x19, sync)):
+                if pe.qword(base + table + 8 * slot) != base + function:
+                    raise ValueError((tag, slot))
+        for tag, table, function in (("hkbModifierList", 0x19e0e00, 0xb137c0),
+                                     ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
+            if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
+                raise ValueError(tag)
+        for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940)):
+            if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
+                raise ValueError(("hkbStateMachine", slot))
+        for slot, function in ((5, 0xb1b7c0), (9, 0xb1b7f0), (0x1a, 0xadc050), (0x1c, 0xb1ba40),
+                               (0x20, 0xb1baa0)):
+            if pe.qword(base + 0x19e2d88 + 8 * slot) != base + function:
+                raise ValueError(slot)
+        if base + 0x1a0b998 not in pe.rtti_vftables("hkaInterleavedUncompressedAnimation"):
+            raise ValueError("Interleaved animation table")
+        if (base + 0x1a0bb88 not in pe.rtti_vftables("hkaSplineCompressedAnimation") or
+                pe.qword(base + 0x1a0bb88 + 104) != base + 0xbfbaf0):
+            raise ValueError("Spline extracted motion slot")
+        for slot, function in ((3, 0xc4a170), (4, 0xc4a1b0), (8, 0xc4ab10), (10, 0xc4ab50)):
+            if pe.qword(base + 0x1a0b998 + 8 * slot) != base + function:
+                raise ValueError(slot)
+        if (base + 0x1a0c048 not in pe.rtti_vftables("hkaDefaultAnimatedReferenceFrame") or
+                pe.qword(base + 0x1a0c048 + 24) != base + 0xc512e0 or
+                pe.qword(base + 0x1a0c048 + 32) != base + 0xc513c0 or
+                pe.qword(base + 0x1a0b998 + 104) != base + 0xbfbaf0 or
+                base + 0x1a09e38 not in pe.rtti_vftables("hkaDefaultAnimationControl") or
+                pe.qword(base + 0x1a09e38 + 32) != base + 0xbf61f0 or
+                pe.qword(base + 0x19e3418 + 40) != base + 0xae8210 or
+                pe.qword(base + 0x19e3418 + 0xd8) != base + 0xae9230 or
+                pe.qword(base + 0x1a08ea0 + 40) != base + 0xbe1c00):
+            raise ValueError("Clip update/collection slots")
+        for site, dest in ((0xb01e17, 0xb21d20), (0xb22765, 0xb236f0), (0xb22b54, 0xb23790),
+                           (0xae8355, 0xaea1b0), (0xae83aa, 0xaea3c0), (0xaea235, 0xaea5c0),
+                           (0xae841b, 0xae9b60), (0xae8485, 0xae9d30), (0xae9bcd, 0xae9f10),
+                           (0xc5139b, 0xaa46d0), (0xaa46f3, 0x15a98ee), (0xaa4705, 0x15a98e8),
+                           (0xbc1801, 0xbcfbc0), (0xbcfbe2, 0xbdfcb0), (0xbdfcf1, 0xc43270),
+                           (0xc43411, 0xc436b0), (0xc4393b, 0xb236f0), (0xc439fc, 0xc436b0),
+                           (0xc444de, 0xad7280), (0xc44592, 0xc436b0), (0xc44485, 0xc436b0),
+                           (0xb0194a, 0xb027f0), (0xb02822, 0xb028e0), (0xb02997, 0xb02d20),
+                           (0xb02867, 0xb236f0), (0xb1b90f, 0xb002f0),
+                           (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
+                           (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
+                           (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
+                           (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
+                           (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
+                           (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
+                           (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
+                           (0xaf5e4d, 0xaf56f0), (0xaf5e96, 0xaf56f0), (0xaf7091, 0xaf71c0),
+                           (0xaf7ce0, 0xaf71c0), (0xaf7418, 0xaf7730), (0xaf76e9, 0xaf7e60),
+                           (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
+                           (0x5487f0, 0xbc1770), (0x5488c8, 0x53fa80), (0x53fab9, 0x5414f0),
+                           (0x53f7b6, 0x541600), (0x53f7ce, 0x540780), (0x541e04, 0x540550),
+                           (0x54062f, 0xfde800), (0x540706, 0xfde800),
+                           (0x5405fc, 0xcde250), (0x5406c3, 0xcde250),
+                           (0x548978, 0x53ff70), (0x54898a, 0x53ff70), (0x548a3c, 0x53ffc0),
+                           (0x548a4d, 0x53ffc0), (0x548a90, 0x549fa0), (0x548a9d, 0x2fbdf0),
+                           (0x548ac6, 0xedf800), (0xedf88a, 0xef2d40), (0x548c42, 0x2e6f30),
+                           (0x53ff82, 0x5400c0), (0x53ffd7, 0x540360), (0x5404dd, 0xef8b30),
+                           (0xb22815, 0xb24f70), (0xb22a3f, 0xb23f30),
+                           (0xb1b7c3, 0xb1bff0), (0xb1bfde, 0xb1c160),
+                           (0xb1ba33, 0xb1bab0), (0xb1ba03, 0xb29c00),
+                           (0xb29d44, 0xad7280), (0xb1bd71, 0xb26820),
+                           (0xb0212a, 0xb26820), (0xb1be6b, 0xb26de0),
+                           (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
+                           (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
+                           (0xc4a3e2, 0xc4ac00)):
+            op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
+            if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
+                raise ValueError(hex(site))
+        self.stack = STACK
+        u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
+        # Map just the relevant instructions, constants and globals.
+        for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bb000),
+                       (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
+                       (0xacd000, 0xacf000), (0x15a9000, 0x15aa000),
+                       (0xb00000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2a000),
+                       (0xb0a000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0x19e0000, 0x19e1000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
+                       (0xaf2000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c1000),
+                       (0xae8000, 0xaeb000), (0xb1d000, 0xb1e000), (0xbf0000, 0xbf1000),
+                       (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
+                       (0x541000, 0x542000), (0x548000, 0x54b000), (0x2fb000, 0x2fc000),
+                       (0x2e6000, 0x2e7000), (0xce2000, 0xce3000), (0x1a21000, 0x1a22000),
+                       (0xedf000, 0xee0000), (0xef2000, 0xef3000), (0x1a48000, 0x1a49000),
+                       (0x181a000, 0x181b000), (0x18e9000, 0x18ea000), (0x1b5c000, 0x1b5d000),
+                       (0x31e0000, 0x31e1000), (0x20c2000, 0x20c3000),
+                       (0xbf6000, 0xbf7000), (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
+                       (0x1a08000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
+                       (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
+                       (0xae7000, 0xae8000), (0x19de000, 0x19df000), (0xadd000, 0xae0000),
+                       (0xbfb000, 0xbfc000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0d000),
+                       (0x17f3000, 0x17f5000), (0xaa4000, 0xaa5000),
+                       (0x1a49000, 0x1a4a000), (0xef8000, 0xef9000), (0xfde000, 0xfdf000),
+                       (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
+                       (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
+                       (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
+                       (0xaa6000, 0xaa8000), (0xad7000, 0xad8000), (0xadc000, 0xadd000),
+                       (0xbf1000, 0xbf2000), (0x183d000, 0x183e000),
+                       (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
+                       (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
+                       (0x17c8000, 0x17c9000), (0x325a000, 0x325b000), (0x20bc000, 0x20bd000)]:
+            offset = pe.va2off(base + lo)
+            u.mem_map(base + lo, hi - lo, UC_PROT_READ | UC_PROT_EXEC)
+            if offset is not None and offset < len(pe.d):
+                u.mem_write(base + lo, pe.d[offset:offset + hi - lo])
+        u.mem_map(0x100000, 0x40000)
+        u.mem_write(base + 0x17c8418, struct.pack("<Q", RETURN + 16))
+        u.mem_write(RETURN + 16, b"\x48\xb8" + struct.pack("<Q", TLS) + b"\xc3")
+        u.mem_write(TLS + 16, struct.pack("<QQQQ", 8192, TLS + 0x1000, TLS + 0x3000, 0))
+        u.mem_write(TLS + 0x58, struct.pack("<Q", TLS + 0x80))
+        u.mem_write(TLS + 0x80, struct.pack("<QQQ", TLS + 0x80, 0, RETURN + 32))
+        # Refuse any real heap dependency (non-null pointer or nonzero size).
+        u.mem_write(RETURN + 32, b"\x4c\x09\xc2\x75\x01\xc3\xcc")
+        u.mem_write(base + 0x17c8a28, struct.pack("<Q", RETURN + 48))
+        # Win64 memset: save rdi, rep stosb, return original pointer.
+        u.mem_write(RETURN + 48, bytes.fromhex("57 4889cf 4989c9 4c89c1 89d0 f3aa 4c89c8 5f c3"))
+        u.mem_write(TLS + 8, struct.pack("<Q", TLS + 0x3000))
+        u.mem_write(base + 0x17c8a38, struct.pack("<Q", RETURN + 80))
+        u.mem_write(RETURN + 80, bytes.fromhex("57 56 4889cf 4889c8 4889d6 4c89c1 f3a4 5e 5f c3"))
+        # CRT initializer for the extracted-motion fallback at B23063.
+        u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+        self.call(0xcb020)
+        u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ)
+        if struct.unpack("<12f", u.mem_read(base + 0x325a8b0, 48))[:11] != (0,0,0,0,0,0,0,1,1,1,1):
+            raise ValueError("Missing identity transform initialization")
+        self.movement = Movement(self)
+
+    def call(self, rva, rcx=0, rdx=0, r8=0, r9=0, xmm0=0, xmm1=0, xmm2=0, xmm3=0, limit=50000):
+        u = self.u
+        u.mem_write(STACK, struct.pack("<Q", RETURN))
+        for reg, value in ((x.UC_X86_REG_RSP, STACK), (x.UC_X86_REG_RCX, rcx),
+                           (x.UC_X86_REG_RDX, rdx), (x.UC_X86_REG_R8, r8), (x.UC_X86_REG_R9, r9),
+                           (x.UC_X86_REG_XMM0, bits(xmm0)), (x.UC_X86_REG_XMM1, bits(xmm1)),
+                           (x.UC_X86_REG_XMM2, bits(xmm2)), (x.UC_X86_REG_XMM3, bits(xmm3))):
+            u.reg_write(reg, value)
+        try:
+            u.emu_start(self.base + rva, RETURN, count=limit)
+        except UcError as e:
+            raise RuntimeError(f"{rva:x}: {e} at {u.reg_read(x.UC_X86_REG_RIP)-self.base:x}") from e
+        if (u.reg_read(x.UC_X86_REG_RIP) != RETURN or
+                struct.unpack("<Q", u.mem_read(TLS + 24, 8))[0] != TLS + 0x1000):
+            raise RuntimeError("Instruction limit or unbalanced scratch allocator")
+        return struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff))[0]
+
+    def offset(self, value):
+        self.u.mem_write(STACK + 40, struct.pack("<f", value))
+
+    def info(self, addr, duration, points, time):
+        data = bytearray(80)
+        for i, (event, at) in enumerate(points):
+            struct.pack_into("<if", data, 8 * i, event, at)
+        struct.pack_into("<fffBB", data, 64, 1 / duration, time, 1, len(points), 1)
+        self.u.mem_write(addr, bytes(data))
+
+    def pair(self, a, b, t, weight):
+        self.info(A, *a, t)
+        self.info(B, *b, 0)
+        mapped = self.call(0xb26de0, rdx=A, r8=B, xmm0=t)
+        self.u.mem_write(OUT, bytes(80))
+        self.u.mem_write(OUT + 128, struct.pack("<QQff", A, B, 1 - weight, weight))
+        self.u.mem_write(STACK + 40, struct.pack("<QQ", 1, OUT))
+        self.call(0xb26820, OUT + 128, 2, OUT + 144)
+        result = self.u.mem_read(OUT, 80)
+        freq, local, speed, count = struct.unpack_from("<fffB", result, 64)
+        return dict(mapped=mapped, duration=1/freq, local=local, speed=speed,
+                    points=[struct.unpack_from("<if", result, 8*i) for i in range(count)])
+
+    def blend(self, angle, sign, w):
+        a = [1, 2, 3, 0, 0, 0, 0, 1, 1, 1, 1, 0]
+        b = [-2, 3, 8, 0, 0, sign*math.sin(angle/2), 0, sign*math.cos(angle/2), 1, 2, .5, 0]
+        self.u.mem_write(A, struct.pack("<12f", *a))
+        self.u.mem_write(B, struct.pack("<12f", *b))
+        self.u.mem_write(STACK + 40, struct.pack("<Q", OUT))
+        self.call(0xbf1d70, 1, A, B, xmm3=w)
+        result = struct.unpack("<12f", self.u.mem_read(OUT, 48))
+        # SampleTracks on a two-key, single-track clip without float curves.
+        self.u.mem_write(A, struct.pack("<24f", *a, *b))
+        self.u.mem_write(B, bytes(0x58))
+        self.u.mem_write(B, struct.pack("<Q8xIfI", self.base + 0x1a0b998, 1, 1, 1))
+        self.u.mem_write(B + 0x38, struct.pack("<QII", A, 2, 2))
+        self.u.mem_write(OUT, bytes(48))
+        self.u.mem_write(STACK + 40, bytes(8))
+        self.call(0xc4a170, B, r8=OUT, xmm1=w)
+        return dict(a=a, b=b, w=w, result=result, sample=struct.unpack("<12f", self.u.mem_read(OUT, 48)))
+
+    def replay(self, a, b, seconds=2, hz=30, sync=True):
+        # Minimal graph: two precomputed child sync records and one effect.
+        # The children inherit the empty SetLocalTime slot; observe their
+        # sync records, not clip generation. Supply a real hkPointerMap.
+        put = lambda addr, fmt, *values: self.u.mem_write(addr, struct.pack("<" + fmt, *values))
+        self.u.mem_write(EFFECT, bytes(0x4000))
+        put(CONTEXT, "Q", CONTEXT + 0x100)
+        put(CONTEXT + 0x158, "Q", GRAPH)
+        put(GRAPH + 0x98, "QQ", GRAPH + 0x200, GRAPH + 0x210)
+        put(GRAPH + 0x200, "Q", INFOS)
+        put(GRAPH + 0x210, "QII", GRAPH + 0x300, 3, 7)
+        self.u.mem_write(GRAPH + 0x300, b"\xff" * 128)
+        left, right, parent = INFOS, INFOS + 144, INFOS + 288
+        self.info(left, *a, a[0]*.81)
+        self.info(right, *b, 0)
+        for index, node in enumerate((EFFECT + 0x210, EFFECT + 0x420, EFFECT)):
+            put(node, "Q", self.base + 0x19e2d88)
+            put(GRAPH + 0x300 + 16 * ((node >> 4) & 7), "QQ", node, index)
+            put(INFOS + 144*index + 0x58, "Q", node)
+            put(INFOS + 144*index + 0x85, "B", 1)
+        put(EFFECT + 0x50, "ffH", seconds, 0, 2 if sync else 0)
+        put(EFFECT + 0x60, "QQ", EFFECT + 0x210, EFFECT + 0x420)
+        put(EFFECT + 0x80, "f", seconds)
+        clocks = []
+        for i in range(math.ceil(seconds * hz) + 3):
+            self.call(0xb1ba30, EFFECT, CONTEXT)
+            self.call(0xb1b7c0, EFFECT, CONTEXT, xmm2=1/hz)
+            if sync:
+                local, = struct.unpack("<f", self.u.mem_read(parent + 68, 4))
+                pair = [self.call(0xb26de0, rdx=parent, r8=child, xmm0=local) for child in (left, right)]
+                for child, value in zip((left, right), pair):
+                    put(child + 68, "f", value)
+                clocks.append(pair)
+            self.call(0xb1ba40, EFFECT)
+            if self.u.reg_read(x.UC_X86_REG_AL):
+                return dict(steps=i + 1, clocks=clocks, seconds=seconds, hz=hz)
+        raise ValueError("Effect did not finish")
+
+
+def vectors(native):
+    curves = [[curve, i/256, native.call(0xad7280, rcx=curve, xmm1=i/256)]
+              for curve in range(4) for i in range(257)]
+    cases = [
+        ((2, []), (1, [])),
+        ((41/30, [(1, 0)]), (1.500709176, [(1, .55)])),
+        ((1, [(1, .1), (2, .4)]), (2, [(2, .25), (1, 1.5)])),
+        ((2, [(1, .25), (3, .35), (2, 1.25)]), (1, [(1, .125), (2, .875)])),
+        ((1, [(1, .1)]), (2, [(2, .5)])),
+        ((1, [(i, i/8) for i in range(8)]), (1.5, [((i+2)%8, i*1.5/8) for i in range(8)])),
+    ]
+    pairs = []
+    for (da, pa), (db, pb) in cases:
+        rows = []
+        for i in range(65):
+            t = da * i/65
+            w = (i % 5) / 4
+            rows.append(dict(t=t, w=w, **native.pair((da, pa), (db, pb), t, w)))
+        pairs.append(dict(a=da, b=db, pa=pa, pb=pb, rows=rows,
+                          clocks=native.replay((da, pa), (db, pb))["clocks"]))
+    poses = [native.blend(angle, sign, i/16) for angle in (.1, 1.3, 2.9)
+             for sign in (-1, 1) for i in range(17)]
+    ends = [native.replay(*cases[0], seconds, hz, False)
+            for seconds in (0, .01, .045, .1, .16, .18, .2, .5, 1, 2) for hz in (30, 60, 120)]
+    return dict(sha256=SHA, curves=curves, pairs=pairs, poses=poses, ends=ends,
+                movement=native.movement.vectors(), **track_vectors(native))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("dll", type=Path)
+    parser.add_argument("--bank", type=Path, help="Also compare every key and an interior sample per interval")
+    parser.add_argument("--stock", type=Path, help="Check embedded vs cached motion in Skyrim - Animations.bsa")
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Run without -O: fixture invariants must be checked")
+    native = Native(args.exe)
+    result = vectors(native)
+    if args.stock:
+        from native_stock import stock
+        result["stock"] = stock(native, args.stock)
+    subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
+                   input=json.dumps(result, allow_nan=False), text=True)
+    if args.bank:
+        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+            bank_samples(native, args.bank, stream)
+            stream.seek(0)
+            subprocess.run(["dotnet", str(args.dll), "--verify-bank", str(args.bank)], check=True, stdin=stream)

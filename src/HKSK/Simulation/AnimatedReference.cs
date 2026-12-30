@@ -1,0 +1,66 @@
+using System.Numerics;
+using HKFBX.Model;
+
+namespace HKSK.Simulation;
+
+/// <summary>Embedded hkaDefaultAnimatedReferenceFrame, distinct from AnimationData.</summary>
+public sealed class AnimatedReference
+{
+    private readonly Vector4[] samples;
+    private readonly Vector3 up;
+    public float Duration { get; }
+
+    public AnimatedReference(float duration, Vector3 up, IEnumerable<Vector4> values)
+    {
+        samples = values.ToArray();
+        if (!(duration > 0 && float.IsFinite(duration) && Math.Abs(up.LengthSquared() - 1) < .001f)
+            || samples.Length < 2 || samples.Any(s => !float.IsFinite(s.LengthSquared())))
+            throw new InvalidDataException("Invalid default animated reference frame.");
+        Duration = duration;
+        this.up = up;
+    }
+
+    public BoneTransform Sample(float time)
+    {
+        if (!float.IsFinite(time)) throw new ArgumentOutOfRangeException(nameof(time));
+        Vector4 v;
+        if (time >= Duration) v = samples[^1];
+        else if (time < 0) v = samples[0];
+        else
+        {
+            float key = time / (Duration / (samples.Length - 1));
+            int i = Math.Min((int)key, samples.Length - 2);
+            float w = key - i;
+            v = samples[i] * (1 - w) + samples[i + 1] * w;
+        }
+        return new(new(v.X, v.Y, v.Z), Quaternion.CreateFromAxisAngle(up, v.W), Vector3.One);
+    }
+
+    // AE 65606 uses q*v*conjugate(q) with the unit-quaternion simplification.
+    private static Vector3 Rotate(Quaternion q, Vector3 v)
+    {
+        Vector3 u = new(q.X, q.Y, q.Z);
+        float dot = u.X*v.X + u.Y*v.Y + u.Z*v.Z;
+        return 2 * (Vector3.Cross(u, v) * q.W + ((q.W*q.W - .5f) * v + dot * u));
+    }
+
+    public BoneTransform Delta(float from, float to, int wraps, float scale = 1)
+    {
+        if (wraps is < 0 or > 10000 || !(scale > 0 && float.IsFinite(scale)))
+            throw new ArgumentOutOfRangeException();
+        var a = Sample(from);
+        var b = Sample(to);
+        if (wraps > 0)
+        {
+            var cycle = Sample(Duration);
+            var diff = cycle.Rotation - b.Rotation;
+            bool hold = MathF.Abs(diff.X) <= .001f && MathF.Abs(diff.Y) <= .001f &&
+                MathF.Abs(diff.Z) <= .001f && MathF.Abs(diff.W) <= .001f;
+            for (int i = 0; i < wraps; i++)
+                b = new(cycle.Translation + Rotate(cycle.Rotation, b.Translation),
+                    hold ? cycle.Rotation : cycle.Rotation * b.Rotation, Vector3.One);
+        }
+        var inv = Quaternion.Conjugate(a.Rotation);
+        return new((Rotate(inv, b.Translation) - Rotate(inv, a.Translation)) * scale, inv * b.Rotation, Vector3.One);
+    }
+}

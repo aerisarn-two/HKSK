@@ -265,13 +265,12 @@ to an arbitrary member of it — use the overload that takes a function.
 
 ### Where root motion lives
 
-**In an animation, the root bone does not move.** Of 1,200 animations sampled
-from the game, 1,196 carry no extracted motion at all, and the root track of a
-run that travels 251 units sits at the origin for every frame. The travel is in
-the cache, and the game applies it: in animation-driven mode the movement agent
-samples the cache's movement block at the clip's time every frame and moves the
-actor by the difference, and nothing else is consulted
-(`docs/animation-data.md` §4.3).
+**Animation-driven actor travel comes from AnimationData.** The agent samples
+the movement block selected by the clip name and the cache's own index. The
+skeletal root and Havok's extracted-motion track are separate. Of 6,126
+animations in `Skyrim - Animations.bsa`, 13 dragon animations have an embedded
+reference frame. Removing it in the native differential check left all 1,344
+movement requests identical. See [the experiment](docs/animation-data.md#44-differential-check-on-17104).
 
 FBX has nowhere to put that, so exporting drives the root bone with the cache's
 motion — an animator has to see the travel. Importing therefore finds it twice,
@@ -446,6 +445,14 @@ Two things are less obvious than they look, and both are measured in
   project — the first-person killmoves, whose partner half is applied to an actor
   that never names the file — so nothing treats that as broken. What *is* checked,
   by `PairingReport`, is that a project listing one can play it: 294 of 294.
+
+## Offline motion simulation
+
+[`HKSK.Simulation` and `hksim`](tools/hksim/README.md) play directed clip
+changes, compare synchronization choices and measure whole-skeleton motion
+and skinned support points. They can start with an animation bank before a
+behavior graph exists. [Steady-state selection](docs/behavior-engine.md) shares
+the blender calculations. Timed replay still takes accepted changes as inputs.
 
 ## Fidelity
 

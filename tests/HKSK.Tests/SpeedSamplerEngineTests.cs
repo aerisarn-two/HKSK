@@ -31,21 +31,21 @@ public sealed class SpeedSamplerEngineTests
 
         // State 20: goal 50 lies between Y=40.249 and 58.591, with X=154 and 160.5.
         (string[] walking, float sampledWalking) = Run(project, block, 50f);
-        Assert.Equal(["WalkSlowForwardL", "WalkForwardL"], walking);
+        Assert.Equal(["WalkSlowForward", "WalkForward"], walking);
         Assert.Equal(157.455f, sampledWalking, 0.01f);
 
         // At 100 iState becomes 21 and the block changes: a different ladder entirely.
-        Assert.Equal(["SlowRunForwardL"], Run(project, block, 100f).Clips);
+        Assert.Equal(["SlowRunForward"], Run(project, block, 100f).Clips);
 
         // The run ladder is knotted at 416.5 and 833. The inverse lookup blends both.
         (string[] crossing, float sampledCrossing) = Run(project, block, 450f);
-        Assert.Equal(["SlowRunForwardL", "RunForwardL"], crossing);
+        Assert.Equal(["SlowRunForward", "RunForward"], crossing);
         Assert.Equal(476.280f, sampledCrossing, 0.01f);
 
         // Past the last point of the curve the query returns the goal unchanged --
         // the same as having no database -- and the top rung carries it alone.
         (string[] fast, float sampledFast) = Run(project, block, 900f);
-        Assert.Equal(["RunForwardL"], fast);
+        Assert.Equal(["RunForward"], fast);
         Assert.Equal(900f, sampledFast);
     }
 

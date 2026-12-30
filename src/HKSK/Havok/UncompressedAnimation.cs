@@ -167,11 +167,19 @@ public static class UncompressedAnimation
     /// The samples of an uncompressed animation, or null when the file's animation is
     /// compressed -- which is for Havok's codec to read.
     /// </summary>
-    public static HkFbx.SampledAnimation? Read(string path)
+    public static HkFbx.SampledAnimation? Read(string path) => Read(path, out _, out _);
+
+    /// <summary>Also expose the binding's blend hint and the embedded motion, separate from the sampled keys.</summary>
+    public static HkFbx.SampledAnimation? Read(string path, out sbyte blendHint, out hkaAnimatedReferenceFrame? reference)
     {
+        blendHint = 0;
+        reference = null;
         var root = (hkRootLevelContainer)Util.ReadHKX(path);
         hkaAnimationContainer container = ContainerOf(root, path);
         if (container.m_animations.FirstOrDefault() is not hkaInterleavedUncompressedAnimation animation) return null;
+        reference = animation.m_extractedMotion;
+        blendHint = (container.m_bindings.FirstOrDefault(b => ReferenceEquals(b.m_animation, animation))
+            ?? container.m_bindings.FirstOrDefault())?.m_blendHint ?? 0;
 
         int tracks = animation.m_numberOfTransformTracks;
         int frames = tracks == 0 ? 0 : animation.m_transforms.Count / tracks;

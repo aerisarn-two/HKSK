@@ -1,5 +1,6 @@
 using HKSK.Behavior;
 using HKSK.Cache;
+using HKSK.Simulation;
 using HKX2;
 
 namespace HKSK.Engine;
@@ -293,7 +294,7 @@ public static class ActiveGenerators
             {
                 IList<hkbBlenderGeneratorChild> children = blend.m_children ?? [];
                 float[] shares = Shares(blend, children, variables, properties);
-                float[] moving = Moving(children, shares);
+                float[] moving = Moving(children, shares, variables, properties);
 
                 for (int i = 0; i < children.Count; i++)
                     Visit(children[i].m_generator, weight * shares[i], depth + 1, tables, trace, seen,
@@ -303,8 +304,8 @@ public static class ActiveGenerators
             }
 
             case hkbModifierGenerator wrapper:
-                // The modifier runs before the generator below it, because what it
-                // writes is what that generator's machines and blends then read.
+                // Steady-state variable resolution only. Native pose generation
+                // copies the child output BEFORE applying the modifier (B03D40).
                 Modifiers.Apply(
                     wrapper.m_modifier, variables, properties, tables.Events, tables.Speeds);
                 if (wrapper.m_modifier is { } modifier) trace.Managers.Add((modifier, variables));
@@ -394,6 +395,8 @@ public static class ActiveGenerators
 
         if ((blend.m_flags & FlagParametric) == 0)
         {
+            for (int i = 0; i < weights.Length; i++)
+                weights[i] = GeneratorBlend.Weight(weights[i], (blend.m_flags & 4) != 0);
             float total = weights.Sum();
             for (int i = 0; i < shares.Length; i++)
                 shares[i] = total > 0f ? weights[i] / total : 0f;
@@ -402,30 +405,9 @@ public static class ActiveGenerators
         }
 
         float at = Bindings.RealOf(blend, "blendParameter", blend.m_blendParameter, variables, properties);
-        if ((blend.m_flags & FlagParametricCyclic) != 0)
-        {
-            float low = blend.m_minCyclicBlendParameter, high = blend.m_maxCyclicBlendParameter;
-            if (high > low) at = low + Wrap(at - low, high - low);
-        }
-
-        // Children are authored in order along the axis, so the pair that brackets
-        // the parameter is the pair to blend; outside the ends, one child carries it.
-        if (at <= weights[0]) { shares[0] = 1f; return shares; }
-        if (at >= weights[^1]) { shares[^1] = 1f; return shares; }
-
-        for (int i = 0; i + 1 < weights.Length; i++)
-        {
-            if (at < weights[i] || at > weights[i + 1]) continue;
-
-            float span = weights[i + 1] - weights[i];
-            float t = span > 0f ? (at - weights[i]) / span : 0f;
-            shares[i] = 1f - t;
-            shares[i + 1] = t;
-
-            return shares;
-        }
-
-        return shares;
+        return (blend.m_flags & FlagParametricCyclic) == 0
+            ? GeneratorBlend.Parametric(weights, at)
+            : GeneratorBlend.Parametric(weights, at, blend.m_minCyclicBlendParameter, blend.m_maxCyclicBlendParameter);
     }
 
     /// <summary>
@@ -439,14 +421,16 @@ public static class ActiveGenerators
     /// delivers: its locomotion is mixed half and half with an idle that is in the
     /// blend and goes nowhere.
     /// </remarks>
-    private static float[] Moving(IList<hkbBlenderGeneratorChild> children, float[] shares)
+    private static float[] Moving(IList<hkbBlenderGeneratorChild> children, float[] shares,
+        Variables variables, Properties? properties)
     {
         float[] moving = new float[shares.Length];
         float total = 0f;
 
         for (int i = 0; i < shares.Length; i++)
         {
-            moving[i] = shares[i] * children[i].m_worldFromModelWeight;
+            moving[i] = shares[i] * Bindings.RealOf(children[i], "worldFromModelWeight",
+                children[i].m_worldFromModelWeight, variables, properties);
             total += moving[i];
         }
 
@@ -455,12 +439,6 @@ public static class ActiveGenerators
         for (int i = 0; i < moving.Length; i++) moving[i] /= total;
 
         return moving;
-    }
-
-    private static float Wrap(float value, float period)
-    {
-        float wrapped = value % period;
-        return wrapped < 0f ? wrapped + period : wrapped;
     }
 
     /// <summary>The generator of the state a machine rests in.</summary>

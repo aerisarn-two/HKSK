@@ -1,0 +1,21 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "machine": "PineCatMotion",
+  "initial": "Act_Combat_loop",
+  "hz": 30,
+  "frames": 22,
+  "trace": true,
+  "skin": {
+    "path": "build/hksim/skin81aw.json",
+    "contact": 0.25,
+    "groups": {
+      "FL": ["claw_f.L", "foot_f.L"], "FR": ["claw_f.R", "foot_f.R"],
+      "BL": ["claw_b.L", "foot_b.L"], "BR": ["claw_b.R", "foot_b.R"]
+    }
+  },
+  "changes": [
+    { "frame": 4, "to": "Guard_Walk_L_RM", "effect": "CarryStrideEvents" },
+    { "frame": 6, "to": "Guard_Trot_F_RM", "effect": "WeightShift" },
+    { "frame": 9, "to": "Act_Combat_loop", "effect": "PlantInGuard" }
+  ]
+}

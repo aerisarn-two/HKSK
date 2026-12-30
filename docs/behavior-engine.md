@@ -11,13 +11,21 @@ object of all 49 projects. **Running** one is not, and everything the speed-data
 work still cannot derive comes back to the same question — *given the variables,
 which generator is actually active?* That is what this engine is for.
 
-## 1. Why not a full animation engine
+## 1. Steady-state selection and timed replay
 
-The question is about **selection**, not about poses. Which state a machine is in,
-which arm of a blend carries weight, which clip a selector picks — those decide
-which animation the game samples, and therefore which speed it travels at. The
-pose itself, the ragdoll, the IK, the look-at: none of them feed back into that
-choice.
+`HKSK.Engine` answers a **selection** question. `ActiveGenerators.Evaluate`
+creates variable tables and runs up to four passes to find a stable selection.
+`Transitions.Settle` follows local and wildcard transitions using a set of raised
+event names. By default, start and end triggers can be considered already raised
+to get past an intro. This is useful for `SpeedDataGenerator`, but repeating this
+query would restart the machines and lose event order and multiplicity.
+
+[`HKSK.Simulation`](../tools/hksim/README.md) advances clocks and poses across
+frames given accepted changes. Both paths use the same blender weight functions.
+Joining the two requires persistent machine state, an ordered event queue, timed
+eligibility, interruption and activation rules. In particular `Transitions.Next`
+uses inferred precedence, skips self-transitions and treats unknown conditions as
+true. It is not a verified per-frame dispatcher.
 
 So the engine is scoped in tiers, and the tiers are a scope decision rather than a
 schedule:
@@ -26,7 +34,7 @@ schedule:
 | --- | --- | --- |
 | 1 | selection — variables, bindings, expressions, events, state machines, blends, selectors | answers the question |
 | 2 | pose — clip sampling, blend maths, root motion | needed to *measure* speed rather than name a clip |
-| 3 | ragdoll, foot IK, look-at, twist | never changes which generator is active |
+| 3 | ragdoll, foot IK, look-at, twist | scene feedback outside steady-state selection |
 
 Tier 3 nodes still have to be **recognised and traversed** — a modifier list
 containing a foot-IK modifier must not stop the walk — but their effects are not
@@ -258,8 +266,8 @@ The deer, driven with `moveStart`:
 | | |
 | --- | --- |
 | at rest | `CLIP_Idle_Default` |
-| moving, `Speed` 50 | `iState` 20, `WalkSlowForwardL` |
-| moving, `Speed` 300 | `iState` 21, `SlowRunForwardL` |
+| moving, `Speed` 0 | `iState` 20, `WalkSlowForward` |
+| moving, `Speed` 300 | `iState` 21, `SlowRunForward` |
 
 Two mechanisms, one above the other. **`iState` picks the block**:
 `iMovementSpeed = cond((Speed < 100), 0, 1)` moves the deer from the walk block
@@ -267,8 +275,9 @@ to the run block at 100. **A parametric blend picks the rung within it** -- and
 its parameter is not `Speed` but **`SpeedSampled`**, which is the value
 `BSSpeedSamplerModifier` writes by looking the creature up in
 `speeddatasinglefile.txt`. Below that sits a second parametric blend on
-`TurnDeltaDamped`, knotted at 270, 0, -270: a speed ladder over a direction
-compass, which is the shape the file records.
+`TurnDeltaDamped`. The walk, trot and run direction keys are stored in descending
+order: ±90, ±135 and ±270 respectively, with zero in the middle. AE 59535 sorts
+the indices, so at zero the straight clip wins, regardless of file order.
 
 ### 4.5 The sampler, and the whole join
 
@@ -288,16 +297,14 @@ The deer, driven with `moveStart`, `Direction` 0, and the shipped table:
 
 | `Speed` | `SpeedSampled` | live clips |
 | ---: | ---: | --- |
-| 0 | 4.924 | `WalkSlowForwardL` |
-| 50 | 8.523 | `WalkSlowForwardL`, `WalkForwardL` |
-| 100 | 97.875 | `SlowRunForwardL` |
-| 450 | 431.9 | `SlowRunForwardL`, `RunForwardL` |
-| 900 | 900 | `RunForwardL` |
+| 50 | 157.455 | `WalkSlowForward`, `WalkForward` |
+| 450 | 476.280 | `SlowRunForward`, `RunForward` |
+| 900 | 900 | `RunForward` |
 
 Three separate mechanisms are visible in that table. **`iState` changes the block
 at 100** -- a different ladder, not a different rung. **The table maps the goal**,
-50 down to 8.5 and 450 down to 431.9. **The ladder's knots bracket the answer**:
-431.9 is just past 416.5, so two rungs blend; at 900 the query passes the goal
+50 to 157.455 and 450 to 476.280. **The ladder's knots bracket the answer**:
+476.280 lies between 416.5 and 833, so two rungs blend; at 900 the query passes the goal
 through untouched and the top rung carries it alone.
 
 That is the join, end to end, from a raw speed to which animation plays, computed

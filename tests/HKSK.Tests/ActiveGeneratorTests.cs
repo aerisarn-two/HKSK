@@ -144,7 +144,10 @@ public sealed class ActiveGeneratorTests
         string project = Project("DeerProject");
 
         Assert.Equal(["CLIP_Idle_Default"], ClipsOf(project, Events.None, 0f));
-        Assert.Equal(["WalkSlowForwardL"], ClipsOf(project, Moving, 0f));
+        Assert.Equal(["WalkSlowForward"], ClipsOf(project, Moving, 0f));
+        // The serialized keys descend from +90 to -90. AE 59535 sorts the indices.
+        Assert.Equal(["WalkSlowForwardL", "WalkSlowForward"], ClipsOf(project, Moving, 0f, 45f));
+        Assert.Equal(["WalkSlowForward", "WalkSlowForwardR"], ClipsOf(project, Moving, 0f, -45f));
     }
 
     /// <summary>
@@ -174,12 +177,12 @@ public sealed class ActiveGeneratorTests
         // With no table the sampler passes the goal through, so SpeedSampled is
         // Speed and the ladder is driven directly -- which is what isolates the
         // ladder from the table.
-        Assert.Equal(["SlowRunForwardL"], ClipsOf(project, Moving, 300f));
+        Assert.Equal(["SlowRunForward"], ClipsOf(project, Moving, 300f));
 
         // The deer's run ladder is knotted at 416.5 and 833: between them both rungs
         // carry weight, past the top one only the faster does.
-        Assert.Equal(["SlowRunForwardL", "RunForwardL"], ClipsOf(project, Moving, 600f));
-        Assert.Equal(["RunForwardL"], ClipsOf(project, Moving, 1000f));
+        Assert.Equal(["SlowRunForward", "RunForward"], ClipsOf(project, Moving, 600f));
+        Assert.Equal(["RunForward"], ClipsOf(project, Moving, 1000f));
     }
 
     private static readonly Events Moving = Events.Of("moveStart", "moveForward");
@@ -190,11 +193,15 @@ public sealed class ActiveGeneratorTests
         return cache.LocateSpeedProjects().First(p => p.Name == name).ProjectFile!;
     }
 
-    private static string[] ClipsOf(string project, Events events, float speed)
+    private static string[] ClipsOf(string project, Events events, float speed, float? turn = null)
     {
         Evaluation run = ActiveGenerators.Of(project, tables =>
         {
-            foreach (Variables variables in tables.Values) variables.Set("Speed", speed);
+            foreach (Variables variables in tables.Values)
+            {
+                variables.Set("Speed", speed);
+                if (turn.HasValue) variables.Set("TurnDeltaDamped", turn.Value);
+            }
         }, events);
 
         return [.. run.Active

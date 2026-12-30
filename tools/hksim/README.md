@@ -1,0 +1,188 @@
+# Directed motion simulation
+
+`hksim` answers a conditional question: **given these active clips, clocks
+and accepted changes, what happens to the body?** It does not decide which
+behavior branch Skyrim will take. [`HKSK.Engine`](../../docs/behavior-engine.md)
+already resolves steady states from variables and raised event names. Its
+settling passes do not represent frames. A report lists `coverage`, assumptions
+and exclusions. `requireFullGraph:true` rejects a directed run.
+
+## Run
+
+From the HKSK checkout:
+
+```sh
+dotnet build tools/hksim -c Release
+sim=tools/hksim/bin/Release/net9.0/hksim.dll
+dotnet "$sim" --check-bank /path/to/bank
+dotnet "$sim" /path/to/bank case.json results.json
+dotnet "$sim" /path/to/HBT_Sample_Project tools/hksim/cases/sync-point.json sample.json
+```
+
+Use a fresh output name. Asset paths in a scenario are relative to the
+working directory. The HBT adapter is specific to the author's 6.6
+`6.0_SyncPointTest.hkb` and its 4.0/5.5 assets. The other cases in `cases/`
+are workspace regression inputs using a frozen Skyrim project, not defaults.
+For Skyrim, pass the **project HKX** as the first argument and set `cache` to
+AnimationData, `machine` to a state machine or `capacity` to an explicit
+limit, and `behavior` if multiple files are present. Use unique clip names.
+This adapter accepts dense uncompressed single-play/looping animations with
+no flags, trimming or enforced duration. Check `bindingsNotEvaluated`:
+serialized defaults need not match runtime values.
+
+### Input before assembly
+
+A directory containing `bank.json` takes precedence over HBT detection.
+The index has parallel `bones`, `parents` (root −1, parent before child)
+and `reference` arrays, and a `clips` object keyed by name, each value
+`{"loop":true,"sha256":"..."}`. Each `clips/<name>.json` contains `duration`
+in seconds, `frames` (one array of bone-local transforms per sample) and
+`motion` (one extracted root transform per sample). Each transform is
+`[x,y,z,qx,qy,qz,qw]`, unit scale. Uniform sampling includes both endpoints.
+`--check-bank` reads every indexed clip and verifies its hash and shape.
+The bank has no graph: use explicit fades or cuts.
+
+```json
+{
+  "initial": "Walk", "hz": 30, "frames": 18, "phases": 120,
+  "compare": ["Independent", "Duration", "Markers"],
+  "scanMarkers": true,
+  "inputs": {
+    "Walk": {"points": [{"name":"L","time":0.1},{"name":"R","time":0.6}]},
+    "Run":  {"points": [{"name":"R","time":0.2},{"name":"L","time":0.5}]}
+  },
+  "changes": [{"frame":2, "to":"Run", "fade":{"seconds":0.16}}]
+}
+```
+
+* Frame 0 is the initial snapshot. A change at frame N precedes step N→N+1.
+  Supply exactly one of `fade`, `effect` (named saved effect) or `cut:true`.
+  The original chain stays live under a new fade until retirement. A cue
+  crossing is a time observation, not an engine event receipt.
+* `phases` sweeps source start times, **before** the lead-in. For one
+  independent fade, `destinationPhases` also sweeps the target entry time.
+  For marker scans, use `scanMarkers` with one fade to test every nonempty
+  common subset in compatible cyclic order. Markers must be unique, sorted,
+  at most eight, in `[0,duration)`. Without a shared marker the clock uses
+  normalized duration. `detect` takes bone names and `contactZ`; `detectSkin`
+  uses the lowest weighted point of each skin group. Ambiguous crossings fail.
+* For a continuous pair use `changes:[]` and
+  `blend:{"other":"Run","weight":0.25,"timing":"Duration"}`. Use
+  `controls:{"4":{"weight":0.6,"rates":{"Walk":1.1,"Run":0.9}}}` to supply
+  resolved inputs before a step. Rates are positive and apply to active
+  instances; weights select the second child. A master of 0 or 1 selects
+  one child's timing; −1 mixes the clocks.
+* `trace:true` requires one phase. Matrix arrays are row-vector linear rows
+  followed by XYZ. World = model × root. Steps are distances per draw;
+  speeds and accelerations use seconds; angular measurements are local
+  radians. Inspect the worst joint, frame, root displacement and support
+  coverage together. Comparing peaks from different sampling rates is unsafe.
+
+### Independent clocks and movement
+
+```json
+{
+  "initial":"Walk", "frames":20, "hz":30, "trace":true,
+  "agent":{"scale":1,"lag":0},
+  "changes":[
+    {"frame":2,"to":"Trot","fade":{"seconds":0.22}},
+    {"frame":4,"to":"Run","fade":{"seconds":0.17,"root":"From"}}
+  ]
+}
+```
+
+Use the clip names from your bank or project. `nativeClocks` defaults on for
+fixed playback and agent traces. It supports independent single/loop clocks,
+distinct active transition layers and isolated self-reentry. A self-blend uses
+one event clock and up to two fading pose echoes. Synchronized timing and
+continuous two-child `blend` use the analytical path. `targetState` supplies
+the machine's integer ID for effect retirement. `fade.events` can be `Both`,
+`IgnoreFrom`, `IgnoreTo` or `Default` (project setting). Crossings retain the
+`suppressed` mask for inspection; this is not event delivery.
+
+`agent` requires `trace:true`. `request` uses the pre-step control time plus
+`dt - lag` in seconds. `entries` for a transition are newest destination first.
+Pose and movement weights can differ. The Skyrim adapter resolves the cache by
+clip name and reports the file's `cacheIndex` and remapped `denseIndex`. A bank
+instead proposes dense movement keys, including time zero. `request.xyz` and
+`angles` are actor-local, before collision. `root` is the projected material
+trajectory, not an integration of these requests. `worldFromIdentity` and
+`extracted` are Havok tracks 0 and 1, separate from both.
+
+For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
+and `variables` to the required scalar bindings. For explicit children use
+`"mix":{"children":[{"clip":"Walk","weight":0.7},{"clip":"Trot","weight":0.3}]}`.
+The first leaf must match `initial`. Child fields include `worldWeight`, `mask`,
+`additive` and nested `group`; mixer fields include `referenceThreshold` and
+`subtractLast`. Supply top-level `controls` with `weights` in child order.
+The active set is fixed; shared or synchronized saved branches are rejected.
+
+### Material measurements
+
+`skin` specifies `path`, `contact` and a `groups` dictionary of bone name
+arrays. The file has `bones` in rig order, `bind` (16 row-major floats per
+inverse bind) and `vertices` (XYZ, four weights, four bone indices).
+Any nonzero influence from a group includes the vertex; all influences
+then contribute. Slip compares the **same vertex** below the contact plane
+on consecutive draws. A missing measurement is not a zero. The flat floor
+is Z=0. Body scale, contact thresholds and controller offsets need calibration.
+
+`dotnet "$sim" --measure-skin case.json < capture.json` independently
+measures recorded poses. Supply `{"bones":[...],"frames":[{"frame":756,
+"world":[...]},...]}` with one 12-number matrix per bone and consecutive
+frame numbers. Rebase XY to a common origin and Z to the measured floor
+before conversion to float. This tests the measurement, not pose prediction.
+
+## Native checks: Skyrim SE 1.7.104
+
+```sh
+python3 -B tools/hksim/native_check.py /path/to/SkyrimSE.exe.unpacked.exe "$sim"
+python3 -B tools/hksim/reference_audit.py /path/to/Data
+python3 -B tools/hksim/native_check.py /path/to/SkyrimSE.exe.unpacked.exe "$sim" \
+  --stock "/path/to/Data/Skyrim - Animations.bsa" --bank /path/to/bank
+```
+
+Requires Python Unicorn and the local executable with SHA-256
+`30af638e6b0fa0d310985eb71e97e77bd5a0c3b22a6bf47baffcd59ed1a12ac7`.
+The script checks RTTI, virtual slots and relative calls, then runs the
+selected x64 instructions in an emulator with synthetic inputs. It supplies
+scratch storage, TLS, memory helpers and host math imports. Archive checks
+also require Python `lz4`. No game code is shipped.
+
+| AE ID / RVA | Evidence |
+|---|---|
+| 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
+| 59954 `B1BA30` → 59960 `B1BAB0`; 59530 `B01E50` | Effect and blender call 60046 `B26820`. The effect supplies linear progress for synchronization. |
+| 60047 `B26DE0` → 60045 `B264A0`, 58545 `ADC6B0`, 58546 `ADC8D0` | Shared IDs, phase extraction and mapping. Unit-speed cyclic pairs including no common markers, extras and rotations up to eight markers. |
+| 59962 `B1C160`, 59948 `B1B7C0` → 59961 `B1BFF0`, 59955 `B1BA40` | `END_MODE_NONE`, float remaining and elapsed time, completion predicate. Synthetic schedule: sync, update, inspect completion. |
+| 59303 `AED200` → 59302 `AECF00` → 64112 `BF1D70` | Complete transform tracks: linear translation/scale, hemisphere-corrected normalized quaternion lerp. |
+| 65508 `C4A170` → 65509 `C4A1B0` → 65517 `C4AC00` | Interleaved animation sampling, tested separately from blending. |
+| 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
+| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
+| `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
+| 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
+| 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
+| `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
+
+Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,
+726 composed clock readings (peak cyclic error 1.48 μs), 896 completion
+checks exact, 102 transform cases per sampling/blending path (quaternion
+error below 1.3e−7). Cyclic comparisons identify 0 with the end of a loop.
+
+`--stock` independently parses the merged cache, supplies synthetic runtime
+tables and preallocated packer buffers, and checks 10,597 remapped entries
+and two requests per movement block (13,450 total, peak XYZ error 9.54e−7,
+angles exact). The [dragon experiment](../../docs/animation-data.md#44-differential-check-on-17104)
+uses real embedded curves, crop settings and cache records with a synthetic
+one-key lookup. It does not decompress spline poses. The inventory reads HKX
+fixups; six Fishing tagfiles are listed separately, not counted as nulls.
+
+`--bank` checks all keys and one interior sample per interval. On PineCat
+`fe6d4b07…`: 125 clips, 641,194 local transforms (XYZ and scale exact, peak
+quaternion error 1.90e−7), 6,907 candidate movement steps (XYZ below 1e−6).
+
+Synthetic sync children expose precomputed sync info. Full graph scheduling,
+dynamic synchronization propagation, event arbitration, arbitrary shared
+generators, sparse tracks, controller response, scene IK and collision still
+require separate verification.

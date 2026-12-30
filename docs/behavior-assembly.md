@@ -574,8 +574,8 @@ unless the role says otherwise. Triggers by role:
 **Which roles need a root track, and why it is not optional.** The engine moves an
 actor by root motion only in animation-driven mode, and then by the cache's
 movement block alone: `MovementTweenerAgentAnimationDriven` samples the block at
-the clip's time every frame and the Havok file's extracted motion is never read
-(`docs/animation-data.md` §4.3). In motion-driven mode the controller's velocity
+the clip's time every frame. The Havok generator's optional extracted motion
+does not supply the agent's request (`docs/animation-data.md` §4.4). In motion-driven mode the controller's velocity
 moves the actor and the block is ignored. So the root track an animation is
 imported with decides what its clip can do:
 

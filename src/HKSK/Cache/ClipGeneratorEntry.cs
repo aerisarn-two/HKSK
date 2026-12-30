@@ -23,16 +23,14 @@ public sealed record ClipEvent(string Name, float Time);
 /// graph: the same name, playback speed, crop times and trigger list, restated
 /// so the game can read them without loading the behaviour files.
 ///
-/// <see cref="CacheIndex"/> is the part that is not a copy. It is the position
-/// of this clip's animation in the character file's animation list, and it is
-/// what ties the clip to its root motion -- see
-/// <c>HKSK.Model.ActorProject</c>.
+/// <see cref="CacheIndex"/> ties this clip to a movement block in the same project.
+/// See <c>HKSK.Simulation.AnimationMovement.Resolve</c>.
 /// </remarks>
 public sealed class ClipGeneratorEntry
 {
     public string Name { get; set; } = "";
 
-    /// <summary>Position of this clip's animation in the character's animation list.</summary>
+    /// <summary>Movement key, conventionally the original animation slot.</summary>
     /// <remarks>
     /// <para>
     /// What the engine actually does with it is narrower than that, and worth knowing before

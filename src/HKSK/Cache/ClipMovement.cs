@@ -14,13 +14,11 @@ public sealed record RotationKey(float Time, Quaternion Value);
 /// <remarks>
 /// The game needs to know how far an animation travels before it plays it --
 /// to place the actor, to pick between a walk and a run, to work out whether a
-/// turn will fit. Loading the animation to find out would defeat the point, so
-/// the motion is extracted from the animation's
-/// <c>hkaAnimatedReferenceFrame</c> and restated here.
+/// turn will fit. The animation-driven agent also samples these curves at run
+/// time, independently of any embedded <c>hkaAnimatedReferenceFrame</c>.
 ///
-/// Keyed by <see cref="CacheIndex"/>, which is a position in the character's
-/// animation list -- so root motion belongs to an <em>animation</em>, and every
-/// clip playing that animation shares it.
+/// Keyed by <see cref="CacheIndex"/>. Clips with the same cache key share the
+/// block even when the character's animation list has been reordered.
 /// </remarks>
 public sealed class ClipMovement
 {

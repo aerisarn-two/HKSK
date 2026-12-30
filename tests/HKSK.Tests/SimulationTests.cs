@@ -1,0 +1,284 @@
+using System.Numerics;
+using HKFBX.Model;
+using HKSK.Simulation;
+using HKX2;
+using Xunit;
+
+namespace HKSK.Tests;
+
+public sealed class SimulationTests
+{
+    private readonly Skeleton rig = new()
+    {
+        Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)]
+    };
+
+    private MotionClip Clip(string name, float duration = 1, float x = 0, SyncPoint[]? points = null,
+        Cue[]? cues = null, RootMotion? motion = null, BoneTransform[]? keys = null)
+    {
+        var pose = new BoneTransform(new(x, 0, 0), Quaternion.Identity, Vector3.One);
+        keys ??= [pose, pose];
+        return new(name, rig, new()
+        {
+            Duration = duration, TrackCount = 1, FrameCount = keys.Length,
+            FrameDuration = duration / (keys.Length - 1), Transforms = keys,
+            RootMotion = motion ?? RootMotion.None
+        }, points: points, cues: cues);
+    }
+
+    [Theory]
+    [InlineData(Timing.Independent, 37)]
+    [InlineData(Timing.Duration, 49)]
+    [InlineData(Timing.Markers, 17)]
+    public void HbtWalkToSneakCrossings(Timing timing, int second)
+    {
+        var a = Clip("walk", 41f / 30, points: [new("R", 0)], cues: [new("R", 0)]);
+        var b = Clip("sneak", 1.500709176f, points: [new("R", .55)], cues: [new("R", .55)]);
+        var player = new MotionPlayer(a, 1.1);
+        List<(string, int)> hits = [];
+        for (int i = 0; i < 60; i++)
+        {
+            if (i == 4) player.Transition(b, new Fade(.5, timing, BlendCurve.BLEND_CURVE_LINEAR));
+            foreach (var hit in player.Step(1d / 60).Crossings) hits.Add((hit.Clip, i + 1));
+        }
+        Assert.Equal([("walk", 17), ("sneak", second)], hits);
+    }
+
+    [Fact]
+    public void CyclicOrderAllowsRotationAndDropsExtrasButRejectsReversal()
+    {
+        var a = Clip("a", points: [new("L", .1), new("X", .2), new("R", .4), new("B", .8)]);
+        var b = Clip("b", points: [new("B", .1), new("L", .2), new("R", .9)]);
+        var map = new PhaseMap(1, a.Points, 1, b.Points);
+        Assert.Equal(["L", "R", "B"], map.Shared);
+        Assert.Equal(1.1, map.At(.8).Time, 9);
+        Assert.Equal(1.2, map.At(1.1).Time, 9);
+        Assert.Equal(7, PhaseMap.CompatibleSubsets(a, b).Count());
+        var c = Clip("c", points: [new("L", .1), new("B", .4), new("R", .9)]);
+        Assert.Throws<InvalidDataException>(() => new PhaseMap(1, a.Points, 1, c.Points));
+        Assert.Equal(6, PhaseMap.CompatibleSubsets(a, c).Count());
+        Assert.Throws<InvalidDataException>(() => Clip("dup", points: [new("R", 0), new("R", .3)]));
+        Assert.Throws<InvalidDataException>(() => Clip("many", points:
+            Enumerable.Range(0, 9).Select(i => new SyncPoint(i.ToString(), i / 10d)).ToArray()));
+    }
+
+    [Fact]
+    public void ConstantWeightCrossesUnequalSegmentsAndWrapsWithoutStepDependence()
+    {
+        var a = Clip("a", points: [new("L", .1), new("R", .4)]);
+        var b = Clip("b", 2, points: [new("R", .25), new("L", 1.5)]);
+        var coarse = MotionPlayer.Blend(a, b, .35, Timing.Markers);
+        var fine = MotionPlayer.Blend(a, b, .35, Timing.Markers);
+        for (int i = 0; i < 173; i++) fine.Step(.02);
+        var whole = coarse.Step(3.46);
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(whole.Clocks[i].Local, fine.Snapshot().Clocks[i].Local, 9);
+    }
+
+    [Fact]
+    public void ChangingWeightAndRateDoesNotSeekEitherClock()
+    {
+        var a = Clip("a");
+        var b = Clip("b", 2, x: 8);
+        var player = MotionPlayer.Blend(a, b, .5, Timing.Duration);
+        var before = player.Step(.3);
+        player.SetRate(b, 2);
+        player.SetBlendWeight(.75);
+        Assert.Equal(before.Clocks[1].Local, player.Snapshot().Clocks[1].Local);
+        var after = player.Step(.1);
+        Assert.Equal(.3, after.Clocks[0].Local, 9);
+        Assert.Equal(.6, after.Clocks[1].Local, 9);
+        Assert.Equal(6, after.World(0).X);
+    }
+
+    [Theory]
+    [InlineData(.1f, 30, 3)]
+    [InlineData(.5f, 120, 61)]
+    [InlineData(2f, 30, 61)]
+    public void NativeFloatCompletion(float duration, int hz, int steps)
+    {
+        var player = new MotionPlayer(Clip("a"));
+        player.Transition(Clip("b"), new Fade(duration));
+        for (int i = 1; i < steps; i++) player.Step(1d / hz);
+        Assert.Equal(1, player.ActiveTransitions);
+        Assert.Equal("b", Assert.Single(player.Step(1d / hz).Clocks).Clip);
+    }
+
+    [Fact]
+    public void InterruptedSourceStillMovesAndShortOuterFadeRetiresTheChain()
+    {
+        var player = new MotionPlayer(Clip("a"));
+        player.Transition(Clip("b", x: 8), new Fade(1, Curve: BlendCurve.BLEND_CURVE_LINEAR));
+        player.Step(.25);
+        player.Transition(Clip("c", x: 20), new Fade(.5));
+        Assert.Equal(2, player.Snapshot().World(0).X);
+        var half = player.Step(.25);
+        Assert.Equal(12, half.World(0).X);
+        Assert.Equal([.25, .25, .5], half.Clocks.Select(c => c.Weight));
+        Assert.Equal("c", Assert.Single(player.Step(.25).Clocks).Clip);
+    }
+
+    [Fact]
+    public void CyclicContinueDoesNotDuplicateCues()
+    {
+        var a = Clip("a", cues: [new("contact", 0)]);
+        var player = new MotionPlayer(a, .95);
+        player.Transition(a, new Fade(.5));
+        var frame = player.Step(.1);
+        Assert.Equal(.05, Assert.Single(frame.Clocks).Local, 9);
+        Assert.Equal("contact", Assert.Single(frame.Crossings).Event);
+    }
+
+    [Fact]
+    public void TurningRootCarriesTranslationThroughMultipleSeams()
+    {
+        var turn = Clip("turn", motion: new()
+        {
+            Duration = 1,
+            Translations = [new(0, Vector3.Zero), new(1, Vector3.UnitX)],
+            Rotations = [new(0, Quaternion.Identity), new(1, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2))]
+        });
+        var player = new MotionPlayer(turn);
+        Assert.True(Vector3.Distance(new(1, 1, 0), player.Step(2).World(0)) < 1e-5);
+        Assert.True(player.Step(2).World(0).Length() < 1e-5);
+        var split = new MotionPlayer(turn, .8);
+        for (int i = 0; i < 17; i++) split.Step(.1);
+        var single = new MotionPlayer(turn, .8).Step(1.7);
+        Assert.True(Vector3.Distance(single.World(0), split.Snapshot().World(0)) < 1e-5);
+    }
+
+    [Fact]
+    public void AntipodalQuaternionKeysDoNotGenerateAngularImpulse()
+    {
+        var a = BoneTransform.Identity;
+        var b = new BoneTransform(Vector3.Zero, -Quaternion.Identity, Vector3.One);
+        var player = new MotionPlayer(Clip("a", keys: [a, b, a]));
+        var measurements = new Continuity(player.Snapshot());
+        for (int i = 0; i < 4; i++) measurements.Add(player.Step(.25));
+        Assert.Equal(0, measurements.Bones[0].AngularSpeed.Value);
+        Assert.Equal(0, measurements.Bones[0].AngularAcceleration.Value);
+    }
+
+    [Fact]
+    public void MovementUsesTheCacheJoinAndNeverFallsBackToEmbeddedTravel()
+    {
+        var entry = new Cache.ClipGeneratorEntry { Name = "launch", CacheIndex = 42 };
+        var data = new Cache.AnimationDataProject
+        {
+            Name = "test", Block = new() { Clips = [entry] },
+            Movements = new() { Movements = [
+                new() { CacheIndex = 0 },
+                new() { CacheIndex = 42, Duration = 1, Translations = [new(1, new(0, 100, 0))] }
+            ] }
+        };
+        var clip = new MotionClip("launch", rig, Clip("launch").Animation, loop: false,
+            reference: new(1, Vector3.UnitZ, [Vector4.Zero, new(80, 0, 0, 0)]));
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(new Vector3(20, 0, 0), player.Step(.25).Extracted!.Value.Translation);
+        var binding = AnimationMovement.Resolve(data, entry);
+        Assert.Equal(1, binding.DenseIndex);
+        var playing = player.Playing(CacheSampler.FromBlock(binding.Movement!), 0);
+        Assert.Equal(new Vector3(0, 25, 0), AnimationMovement.Request([playing], .25f).Translation);
+        entry.CacheIndex = 0;
+        var stationary = CacheSampler.FromBlock(AnimationMovement.Resolve(data, entry).Movement!);
+        var zero = AnimationMovement.Request([player.Playing(stationary, 0)], .25f);
+        Assert.True(zero.Available);
+        Assert.Equal(Vector3.Zero, zero.Translation);
+        entry.CacheIndex = 1;
+        Assert.Null(AnimationMovement.Resolve(data, entry).Movement);
+        Assert.False(AnimationMovement.Request([player.Playing(null, 0)], .25f).Available);
+    }
+
+    [Fact]
+    public void EndpointIsDrawnBeforeWrapAndTriggersAreQueuedInSegmentOrder()
+    {
+        var clip = Clip("loop", cues: [new("start", 0), new("end", 1), new("once", .9, true)]);
+        var player = new MotionPlayer(clip, .75, nativeClocks: true);
+        var last = player.Step(.25);
+        Assert.Equal(1, last.Clocks.Single().Local);
+        Assert.Empty(last.Crossings);
+        Assert.Equal(["end", "start", "end", "start", "once"],
+            player.Step(1.125).Crossings.Select(c => c.Event));
+    }
+
+    [Fact]
+    public void SinglePlayReentryFadesTheOldPoseButCollectsOneNewClock()
+    {
+        var keys = Clip("a", keys: [BoneTransform.Identity, new(new(8, 0, 0), Quaternion.Identity, Vector3.One)]);
+        var clip = new MotionClip("a", rig, keys.Animation, loop: false, cues: [new("start", 0)]);
+        var player = new MotionPlayer(clip, .5, nativeClocks: true);
+        player.Transition(clip, new(.5));
+        var pose = player.Step(.125);
+        Assert.Equal(.125, pose.Clocks.Single().Local);
+        Assert.Equal("start", Assert.Single(pose.Crossings).Event);
+        Assert.Equal(4, pose.Local[0].Translation.X);
+        Assert.Equal(.125f, player.Playing(null, 0).LocalTime);
+        player.Transition(clip, new(.5, Reentry: Reentry.Reset));
+        Assert.Equal(1, player.Step(.125).Local[0].Translation.X);
+    }
+
+    [Fact]
+    public void MovementBlendsResolvedWeightsAndClampsBothSamplesAtTheSeam()
+    {
+        var cache = new CacheSampler(new RootMotion
+        {
+            Duration = 1, Translations = [new(1, new(8, 0, 0))]
+        }, true, true);
+        var motion = new PlayingMotion(cache, 1.125f, 1, 1);
+        var a = AnimationMovement.Collect(motion, 0, .5f, .5f)!.Value.Motion;
+        var b = AnimationMovement.Collect(motion with { Mirrored = true }, 0, .75f, 1)!.Value.Motion;
+        var r = AnimationMovement.Request([a, b, new(null, 1, 1, 1)], .25f, 2);
+        Assert.Equal(1, r.TotalWeight);
+        Assert.Equal(new Vector3(-1, 0, 0), r.Translation);
+    }
+
+    [Fact]
+    public void InterruptedFadeKeepsSeparatePoseMovementAndEventChoices()
+    {
+        MotionClip Source(string name) => Clip(name, cues: [new("strike", .125)]);
+        var player = new MotionPlayer(Source("a"), nativeClocks: true) { DefaultEvents = TransitionEvents.IgnoreFrom };
+        player.Transition(Source("b"), new(1, Root: RootSource.From));
+        player.Transition(Source("c"), new(1, Events: TransitionEvents.IgnoreTo));
+        var entries = player.Collect(_ => null, .5f);
+        Assert.Equal(["c", "b", "a"], entries.Select(e => e.Clip));
+        Assert.Equal([.5f, .25f, .25f], entries.Select(e => e.PoseWeight));
+        Assert.Equal([.5f, 0f, .5f], entries.Select(e => e.Motion.Weight));
+        var cues = player.Step(.25).Crossings;
+        Assert.Equal(3, cues.Count);
+        Assert.Equal("b", Assert.Single(cues, c => !c.Suppressed).Clip);
+    }
+
+    [Fact]
+    public void RetirementComparesStateIdsEvenWhenTheClipIsShared()
+    {
+        Assert.Equal(2, MotionPlayer.RetiredPrefix([new(5, true), new(5, false), new(6, false)]));
+        Assert.Equal(1, MotionPlayer.RetiredPrefix([new(null, true), new(null, false)]));
+        Assert.Equal(1, MotionPlayer.RetiredPrefix([new(1, false), new(2, false, false)]));
+    }
+
+    [Fact]
+    public void ZeroWorldWeightStillContributesToPose()
+    {
+        var a = new MotionPlayer(Clip("a", x: 8), nativeClocks: true);
+        var b = new MotionPlayer(Clip("b"), nativeClocks: true);
+        var mixer = new MotionMixer([new(a, .75f, 0), new(b, .25f)]);
+        Assert.Equal(6, mixer.Step(.1).Local[0].Translation.X);
+        Assert.Equal([0f, .25f], mixer.Collect(_ => null, 0).Select(e => e.Weight));
+    }
+
+    [Fact]
+    public void FootControlFeedbackOnlyReachesEnabledModifiersAtZeroOffset()
+    {
+        var driver = new LegFeedback(Vector4.UnitZ, .5f, true, true);
+        var child = new FootControlTrack(new float[12], .5f);
+        var control = new FootControl(true, Enumerable.Repeat(1f, 12).ToArray(), new LegFeedback[2]);
+        var disabled = new FootControl(false, new float[12], new LegFeedback[2]);
+        Assert.Same(child, FootControls.Apply(child, [control], [driver], .1f));
+        Assert.Equal(default, control.Legs[0]);
+        var output = FootControls.Apply(child, [control, disabled], [driver]);
+        Assert.Equal(1, output.Gains[0]);
+        Assert.Equal(driver, control.Legs[0]);
+        Assert.Equal(default, control.Legs[1]);
+        Assert.Equal(default, disabled.Legs[0]);
+    }
+}

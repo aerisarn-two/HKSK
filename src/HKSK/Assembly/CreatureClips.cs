@@ -46,15 +46,12 @@ public sealed record WrittenClips(IReadOnlyList<WrittenClip> Clips, int Bones, I
 /// </summary>
 /// <remarks>
 /// <para>
-/// The travel is measured here and written nowhere near the clip, which is the part worth
-/// stating plainly. Skyrim does not carry an animation's travel in the animation: of twelve
-/// hundred sampled from the game, all but four have no extracted motion at all, and the root
-/// track of a run that covers two hundred and fifty units sits at the origin for every frame.
-/// The travel is in the cache's movement block and the engine applies it, which is why root
-/// motion belongs to a <em>slot</em> and can be authored for a clip that never had any.
+/// Travel is measured here for the cache's movement block. That is what the
+/// animation-driven agent samples, independently of any Havok reference frame.
+/// Movement can therefore be authored for a clip that never had any.
 /// </para>
 /// <para>
-/// So each clip is written with its root standing still, exactly as the game's own are, and
+/// So each clip is written with its root standing still, and
 /// what the feet say about how fast it means to go is handed back for the cache row to carry.
 /// A bought clip that walks on the spot is not a broken animation; it is an animation whose
 /// travel has not been written down yet.

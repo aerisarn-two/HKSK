@@ -1,0 +1,186 @@
+using System.Numerics;
+using HKFBX.Model;
+
+namespace HKSK.Simulation;
+
+/// <summary>Tracks 0, 1 and 2. A false validity bit makes the corresponding local value unspecified.</summary>
+public sealed record GeneratorPose(BoneTransform World, BoneTransform Extracted, BoneTransform[] Local,
+    bool Additive = false, bool[]? Valid = null)
+{
+    public bool Has(int index) => Valid == null || Valid[index];
+}
+
+public sealed record BlendChild(GeneratorPose Pose, float Weight, float WorldWeight = 1, float[]? Mask = null);
+
+/// <summary>Resolved inputs to AE 59528. Children are in generator order, not sorted by weight.</summary>
+public static class GeneratorBlend
+{
+    public static float Weight(float value, bool smooth)
+    {
+        float w = Math.Clamp(value, 0, 1);
+        return smooth ? (3 - 2 * w) * (w * w) : w;
+    }
+
+    // 59535 sorts the child indices. Outside a cyclic range the lower
+    // boundary wins on BOTH sides; this is not floating-point modulo.
+    public static float[] Parametric(float[] keys, float at, float? minimum = null, float? maximum = null)
+    {
+        if (keys.Length == 0 || !float.IsFinite(at) || !keys.All(float.IsFinite) ||
+            minimum.HasValue != maximum.HasValue)
+            throw new ArgumentException("Expected finite blend keys, parameter and paired bounds.");
+        int[] order = Enumerable.Range(0, keys.Length).OrderBy(i => keys[i]).ToArray();
+        float first = keys[order[0]], last = keys[order[^1]];
+        if (minimum is float low && maximum is float high)
+        {
+            if (!float.IsFinite(low) || !float.IsFinite(high) || low >= high || low > first || high < last)
+                throw new ArgumentException("Invalid cyclic interval.");
+            if (at <= low || at >= high) at = low;
+        }
+        else at = Math.Clamp(at, first, last);
+        var result = new float[keys.Length];
+        int upper = Array.FindIndex(order, i => keys[i] > at);
+        if (upper < 0 && minimum == null) result[order[^1]] = 1;
+        else
+        {
+            float t;
+            if (upper <= 0)
+            {
+                float span = maximum!.Value - last + (first - minimum!.Value);
+                t = upper == 0 ? 1 - (first - at) / span : (at - last) / span;
+                upper = 0;
+            }
+            else
+            {
+                float left = keys[order[upper - 1]];
+                t = (at - left) / (keys[order[upper]] - left);
+            }
+            result[order[upper == 0 ? order.Length - 1 : upper - 1]] = 1 - t;
+            result[order[upper]] = t;
+        }
+        return result;
+    }
+
+    internal struct Sum
+    {
+        private Vector3 translation, scale;
+        private Quaternion rotation;
+        private float total;
+
+        public void Add(BoneTransform value, float w)
+        {
+            translation += value.Translation * w;
+            scale += value.Scale * w;
+            var q = value.Rotation;
+            float dot = (rotation.X * q.X + rotation.Z * q.Z) + (rotation.Y * q.Y + rotation.W * q.W);
+            rotation += q * (dot < 0 ? -w : w);
+            total += w;
+        }
+
+        public BoneTransform Finish(BoneTransform reference, float threshold)
+        {
+            if (total == 0) return reference;
+            if (total < threshold) Add(reference, threshold - total);
+            return new(translation / total, Quaternion.Normalize(rotation), scale / total);
+        }
+    }
+
+    internal static BoneTransform Compose(BoneTransform a, BoneTransform b) =>
+        new(a.Translation + Vector3.Transform(b.Translation, a.Rotation),
+            a.Rotation * b.Rotation, a.Scale * b.Scale);
+
+    // The projected material trajectory is an extra diagnostic channel. It
+    // follows the same weights as track 1 but never replaces that track.
+    internal static BoneTransform Trajectory(BlendChild[] active, BoneTransform[] deltas, float threshold, bool subtract)
+    {
+        if (subtract) return BoneTransform.Identity;
+        if (active.Length == 1 && threshold == 0)
+            return active[0].WorldWeight == 0 ? BoneTransform.Identity : deltas[0];
+        Sum sum = default;
+        for (int i = 0; i < active.Length; i++)
+        {
+            var c = active[i];
+            if (!c.Pose.Additive && c.Weight > 1.1920929e-7f)
+                sum.Add(deltas[i], c.Weight * c.WorldWeight);
+        }
+        return sum.Finish(BoneTransform.Identity, threshold);
+    }
+
+    private static BoneTransform Subtract(BoneTransform value, BoneTransform other, float w)
+    {
+        var b = MotionClip.Blend(value, other, w);
+        var inverse = Quaternion.Conjugate(b.Rotation);
+        return Compose(value, new(Vector3.Transform(-b.Translation, inverse), inverse, Vector3.One / b.Scale));
+    }
+
+    public static GeneratorPose Generate(BlendChild[] active, BoneTransform[] reference,
+        float threshold = 0, bool subtractLast = false, BoneTransform? world = null)
+    {
+        int n = reference.Length;
+        if (n == 0 || active.Length == 0 || !(threshold >= 0 && float.IsFinite(threshold)) ||
+            active.Any(c => c.Pose.Local.Length != n || c.Pose.Valid is { } bits && bits.Length != n ||
+                !(c.Weight >= 0 && c.Weight <= 1 && c.WorldWeight >= 0 && c.WorldWeight <= 1) ||
+                c.Mask is { } mask && (mask.Length > n || mask.Any(w => !(w >= 0 && w <= 1)))))
+            throw new ArgumentException("Invalid active pose, weight or mask.");
+        if (subtractLast && (active.Length < 2 || active[^1].Pose.Additive ||
+            active.Count(c => !c.Pose.Additive) < 2))
+            throw new ArgumentException("Subtraction needs an active normal base and final normal child.");
+        static float Mask(BlendChild c, int i) => c.Mask is { } m && i < m.Length ? m[i] : 1;
+        var origin = world ?? BoneTransform.Identity;
+        if (active.Length == 1 && threshold == 0)
+        {
+            var c = active[0];
+            var valid = Enumerable.Range(0, n).Select(i => c.Pose.Has(i) && Mask(c, i) > 0).ToArray();
+            return c.Pose with { Valid = valid, World = c.WorldWeight == 0 ? origin : c.Pose.World,
+                Extracted = c.WorldWeight == 0 ? BoneTransform.Identity : c.Pose.Extracted };
+        }
+        var sums = new Sum[n];
+        Sum worldSum = default, motion = default;
+        bool additive = active.All(c => c.Pose.Additive);
+        foreach (var c in active.AsSpan(0, active.Length - (subtractLast ? 1 : 0)))
+        {
+            if (c.Pose.Additive || c.Weight <= 1.1920929e-7f) continue;
+            float w = c.Weight * c.WorldWeight;
+            worldSum.Add(c.Pose.World, w);
+            motion.Add(c.Pose.Extracted, w);
+            for (int i = 0; i < n; i++)
+                if (c.Pose.Has(i)) sums[i].Add(c.Pose.Local[i], c.Weight * Mask(c, i));
+        }
+        var local = new BoneTransform[n];
+        for (int i = 0; i < n; i++)
+            local[i] = additive ? BoneTransform.Identity : sums[i].Finish(reference[i], threshold);
+        foreach (var c in active)
+        {
+            if (!c.Pose.Additive) continue;
+            for (int i = 0; i < n; i++)
+                if (c.Pose.Has(i))
+                    local[i] = MotionClip.Blend(local[i], Compose(c.Pose.Local[i], local[i]), c.Weight * Mask(c, i));
+        }
+        if (subtractLast)
+        {
+            var c = active[^1];
+            for (int i = 0; i < n; i++)
+                if (c.Pose.Has(i)) local[i] = Subtract(local[i], c.Pose.Local[i], c.Weight * Mask(c, i));
+        }
+        return new(subtractLast || additive ? BoneTransform.Identity : worldSum.Finish(origin, threshold),
+            subtractLast ? BoneTransform.Identity : motion.Finish(BoneTransform.Identity, threshold),
+            local, subtractLast || additive);
+    }
+
+    // 59952 receives destination first, source second. Flags 1/4 override track 0 only.
+    public static GeneratorPose Transition(GeneratorPose from, GeneratorPose to, Fade fade,
+        float age, float remaining, float offset = 0, bool sameGenerator = false)
+    {
+        if (sameGenerator) return to;
+        if (from.Additive || to.Additive || from.Local.Length != to.Local.Length ||
+            from.Valid?.Contains(false) == true || to.Valid?.Contains(false) == true)
+            throw new NotSupportedException("Transition requires two complete normal poses.");
+        float t = fade.PoseWeight(age, remaining, offset);
+        var local = new BoneTransform[from.Local.Length];
+        for (int i = 0; i < local.Length; i++) local[i] = MotionClip.Blend(from.Local[i], to.Local[i], t);
+        return new(fade.Root switch
+        {
+            RootSource.From => from.World, RootSource.To => to.World,
+            _ => MotionClip.Blend(from.World, to.World, t)
+        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local);
+    }
+}

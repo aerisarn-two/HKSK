@@ -276,8 +276,10 @@ The tweener carries the actor to the engine's target. What the engine does with
 those states' cached travel was not traced past the cache's readers
 (`docs/animation-data.md` §4.3): the per-frame root-motion delta is applied only in
 animation-driven mode, which these states are not in, and the end-of-clip travel
-queries have callers this pass did not name. What is certain is that none of it is
-read from the Havok file, whose `extractedMotion` is null on every shipped clip.
+queries have callers this pass did not name. Thirteen dragon animations also
+contain a varying Havok reference frame. It feeds the generator's extracted
+motion independently of the cache. The [native comparison](animation-data.md#44-differential-check-on-17104)
+does not establish which tracks the flight tweener uses.
 
 **Injury** is the graph's too: `Injured` (engine-written) becomes `iInjured`, a
 manual-selector index on every flight clip family (default versus hurt), and
