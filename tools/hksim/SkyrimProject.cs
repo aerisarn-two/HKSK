@@ -110,9 +110,18 @@ internal sealed class SkyrimProject
         variables.Space.RandomState = randomState;
         SpeedProjectBlock? speeds = speedCache != null ? SpeedDataFile.Load(speedCache).Block(stem) ?? new()
             : passThroughSpeed ? new() : null;
+        int? bones = ragdoll?.Mapper.TargetCount;
+        if (bones == null && nodes.Any(n => n is hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier
+                or hkbPoweredRagdollControlsModifier))
+        {
+            string path = project.Character!.RagdollName;
+            if (string.IsNullOrEmpty(path)) bones = 0;
+            else if (HavokPath.Resolve(folder, path) is { } file)
+                bones = HavokFile.Load(file).All<hkaRagdollInstance>().SingleOrDefault()?.m_skeleton?.m_bones.Count ?? 0;
+        }
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
-            speeds: speeds, ragdoll: ragdoll), variables);
+            speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones), variables);
     }
 
     public Fade Effect(string name)

@@ -4,7 +4,8 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
-internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds)
+internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds,
+    int? ragdollBones)
 {
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
@@ -13,6 +14,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<SpeedWrite> SpeedWrites { get; } = [];
     public List<DampingWrite> DampingWrites { get; } = [];
     public List<TwistSample> Twists { get; } = [];
+    public int? RagdollBones { get; } = ragdollBones;
+    public List<RagdollControls> Drives { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
     private readonly Dictionary<hkbModifier, float> samples = new(ReferenceEqualityComparer.Instance);
 
@@ -39,8 +42,13 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 
     // 58340 creates the clone maps. The base copy clears userData, then
     // B13445, B09A9E, B070EA and B194A8 set bit 0 before even the first update.
+    // B15F34, B16A47, B16F71 also set bit 0 for the three control writers.
+    public static bool DefaultUpdateOnly(hkbModifier node) =>
+        node is hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier
+            or hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier;
+
     public bool SkipUpdate(hkbModifier node) => cloneModifiers
-        ? node is hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier
+        ? DefaultUpdateOnly(node)
         : (node.m_userData & 1) != 0 || skipped.Contains(node);
 
     public bool SkipGenerate(hkbModifier node) => !cloneModifiers && (node.m_userData & 2) != 0;
@@ -89,7 +97,7 @@ internal sealed class ModifierLifetime(hkbModifier node, Func<bool>? read,
         {
             if (!live) Lifetime(true, false);
             // AD21E0 sets bit 0; ACBF23 skips future updates and input copies.
-            if (pass == ModifierPass.Update && node is (hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier))
+            if (pass == ModifierPass.Update && ModifierContext.DefaultUpdateOnly(node))
                 context!.DefaultUpdate(node);
             action?.Invoke(pass, delta, suppressed, true);
         }

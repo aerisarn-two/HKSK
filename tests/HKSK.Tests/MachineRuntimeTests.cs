@@ -608,6 +608,41 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void RagdollDrivesArePrivateToEachSurvivingGeneratorAndEachGeneration()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
+        for (short i = 0; i < 2; i++)
+            graph.m_states[i].m_generator = new hkbModifierGenerator
+            {
+                m_name = $"branch{i}", m_generator = new hkbClipGenerator { m_name = $"clip{i}" },
+                m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
+                    new hkbKeyframeBonesModifier { m_enable = true, m_keyframedBonesList = new() { m_boneIndices = [i] } },
+                    new hkbPoweredRagdollControlsModifier { m_enable = true, m_controlData = new() { m_maxForce = 200 * i },
+                        m_bones = new() { m_boneIndices = [i] } }
+                ] }
+            };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g) => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        });
+        Assert.Throws<NotSupportedException>(() => new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse));
+        var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse, ragdollBoneCount: 2);
+        var both = player.Step(.125f, [1]).Drives;
+        Assert.Equal(["branch1", "branch0"], both.Select(t => t.Generator));
+        Assert.Equal([0f, 1f], both[0].Keyframed);
+        Assert.Equal(200, both[0].Powered![1]!.MaxForce);
+        Assert.Null(both[0].Powered![0]);
+        Assert.Equal(0, both[1].Powered![0]!.MaxForce);
+        Assert.Empty(player.Step(.125f, [], generateModifiers: false).Drives);
+        var current = Assert.Single(player.Step(.125f, []).Drives);
+        Assert.NotSame(both[0], current);
+        Assert.Equal([1f, 0f], both[1].Keyframed);
+    }
+
+    [Fact]
     public void ModelTwistTurnsTheHeadAroundWorldUpInAnIdentityModelWithoutAccumulatingSnapshots()
     {
         var rig = new Skeleton { Name = "test", Bones = [

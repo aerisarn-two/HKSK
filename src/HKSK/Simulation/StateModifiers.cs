@@ -31,6 +31,7 @@ internal sealed class StateModifiers
     private readonly List<Action<ModifierPass, float, bool>> leaves = [];
     private readonly List<ModifierLifetime> generators = [];
     private readonly List<(Twist Operation, float Angle)> twists = [];
+    private RagdollControls? controls;
     public bool ChangesPose => twists.Count != 0;
     private readonly List<Action<int>> onEvent = [];
     private readonly hkbEventDrivenModifier? gate;
@@ -130,6 +131,23 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier:
+                {
+                    if (context?.RagdollBones is not int count || context.SkipGenerate(node))
+                        throw new NotSupportedException($"Expected ragdoll size and current-pose generation on {node.m_name}.");
+                    RagdollControls.Validate(node, count);
+                    actions += (pass, _, _, _) =>
+                    {
+                        if (pass != ModifierPass.Generate) return;
+                        if (controls == null)
+                        {
+                            controls = new(wrapper.m_name, count);
+                            context.Drives.Add(controls);
+                        }
+                        controls.Apply(node);
+                    };
+                    break;
+                }
                 case hkbTwistModifier twist when context != null && rig != null:
                 {
                     if (context.SkipGenerate(twist))
@@ -410,7 +428,8 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
-            bool generates = node is hkbDampingModifier or hkbTwistModifier;
+            bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbKeyframeBonesModifier
+                or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
@@ -471,6 +490,7 @@ internal sealed class StateModifiers
     public void Generate()
     {
         twists.Clear();
+        controls = null;
         if (active) foreach (var leaf in generators) leaf.Run(ModifierPass.Generate, 0, false);
     }
 

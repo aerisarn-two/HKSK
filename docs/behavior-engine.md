@@ -465,6 +465,30 @@ each angle in modifier order and applies it to the child pose before
 transition blending. Repeated snapshots neither advance the filter nor
 accumulate extra rotation. Only complete skeletal poses are supported.
 
+#### Ragdoll control tracks
+
+`RagdollControls.Generate` runs an ordered list on fresh tracks. In machine
+replay `MachineFrame.Drives` keeps one result per generating wrapper.
+`AD8310` → `AECA80` sizes tracks 4, 6, 8 and 9 by **ragdoll** bone count.
+Tracks 5 and 7 each have one slot even when that count is zero.
+
+* `B289D0` writes rigid controls (4) and blend duration (5).
+  `B283F0` writes powered controls (6) and world-from-model mode (7).
+  An empty bone list selects all bones. For both drives, a second list
+  overwrites just its assigned indices (`AEC1B0` → `AEDB80`). Mode 3
+  leaves the previous mode untouched. Nonempty powered weights replace
+  index selection, scale only max force and default to one beyond the list.
+* `B28C00` clears mask 8 before setting valid indices to one, so two
+  masks do **not** form a union. All 91 stock keyframe writers use the
+  index list only. The mask is independent of sparse transform track 9.
+
+In the historical 81aw graph, the five writers were each isolated on
+`JumpPhysics` and round-tripped through saved HKX. All 15 generated rows
+matched the native tracks. `KeyframeLowerBody` sets 15 of 19 bits,
+`KeyframeFullRagdoll` all 19. Matching and nonmatching powered controls
+publish force/mode 200/2 and 0/4 respectively. This checks neither the
+final transition mix nor the physics driver's response.
+
 **`BSInterpValueModifier` runs at update.** `BB8320` stores the mapped
 modifier step and calls `BBEA80`. The order of float32 operations matters:
 

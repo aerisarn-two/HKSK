@@ -51,6 +51,9 @@ class Native:
                 if pe.qword(base + table + 8 * slot) != base + function:
                     raise ValueError((tag, slot))
         for tag, table, function in (("hkbModifierList", 0x19e0e00, 0xb137c0),
+                                     ("hkbKeyframeBonesModifier", 0x19e1648, 0xb166c0),
+                                     ("hkbRigidBodyRagdollControlsModifier", 0x19e1948, 0xb17110),
+                                     ("hkbPoweredRagdollControlsModifier", 0x19e17e8, 0xb16e30),
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
@@ -185,6 +188,10 @@ class Native:
                            (0xb04558, 0xacd630), (0xb0458d, 0xacb3d0), (0xb045ec, 0xacd1d0),
                            (0xacd437, 0xacdd80), (0xacde51, 0xaece40),
                            (0xb04220, 0xb01500), (0xb01619, 0xb01230), (0xb04cd7, 0xacdfe0),
+                           (0xb1670d, 0xb28c00), (0xb1715d, 0xb289d0), (0xb16e33, 0xb283f0),
+                           (0xb28b51, 0xaec1b0), (0xb2890a, 0xaec1b0), (0xaec22f, 0xaedb80),
+                           (0xaedc4c, 0xaa5fe0), (0xaa5fe3, 0x15a9804),
+                           (0xad83ae, 0xaeca80), (0xad83e8, 0xaecbb0),
                            (0xbf1263, 0xbf17b0), (0xbed5f1, 0xbf2340),
                            (0xb048b8, 0xb04d20), (0xb048d5, 0xb01990), (0xb04d7d, 0xac6cb0),
                            (0xb04e30, 0xbf4090), (0xb04e93, 0xac9010), (0xb04ea9, 0xbf54a0),
@@ -257,7 +264,8 @@ class Native:
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbbe000, 0xbbf000),
-                       (0xb18000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb06000),
+                       (0xb16000, 0xb1a000), (0xbb0000, 0xbb1000), (0xb04000, 0xb06000),
+                       (0xb28000, 0xb29000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19cb000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
@@ -303,6 +311,10 @@ class Native:
         u.mem_write(TLS + 8, struct.pack("<Q", TLS + 0x3000))
         u.mem_write(base + 0x17c8a38, struct.pack("<Q", RETURN + 80))
         u.mem_write(RETURN + 80, bytes.fromhex("57 56 4889cf 4889c8 4889d6 4c89c1 f3a4 5e 5f c3"))
+        # 57152: compare the two palette-index arrays. AEDC51 only
+        # consumes equality, not the sign of the CRT memcmp result.
+        u.mem_write(base + 0x17c8a18, struct.pack("<Q", RETURN + 112))
+        u.mem_write(RETURN + 112, bytes.fromhex("57 56 4889cf 4889d6 4c89c1 31c0 f3a6 0f95c0 5e 5f c3"))
         # CRT initializer for the extracted-motion fallback at B23063.
         u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ | UC_PROT_WRITE)
         self.call(0xcb020)
@@ -480,6 +492,8 @@ if __name__ == "__main__":
     result["mappings"] = list(mappings(native, args.stock))
     from native_recovery import vectors as recoveries
     result["recoveries"] = list(recoveries(native))
+    from native_ragdoll import vectors as drives
+    result["drives"] = list(drives(native, args.stock))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties

@@ -129,7 +129,8 @@ The state generator can be an `hkbModifierGenerator` around a direct clip
 or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`,
+`hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`
 or a list of these, with distinct nodes
 across active branches and zero
 destination start fraction. The replay rejects unsupported modifiers,
@@ -192,6 +193,15 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   bone indices, and a dense pose. The same container restrictions as
   damping apply. The trace's model transforms include the twist. The
   root trajectory and movement request do not inherit bone rotations.
+* `machine.drives` reports [ragdoll controls](../../docs/behavior-engine.md#ragdoll-control-tracks)
+  per surviving modifier generator, destination first, before transition
+  blending. The CLI uses the ragdoll skeleton's bone count. In C# pass
+  `ragdollBoneCount` to `MachinePlayer` or supply a `RagdollInput`.
+  `rigid` and `powered` are expanded by bone. A null element has no
+  assignment; a powered drive with zero force is still assigned.
+  `keyframed` is a mask, not a pose. Use fixed control settings and index
+  lists without explicit transform targets. The same container restrictions
+  as damping apply. These are commands, not simulated rigid-body motion.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
   can read the value immediately. An active non-inverted slot writes true
@@ -583,6 +593,7 @@ also require Python `lz4`. No game code is shipped.
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 65198 → 59309 → 59918 | 32 schedules, 512 pose comparisons (peak error 6.67e−8), 744 exact feedback writes, 440 exact angle copies. Damping and twist in either list order, gate changes, prediction and interrupted fades. |
+| 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 60 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields and 2,004 keyframe mask entries. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |

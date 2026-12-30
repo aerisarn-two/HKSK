@@ -28,6 +28,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
+    public RagdollControls[] Drives { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -90,13 +91,15 @@ public sealed class MachinePlayer
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
-        RagdollInput? ragdoll = null)
+        RagdollInput? ragdoll = null, int? ragdollBoneCount = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
         this.ragdoll = ragdoll;
-        modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds);
+        if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
+            throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
+        modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds, ragdoll?.Mapper.TargetCount ?? ragdollBoneCount);
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -277,6 +280,7 @@ public sealed class MachinePlayer
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
         modifierContext.Twists.Clear();
+        modifierContext.Drives.Clear();
         modifierContext.InterpolationWrites.Clear();
         enables.Clear();
         expressions.Clear();
@@ -319,6 +323,7 @@ public sealed class MachinePlayer
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
+            Drives = modifierContext.Drives.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),

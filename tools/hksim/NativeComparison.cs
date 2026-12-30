@@ -1390,6 +1390,79 @@ internal static class NativeComparison
         }
     }
 
+    private static void Drives(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static hkbModifier Modifier(JsonElement spec)
+        {
+            var indices = spec.GetProperty("indices").Deserialize<short[]>();
+            hkbBoneIndexArray? bones = indices == null ? null : new() { m_boneIndices = indices };
+            if (spec.GetProperty("kind").GetString() == "key")
+                return new hkbKeyframeBonesModifier { m_keyframedBonesList = bones };
+            var v = spec.GetProperty("values").Deserialize<float[]>()!;
+            if (spec.GetProperty("kind").GetString() == "rigid")
+                return new hkbRigidBodyRagdollControlsModifier
+                {
+                    m_bones = bones, m_controlData = new() { m_durationToBlend = v[12],
+                        m_keyFrameHierarchyControlData = new()
+                        {
+                            m_hierarchyGain = v[0], m_velocityDamping = v[1], m_accelerationGain = v[2],
+                            m_velocityGain = v[3], m_positionGain = v[4], m_positionMaxLinearVelocity = v[5],
+                            m_positionMaxAngularVelocity = v[6], m_snapGain = v[7], m_snapMaxLinearVelocity = v[8],
+                            m_snapMaxAngularVelocity = v[9], m_snapMaxLinearDistance = v[10], m_snapMaxAngularDistance = v[11]
+                        } }
+                };
+            var w = spec.GetProperty("weights").Deserialize<float[]>();
+            var m = spec.GetProperty("mode");
+            return new hkbPoweredRagdollControlsModifier
+            {
+                m_bones = bones, m_boneWeights = w == null ? null : new() { m_boneWeights = w },
+                m_controlData = new() { m_maxForce = v[0], m_tau = v[1], m_damping = v[2],
+                    m_proportionalRecoveryVelocity = v[3], m_constantRecoveryVelocity = v[4] },
+                m_worldFromModelModeData = new() { m_poseMatchingBone0 = m[0].GetInt16(), m_poseMatchingBone1 = m[1].GetInt16(),
+                    m_poseMatchingBone2 = m[2].GetInt16(), m_mode = m[3].GetSByte() }
+            };
+        }
+        foreach (var test in cases.EnumerateArray())
+        {
+            var modifiers = test.GetProperty("modifiers").EnumerateArray().Select(s =>
+            {
+                var modifier = Modifier(s);
+                modifier.m_enable = s.GetProperty("enable").GetBoolean();
+                return modifier;
+            });
+            var tracks = RagdollControls.Generate(test.GetProperty("count").GetInt32(), modifiers,
+                test.GetProperty("offset").GetSingle());
+            var expected = test.GetProperty("tracks");
+            void Match(string metric, float[]? actual, JsonElement target)
+            {
+                var values = target.Deserialize<float[]>();
+                if (values == null != (actual == null) || values != null && !values.SequenceEqual(actual!))
+                    throw new InvalidDataException($"{metric}: expected {target}, got {JsonSerializer.Serialize(actual)}.");
+                if (actual != null)
+                    for (int i = 0; i < actual.Length; i++) check(metric, actual[i], values![i], 0);
+            }
+            object?[] fields = [tracks.Rigid, tracks.BlendDuration, tracks.Powered, tracks.WorldFromModel, tracks.Keyframed];
+            for (int i = 0; i < fields.Length; i++)
+                check("59309 ragdoll track presence", fields[i] == null ? 0 : 1, expected[i].ValueKind == JsonValueKind.Null ? 0 : 1, 0);
+            Match("60070 drive duration", tracks.BlendDuration is float d ? [d] : null, expected[1]);
+            Match("60069 world mode", tracks.WorldFromModel is { } m ? [m.Bone0, m.Bone1, m.Bone2, m.Mode] : null, expected[3]);
+            Match("60071 keyframed", tracks.Keyframed, expected[4]);
+            for (int j = 0; j < tracks.BoneCount; j++)
+            {
+                if (tracks.Rigid != null)
+                    Match("60070 rigid controls", tracks.Rigid[j] is { } r ?
+                        [r.HierarchyGain, r.VelocityDamping, r.AccelerationGain, r.VelocityGain, r.PositionGain,
+                         r.PositionMaxLinearVelocity, r.PositionMaxAngularVelocity, r.SnapGain, r.SnapMaxLinearVelocity,
+                         r.SnapMaxAngularVelocity, r.SnapMaxLinearDistance, r.SnapMaxAngularDistance, r.DurationToBlend] :
+                        null, expected[0][j]);
+                if (tracks.Powered != null)
+                    Match("60069 powered controls", tracks.Powered[j] is { } p ?
+                        [p.MaxForce, p.Tau, p.Damping, p.ProportionalRecoveryVelocity, p.ConstantRecoveryVelocity] :
+                        null, expected[2][j]);
+            }
+        }
+    }
+
     public static int Run()
     {
         using var doc = JsonDocument.Parse(Console.OpenStandardInput());
@@ -1432,6 +1505,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineTwists"), rig, Check);
         Matching(data.GetProperty("matching"), Check);
         Recovery(data.GetProperty("recoveries"), Check);
+        Drives(data.GetProperty("drives"), Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -1940,7 +2014,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 223 : 213) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 229 : 219) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }
