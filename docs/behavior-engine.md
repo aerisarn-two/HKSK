@@ -481,6 +481,16 @@ Tracks 5 and 7 each have one slot even when that count is zero.
 * `B28C00` clears mask 8 before setting valid indices to one, so two
   masks do **not** form a union. All 91 stock keyframe writers use the
   index list only. The mask is independent of sparse transform track 9.
+* `B16150` resets all `keyframeInfo.isValid` bits on activation. For
+  resolved live members, `B28C4A` first truncates to capacity, then
+  filters valid rows and sorts by bone. Duplicate indices survive but
+  each uses the **last valid** transform for that bone. Rotation is
+  copied verbatim and scale is one. `RagdollControls.Generate` accepts
+  these live inputs by default; `activate: true` models the reset.
+  A null `Targets` means no writer. In contrast, a second populated
+  writer against a nonempty track leaves fraction one but **count zero**
+  (`AEE88C`, `B28F04`); a third can populate it again (`AEE6B0`).
+  This describes the published track header, not unused buffer contents.
 
 In the historical 81aw graph, the five writers were each isolated on
 `JumpPhysics` and round-tripped through saved HKX. All 15 generated rows
@@ -488,6 +498,8 @@ matched the native tracks. `KeyframeLowerBody` sets 15 of 19 bits,
 `KeyframeFullRagdoll` all 19. Matching and nonmatching powered controls
 publish force/mode 200/2 and 0/4 respectively. This checks neither the
 final transition mix nor the physics driver's response.
+
+#### Scalar interpolation
 
 **`BSInterpValueModifier` runs at update.** `BB8320` stores the mapped
 modifier step and calls `BBEA80`. The order of float32 operations matters:

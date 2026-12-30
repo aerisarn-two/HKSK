@@ -144,7 +144,9 @@ internal sealed class StateModifiers
                             controls = new(wrapper.m_name, count);
                             context.Drives.Add(controls);
                         }
-                        controls.Apply(node);
+                        // B16150 clears isValid. No supported graph binding
+                        // can repopulate these rows after activation.
+                        controls.Apply(node, activate: true);
                     };
                     break;
                 }

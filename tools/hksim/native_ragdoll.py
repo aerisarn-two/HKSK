@@ -7,7 +7,7 @@ from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENT
 TABLES = {"key": 0x19e1648, "rigid": 0x19e1948, "powered": 0x19e17e8}
 
 
-def sample(native, count, modifiers, offset=0):
+def sample(native, count, modifiers, offset=0, activate=False):
     assert 0 <= count <= 48 and 1 <= len(modifiers) <= 5
     t = Tracks(native, [IDENTITY])
     put = t.put
@@ -29,6 +29,17 @@ def sample(native, count, modifiers, offset=0):
         put(CHILDREN+8*i, "Q", node)
         put(node, "Q", native.base+TABLES[kind])
         put(node+66, "B5xB", 2, spec["enable"])
+        if "targets" in spec:
+            targets = spec["targets"]
+            assert kind == "key" and len(targets) <= 48
+            data = 0x13a000 + i*0x1000
+            put(node+80, "QII", data, len(targets), len(targets))
+            for j, (bone, valid, *pose) in enumerate(targets):
+                put(data+48*j, "8fhB", *pose, bone, valid)
+            if activate:
+                native.call(0xb16150, node, CONTEXT)
+                for j, (bone, valid, *pose) in enumerate(targets):
+                    assert read(data+48*j, "8fhB") == (*pose, bone, 0)
         if indices is not None:
             assert len(indices) <= 64
             put(node+{"key": 96, "rigid": 144, "powered": 112}[kind], "Q", node+256)
@@ -55,13 +66,18 @@ def sample(native, count, modifiers, offset=0):
         if not fraction:
             return None
         p = base+start
+        if i == 9:
+            assert capacity == count and 0 <= size <= count
+            indices = read(p+count*stride, f"{size}B")
+            return [[bone, *read(p+j*stride, "11f")] for j, bone in enumerate(indices)]
         if i in (4, 6):
             assert capacity == count and 0 < size <= count
             indices = read(p+count*stride, f"{count}b")
             assert all(-1 <= j < size for j in indices)
             return [read(p+j*stride, "13f" if i == 4 else "5f") if j >= 0 else None for j in indices]
         return read(p, {5: "f", 7: "3hb", 8: f"{count}f"}[i])
-    return dict(count=count, modifiers=modifiers, offset=offset, tracks=[track(i) for i in range(4, 9)])
+    return dict(count=count, modifiers=modifiers, offset=offset, activate=activate,
+                tracks=[track(i) for i in range(4, 10)])
 
 
 def unpack(data):
@@ -119,7 +135,25 @@ def stock(archive):
                 yield next(iter(counts)), spec
 
 
+def targets(native):
+    for count in (1, 5, 19, 48):
+        def key(ids, start=0):
+            return dict(kind="key", indices=[0], enable=True, targets=[
+                [bone, valid, start+j, -j, j*.25, 3, 0, .25, 0, -.75]
+                for j, (bone, valid) in enumerate(ids)])
+        a = key([(count-1, True), (0, False), (0, True), (count-1, True), (0, False), (0, True)])
+        b = key([(0, True)], 10)
+        c = key([(count//2, True)], 20)
+        for group in ([a], [b, a], [b, c], [c, b, a], [a, b | dict(enable=False)],
+                      [a, key([(0, False)])], [key([(i, True) for i in reversed(range(count))])]):
+            for activate in (False, True):
+                yield sample(native, count, group, activate=activate)
+        for offset in (-.025, .025):
+            yield sample(native, count, [a], offset)
+
+
 def vectors(native, archive):
+    yield from targets(native)
     for count in (0, 1, 7, 19, 48):
         key = dict(kind="key", enable=True, indices=[-1, 0, 0, 3, 5, count, 32767])
         rigid = dict(kind="rigid", enable=True, indices=[], values=[(i+1)/8 for i in range(13)])

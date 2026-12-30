@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKX2;
 
 namespace HKSK.Simulation;
@@ -11,8 +12,9 @@ public sealed record PoweredDrive(float MaxForce, float Tau, float Damping,
     float ProportionalRecoveryVelocity, float ConstantRecoveryVelocity);
 
 public sealed record ModelMode(short Bone0, short Bone1, short Bone2, sbyte Mode);
+public readonly record struct KeyframeTarget(short Bone, Vector4 Position, Quaternion Rotation, Vector3 Scale);
 
-/// <summary>Expanded AE output tracks 4–8 of one modifier generator, before
+/// <summary>Expanded AE output tracks 4–9 of one modifier generator, before
 /// transition blending. Null tracks have zero on-fraction. A null element
 /// in a drive track denotes an unassigned palette index, not zero force.</summary>
 public sealed class RagdollControls
@@ -24,6 +26,7 @@ public sealed class RagdollControls
     public PoweredDrive?[]? Powered { get; private set; }
     public ModelMode? WorldFromModel { get; private set; }
     public float[]? Keyframed { get; private set; }
+    public KeyframeTarget[]? Targets { get; private set; }
 
     internal RagdollControls(string generator, int boneCount)
     {
@@ -33,8 +36,11 @@ public sealed class RagdollControls
         BoneCount = boneCount;
     }
 
-    /// <summary>Generate an ordered, fixed-enabled list on fresh tracks.</summary>
-    public static RagdollControls Generate(int boneCount, IEnumerable<hkbModifier> modifiers, float timeOffset = 0)
+    /// <summary>Generate a list of resolved live members on fresh tracks.
+    /// Set activate for saved inputs: 59850 clears every target's validity
+    /// before generation, without changing its bone or transform.</summary>
+    public static RagdollControls Generate(int boneCount, IEnumerable<hkbModifier> modifiers,
+        float timeOffset = 0, bool activate = false)
     {
         var result = new RagdollControls("", boneCount);
         foreach (var node in modifiers)
@@ -42,7 +48,7 @@ public sealed class RagdollControls
             if (node.m_variableBindingSet?.m_bindings.Count > 0)
                 throw new NotSupportedException($"Resolve bindings before generating {node.m_name}.");
             Validate(node, boneCount);
-            if (node.m_enable && timeOffset == 0) result.Apply(node);
+            if (node.m_enable && timeOffset == 0) result.Apply(node, activate);
         }
         return result;
     }
@@ -51,11 +57,11 @@ public sealed class RagdollControls
     {
         var indices = node switch
         {
-            hkbKeyframeBonesModifier k when k.m_keyframeInfo.Count == 0 => k.m_keyframedBonesList,
+            hkbKeyframeBonesModifier k => k.m_keyframedBonesList,
             hkbRigidBodyRagdollControlsModifier r => r.m_bones,
             hkbPoweredRagdollControlsModifier p when !(p.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
                 && !(p.m_boneWeights?.m_boneWeights.Count > count) => p.m_bones,
-            _ => throw new NotSupportedException($"Unsupported ragdoll control or explicit keyframe targets: {node.m_name}.")
+            _ => throw new NotSupportedException($"Unsupported ragdoll control: {node.m_name}.")
         };
         if (indices?.m_variableBindingSet?.m_bindings.Count > 0 ||
             node is not hkbKeyframeBonesModifier && indices?.m_boneIndices.Any(i => (uint)i >= count) == true)
@@ -70,13 +76,36 @@ public sealed class RagdollControls
         else Array.Fill(track, value);
     }
 
-    internal void Apply(hkbModifier node)
+    private void WriteTargets(hkbKeyframeBonesModifier key)
+    {
+        if (key.m_keyframeInfo.Count == 0) return;
+        // B28C4A limits the input prefix before checking validity.
+        // The sort keeps duplicates, but the lookup uses the last row.
+        var indices = new List<short>();
+        var rows = new Dictionary<short, KeyframeTarget>();
+        foreach (var t in key.m_keyframeInfo.Take(BoneCount))
+        {
+            if (!t.m_isValid) continue;
+            if ((uint)t.m_boneIndex >= BoneCount) throw new InvalidDataException("Invalid keyframe target bone.");
+            indices.Add(t.m_boneIndex);
+            rows[t.m_boneIndex] = new(t.m_boneIndex, t.m_keyframedPosition, t.m_keyframedRotation, Vector3.One);
+        }
+        if (indices.Count == 0) return;
+        // At unit weight AEE6B0 publishes the count on first copy.
+        // With two populated inputs AEE88C clears it and the merge never
+        // republishes it. B28F04 still sets the on-fraction to one.
+        indices.Sort();
+        Targets = Targets is { Length: > 0 } ? [] : indices.Select(i => rows[i]).ToArray();
+    }
+
+    internal void Apply(hkbModifier node, bool activate)
     {
         switch (node)
         {
             case hkbKeyframeBonesModifier key:
                 // B29087 clears the complete track even for an empty list.
                 if (BoneCount == 0) break;
+                if (!activate) WriteTargets(key);
                 Keyframed = new float[BoneCount];
                 foreach (int i in key.m_keyframedBonesList?.m_boneIndices ?? [])
                     if ((uint)i < BoneCount) Keyframed[i] = 1;

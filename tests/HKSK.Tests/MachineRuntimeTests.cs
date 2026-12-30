@@ -608,6 +608,22 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void KeyframeActivationResetsSparseTargetsWithoutChangingTheMaskOrSavedRows()
+    {
+        var key = new hkbKeyframeBonesModifier
+        {
+            m_enable = true, m_keyframedBonesList = new() { m_boneIndices = [1] },
+            m_keyframeInfo = [new() { m_boneIndex = 0, m_isValid = true, m_keyframedRotation = Quaternion.Identity }]
+        };
+        var saved = RagdollControls.Generate(2, [key], activate: true);
+        Assert.Null(saved.Targets);
+        Assert.Equal([0f, 1f], saved.Keyframed);
+        Assert.True(key.m_keyframeInfo[0].m_isValid);
+        Assert.Equal(0, Assert.Single(RagdollControls.Generate(2, [key]).Targets!).Bone);
+        Assert.Empty(RagdollControls.Generate(2, [key, key]).Targets!);
+    }
+
+    [Fact]
     public void RagdollDrivesArePrivateToEachSurvivingGeneratorAndEachGeneration()
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

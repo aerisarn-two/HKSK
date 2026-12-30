@@ -1397,7 +1397,17 @@ internal static class NativeComparison
             var indices = spec.GetProperty("indices").Deserialize<short[]>();
             hkbBoneIndexArray? bones = indices == null ? null : new() { m_boneIndices = indices };
             if (spec.GetProperty("kind").GetString() == "key")
-                return new hkbKeyframeBonesModifier { m_keyframedBonesList = bones };
+            {
+                var key = new hkbKeyframeBonesModifier { m_keyframedBonesList = bones };
+                if (spec.TryGetProperty("targets", out var targets))
+                    key.m_keyframeInfo = targets.EnumerateArray().Select(t => new hkbKeyframeBonesModifierKeyframeInfo
+                    {
+                        m_boneIndex = t[0].GetInt16(), m_isValid = t[1].GetBoolean(),
+                        m_keyframedPosition = new(t[2].GetSingle(), t[3].GetSingle(), t[4].GetSingle(), t[5].GetSingle()),
+                        m_keyframedRotation = new(t[6].GetSingle(), t[7].GetSingle(), t[8].GetSingle(), t[9].GetSingle())
+                    }).ToList();
+                return key;
+            }
             var v = spec.GetProperty("values").Deserialize<float[]>()!;
             if (spec.GetProperty("kind").GetString() == "rigid")
                 return new hkbRigidBodyRagdollControlsModifier
@@ -1431,7 +1441,7 @@ internal static class NativeComparison
                 return modifier;
             });
             var tracks = RagdollControls.Generate(test.GetProperty("count").GetInt32(), modifiers,
-                test.GetProperty("offset").GetSingle());
+                test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean());
             var expected = test.GetProperty("tracks");
             void Match(string metric, float[]? actual, JsonElement target)
             {
@@ -1447,6 +1457,14 @@ internal static class NativeComparison
             Match("60070 drive duration", tracks.BlendDuration is float d ? [d] : null, expected[1]);
             Match("60069 world mode", tracks.WorldFromModel is { } m ? [m.Bone0, m.Bone1, m.Bone2, m.Mode] : null, expected[3]);
             Match("60071 keyframed", tracks.Keyframed, expected[4]);
+            check("59307 sparse count", tracks.Targets?.Length ?? -1,
+                expected[5].ValueKind == JsonValueKind.Null ? -1 : expected[5].GetArrayLength(), 0);
+            if (tracks.Targets is { } targets)
+                for (int j = 0; j < targets.Length; j++)
+                {
+                    var (bone, p, q, s) = targets[j];
+                    Match("60071 sparse target", [bone, p.X, p.Y, p.Z, p.W, q.X, q.Y, q.Z, q.W, s.X, s.Y, s.Z], expected[5][j]);
+                }
             for (int j = 0; j < tracks.BoneCount; j++)
             {
                 if (tracks.Rigid != null)
@@ -2014,7 +2032,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 229 : 219) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 231 : 221) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }
