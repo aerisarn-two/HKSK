@@ -161,6 +161,7 @@ also require Python `lz4`. No game code is shipped.
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
+| `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
@@ -182,7 +183,13 @@ fixups; six Fishing tagfiles are listed separately, not counted as nulls.
 `fe6d4b07…`: 125 clips, 641,194 local transforms (XYZ and scale exact, peak
 quaternion error 1.90e−7), 6,907 candidate movement steps (XYZ below 1e−6).
 
+The [machine fixture](native_machine.py) supplies graph-local IDs, boolean
+condition results and a bounded allocator. It executes native selection,
+cloning and retirement. It refreshes independent effect timers before child
+updates and calls the parent last. This tests that schedule, not how the
+graph chooses it. See [temporal queries](../../docs/behavior-engine.md#43-events-transitions-and-the-two-blend-kinds).
+
 Synthetic sync children expose precomputed sync info. Full graph scheduling,
-dynamic synchronization propagation, event arbitration, arbitrary shared
+dynamic synchronization propagation, global event routing, arbitrary shared
 generators, sparse tracks, controller response, scene IK and collision still
 require separate verification.

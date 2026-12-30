@@ -11,7 +11,8 @@ namespace HKSK.Engine;
 /// it goes to, and optionally a condition that has to hold.
 /// </para>
 /// <para>
-/// Timing is not modelled. <c>m_triggerInterval</c> and <c>m_initiateInterval</c>
+/// For persistent event dispatch use <see cref="MachineRuntime"/>. Timing is
+/// not modelled here. <c>m_triggerInterval</c> and <c>m_initiateInterval</c>
 /// gate a transition on where the clip below has got to, and the flags say things
 /// like whether a transition may interrupt itself -- both are about how a machine
 /// gets somewhere rather than where it ends up, and the tables this serves
@@ -60,8 +61,8 @@ public static class Transitions
     /// <summary>The state one raised event moves a machine to, or null.</summary>
     /// <remarks>
     /// A state's own transitions are considered before the machine's wildcards, and
-    /// within each, higher <c>m_priority</c> first. That ordering is inferred: the
-    /// field exists to break ties and nothing else in the file says how.
+    /// within each, higher <c>m_priority</c> first. This steady-state heuristic
+    /// on a set of events differs from the native per-event arbitration.
     /// </remarks>
     public static int? Next(
         hkbStateMachine machine, int from, Events events, Variables variables,

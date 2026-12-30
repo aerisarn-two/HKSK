@@ -1,0 +1,282 @@
+using HKSK.Simulation;
+using HKX2;
+using Edge = HKX2.hkbStateMachineTransitionInfo;
+using State = HKX2.hkbStateMachineStateInfo;
+using Interval = HKX2.hkbStateMachineTimeInterval;
+using static HKX2.TransitionFlags;
+
+namespace HKSK.Engine;
+
+/// <summary>
+/// One activation of a flat machine. Dispatch one graph-local event at a time.
+/// Update advances independent effects before the machine. The caller owns the
+/// graph queue, variable writes between calls and child generator activation.
+/// Keep the graph definitions immutable for the lifetime of the activation.
+/// </summary>
+public sealed class MachineRuntime
+{
+    private static bool Has(Edge edge, TransitionFlags flag) => (edge.m_flags & (short)flag) != 0;
+
+    private sealed class Candidate(Edge edge, Expression? condition)
+    {
+        public readonly Edge Edge = edge;
+        public bool Triggered, Ready;
+        public bool Returning;
+
+        public void Reset()
+        {
+            Triggered = !Has(Edge, FLAG_USE_TRIGGER_INTERVAL) || Edge.m_triggerInterval.m_enterEventId == -1;
+            Ready = !Has(Edge, FLAG_USE_INITIATE_INTERVAL) || Edge.m_initiateInterval.m_enterEventId == -1;
+        }
+
+        public void Observe(int id)
+        {
+            // 59396: opening and closing on the same event leaves the gate shut.
+            bool Open(Interval gate, bool was) =>
+                (was || gate.m_enterEventId == id) && gate.m_exitEventId != id;
+            if (Has(Edge, FLAG_USE_TRIGGER_INTERVAL)) Triggered = Open(Edge.m_triggerInterval, Triggered);
+            if (Has(Edge, FLAG_USE_INITIATE_INTERVAL)) Ready = Open(Edge.m_initiateInterval, Ready);
+        }
+
+        public bool Holds(Variables variables)
+        {
+            if (condition == null) return true;
+            if (!condition.TryEvaluate(variables, out float value) || !float.IsFinite(value))
+                throw new NotSupportedException($"Unresolved condition: {condition}");
+            return value != 0;
+        }
+    }
+
+    private sealed class Playing(Edge edge, bool returning, int source)
+    {
+        public readonly Edge Edge = edge;
+        public readonly bool Returning = returning;
+        public int Source = source;
+        public float Age;
+    }
+
+    private readonly hkbStateMachine machine;
+    private readonly Variables variables;
+    private readonly Dictionary<int, State> states;
+    private readonly Dictionary<int, Candidate[]> local;
+    private readonly Candidate[] wild;
+    private readonly List<Playing> active = [];
+    private readonly List<Candidate> pending = [];
+    private readonly Queue<int> notifications = [];
+    private bool changed;
+
+    public State Current { get; private set; }
+    public int PreviousId { get; private set; }
+    public float TimeInState { get; private set; }
+    public int PendingCount => pending.Count;
+    public IEnumerable<int> PendingTargets => pending.Select(c => c.Edge.m_toStateId);
+    public int ActiveCount => active.Count;
+    public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
+    public bool TryDequeue(out int eventId) => notifications.TryDequeue(out eventId);
+
+    public MachineRuntime(hkbStateMachine machine, Variables variables)
+    {
+        this.machine = machine;
+        this.variables = variables;
+        if (machine.m_startStateMode is not (0 or 1) || machine.m_selfTransitionMode != 0 ||
+            machine.m_maxSimultaneousTransitions is < 1 or > 32 ||
+            machine.m_randomTransitionEventId != -1 || machine.m_transitionToNextHigherStateEventId != -1 ||
+            machine.m_transitionToNextLowerStateEventId != -1)
+            throw new NotSupportedException($"Unsupported machine settings: {machine.m_name}");
+        foreach (var b in machine.m_variableBindingSet?.m_bindings ?? [])
+            if (b.m_memberPath != "startStateId" || b.m_bitIndex != -1 ||
+                b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
+                b.m_variableIndex < 0 || b.m_variableIndex >= variables.Count)
+                throw new NotSupportedException($"Unsupported machine binding: {b.m_memberPath}");
+        int sync = machine.m_syncVariableIndex;
+        if (sync < -1 || sync >= variables.Count ||
+            (sync >= 0 && variables.TypeOf(sync) != VariableType.VARIABLE_TYPE_INT32))
+            throw new NotSupportedException($"Expected an integer state sync variable: {sync}");
+
+        states = machine.m_states.ToDictionary(s => s.m_stateId);
+        foreach (var state in states.Values)
+        {
+            if (state.m_generator == null || state.m_listeners.Count > 0 ||
+                state.m_variableBindingSet?.m_bindings.Count > 0)
+                throw new NotSupportedException($"Missing generator, listener or bound state: {state.m_name}");
+            if ((state.m_enterNotifyEvents?.m_events ?? []).Concat(state.m_exitNotifyEvents?.m_events ?? [])
+                .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
+                throw new NotSupportedException("State notification payloads require a graph event queue.");
+        }
+        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions));
+        wild = Compile(machine.m_wildcardTransitions);
+        int? start = ActiveGenerators.StateIdOf(machine, variables);
+        Current = start is int id && states[id].m_enable ? states[id] :
+            throw new NotSupportedException("Missing or disabled initial state.");
+        PreviousId = Current.m_stateId;
+        Enter(Current, false, activation: true);
+        Sync(Current.m_stateId);
+    }
+
+    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array)
+    {
+        static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
+        return (array?.m_transitions ?? []).Select(edge =>
+        {
+            if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 || edge.m_flags < 0 ||
+                Has(edge, FLAG_IS_GLOBAL_WILDCARD | FLAG_ABUT_AT_END_OF_FROM_GENERATOR |
+                    FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID) ||
+                (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
+                (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
+                throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
+            if (edge.m_transition != null && (edge.m_transition is not hkbBlendingTransitionEffect fx ||
+                fx.m_variableBindingSet?.m_bindings.Count > 0 || !float.IsFinite(fx.m_duration) ||
+                fx.m_duration < 0 || Fade.FromEffect(fx).Timing != Timing.Independent))
+                throw new NotSupportedException($"Expected a fixed independent effect: {edge.m_transition.m_name}");
+            Expression? condition = null;
+            if (!Has(edge, FLAG_DISABLE_CONDITION) && edge.m_condition != null)
+            {
+                if (edge.m_condition is not hkbExpressionCondition expr ||
+                    (condition = Expression.Parse(expr.m_expression)) == null || condition.Effect != default)
+                    throw new NotSupportedException($"Unsupported condition on event {edge.m_eventId}.");
+            }
+            return new Candidate(edge, condition);
+        }).ToArray();
+    }
+
+    private void Sync(int id)
+    {
+        if (machine.m_syncVariableIndex >= 0) variables.Set(machine.m_syncVariableIndex, id);
+    }
+
+    private void Enter(State target, bool returning, bool activation = false)
+    {
+        void Notify(hkbStateMachineEventPropertyArray? events)
+        {
+            foreach (var e in events?.m_events ?? [])
+                if (e.m_id != -1) notifications.Enqueue(e.m_id);
+        }
+        if (!activation) Notify(Current.m_exitNotifyEvents);
+        PreviousId = returning ? target.m_stateId : Current.m_stateId;
+        Current = target;
+        TimeInState = 0;
+        foreach (var c in local[target.m_stateId]) c.Reset();
+        foreach (var c in wild) c.Reset();
+        Notify(target.m_enterNotifyEvents);
+    }
+
+    private bool Returning(Edge e, int id) => id == machine.m_returnToPreviousStateEventId &&
+        e.m_toStateId == PreviousId && PreviousId != Current.m_stateId &&
+        !Has(e, FLAG_DISALLOW_RETURN_TO_PREVIOUS_STATE);
+
+    // 59380. Within each list priority comes first. Keep equal-priority
+    // delayed candidates in file order until a ready one supersedes them.
+    private List<Candidate> Select(Candidate[] list, int id, bool wildcard)
+    {
+        List<Candidate> best = [];
+        foreach (var c in list)
+        {
+            var e = c.Edge;
+            if (!states[e.m_toStateId].m_enable || !c.Triggered || Has(e, FLAG_DISABLED)) continue;
+            if (wildcard && (!Has(e, FLAG_IS_LOCAL_WILDCARD) || (Current.m_stateId == e.m_toStateId &&
+                !Has(e, FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE)))) continue;
+            if ((e.m_eventId != id && !Returning(e, id)) || !c.Holds(variables)) continue;
+            if (best.Count > 0)
+            {
+                int order = e.m_priority.CompareTo(best[0].Edge.m_priority);
+                if (order < 0 || (order == 0 && best[0].Ready)) continue;
+                if (order > 0 || c.Ready) best.Clear();
+            }
+            best.Add(c);
+        }
+        return best;
+    }
+
+    /// <summary>Returns the initiated edge, not a merely queued candidate.</summary>
+    public Edge? Dispatch(int id)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(id);
+        var here = local[Current.m_stateId];
+        foreach (var c in here) c.Observe(id);
+        foreach (var c in wild) c.Observe(id);
+        if ((active.Count > 0 && Has(active[^1].Edge, FLAG_UNINTERRUPTIBLE_WHILE_PLAYING)) ||
+            pending.Any(c => Has(c.Edge, FLAG_UNINTERRUPTIBLE_WHILE_DELAYED))) return null;
+
+        var best = Select(here, id, false);
+        var other = Select(wild, id, true);
+        // 59381 compares readiness before priority *between* lists.
+        if (other.Count > 0 && (best.Count == 0 || (other[0].Ready != best[0].Ready
+            ? other[0].Ready : other[0].Edge.m_priority > best[0].Edge.m_priority))) best = other;
+        if (best.Count == 0) return null;
+        var incumbent = pending.Count > 0 ? pending[0].Edge : active.LastOrDefault()?.Edge;
+        if (incumbent != null && incumbent.m_priority > best[0].Edge.m_priority) return null;
+        // AF6AAA–AF6BC6: remove already pending transition records by
+        // identity, swapping in the last element. A repeat is not an update.
+        for (int i = 0; i < best.Count;)
+        {
+            if (!pending.Contains(best[i])) { i++; continue; }
+            best[i] = best[^1];
+            best.RemoveAt(best.Count - 1);
+        }
+        if (best.Count == 0) return null;
+        foreach (var c in best) c.Returning = Returning(c.Edge, id);
+        pending.Clear();
+        if (best[0].Ready) return Start(best[0]);
+        pending.AddRange(best);
+        return null;
+    }
+
+    private Edge Start(Candidate candidate)
+    {
+        var e = candidate.Edge;
+        Sync(e.m_toStateId);
+        if (e.m_transition == null) Retire(active.Count);
+        else
+        {
+            if (active.Count == machine.m_maxSimultaneousTransitions)
+            {
+                int count = 1;
+                while (count < active.Count && active[count].Edge.m_toStateId == active[0].Edge.m_toStateId) count++;
+                Retire(count);
+            }
+            active.Add(new(e, candidate.Returning, Current.m_stateId));
+        }
+        if (e.m_transition == null || !Has(e, FLAG_DELAY_STATE_CHANGE))
+            Enter(states[e.m_toStateId], candidate.Returning);
+        changed = true;
+        return e;
+    }
+
+    private void Retire(int count)
+    {
+        if (count == 0) return;
+        var last = active[count - 1];
+        if (count < active.Count) active[count].Source = last.Edge.m_toStateId;
+        else if (Has(last.Edge, FLAG_DELAY_STATE_CHANGE)) Enter(states[last.Edge.m_toStateId], last.Returning);
+        active.RemoveRange(0, count);
+        changed = true;
+    }
+
+    /// <summary>Advance by one step. A newly initiated delayed edge starts at age zero.</summary>
+    public Edge? Update(float dt)
+    {
+        if (!float.IsFinite(dt) || dt <= 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        TimeInState += dt;
+        Span<ActiveEffect> effects = stackalloc ActiveEffect[active.Count];
+        for (int i = 0; i < active.Count; i++)
+        {
+            var p = active[i];
+            int target = p.Edge.m_toStateId;
+            float remaining = ((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_duration - p.Age - dt;
+            p.Age += dt;
+            bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);
+            effects[i] = new(target, shared || remaining <= 0);
+        }
+        Retire(MotionPlayer.RetiredPrefix(effects));
+        Edge? started = null;
+        if (pending.FirstOrDefault(c => c.Ready) is { } next)
+        {
+            pending.Clear();
+            started = Start(next);
+        }
+        int notify = machine.m_eventToSendWhenStateOrTransitionChanges.m_id;
+        if (changed && notify != -1) notifications.Enqueue(notify);
+        changed = false;
+        return started;
+    }
+}

@@ -244,13 +244,47 @@ at speed 300**, through `iMovementSpeed = cond((Speed < 100), 0, 1)` and
 Events are raised by name and the graph is read where it settles. Ids are per
 file like everything else, so what is shared between files is the name.
 
-A machine follows transitions from its start state while a raised event keeps
+For **steady-state queries** `Transitions.Settle` follows transitions from
+the start state while a raised event keeps
 taking it somewhere new: its own state's transitions first, then the machine's
 wildcards, higher `m_priority` first within each. Two flags from the runtime's
 own `TransitionFlags` matter and are honoured -- `FLAG_DISABLED` (32) and
 `FLAG_DISABLE_CONDITION` (256). `hkbExpressionCondition` is read as a boolean;
 `hkbStringCondition` carries a string the runtime hands to the game, so nothing
 in the files says what it means and it is treated as holding.
+
+For **temporal queries** use `MachineRuntime(machine, variables)`. Keep the
+instance and the graph-local `Variables` table. `Dispatch(id)` consumes one
+event, including repeats. `Update(dt)` advances the independent effects and
+the machine. Both return the transition **started** by that call or null.
+Drain `TryDequeue(out id)` after construction and after each call. The caller
+chooses when to deliver those notifications to the graph.
+
+The distinction matters on Skyrim SE 1.7.104:
+
+* Event gates change **before** selection, even while interruption is
+  blocked. Exit wins over simultaneous entry. A trigger gate controls
+  eligibility; a closed initiate gate can leave an eligible edge pending.
+  Opening it allows the next update to start the first ready pending edge.
+  Re-sending the same edge does not move it ahead of that update.
+* Within each list signed priority wins, then readiness, then file order.
+  Equal-priority waiting candidates survive together. Between the two lists
+  readiness wins **before** priority; otherwise the local list wins ties.
+  A local self-edge can restart a state. A wildcard requires flag 2048 and
+  needs flag 512 for self-entry.
+* A lower priority cannot interrupt the current winner. Flags 4 and 8
+  separately lock playing and waiting transitions. The sync variable is
+  written at initiation, even when flag 16 defers state entry until retirement.
+  Exit and entry notifications retain array order. The change event is
+  coalesced per update and also fires on retirement.
+
+The [native fixture](../tools/hksim/native_machine.py) runs a flat machine
+with explicit child-first steps. Fixed-time gates are rejected: activation
+at `AF24E4` diagnoses them as unsupported by Bethesda. Global wildcards,
+nested state IDs, abut, listeners, payloads, random and next/previous-number
+events, synchronized effects and dynamic effect bindings are outside this
+path. It requires resolvable, side-effect-free expression conditions. Native
+checks supply the condition's boolean result, not a native expression VM.
 
 **A blend is one of two quite different things**, and the flag says which.
 `FLAG_PARAMETRIC_BLEND` (16) means the children are not mixed: each child's

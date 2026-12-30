@@ -1,11 +1,88 @@
 using System.Numerics;
 using System.Text.Json;
 using HKFBX.Model;
+using HKSK.Engine;
 using HKSK.Simulation;
 using HKX2;
 
 internal static class NativeComparison
 {
+    private static void Machines(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            float seconds = test.GetProperty("seconds").GetSingle();
+            var edges = test.GetProperty("edges").Deserialize<int[][]>()!;
+            var sync = test.GetProperty("syncStart").Deserialize<int?>();
+            var variables = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new() { m_stringData = new() { m_variableNames = ["state"] } }
+            });
+            variables.Set(0, sync ?? -1);
+            hkbStateMachineTransitionInfoArray? ListFor(int source)
+            {
+                var list = edges.Where(a => a[0] == source).Select(a => new hkbStateMachineTransitionInfo
+                {
+                    m_toStateId = a[1], m_eventId = a[2], m_priority = (short)a[3], m_flags = (short)a[4],
+                    m_triggerInterval = new() { m_enterEventId = a[5], m_exitEventId = a[6] },
+                    m_initiateInterval = new() { m_enterEventId = a[7], m_exitEventId = a[8] },
+                    m_condition = a[9] < 0 ? null : new hkbExpressionCondition { m_expression = a[9].ToString() },
+                    m_transition = seconds == 0 ? null : new hkbBlendingTransitionEffect { m_duration = seconds }
+                }).ToArray();
+                return list.Length == 0 ? null : new() { m_transitions = list };
+            }
+            static hkbStateMachineEventPropertyArray Notify(int id) =>
+                new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
+            var runtime = new MachineRuntime(new()
+            {
+                m_startStateId = test.GetProperty("start").GetInt32(), m_startStateMode = (sbyte)(sync == null ? 0 : 1),
+                m_syncVariableIndex = 0, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = test.GetProperty("change").GetInt32() },
+                m_maxSimultaneousTransitions = test.GetProperty("capacity").GetSByte(),
+                m_wildcardTransitions = ListFor(-1),
+                m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
+                {
+                    m_stateId = i, m_enable = test.GetProperty("disabled").GetInt32() != i,
+                    m_generator = new hkbClipGenerator(), m_transitions = ListFor(i),
+                    m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
+                }).ToArray()
+            }, variables);
+            int index = 0;
+            List<int> emitted = [];
+            var rows = test.GetProperty("rows");
+            void Snapshot()
+            {
+                var row = rows[index++];
+                while (runtime.TryDequeue(out int id)) emitted.Add(id);
+                void Exact(string field, bool ok)
+                {
+                    if (!ok) throw new InvalidDataException($"Machine {field} at row {index - 1}: {test}");
+                    check($"AF2940/AF2690 {field}", 1, 1, 0);
+                }
+                Exact("state", runtime.Current.m_stateId == row[0].GetInt32());
+                Exact("previous", runtime.PreviousId == row[1].GetInt32());
+                Exact("time", runtime.TimeInState == row[2].GetSingle());
+                Exact("pending", runtime.PendingTargets.SequenceEqual(row[3].Deserialize<int[]>()!));
+                Exact("effects", runtime.ActiveTargets.SequenceEqual(row[4].Deserialize<int[]>()!));
+                Exact("notifications", emitted.SequenceEqual(row[5].Deserialize<int[]>()!));
+                Exact("sync", variables.Int(0) == row[6].GetInt32());
+            }
+            Snapshot();
+            foreach (var frame in test.GetProperty("frames").EnumerateArray())
+            {
+                foreach (var id in frame[0].EnumerateArray())
+                {
+                    runtime.Dispatch(id.GetInt32());
+                    Snapshot();
+                }
+                runtime.Update(frame[1].GetSingle());
+                Snapshot();
+            }
+            if (index != rows.GetArrayLength()) throw new InvalidDataException("Extra machine snapshots.");
+        }
+    }
+
     public static int Bank(string directory)
     {
         var bank = new MotionBank(directory);
@@ -76,6 +153,7 @@ internal static class NativeComparison
             if (!double.IsFinite(error)) throw new InvalidDataException(name);
             stats[name] = (count + 1, Math.Max(error, peak));
         }
+        Machines(data.GetProperty("machines"), Check);
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
@@ -474,7 +552,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 89 : 84) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 96 : 91) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

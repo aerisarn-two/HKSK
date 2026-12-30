@@ -90,6 +90,8 @@ class Native:
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
+                           (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
+                           (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120), (0xaf7ec5, 0xaf83e0),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
                            (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
                            (0xaf5e4d, 0xaf56f0), (0xaf5e96, 0xaf56f0), (0xaf7091, 0xaf71c0),
@@ -123,7 +125,7 @@ class Native:
                        (0xb00000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2a000),
                        (0xb0a000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0x19e0000, 0x19e1000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
-                       (0xaf2000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c1000),
+                       (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c1000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb1e000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
                        (0x541000, 0x542000), (0x548000, 0x54b000), (0x2fb000, 0x2fc000),
@@ -311,6 +313,8 @@ if __name__ == "__main__":
     if args.stock:
         from native_stock import stock
         result["stock"] = stock(native, args.stock)
+    from native_machine import vectors as machines
+    result["machines"] = list(machines(native))
     subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
                    input=json.dumps(result, allow_nan=False), text=True)
     if args.bank:
