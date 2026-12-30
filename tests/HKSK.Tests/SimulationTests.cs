@@ -293,6 +293,36 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void LiveBlenderUpdatesOutgoingChildrenButGeneratesTheNewPose()
+    {
+        var a = Clip("walk", cues: [new("outgoing", .08)]);
+        var b = Clip("trot", 2, 8, cues: [new("incoming", 0)]);
+        var player = new BlenderPlayer([new(a, 0), new(b, 1)], flags: 16);
+        var swap = player.Step(.1f, 1);
+        Assert.Equal("outgoing", Assert.Single(swap.Pose.Crossings).Event);
+        Assert.Equal(0, Assert.Single(swap.Updates).Child);
+        Assert.Equal(8, swap.Pose.Local[0].Translation.X);
+        Assert.Equal(0, Assert.Single(swap.Pose.Clocks).Local);
+        Assert.Equal("incoming", Assert.Single(player.Step(.1f, 1).Pose.Crossings).Event);
+        Assert.Equal(0, Assert.Single(player.Step(.1f, 0).Pose.Clocks).Local);
+    }
+
+    [Theory]
+    [InlineData(17, .4f, 0)]
+    [InlineData(25, .4f, .4f)]
+    [InlineData(16, 0, 0)]
+    [InlineData(24, .2f, .2f)]
+    public void LiveBlenderSeparatesSynchronizedSeekFromElapsedPlayback(int flags, float local, float elapsed)
+    {
+        var player = new BlenderPlayer([new(Clip("walk"), 0), new(Clip("trot", 2), 1)], flags);
+        player.Step(.1f);
+        var blend = player.Step(.1f, .5f);
+        Assert.Equal(local, blend.Pose.Clocks[1].Local, 6);
+        Assert.Equal(elapsed, blend.Elapsed[1], 6);
+        Assert.Equal(flags == 17, blend.Seeks.Length != 0);
+    }
+
+    [Fact]
     public void ZeroWorldWeightStillContributesToPose()
     {
         var a = new MotionPlayer(Clip("a", x: 8), nativeClocks: true);

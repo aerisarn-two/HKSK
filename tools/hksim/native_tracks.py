@@ -326,8 +326,8 @@ class Tracks:
         assert count == (1 if same else 2)
         return [mode, project, same, *self.u.mem_read(STATES + 24, 16*count)[::16]]
 
-    def visit(self, root, offset):
-        options, visitor, weights, seen = 0x13c000, 0x13c100, 0x13c200, 0x13c300
+    def visit(self, root, offset, scratch=0x13c000):
+        options, visitor, weights, seen = scratch, scratch + 0x100, scratch + 0x200, scratch + 0x300
         self.u.mem_write(seen, bytes(0x400))
         self.put(options, "fQ", offset, 1)
         self.put(visitor, "QQ", self.native.base + 0x1a08ea0, OUTPUT)

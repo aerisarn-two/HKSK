@@ -1,11 +1,11 @@
 # Offline motion simulation
 
 `hksim` measures what happens to the body during playback. Supply changes
-directly or replay events through a saved state machine. Both paths use
+directly, drive a live blender or replay events through a saved state machine. All paths use
 the same clip, pose, movement and contact calculations. The separate
 [`HKSK.Engine`](../../docs/behavior-engine.md) steady-state queries use
 settling passes that do not represent frames. A report lists `coverage`,
-assumptions and exclusions. `requireFullGraph:true` rejects both paths.
+assumptions and exclusions. `requireFullGraph:true` rejects partial replay.
 
 ## Run
 
@@ -22,7 +22,7 @@ dotnet "$sim" /path/to/HBT_Sample_Project tools/hksim/cases/sync-point.json samp
 Use a fresh output name. Asset paths in a scenario are relative to the
 working directory. The HBT adapter is specific to the author's 6.6
 `6.0_SyncPointTest.hkb` and its 4.0/5.5 assets. The other cases in `cases/`
-are workspace regression inputs using a frozen Skyrim project, not defaults.
+are workspace regression inputs using a frozen Skyrim project or a motion bank.
 For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
@@ -163,6 +163,42 @@ The first leaf must match `initial`. Child fields include `worldWeight`, `mask`,
 `subtractLast`. Supply top-level `controls` with `weights` in child order.
 The active set is fixed; shared or synchronized saved branches are rejected.
 
+### Live blender replay
+
+```json
+{
+  "initial":"Walk", "changes":[], "frames":45, "hz":30, "trace":true,
+  "mix":{"live":{"flags":17,"parameter":0},
+         "children":[{"clip":"Walk","weight":0},{"clip":"Trot","weight":1}]},
+  "controls":{"10":{"parameter":0.25},"14":{"parameter":0.75},"18":{"parameter":1}}
+}
+```
+
+`mix.live` selects a persistent `BlenderPlayer`. Flags: 1 synchronizes,
+4 smooths ordinary weights, 8 keeps all children active, 16 interprets
+`weight` as a fixed parameter key, 32 closes the parameter interval
+(`minimum`, `maximum`, default −1 and 1). For ordinary playback supply
+`weights` in child order instead of `parameter`. Settings persist. `master`
+is a zero-based child index or −1. A master stays active even at zero
+weight. With flag 1 it supplies the timing weight; without it only the
+master receives a mapped step.
+
+The trace at row N+1 shows the result of control N. `updates` lists the
+previous children in execution order; even an outgoing child can emit a
+trigger. `active` indexes the new pose's `clocks` and `elapsed` back into
+the full child list. `weights` covers **all** slots. An independent child
+restarts at its stored start on reactivation. A synchronized one receives
+a `seek` in sync seconds with zero elapsed playback. Keep-active children
+continue updating at zero weight, including triggers. `agent` samples the
+published entries **before** the next control is applied.
+
+Use distinct direct normal clips at fixed rates, at least one contributor
+and a complete pose. Synchronization and explicit masters require looping
+clips at rates ≥0.001. No nested live children or subtraction. The
+[gait example](cases/gait-blender.json) uses the clean PineCat bank from
+the workspace root. It deliberately tests duration-only synchronization;
+the measured slip is a diagnostic, not an accepted gait.
+
 ### Material measurements
 
 `skin` specifies `path`, `contact` and a `groups` dictionary of bone name
@@ -204,6 +240,7 @@ also require Python `lz4`. No game code is shipped.
 | 59303 `AED200` → 59302 `AECF00` → 64112 `BF1D70` | Complete transform tracks: linear translation/scale, hemisphere-corrected normalized quaternion lerp. |
 | 65508 `C4A170` → 65509 `C4A1B0` → 65517 `C4AC00` | Interleaved animation sampling, tested separately from blending. |
 | 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
+| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [397 live blender sequences](native_blender.py), including 208 synchronized. 10,789 exact snapshots including initialization: 4,930 activations, 4,137 deactivations, 21,222 update deltas, 2,344 seeks, 22,015 local/elapsed clocks, 6,323 events and 21,199 playing entries. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -250,6 +287,17 @@ active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+
+The blender fixture runs the same scheduler with two to four clips and
+externally supplied parameters or ordinary weights. `B027F0` sets the
+first child-state byte for membership and the second for a new ordinary
+activation. `B021B0` checks the latter before mapping and seeking. Master
+and keep-active slots bypass this entry seek. `60046` blends intervals
+over the active children in file order. The previous parent supplies phase
+when the common marker count is unchanged. The fixture checks frequency
+and time on every row and calls `65237` with a 25 ms prediction offset.
+It compares scheduling and playing entries; the pose kernel is checked
+separately by the generator-output fixture.
 
 For independent fades the graph fixture uses the engine's active list and
 effect timers. A stub class registry identifies the children as ordinary

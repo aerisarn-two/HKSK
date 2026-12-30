@@ -161,8 +161,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     machine(native, edges, [], seconds=seconds, capacity=capacity)
     u, put = native.u, native.movement.put
-    graph, infos = 0x131000, 0x132000
-    clip, binding, anim, triggers = 0x13c010, 0x13e400, 0x13e600, 0x13e800
+    graph, clip = 0x131000, 0x13c010
     put(CONTEXT + 8, "Q", 0)
     put(CHARACTER + 0x80, "Q", QUEUE)
     if seconds:
@@ -180,40 +179,54 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             put(template, "Q", native.base + 0x19e2d88)
             put(template + 0x48, "BB", reentry, mode)
             put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
-    # Select the initialized active-node rebuild path (60079 -> 59319).
+    clips = [clip + (i*0x210 if starts else 0) for i in range(4)]
+    for i, node in enumerate(clips):
+        put(0x138558 + 128*i, "Q", node)
+    graph_nodes(native, graph, [clip, SM], clips, starts, loop, sync or
+                [(duration, rate, list(enumerate(markers)))]*4, cues, bool(seconds))
+    put(CONTEXT + 8, "Q", graph)
+    native.call(0xae7b20, clip, CONTEXT)
+    native.call(0xb29f40, graph, CONTEXT)
+    put(CONTEXT + 8, "Q", 0)
+    return machine_frames(native, graph, clips, frames, starts, seconds) | dict(
+        cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
+        seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry)
+
+
+def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
+    """Initialized active-node rebuild path (60079 -> 59319), up to four clip bindings."""
+    u, put = native.u, native.movement.put
+    infos, binding, anim, triggers = 0x132000, 0x13e400, 0x13e600, 0x13e800
+    assert 0 < len(clips) <= 4
     put(native.base + 0x3260f60, "B", 1)
     put(0x121090, "Q", STUB + 8)
     put(graph, "Q", native.base + 0x19c09f0)
-    put(graph + 0x80, "Q", SM)
+    put(graph + 0x80, "Q", active[-1])
     put(graph + 0x88, "Q", graph + 0x600)
     put(graph + 0x640, "QII", graph + 0x700, 100, 100)
     put(graph + 0xa8, "Q", graph + 0x900)
     put(graph + 0x900, "QII", graph + 0x920, 1, 16)
-    put(graph + 0x200, "QII", infos, 2, 2)
-    put(graph + 0x218, "I", 2)
+    put(graph + 0x200, "QII", infos, len(active), len(active))
+    put(graph + 0x218, "I", len(active))
     u.mem_write(graph + 0x300, b"\xff"*128)
-    for i, node in enumerate((clip, SM)):
+    for i, node in enumerate(active):
         info = infos + i*144
         native.info(info, 1, [], 0)
         put(info + 0x50, "QQQ", node, node, graph)
-        put(info + 0x78, "i", 1 if i == 0 else -1)
+        put(info + 0x78, "i", len(active)-1 if i < len(active)-1 else -1)
         put(info + 0x85, "B", 1)
         put(info + 0x88, "B", 1)
         put(node + 0x28, "B", 1)  # binding cache initialized, empty
         put(graph + 0x300 + 16*((node >> 4) & 7), "QQ", node, i)
-    clips = [clip + (i*0x210 if starts else 0) for i in range(4)]
-    for i, node in enumerate(clips):
-        put(0x138558 + 128*i, "Q", node)
-        put(node, "Q", native.base + 0x19e3418)
-        put(node + 0x28, "B", 1)
-        put(node + 0x60, "ff", starts[i] if starts else 0, rate)
-        put(node + 0x72, "B", loop)
     put(CHARACTER + 0x68, "Q", binding - 512)
     put(binding - 496, "QII", binding - 480, 4, 4)
     for i, node in enumerate(dict.fromkeys(clips)):
-        length, speed, points = sync[i] if sync else (duration, rate, list(enumerate(markers)))
-        put(node + 0x64, "f", speed)
+        length, speed, points = specs[i]
+        put(node, "Q", native.base + 0x19e3418)
+        put(node + 0x28, "B", 1)
+        put(node + 0x60, "ff", starts[i] if starts else 0, speed)
         put(node + 0x70, "h", i)
+        put(node + 0x72, "B", loop)
         slot = binding - 384 + 64*i
         put(binding - 480 + i*8, "Q", slot)
         put(slot + 16, "Q", binding + i*128)
@@ -228,11 +241,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(node + 0x50, "Q", array)
         put(array + 16, "QII", array + 64, len(all_cues), len(all_cues))
         for j, (time, event) in enumerate(all_cues):
-            put(array + 64 + j*32, "f4xI", time, event + (i if seconds and j < len(cues) else 0))
-    put(CONTEXT + 8, "Q", graph)
-    native.call(0xae7b20, clip, CONTEXT)
-    native.call(0xb29f40, graph, CONTEXT)
-    put(CONTEXT + 8, "Q", 0)
+            put(array + 64 + j*32, "f4xI", time, event + (i if distinct and j < len(cues) else 0))
+
+
+def machine_frames(native, graph, clips, frames, starts, seconds):
+    u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
     rows = []
@@ -296,9 +309,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         rows.append(row)
     for hook in hooks:
         u.hook_del(hook)
-    return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
-                rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction,
-                sync=sync, flags=flags, capacity=capacity, reentry=reentry)
+    return dict(rows=rows)
 
 
 def graph_vectors(native):

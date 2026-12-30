@@ -72,7 +72,14 @@ try
         plan = plan with { Mix = project.Subtree(plan.Initial, plan.Variables) };
     }
     else if (plan.Variables.Count > 0) throw new InvalidDataException("variables requires subtree or events.");
-    int capacity = plan.Subtree ? 32 : plan.Capacity ?? sample?.Capacity ?? project?.Capacity(plan.Machine ??
+    var live = plan.Mix?.Live;
+    if (live == null && plan.Controls.Values.Any(c => c.Parameter.HasValue))
+        throw new InvalidDataException("A blend parameter requires mix.live.");
+    if (live != null && (plan.NativeClocks == false || plan.Mix!.SubtractLast ||
+        plan.Mix.Children.Any(c => c.Group != null || c.Additive) ||
+        plan.Controls.Values.Any(c => c.Rates.Count > 0)))
+        throw new NotSupportedException("Live blender replay requires direct normal clips at fixed rates and native clocks.");
+    int capacity = plan.Subtree || live != null ? 32 : plan.Capacity ?? sample?.Capacity ?? project?.Capacity(plan.Machine ??
         throw new InvalidDataException("Specify machine or capacity.")) ?? 32;
     var rig = bank?.Rig ?? sample?.Rig ?? project!.Rig;
     var names = rig.Bones.Select(b => b.Name).ToArray();
@@ -119,7 +126,7 @@ try
             edit?.Rate ?? clip.Rate, points, clip.Cues, clip.Cache, clip.Reference));
     }
     project?.CheckVariables();
-    if (plan.Mix == null && project?.Additive.Count > 0)
+    if ((plan.Mix == null || live != null) && project?.Additive.Count > 0)
         throw new NotSupportedException("An additive clip requires a normal base in a mixer.");
     if (plan.Inputs.Keys.Concat(plan.Controls.Values.SelectMany(c => c.Rates.Keys)).Except(clips.Keys).Any())
         throw new InvalidDataException("Unused clip override.");
@@ -143,11 +150,12 @@ try
         throw new InvalidDataException("Agent trace requires native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
-        scope = machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
+        scope = live != null ? "single-blender replay" : machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
         fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
         agentRequest = plan.Agent != null,
         defaultEvents = project?.DefaultEvents ?? TransitionEvents.Default,
-        excluded = new[] { machine == null ? "graph scheduling and event acceptance" :
+        excluded = new[] { live != null ? "parent graph, variable binding and event consumers" :
+            machine == null ? "graph scheduling and event acceptance" :
             "other machines, modifiers, external event pumps and cross-file routing", "controller and collisions",
             "scene IK and terrain", "AI and packages" },
         assumptions = new List<string>()
@@ -172,7 +180,8 @@ try
         coverage.assumptions.Add("caller-selected transition chain; no event arbitration or activation scheduling");
     if (changes.Length > 1 && changes.Any(c => c.TargetState == null))
         coverage.assumptions.Add("missing targetState IDs treated as distinct on retirement");
-    if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
+    if (live != null) coverage.assumptions.Add("AE blender root; externally supplied controls, previous active children update first");
+    else if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
     if (machine == null && (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) ||
         plan.Controls.Values.Any(c => c.Rates.Count > 0)))
         coverage.assumptions.Add("playback rates and continuous blend clock schedule supplied by caller");
@@ -206,7 +215,7 @@ try
         double? initialTime = plan.Phases == 1 ? plan.InitialTime : phase * first.Duration / plan.Phases;
         double start = initialTime ?? first.Start;
         double? entry = plan.DestinationPhases == 1 ? null : target * clips[changes[0].To].Duration / plan.DestinationPhases;
-        var player = machine != null ? null : plan.Blend is { } mix
+        var player = machine != null || live != null ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
             : new MotionPlayer(first, initialTime, capacity, nativeClocks)
                 { DefaultEvents = coverage.defaultEvents };
@@ -215,6 +224,7 @@ try
         MotionMixer? mixer = null;
         MotionMixer Build(MixPlan mixPlan)
         {
+            if (mixPlan.Live != null) throw new NotSupportedException("Nested live blender.");
             var children = mixPlan.Children.Select(c =>
             {
                 if (c.Group != null)
@@ -225,13 +235,18 @@ try
             }).ToArray();
             return new MotionMixer(children, mixPlan.ReferenceThreshold, mixPlan.SubtractLast);
         }
-        if (plan.Mix != null) mixer = Build(plan.Mix);
+        BlenderPlayer? blender = null;
+        if (live != null)
+            blender = new(plan.Mix!.Children.Select(c =>
+                new BlenderChild(clips[c.Clip], c.Weight, c.WorldWeight, c.Mask)).ToArray(),
+                live.Flags, live.Parameter, live.Master, live.Minimum, live.Maximum, plan.Mix.ReferenceThreshold);
+        else if (plan.Mix != null) mixer = Build(plan.Mix);
         var caches = plan.Agent == null || machine != null ? null : clips.Values.ToDictionary(c => c,
             c => bank == null ? c.Cache : new CacheSampler(c.Animation.RootMotion, false, false));
         var mixerCaches = plan.Agent == null || mixer == null ? null :
             players.ToDictionary(p => p.Value, p => caches![clips[p.Key]]);
         object? request = null;
-        var pose = machine?.Snapshot() ?? mixer?.Snapshot() ?? player!.Snapshot();
+        var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
@@ -247,6 +262,11 @@ try
                 trace.Add(new
                 {
                     timing, markers, frame, pose.Time, pose.Clocks, pose.Crossings, request,
+                    blender = blender?.Current is { } b ? new
+                    {
+                        b.Active, b.Weights, b.Elapsed, b.Activated, b.Deactivated, b.Updates, b.Seeks,
+                        b.Frequency, b.SyncTime
+                    } : null,
                     machine = machine == null ? null : new
                     {
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
@@ -278,7 +298,7 @@ try
                 player!.Transition(clips[change.To], fade, markers, entry, change.TargetState);
                 depth = Math.Max(depth, player.ActiveTransitions);
             }
-            if (plan.Controls.TryGetValue(frame, out var control))
+            if (plan.Controls.TryGetValue(frame, out var control) && blender == null)
             {
                 if (control.Weight.HasValue) player!.SetBlendWeight(control.Weight.Value);
                 if (control.Weights != null) mixer!.SetWeights(control.Weights);
@@ -288,7 +308,8 @@ try
             if (plan.Agent is { } agent)
             {
                 float dt = 1f / plan.Hz, offset = dt - agent.Lag;
-                var stack = step?.Entries ?? (mixer == null ? player!.Collect(c => caches![c], offset) : null);
+                var stack = step?.Entries ?? blender?.Collect(c => caches![c], offset) ??
+                    (mixer == null ? player!.Collect(c => caches![c], offset) : null);
                 PlayingMotion[] entries = mixer?.Collect(p => mixerCaches![p], offset) ??
                     stack!.Select(e => e.Motion).ToArray();
                 var r = AnimationMovement.Request(entries, dt, agent.Scale);
@@ -301,7 +322,8 @@ try
                         e.LocalTime, e.Rate, e.Weight, resolved = e.Cache != null })
                 };
             }
-            pose = step?.Pose ?? mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
+            pose = step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
+                mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
             measure.Add(pose);
         }
         object Worst(Func<JointPeaks, Peak> metric, IEnumerable<int> indices)
@@ -326,7 +348,8 @@ try
     if (runs.Count == 0) throw new InvalidDataException("No matching marker subsets.");
     var report = new
     {
-        model = machine == null ? "HKSK directed kinematics v2; pre-IK, no controller" :
+        model = live != null ? "HKSK blender kinematics v1; pre-IK, no controller" :
+            machine == null ? "HKSK directed kinematics v2; pre-IK, no controller" :
             "HKSK machine kinematics v1; pre-IK, no controller", coverage,
         source = args[0], bankDigest = bank?.Digest, capacity, plan, changes, bindingsNotEvaluated = project?.Bindings,
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
@@ -385,7 +408,9 @@ internal sealed record Input(double? Start = null, double? Rate = null, SyncPoin
     string[]? Detect = null, bool DetectSkin = false);
 internal sealed record Blender(string Other, double Weight, Timing Timing = Timing.Independent, int Master = -1);
 internal sealed record AgentPlan(float Scale = 1, float Lag = 0);
-internal sealed record MixPlan(MixItem[] Children, float ReferenceThreshold = 0, bool SubtractLast = false)
+internal sealed record LiveBlender(int Flags, float Parameter = 0, int Master = -1, float Minimum = -1, float Maximum = 1);
+internal sealed record MixPlan(MixItem[] Children, float ReferenceThreshold = 0, bool SubtractLast = false,
+    LiveBlender? Live = null)
 {
     public IEnumerable<MixItem> Leaves() => Children.SelectMany(c => c.Group?.Leaves() ?? [c]);
 }
@@ -393,6 +418,7 @@ internal sealed record MixItem(string Clip, float Weight, float WorldWeight = 1,
     bool Additive = false, MixPlan? Group = null);
 internal sealed record Control(double? Weight = null)
 {
+    public float? Parameter { get; init; }
     public float[]? Weights { get; init; }
     public Dictionary<string, double> Rates { get; init; } = [];
 }

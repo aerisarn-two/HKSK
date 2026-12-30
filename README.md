@@ -451,7 +451,9 @@ Two things are less obvious than they look, and both are measured in
 [`HKSK.Simulation` and `hksim`](tools/hksim/README.md) play directed clip
 changes, compare synchronization choices and measure whole-skeleton motion
 and skinned support points. They can start with an animation bank before a
-behavior graph exists. For a saved machine with direct clip children,
+behavior graph exists. [Live blenders](tools/hksim/README.md#live-blender-replay)
+apply changing weights or a blend parameter, including synchronized entry
+and reactivation. For a saved machine with direct clip children,
 [`events` replay](tools/hksim/README.md#single-machine-event-replay) selects
 transitions from external events, clip cues and state notifications. The
 [engine](docs/behavior-engine.md) also supports steady-state queries.

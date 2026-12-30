@@ -1,0 +1,135 @@
+"""AE 58510 with a live hkbBlenderGenerator root and direct clip children."""
+import itertools
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import graph_nodes, HEAP, STUB, QUEUE
+from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
+
+
+def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0):
+    t = Tracks(native, [IDENTITY])
+    graph, root, children, states = 0x131000, 0x138000, 0x138200, 0x138300
+    u, put = native.u, t.put
+    clips = [0x13c010 + i*0x210 for i in range(len(specs))]
+    t.graph([root])
+    put(STUB + 32, "Q", HEAP)
+    put(STUB + 48, "B", 0)
+    put(CHARACTER + 0x80, "Q", QUEUE)
+    put(QUEUE, "QI", QUEUE + 64, 128)
+    cues = [(0, 5), (.08, 10), (.37, 15)]
+    graph_nodes(native, graph, [root], clips, starts, loop, specs, cues, True)
+    put(root, "Q", native.base + 0x19de110)
+    put(root + 0x48, "f", threshold)
+    put(root + 0x50, "ffhH", -1, 1, master, flags)
+    n = len(clips)
+    put(root + 0x60, "QIIQIIQII", children, n, n, states, 0, n, states + 32, 0, n)
+    descriptors = [0x138400 + i*128 for i in range(n)]
+    world = [1, .7, 0, .35][:n]
+    for i, node in enumerate(clips):
+        put(children + 8*i, "Q", descriptors[i])
+        put(descriptors[i] + 0x30, "Q8xff", node, 0, world[i])
+
+    def control(values):
+        parameter, keys = values
+        assert len(keys) == n
+        put(root + 0x4c, "f", parameter)
+        for desc, key in zip(descriptors, keys):
+            put(desc + 0x40, "f", key)
+
+    entered, exited, updates, dispatched, seeks = [], [], [], [], []
+
+    def observe(u, address, size, data):
+        if address == native.base + 0xacfc70:
+            dispatched.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
+            return
+        index = clips.index(u.reg_read(x.UC_X86_REG_RCX))
+        if address == native.base + 0xae7b20:
+            entered.append(index)
+        elif address == native.base + 0xae85b0:
+            exited.append(index)
+        else:
+            dt, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
+            (updates if address == native.base + 0xae8210 else seeks).append((index, dt))
+
+    def snapshot():
+        array, = struct.unpack("<Q", u.mem_read(graph + 0x98, 8))
+        records, count = struct.unpack("<QI", u.mem_read(array, 12))
+        clocks = []
+        for i in range(count):
+            record = records + 144*i
+            node, = struct.unpack("<Q", u.mem_read(record + 0x58, 8))
+            if node in clips:
+                local, elapsed = struct.unpack("<ff", u.mem_read(node + 0xf0, 8))
+                clocks.append((clips.index(node), local, elapsed))
+            else:
+                assert node == root and i == count - 1
+                parent = struct.unpack("<ff", u.mem_read(record + 0x40, 8))
+        weights = [native.call(0xb236f0, root, i) for i in range(n)]
+        # 65237, current published state, before supplying the next control input.
+        put(CONTEXT + 8, "Q", graph)
+        count = t.visit(root, .025, 0x134000)
+        put(CONTEXT + 8, "Q", 0)
+        playing = [struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(count)]
+        row = dict(clocks=clocks, parent=parent, weights=weights, updates=updates.copy(),
+                   entered=entered.copy(), exited=exited.copy(), events=dispatched.copy(), seeks=seeks.copy(),
+                   playing=playing)
+        for log in (entered, exited, updates, dispatched, seeks):
+            log.clear()
+        return row
+
+    hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
+             for a in (0xacfc70, 0xae7b20, 0xae85b0, 0xae8210, 0xae90a0)]
+    try:
+        control(initial)
+        put(CONTEXT + 8, "Q", graph)
+        native.call(0xb018b0, root, CONTEXT)
+        native.call(0xb29f40, graph, CONTEXT)
+        put(CONTEXT + 8, "Q", 0)
+        rows = [snapshot()]
+        for values, dt in frames:
+            control(values)
+            native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=150000)
+            rows.append(snapshot())
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+    return dict(specs=specs, starts=starts, flags=flags, master=master, initial=initial, frames=frames,
+                loop=loop, world=world, threshold=threshold, cues=cues, rows=rows)
+
+
+def vectors(native):
+    shapes = [
+        [(1, 1, []), (2, 1, []), (1.2, 1, [])],
+        [(1, .6, [(0, .1)]), (1.375, 1.73, [(0, .2)]), (1.2, .75, [(0, .6)])],
+        [(1, 1, [(0, .15), (1, .75)]), (2, 1, [(1, .25), (0, 1.5)]),
+         (1.2, .7, [(0, .1), (1, .6)])],
+        [(1.2, .75, [(0, .1), (2, .2), (1, .8)]), (1.5, 1.2, [(0, .1), (1, .9)]),
+         (1, 1, [(1, .2)])],
+    ]
+    for specs, dt, (flags, master), offset in itertools.product(shapes, (1/30, .1, .125),
+            ((0, -1), (4, -1), (8, -1), (16, -1), (20, 1), (24, -1), (48, -1),
+             (1, -1), (5, -1), (9, -1), (17, -1), (17, 1), (25, -1), (49, -1)), (0, 1)):
+        if flags & 16:
+            keys = [.75, -.8, .15] if offset else [-.9, -.1, .7]
+            controls = [(p, keys) for p in (keys[0], keys[0], -.3, -.3, keys[1], keys[2], .56,
+                                            .82, 1, -.95, .15, .12, keys[0], 0, -.62, -.8)]
+        else:
+            controls = [(0, w) for w in ([1, 0, 0], [.35, .45, .2], [0, .7, .3], [0, 1, 0],
+                [0, 0, 1], [.8, 0, .7], [.01, 1, 1], [1, 0, 0], [1, 0, 0], [.3, .2, 0])]
+        starts = [.2, .1, .3] if offset else [0]*3
+        yield blend_steps(native, specs, starts, flags, master, controls[0], [(v, dt) for v in controls*2])
+    for flags in (0, 4, 8, 16, 24):
+        controls = [(p, [-.8, .1, .75] if flags & 16 else w) for p, w in
+                    ((-.8, [1, 0, 0]), (.6, [0, .2, 1]), (.75, [0, 0, 1]), (-1, [1, 0, 0]))]
+        yield blend_steps(native, shapes[0], [0]*3, flags, -1, controls[0],
+                          [(v, .125) for v in controls for _ in range(18)], loop=False)
+    for specs, dt, flags in itertools.product(shapes, (1/30, .1), (0, 1, 5, 9)):
+        controls = [(0, w) for w in ([.2, .5, 0, 0], [.05, .2, .12, .17], [.6, .3, 0, 0],
+                                      [0, 1, 0, 0], [.1, 0, .3, .2], [0, 0, 0, .7])]
+        yield blend_steps(native, specs + [specs[0]], [0]*4, flags, -1, controls[0],
+                          [(v, dt) for v in controls*3], threshold=.75)
+    for specs, flags, master in itertools.product(shapes, (16, 17, 25), (-1, 0)):
+        controls = [(p, [0, 1]) for p in (0, .33, .85, 1, 1, .2, 0, 1, 0)]
+        yield blend_steps(native, specs[:2], [0, 0], flags, master, controls[0],
+                          [(v, 1/60) for v in controls*2])

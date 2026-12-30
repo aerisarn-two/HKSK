@@ -117,6 +117,84 @@ internal static class NativeComparison
         }
     }
 
+    private static void Blenders(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var test in cases.EnumerateArray())
+        {
+            var start = test.GetProperty("starts").Deserialize<float[]>()!;
+            var initial = test.GetProperty("initial");
+            int flags = test.GetProperty("flags").GetInt32();
+            var children = test.GetProperty("specs").EnumerateArray().Select((s, i) =>
+            {
+                float duration = s[0].GetSingle();
+                var clip = new MotionClip(i.ToString(), rig, new()
+                {
+                    Duration = duration, TrackCount = 1, FrameCount = 2,
+                    FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+                }, loop: test.GetProperty("loop").GetBoolean(), start: start[i], rate: s[1].GetSingle(),
+                    points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
+                    cues: test.GetProperty("cues").EnumerateArray().Select(c =>
+                        new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())));
+                return new BlenderChild(clip, initial[1][i].GetSingle(), test.GetProperty("world")[i].GetSingle());
+            }).ToArray();
+            var player = new BlenderPlayer(children, flags, initial[0].GetSingle(), test.GetProperty("master").GetInt32(),
+                threshold: test.GetProperty("threshold").GetSingle());
+            int step = 0;
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                if (step > 0)
+                {
+                    var input = test.GetProperty("frames")[step - 1];
+                    if ((flags & 16) != 0) player.Step(input[1].GetSingle(), parameter: input[0][0].GetSingle());
+                    else player.Step(input[1].GetSingle(), weights: input[0][1].Deserialize<float[]>());
+                }
+                var result = player.Current;
+                void Match<T>(string group, string key, T[] actual)
+                {
+                    var expected = row.GetProperty(key);
+                    if (!actual.SequenceEqual(expected.Deserialize<T[]>()!))
+                        throw new InvalidDataException($"Blender {index}, flags {flags}, step {step}, {key}: " +
+                            $"native {expected}, managed {JsonSerializer.Serialize(actual)}.");
+                    check(group, actual.Length, expected.GetArrayLength(), 0);
+                }
+                void Deltas(string key, BlenderDelta[] deltas)
+                {
+                    var expected = row.GetProperty(key).EnumerateArray().Select(d =>
+                        new BlenderDelta(d[0].GetInt32(), d[1].GetSingle())).ToArray();
+                    if (!deltas.SequenceEqual(expected))
+                        throw new InvalidDataException($"Blender {index}, flags {flags}, step {step}, {key}: " +
+                            $"native {row.GetProperty(key)}, managed {JsonSerializer.Serialize(deltas)}.");
+                    check("59530 " + key, deltas.Length, expected.Length, 0);
+                }
+                Match("59534 activation", "entered", result.Activated);
+                Match("59534 deactivation", "exited", result.Deactivated);
+                Match("60040 live weights", "weights", result.Weights);
+                Match("59530 parent", "parent", [result.Frequency, result.SyncTime]);
+                Deltas("updates", result.Updates);
+                Deltas("seeks", result.Seeks);
+                var clocks = row.GetProperty("clocks").EnumerateArray().Select(c =>
+                    (c[0].GetInt32(), c[1].GetSingle(), c[2].GetSingle()));
+                if (!clocks.SequenceEqual(result.Pose.Clocks.Select((c, i) =>
+                    (result.Active[i], (float)c.Local, result.Elapsed[i]))))
+                    throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("clocks")}, " +
+                        $"managed {JsonSerializer.Serialize(result.Pose.Clocks)}, {JsonSerializer.Serialize(result.Elapsed)}");
+                check("59530 clocks", result.Active.Length, row.GetProperty("clocks").GetArrayLength(), 0);
+                Match("58510 blender events", "events", result.Pose.Crossings.Select(c => int.Parse(c.Event)).ToArray());
+                var playing = player.Collect(_ => null, .025f);
+                var expected = row.GetProperty("playing").EnumerateArray().Select(e =>
+                    (e[0].GetSingle(), e[1].GetSingle(), e[2].GetSingle(), e[3].GetSingle()));
+                if (!expected.SequenceEqual(playing.Select(e =>
+                    (e.Motion.Rate, e.PoseWeight, e.Motion.Weight, e.Motion.LocalTime))))
+                    throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("playing")}, " +
+                        $"managed {JsonSerializer.Serialize(playing)}");
+                check("65237 live blender", playing.Length, row.GetProperty("playing").GetArrayLength(), 0);
+                step++;
+            }
+            index++;
+        }
+    }
+
     private static void Machines(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -266,6 +344,7 @@ internal static class NativeComparison
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         Graphs(data.GetProperty("graphs"), rig, Check);
+        Blenders(data.GetProperty("blenders"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
         {
             Duration = (float)duration, TrackCount = 1, FrameCount = 2,
@@ -668,7 +747,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 109 : 104) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 118 : 113) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

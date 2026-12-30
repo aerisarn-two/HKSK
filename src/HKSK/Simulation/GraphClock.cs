@@ -98,23 +98,39 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
 
     public float MapTo(GraphClock child) => child.Decode(Encode(Local));
 
+    public GraphClock Advanced(float step)
+    {
+        float time = Local + step;
+        if (Frequency != 0 && time > Period) time -= (int)(time / Period) * Period;
+        return this with { Local = time };
+    }
+
     // 60046 uses the source phase on entry and the advanced *previous parent*
     // on subsequent frames. Interpolate segment lengths, then accumulate them.
-    public static GraphClock Blend(GraphClock a, GraphClock b, float weight, GraphClock? previous)
+    public static GraphClock Blend(GraphClock[] children, ReadOnlySpan<float> weights, GraphClock? previous,
+        float threshold = 0)
     {
-        if (a.Frequency == 0 || b.Frequency == 0) return Inactive;
-        float from = 1 - weight, sum = from + weight;
-        var shared = a.Points.Where(p => b.Points.Any(q => p.Name == q.Name)).ToArray();
+        if (children.Any(c => c.Frequency == 0)) return Inactive;
+        var a = children[0];
+        var shared = a.Points.Where(p => children.All(c => c.Points.Any(q => p.Name == q.Name))).ToArray();
         GraphClock origin = previous is { } old && old.Points.Length == shared.Length
             ? old : a with { Points = shared };
         // B2686D–B268A4: after a zero-frequency interruption, a change in
         // common marker count is what makes the source the phase donor again.
         if (origin.Frequency == 0) return Inactive;
+        // 58545 keeps the donor's order but only the currently shared IDs.
+        if (origin.Points.Any(p => !shared.Any(q => q.Name == p.Name)))
+            origin = origin with { Points = origin.Points.Where(p => shared.Any(q => q.Name == p.Name)).ToArray() };
         var phase = origin.Encode(origin.Local);
+        float sum = 0;
+        foreach (float w in weights) sum += w;
+        if (sum == 0) return Inactive;
         float frequency;
         if (shared.Length < 2)
         {
-            frequency = sum / (from / a.Frequency + weight / b.Frequency);
+            float duration = 0;
+            for (int j = 0; j < children.Length; j++) duration += weights[j] / children[j].Frequency;
+            frequency = Math.Max(threshold, sum) / duration;
             if (shared.Length == 1) shared[0] = new(shared[0].Name, 0);
         }
         else
@@ -129,7 +145,10 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
             }
             for (int i = 0; i < shared.Length; i++)
             {
-                length += (Segment(a, i) * from + Segment(b, i) * weight) * (1 / sum);
+                float segment = 0;
+                for (int j = 0; j < children.Length; j++)
+                    if (weights[j] > 0) segment += Segment(children[j], i) * weights[j];
+                length += segment * (1 / sum);
                 shared[i] = new(shared[i].Name, length);
             }
             frequency = 1 / length;

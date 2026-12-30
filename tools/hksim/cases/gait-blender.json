@@ -1,0 +1,34 @@
+{
+  "initial": "Walk_F_RM",
+  "hz": 30,
+  "frames": 90,
+  "trace": true,
+  "changes": [],
+  "agent": {},
+  "mix": {
+    "live": { "flags": 17, "parameter": 0 },
+    "children": [
+      { "clip": "Walk_F_RM", "weight": 0 },
+      { "clip": "Trot_F_RM", "weight": 1 },
+      { "clip": "Run_F_RM", "weight": 2 }
+    ]
+  },
+  "controls": {
+    "10": { "parameter": 0.25 },
+    "14": { "parameter": 0.75 },
+    "18": { "parameter": 1 },
+    "26": { "parameter": 1.5 },
+    "30": { "parameter": 2 },
+    "50": { "parameter": 1.25 },
+    "54": { "parameter": 0.75 },
+    "58": { "parameter": 0 }
+  },
+  "skin": {
+    "path": "build/pinecat/base/skin.json",
+    "contact": 0.25,
+    "groups": {
+      "FL": ["claw_f.L", "foot_f.L"], "FR": ["claw_f.R", "foot_f.R"],
+      "BL": ["claw_b.L", "foot_b.L"], "BR": ["claw_b.R", "foot_b.R"]
+    }
+  }
+}
