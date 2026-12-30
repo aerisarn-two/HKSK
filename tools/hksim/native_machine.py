@@ -4,7 +4,7 @@ import random
 import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
-from native_tracks import Tracks, IDENTITY, CONTEXT
+from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER
 
 SM, EVENT, STATES, TABLE = 0x138000, 0x138110, 0x138200, 0x138300
 HEAP, STUB = 0x800000, 0x120300
@@ -22,6 +22,12 @@ def allocator(native):
     u.mem_write(STUB, b"\xc3"*25)
     def allocate(u, address, size, data):
         if address == STUB + 24:
+            if u.reg_read(x.UC_X86_REG_EDX) == 16:
+                cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
+                assert HEAP <= cursor <= HEAP + 0xfff0
+                put(STUB + 32, "Q", cursor + 16)
+                u.reg_write(x.UC_X86_REG_RAX, cursor)
+                return
             assert u.reg_read(x.UC_X86_REG_EDX) == 144
             i = u.mem_read(STUB + 48, 1)[0]
             put(STUB + 48, "B", i+1)
@@ -143,6 +149,86 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
         rows.append(snapshot())
     return dict(edges=edges, disabled=disabled, frames=frames, rows=rows, seconds=seconds,
                 capacity=capacity, start=start, change=change, syncStart=sync_start)
+
+
+def graph_steps(native, cues, frames):
+    """65200 -> 58510. A prelinked independent clip shared by four states."""
+    edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
+    edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
+    machine(native, edges, [])
+    u, put = native.u, native.movement.put
+    graph, infos = 0x131000, 0x132000
+    clip, control, binding, anim, triggers = 0x13c010, 0x13c200, 0x13c400, 0x13c600, 0x13c800
+    put(CONTEXT + 8, "Q", 0)
+    put(CHARACTER + 0x80, "Q", QUEUE)
+    # Select the initialized active-node rebuild path (60079 -> 59319).
+    put(native.base + 0x3260f60, "B", 1)
+    put(0x121090, "Q", STUB + 8)
+    put(graph, "Q", native.base + 0x19c09f0)
+    put(graph + 0x80, "Q", SM)
+    put(graph + 0x88, "Q", graph + 0x600)
+    put(graph + 0x640, "QII", graph + 0x700, 100, 100)
+    put(graph + 0xa8, "Q", graph + 0x900)
+    put(graph + 0x900, "QII", graph + 0x920, 1, 16)
+    put(graph + 0x200, "QII", infos, 2, 2)
+    put(graph + 0x218, "I", 2)
+    u.mem_write(graph + 0x300, b"\xff"*128)
+    for i, node in enumerate((clip, SM)):
+        info = infos + i*144
+        native.info(info, 1, [], 0)
+        put(info + 0x50, "QQQ", node, node, graph)
+        put(info + 0x78, "i", 1 if i == 0 else -1)
+        put(info + 0x85, "B", 1)
+        put(node + 0x28, "B", 1)  # binding cache initialized, empty
+        put(graph + 0x300 + 16*((node >> 4) & 7), "QQ", node, i)
+    for i in range(4):
+        put(0x138558 + 128*i, "Q", clip)
+    put(clip, "Q", native.base + 0x19e3418)
+    put(clip + 0x64, "f", 1)
+    put(clip + 0x72, "B", 1)
+    put(clip + 0x88, "Q", control)
+    put(control, "Q", native.base + 0x1a09e38)
+    put(control + 0x38, "Q", binding)
+    put(binding + 0x18, "Q", anim)
+    put(anim, "Q8xIf", native.base + 0x1a0b998, 1, 1)
+    put(clip + 0x50, "Q", triggers)
+    put(triggers + 16, "QII", triggers+64, len(cues), len(cues))
+    for i, time in enumerate(cues):
+        put(triggers + 64 + i*32, "f4xI", time, 1)
+    def word(address):
+        return struct.unpack("<i", u.mem_read(address, 4))[0]
+    rows = []
+    passes = []
+    def observe(u, address, size, data):
+        if address == native.base + 0xacd4b0:
+            passes.append([])
+        else:
+            passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
+    hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
+             for a in (0xacd4b0, 0xaf2940)]
+    for events, dt in frames:
+        passes.clear()
+        for event in events:
+            tail = word(QUEUE + 16) % 128
+            put(QUEUE + 64 + tail*24, "i20x", event)
+            put(QUEUE + 16, "II", tail+1, word(QUEUE + 20)+1)
+        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt)
+        head, count = word(QUEUE+12), word(QUEUE+20)
+        queue = [word(QUEUE + 64 + ((head+i) % 128)*24) for i in range(count)]
+        local, = struct.unpack("<f", u.mem_read(clip+0xf0, 4))
+        time, = struct.unpack("<f", u.mem_read(SM+0xf0, 4))
+        assert len(passes) == 2
+        rows.append([word(SM+0x80), time, local, queue, *passes])
+    for hook in hooks:
+        u.hook_del(hook)
+    return dict(cues=cues, frames=frames, rows=rows)
+
+
+def graph_vectors(native):
+    for dt, cues, first in itertools.product((.125, .1, 1/30), ([0], [.25, .25, 1], [0, .25, .75]),
+                                             ([], [1], [1, 1])):
+        frames = [(first if i == 0 else [1, 1] if i == 5 else [], dt) for i in range(16)]
+        yield graph_steps(native, cues, frames)
 
 
 def vectors(native):

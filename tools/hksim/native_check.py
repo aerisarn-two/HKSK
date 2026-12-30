@@ -41,6 +41,7 @@ class Native:
             (0x19e3418, "hkbClipGenerator", 0xae87d0, 0xae8d00),
             (0x19de798, "hkbModifierGenerator", 0xb03d40, 0xb03f00),
             (0x19e37f0, "hkbStateMachine", 0xaf3710, 0xaf3740),
+            (0x19c09f0, "hkbBehaviorGraph", 0xacc560, 0xacc590),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -51,6 +52,9 @@ class Native:
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
+        for slot, function in ((5, 0xacbc60), (6, 0xacc300)):
+            if pe.qword(base + 0x19c09f0 + 8 * slot) != base + function:
+                raise ValueError(("hkbBehaviorGraph", slot))
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940)):
             if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbStateMachine", slot))
@@ -92,6 +96,10 @@ class Native:
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
                            (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120), (0xaf7ec5, 0xaf83e0),
+                           (0xc41864, 0xadae70), (0xadaefc, 0xacd4b0), (0xadaf2f, 0xacd4b0),
+                           (0xacd5bd, 0xacfc70), (0xacbdd1, 0xad0ea0), (0xacbfbc, 0xadba30),
+                           (0xacc04e, 0xadba30), (0xacfe2e, 0xacfe90),
+                           (0xacfe4a, 0xb29f40), (0xb2a15a, 0xaef940), (0xaefa10, 0xaf10b0),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
                            (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
                            (0xaf5e4d, 0xaf56f0), (0xaf5e96, 0xaf56f0), (0xaf7091, 0xaf71c0),
@@ -121,8 +129,9 @@ class Native:
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bb000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
-                       (0xacd000, 0xacf000), (0x15a9000, 0x15aa000),
-                       (0xb00000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2a000),
+                       (0xacb000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
+                       (0xb00000, 0xb04000), (0xb21000, 0xb26000), (0xb29000, 0xb2b000),
+                       (0x3260000, 0x3261000), (0xaab000, 0xaac000),
                        (0xb0a000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0x19e0000, 0x19e1000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c1000),
@@ -313,8 +322,9 @@ if __name__ == "__main__":
     if args.stock:
         from native_stock import stock
         result["stock"] = stock(native, args.stock)
-    from native_machine import vectors as machines
+    from native_machine import vectors as machines, graph_vectors
     result["machines"] = list(machines(native))
+    result["graphs"] = list(graph_vectors(native))
     subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
                    input=json.dumps(result, allow_nan=False), text=True)
     if args.bank:

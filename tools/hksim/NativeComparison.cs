@@ -7,6 +7,53 @@ using HKX2;
 
 internal static class NativeComparison
 {
+    private static hkbStateMachineEventPropertyArray Notify(int id) =>
+        new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
+
+    private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            var node = new hkbClipGenerator();
+            var clip = new MotionClip("shared", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2,
+                FrameDuration = 1, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }, cues: test.GetProperty("cues").EnumerateArray().Select(c => new Cue("tick", c.GetDouble())));
+            var graph = new hkbStateMachine
+            {
+                m_syncVariableIndex = -1, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 99 }, m_maxSimultaneousTransitions = 3,
+                m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
+                {
+                    m_stateId = i, m_enable = true, m_generator = node,
+                    m_transitions = new() { m_transitions = new List<hkbStateMachineTransitionInfo>
+                        { new() { m_toStateId = (i + 1) % 4, m_eventId = 1 } } },
+                    m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
+                }).ToArray()
+            };
+            graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+            var player = new MachinePlayer(graph, Variables.Empty, _ => clip, name => name == "tick" ? 1 : -1);
+            int i = 0;
+            foreach (var frame in test.GetProperty("frames").EnumerateArray())
+            {
+                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!);
+                var row = test.GetProperty("rows")[i++];
+                bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
+                    player.Runtime.TimeInState == row[1].GetSingle();
+                bool clock = result.Pose.Clocks.Single().Local == row[2].GetSingle();
+                bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
+                bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
+                bool after = result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!);
+                check("58510 state/time", state ? 1 : 0, 1, 0);
+                check("58510 clip clock", clock ? 1 : 0, 1, 0);
+                check("58510 queue", queued ? 1 : 0, 1, 0);
+                check("58510 dispatch", before && after ? 1 : 0, 1, 0);
+            }
+        }
+    }
+
     private static void Machines(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -31,8 +78,6 @@ internal static class NativeComparison
                 }).ToArray();
                 return list.Length == 0 ? null : new() { m_transitions = list };
             }
-            static hkbStateMachineEventPropertyArray Notify(int id) =>
-                new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
             var runtime = new MachineRuntime(new()
             {
                 m_startStateId = test.GetProperty("start").GetInt32(), m_startStateMode = (sbyte)(sync == null ? 0 : 1),
@@ -157,6 +202,7 @@ internal static class NativeComparison
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        Graphs(data.GetProperty("graphs"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
         {
             Duration = (float)duration, TrackCount = 1, FrameCount = 2,
@@ -552,7 +598,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 96 : 91) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 100 : 95) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

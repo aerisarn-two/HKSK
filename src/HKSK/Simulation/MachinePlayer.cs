@@ -1,0 +1,124 @@
+using HKSK.Engine;
+using HKX2;
+
+namespace HKSK.Simulation;
+
+/// <summary>One graph-local FIFO pass, including ignored and repeated events.</summary>
+public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect);
+
+/// <summary>Movement entries are collected after the first pass, before advancing the clocks.</summary>
+public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, DispatchResult[] Before,
+    int? InitiatedOnUpdate, DispatchResult[] After, int[] Queued, int PeakDepth);
+
+/// <summary>
+/// Single-machine, direct clip children. AE 58510 consumes two snapshots of
+/// the same FIFO, one on each side of the child-first graph update. No event
+/// remapping across files, world listeners or additional game-side pumps.
+/// </summary>
+public sealed class MachinePlayer
+{
+    private readonly Dictionary<int, hkbStateMachineStateInfo> states;
+    private readonly Func<hkbClipGenerator, MotionClip> resolve;
+    private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
+    private readonly Func<string, int> eventIndex;
+    private readonly Queue<int> queue = [];
+    private readonly MotionPlayer player;
+    private int peak;
+    private bool sharedEffect;
+    public MachineRuntime Runtime { get; }
+    public PoseFrame Snapshot() => player.Snapshot();
+
+    public MachinePlayer(hkbStateMachine machine, Variables variables,
+        Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
+        TransitionEvents defaultEvents = TransitionEvents.Default)
+    {
+        this.resolve = resolve;
+        this.eventIndex = eventIndex;
+        states = machine.m_states.ToDictionary(s => s.m_stateId);
+        Runtime = new(machine, variables);
+        player = new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
+            { DefaultEvents = defaultEvents };
+        EnqueueNotifications();
+    }
+
+    private MotionClip Clip(hkbStateMachineStateInfo state)
+    {
+        if (state.m_generator is not hkbClipGenerator clip)
+            throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
+        if (clips.TryGetValue(clip, out var cached)) return cached;
+        var resolved = resolve(clip);
+        if (clips.ContainsValue(resolved))
+            throw new NotSupportedException("Distinct generators need distinct clip instances.");
+        clips.Add(clip, resolved);
+        return resolved;
+    }
+
+    private void EnqueueNotifications()
+    {
+        while (Runtime.TryDequeue(out int id)) queue.Enqueue(id);
+    }
+
+    private void Apply(hkbStateMachineTransitionInfo? edge)
+    {
+        EnqueueNotifications();
+        if (edge == null) return;
+        var target = Clip(states[edge.m_toStateId]);
+        var fade = edge.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
+        if (fade is { StartFraction: not 0 })
+            throw new NotSupportedException("Bounded machine replay requires zero transition start fraction.");
+        if (sharedEffect)
+            throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
+        bool same = player.Destination == target;
+        if (player.ActiveTransitions > 0 && player.IsActive(target))
+            throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
+        sharedEffect = same && fade != null;
+        // A cut between states that keep the very same generator active
+        // does not activate a new clip or rewind the control.
+        if (fade != null || !same)
+            player.Transition(target, fade, targetState: edge.m_toStateId);
+        peak = Math.Max(peak, Runtime.ActiveCount);
+    }
+
+    private DispatchResult[] DispatchBatch()
+    {
+        var batch = new DispatchResult[queue.Count];
+        for (int i = 0; i < batch.Length; i++)
+        {
+            int id = queue.Dequeue();
+            var edge = Runtime.Dispatch(id);
+            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name);
+            Apply(edge);
+        }
+        return batch;
+    }
+
+    public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null)
+    {
+        if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        peak = Runtime.ActiveCount;
+        foreach (int id in external)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(id);
+            queue.Enqueue(id);
+        }
+        var before = DispatchBatch();
+        var entries = predictionOffset is float offset ? player.Collect(c => c.Cache, offset) : [];
+        var pose = player.Step(dt);
+        sharedEffect = false;
+        foreach (var cue in pose.Crossings)
+        {
+            if (cue.Suppressed) continue;
+            int id = eventIndex(cue.Event);
+            if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
+            queue.Enqueue(id);
+        }
+        var initiated = Runtime.Update(dt);
+        Apply(initiated);
+        var after = DispatchBatch();
+        if (Runtime.ActiveCount != player.ActiveTransitions + (sharedEffect ? 1 : 0))
+            throw new NotSupportedException("Effect and clip stacks diverged.");
+        if (initiated != null || after.Any(e => e.TargetState != null))
+            pose = player.Snapshot(pose.Crossings);
+        return new(pose, entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak);
+    }
+}

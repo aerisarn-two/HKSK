@@ -1,4 +1,6 @@
 using HKSK.Engine;
+using HKSK.Simulation;
+using HKFBX.Model;
 using HKX2;
 using Xunit;
 using Edge = HKX2.hkbStateMachineTransitionInfo;
@@ -73,5 +75,36 @@ public sealed class MachineRuntimeTests
         var timed = new Edge { m_eventId = 1, m_toStateId = 1, m_flags = 1,
             m_triggerInterval = new() { m_enterEventId = -1, m_exitEventId = -1, m_enterTime = .2f } };
         Assert.Throws<NotSupportedException>(() => new MachineRuntime(Machine(timed), Variables.Empty));
+    }
+
+    [Theory]
+    [InlineData(TransitionEvents.IgnoreFrom, 2)]
+    [InlineData(TransitionEvents.IgnoreTo, 1)]
+    public void ChildTriggersRespectTheEffectAndDispatchAfterTheClockStep(TransitionEvents mode, int expected)
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
+        graph.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 3, m_toStateId = 2 }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        for (int i = 0; i < 3; i++) graph.m_states[i].m_generator!.m_name = i.ToString();
+        MotionClip Resolve(hkbClipGenerator g) => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: [new(g.m_name, 0)]);
+        var player = new MachinePlayer(graph, Variables.Empty, Resolve, s => int.Parse(s) + 2, mode);
+        var result = player.Step(.125f, [1], .125f);
+        Assert.Equal([20, 1], result.Before.Select(e => e.EventId));
+        Assert.Equal([30, 21, mode == TransitionEvents.IgnoreFrom ? 3 : 2, 90],
+            result.After.Select(e => e.EventId));
+        Assert.Equal(["1", "0"], result.Entries.Select(e => e.Clip));
+        Assert.Equal(expected, player.Runtime.Current.m_stateId);
+        Assert.Single(result.Pose.Crossings, cue => !cue.Suppressed);
+        if (expected == 2)
+        {
+            Assert.Equal([31, 22], result.Queued);
+            Assert.Equal(0, Assert.Single(result.Pose.Clocks).Local);
+            Assert.Equal([31, 22], player.Step(.125f, []).Before.Select(e => e.EventId));
+        }
     }
 }

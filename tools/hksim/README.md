@@ -162,6 +162,7 @@ also require Python `lz4`. No game code is shipped.
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
+| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 432 steps across 27 sequences: dispatch order in both passes, pending queue, state/time and clip clock exact. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
@@ -188,6 +189,17 @@ condition results and a bounded allocator. It executes native selection,
 cloning and retirement. It refreshes independent effect timers before child
 updates and calls the parent last. This tests that schedule, not how the
 graph chooses it. See [temporal queries](../../docs/behavior-engine.md#43-events-transitions-and-the-two-blend-kinds).
+
+`MachinePlayer` follows the single-character path in 58510. Each pass takes
+the queue length once. Events generated during the first pass wait until the
+second, ahead of the clip triggers and machine notifications from update.
+Events produced during the second wait until the next step. The graph fixture
+starts with one active cyclic clip shared by four states. It executes native
+triggering, cuts, active-list rebuild (`B29F40` → `AEF940` → `AF10B0`),
+binding passes with empty sets, update and sync. It selects the initialized
+rebuild branch, uses an identity event map and has no world listeners.
+It does not test fresh clip activation, cross-file mapping or the separate
+game-side queue drain at `BCCF26` (up to five passes).
 
 Synthetic sync children expose precomputed sync info. Full graph scheduling,
 dynamic synchronization propagation, global event routing, arbitrary shared

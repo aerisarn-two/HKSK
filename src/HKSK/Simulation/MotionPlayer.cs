@@ -110,6 +110,8 @@ public sealed class MotionPlayer
     public double Time { get; private set; }
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
     public int ActiveTransitions => layers.Count - 1;
+    internal MotionClip Destination => layers[^1].Clip;
+    internal bool IsActive(MotionClip clip) => layers.Any(l => l.Clip == clip);
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
@@ -399,7 +401,7 @@ public sealed class MotionPlayer
 
     public PoseFrame Snapshot() => Snapshot([]);
 
-    private PoseFrame Snapshot(IReadOnlyList<Crossing> events)
+    internal PoseFrame Snapshot(IReadOnlyList<Crossing> events)
     {
         Weights(0);
         var local = new BoneTransform[Rig.Count];
