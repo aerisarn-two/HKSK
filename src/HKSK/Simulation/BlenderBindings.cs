@@ -12,13 +12,14 @@ public sealed class BlenderBindings
 {
     private readonly Variables variables;
     private readonly List<(int Index, string Path, int Child)> copies = [];
-    private readonly int[] rateIndices;
-    public IEnumerable<int> Indices => copies.Select(c => c.Index).Concat(rateIndices.Where(i => i >= 0));
+    private readonly List<(int Index, string Path)>[] clipCopies;
+    public IEnumerable<int> Indices => copies.Select(c => c.Index)
+        .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
     internal BlenderBindings(hkbBlenderGenerator root, Variables variables)
     {
         this.variables = variables;
-        rateIndices = Enumerable.Repeat(-1, root.m_children.Count).ToArray();
+        clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
         if (root.m_subtractLastChild)
             throw new NotSupportedException("Live subtraction is not supported.");
         void Add(hkbBindable? target, int child, params string[] paths)
@@ -33,33 +34,40 @@ public sealed class BlenderBindings
                     b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
                     (uint)index >= variables.Count || variables.TypeOf(index) != VariableType.VARIABLE_TYPE_REAL)
                     throw new NotSupportedException($"Unsupported live binding {target.GetType().Name}.{b.m_memberPath}.");
-                if (b.m_memberPath == "playbackSpeed") rateIndices[child] = index;
+                if (target is hkbClipGenerator) clipCopies[child].Add((index, b.m_memberPath));
                 else copies.Add((index, b.m_memberPath, child));
             }
         }
         bool parametric = (root.m_flags & 16) != 0;
         Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
-        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < root.m_children.Count; i++)
         {
             var child = root.m_children[i];
-            if (child.m_generator is not hkbClipGenerator clip || !seen.Add(clip))
-                throw new NotSupportedException("Saved live blenders require distinct direct clip generators.");
             Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
             Add(child.m_boneWeights, i);
-            Add(clip, i, "playbackSpeed");
+            if (child.m_generator is hkbClipGenerator clip) Add(clip, i, "playbackSpeed", "startTime");
         }
     }
 
-    internal void CopyRate(int child, float[] rates, List<BlenderOperation> order)
+    internal void CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation> order)
     {
-        int index = rateIndices[child];
-        if (index < 0) return;
-        float rate = variables.Real(index);
-        if (!(rate >= .001f && float.IsFinite(rate)))
-            throw new NotSupportedException($"Expected a bound playback speed >= .001 for child {child}.");
-        order.Add(new(BlenderAction.Copy, index));
-        rates[child] = rate;
+        foreach (var (index, path) in clipCopies[slot])
+        {
+            float value = variables.Real(index);
+            if (path == "playbackSpeed")
+            {
+                if (!(value >= .001f && float.IsFinite(value)))
+                    throw new NotSupportedException($"Expected a bound playback speed >= .001 for child {slot}.");
+                rate = value;
+            }
+            else
+            {
+                if (!(value >= 0 && value <= duration))
+                    throw new NotSupportedException($"Expected a bound start within the clip for child {slot}.");
+                start = value;
+            }
+            order.Add(new(BlenderAction.Copy, index));
+        }
     }
 
     internal BlenderInputs Copy(BlenderInputs previous, List<BlenderOperation> order)

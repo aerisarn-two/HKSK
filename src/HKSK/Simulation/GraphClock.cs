@@ -19,21 +19,21 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
         return SeekSeconds(clip, (1 / frequency) * fraction);
     }
 
-    public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null)
+    public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
     {
         float duration = clip.Animation.Duration;
-        float local = (rate ?? (float)clip.Rate) * seconds + (float)clip.Start;
+        float local = (rate ?? (float)clip.Rate) * seconds + (start ?? (float)clip.Start);
         if (local > duration) local -= MathF.Floor(local / duration) * duration;
         return Math.Max(0, local);
     }
 
     public static GraphClock From(MotionClip clip, float time, IReadOnlyCollection<string>? markers = null,
-        float? rate = null)
+        float? rate = null, float? start = null)
     {
         float speed = Math.Max(.001f, rate ?? (float)clip.Rate);
         float scale = 1 / speed;
         float duration = clip.Animation.Duration * scale;
-        float local = (time - (float)clip.Start) * scale;
+        float local = (time - (start ?? (float)clip.Start)) * scale;
         if (local < 0) local += duration;
         local = Math.Min(duration, local);
         SyncPoint[] points = clip.Points.Count == 0 ? [] : clip.Points

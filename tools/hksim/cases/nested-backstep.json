@@ -1,0 +1,17 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "subtree": true,
+  "initial": "BackStep",
+  "variables": {
+    "Speed": 95, "BackSteer": 0, "WalkRate": 1, "TrotRate": 1, "pcBackRelease": 0
+  },
+  "variableFrames": {
+    "5": { "Speed": 82.5, "BackSteer": 45, "pcBackRelease": 0.125 },
+    "10": { "Speed": 70, "BackSteer": -45, "WalkRate": 1.2 },
+    "20": { "Speed": 95, "TrotRate": 0.75 }
+  },
+  "changes": [],
+  "frames": 30,
+  "trace": true,
+  "agent": {}
+}

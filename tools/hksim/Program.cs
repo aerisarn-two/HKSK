@@ -65,7 +65,7 @@ try
             plan.VariableFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("variableFrames requires a saved blender, in-range inputs and no directed overrides.");
         (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips);
-        var namesUsed = savedBlender.Bindings!.Indices.Select(words.NameOf).ToHashSet();
+        var namesUsed = savedBlender.VariableIndices.Select(words.NameOf).ToHashSet();
         foreach (var key in plan.Variables.Keys.Concat(plan.VariableFrames.Values.SelectMany(v => v.Keys)))
             if (!namesUsed.Contains(key)) throw new InvalidDataException($"Unused live variable: {key}");
     }
@@ -167,7 +167,7 @@ try
         throw new InvalidDataException("Agent trace requires native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
-        scope = livePlayback ? "single-blender replay" : machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
+        scope = livePlayback ? "blender tree replay" : machine == null ? "directed pre-IK kinematics" : "single-machine event replay",
         fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
         agentRequest = plan.Agent != null,
         defaultEvents = project?.DefaultEvents ?? TransitionEvents.Default,
@@ -198,7 +198,7 @@ try
         coverage.assumptions.Add("caller-selected transition chain; no event arbitration or activation scheduling");
     if (changes.Length > 1 && changes.Any(c => c.TargetState == null))
         coverage.assumptions.Add("missing targetState IDs treated as distinct on retirement");
-    if (savedBlender != null) coverage.assumptions.Add("AE direct blender with graph-local REAL inputs copied after child updates");
+    if (savedBlender != null) coverage.assumptions.Add("AE blender tree with graph-local REAL inputs copied at each node");
     else if (live != null) coverage.assumptions.Add("AE blender root; externally supplied controls, previous active children update first");
     else if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
     if (machine == null && (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) ||
@@ -284,7 +284,7 @@ try
                     blender = blender?.Current is { } b ? new
                     {
                         b.Active, b.Weights, b.Elapsed, b.Activated, b.Deactivated, b.Updates, b.Seeks,
-                        b.Frequency, b.SyncTime, b.Rates, b.Order, blender.Inputs
+                        b.Frequency, b.SyncTime, b.Rates, b.Starts, b.Order, b.Nodes, blender.Inputs
                     } : null,
                     machine = machine == null ? null : new
                     {

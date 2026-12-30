@@ -228,7 +228,7 @@ internal static class NativeComparison
                     if (rates) Match("58522 clip rates", "rates", result.Rates);
                     var order = row.GetProperty("order").EnumerateArray().Select(e =>
                         new BlenderOperation(Enum.Parse<BlenderAction>(e[0].GetString()!), e[1].GetInt32())).ToArray();
-                    if (!result.Order.SequenceEqual(order))
+                    if (!result.Order.Select(o => o with { Seconds = 0 }).SequenceEqual(order))
                         throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("order")}, " +
                             $"managed {string.Join(", ", result.Order)}");
                     check("58522 copy order", result.Order.Length, order.Length, 0);
@@ -411,6 +411,7 @@ internal static class NativeComparison
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         Graphs(data.GetProperty("graphs"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
+        NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         MotionClip Clip(string name, double duration, SyncPoint[] points) => new(name, rig, new()
         {
             Duration = (float)duration, TrackCount = 1, FrameCount = 2,
@@ -813,7 +814,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 121 : 116) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 125 : 120) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

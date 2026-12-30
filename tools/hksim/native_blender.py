@@ -7,21 +7,16 @@ from native_machine import graph_nodes, HEAP, STUB, QUEUE
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
 
-def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
-    """Resolved REAL input bindings: root members, then cached child bindables."""
-    variables, words, infos, cache = 0x139000, 0x139100, 0x139200, 0x139300
-    fields = [[0x48, 0x4c] if parametric else [0x48]]
-    fields += [[0x44] if parametric else [0x40, 0x44] for _ in descriptors]
-    fields += [[0x64] for _ in rate_clips]
+def bind_reals(put, graph, nodes, fields):
+    """Resolved graph-local REAL input bindings in variable index order."""
+    variables, words, infos = 0x139000, 0x139100, 0x139200
     count = sum(map(len, fields))
+    assert len(nodes) == len(fields) and count <= 32
     put(graph + 0xd8, "Q", variables)
     put(variables + 16, "QII", words, count, count)
     put(graph + 0x620, "QII", infos, count, count)
-    put(root + 0x18, "QII", cache, len(descriptors), len(descriptors))
     index = 0
-    for i, (node, offsets) in enumerate(zip([root, *descriptors, *rate_clips], fields)):
-        if 0 < i <= len(descriptors):
-            put(cache + (i-1)*16, "Q", node)
+    for i, (node, offsets) in enumerate(zip(nodes, fields)):
         bindings = 0x139400 + i*256
         put(node + 16, "Q", bindings)
         put(bindings + 16, "QIIi", bindings + 64, len(offsets), len(offsets), -1)
@@ -31,6 +26,18 @@ def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
             put(bindings + 64 + 40*j + 16, "iiiibBBB", offset+1, 0, 0, index, -1, 0, 11, 4)
             index += 1
     return words, count
+
+
+def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
+    """Root members, then cached child bindables."""
+    fields = [[0x48, 0x4c] if parametric else [0x48]]
+    fields += [[0x44] if parametric else [0x40, 0x44] for _ in descriptors]
+    fields += [[0x64] for _ in rate_clips]
+    cache = 0x139300
+    put(root + 0x18, "QII", cache, len(descriptors), len(descriptors))
+    for i, node in enumerate(descriptors):
+        put(cache + i*16, "Q", node)
+    return bind_reals(put, graph, [root, *descriptors, *rate_clips], fields)
 
 
 def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0, bound=False):
@@ -87,6 +94,9 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         if address == native.base + 0xb1ecb0:
             order.append(("Copy", struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_RDX) + 28, 4))[0]))
             return
+        if address == native.base + 0xb018b0:
+            order.append(("Activate", -1))
+            return
         if address == native.base + 0xb01990:
             order.append(("Blend", -1))
             return
@@ -101,10 +111,10 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
             exited.append(index)
             order.append(("Deactivate", index))
         else:
-            dt, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
+            reg = x.UC_X86_REG_XMM1 if address == native.base + 0xae90a0 else x.UC_X86_REG_XMM2
+            dt, = struct.unpack("<f", struct.pack("<I", u.reg_read(reg) & 0xffffffff))
             (updates if address == native.base + 0xae8210 else seeks).append((index, dt))
-            if address == native.base + 0xae8210:
-                order.append(("Update", index))
+            order.append(("Update" if address == native.base + 0xae8210 else "Seek", index))
 
     def snapshot():
         array, = struct.unpack("<Q", u.mem_read(graph + 0x98, 8))
@@ -140,7 +150,7 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         return row
 
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacfc70, 0xae7b20, 0xae85b0, 0xae8210, 0xae90a0, 0xb1ecb0, 0xb01990)]
+             for a in (0xacfc70, 0xae7b20, 0xae85b0, 0xae8210, 0xae90a0, 0xb1ecb0, 0xb018b0, 0xb01990)]
     try:
         control(initial)
         put(CONTEXT + 8, "Q", graph)

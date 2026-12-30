@@ -7,106 +7,180 @@ namespace HKSK.Simulation;
 
 public sealed record BlenderChild(MotionClip Clip, float Key, float WorldWeight = 1, float[]? Mask = null);
 public readonly record struct BlenderDelta(int Child, float Seconds);
-public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate }
-/// <summary>Index is a graph variable for Copy, −1 for Blend, otherwise a child slot.</summary>
-public readonly record struct BlenderOperation(BlenderAction Action, int Index);
+public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek }
+/// <summary>Copy indexes graph variables. Other actions index leaves from 0, blenders from −1 down.</summary>
+public readonly record struct BlenderOperation(BlenderAction Action, int Index, float Seconds = 0);
+public sealed record BlenderNodeState(int Index, string Name, float Frequency, float SyncTime,
+    int[] Children, float[] Weights, BlenderInputs? Inputs);
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
-    float Frequency, float SyncTime, float[] Rates, BlenderOperation[] Order);
+    float Frequency, float SyncTime, float[] Rates, BlenderOperation[] Order,
+    float[] Starts, BlenderNodeState[] Nodes);
 
-/// <summary>One persistent hkbBlenderGenerator root with distinct direct clip children.
-/// Parameters and weights are supplied at the blender's update, after the old children ran.</summary>
+/// <summary>Persistent tree of hkbBlenderGenerator nodes with distinct clip leaves.</summary>
 public sealed class BlenderPlayer
 {
-    private readonly BlenderChild[] children;
+    private abstract class Node(int index, string name)
+    {
+        public readonly int Index = index;
+        public readonly string Name = name;
+        public GraphClock Sync = GraphClock.Inactive;
+        public bool Active, Fresh;
+        public float Step;
+        public float[]? Mask;
+        public abstract void Copy(List<BlenderOperation> order);
+    }
+
+    private sealed class Leaf(int index, MotionClip clip, BlenderBindings? bindings, int slot) : Node(index, clip.Name)
+    {
+        public readonly MotionClip Clip = clip;
+        public float Rate = (float)clip.Rate, Start = (float)clip.Start;
+        public ClipClock Clock = null!;
+        public BoneTransform Delta;
+        public double Speed;
+        public override void Copy(List<BlenderOperation> order) =>
+            bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
+    }
+
+    private sealed class Branch(int index, string name, int flags, int master, float minimum, float maximum,
+        BlenderInputs inputs, BlenderBindings? bindings) : Node(index, name)
+    {
+        public readonly BlenderBindings? Bindings = bindings;
+        public BlenderInputs Inputs = inputs;
+        public Node[] Children = [];
+        public int[] Slots = [];
+        public float[] Weights = [];
+        public bool Synchronized => (flags & 1) != 0;
+        public bool KeepActive => (flags & 8) != 0;
+        public bool Parametric => (flags & 16) != 0;
+        public int Master => master;
+
+        public void Validate()
+        {
+            if (Children.Length < 2 || master < -1 || master >= Children.Length ||
+                !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
+                Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
+                throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
+            if ((flags & ~(1 | 4 | 8 | 16 | 32)) != 0 || (flags & 48) == 32)
+                throw new NotSupportedException($"Unsupported blender flags {flags}.");
+            if (Children.OfType<Branch>().Any(c => master >= 0 || c.Master >= 0 || (Synchronized && !c.Synchronized)))
+                throw new NotSupportedException("Nested masters or independent groups under synchronized blenders.");
+            if (Synchronized || master >= 0)
+                foreach (var leaf in Children.OfType<Leaf>())
+                    if (!leaf.Clip.Loop || leaf.Clip.Rate < .001)
+                        throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
+        }
+
+        public override void Copy(List<BlenderOperation> order)
+        {
+            if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
+        }
+
+        public void Resolve()
+        {
+            var (_, at, keys, _) = Inputs;
+            if (keys.Length != Children.Length || !keys.All(float.IsFinite) || !float.IsFinite(at))
+                throw new ArgumentException("Supply one finite key per child and a finite parameter.");
+            bool cyclic = (flags & 32) != 0;
+            Weights = Parametric
+                ? GeneratorBlend.Parametric(keys, at, cyclic ? minimum : null, cyclic ? maximum : null)
+                : keys.Select(v => GeneratorBlend.Weight(v, (flags & 4) != 0)).ToArray();
+            if (Weights.All(w => w == 0))
+                throw new NotSupportedException("A material replay requires a contributing child.");
+            Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
+        }
+    }
+
+    private readonly Branch root;
+    private readonly Leaf[] leaves;
     private readonly Skeleton rig;
     private readonly BoneTransform[] reference;
-    private readonly ClipClock?[] controls;
-    private readonly GraphClock[] clocks;
-    private readonly int flags, master;
-    private readonly float minimum, maximum;
-    public BlenderBindings? Bindings { get; }
-    public BlenderInputs Inputs { get; private set; }
-    private GraphClock parent = GraphClock.Inactive;
-    private Matrix4x4 root = Matrix4x4.Identity;
+    private List<Node> active = [];
+    private Matrix4x4 trajectory = Matrix4x4.Identity;
     private double time;
-    private bool Sync => (flags & 1) != 0;
-    private bool KeepActive => (flags & 8) != 0;
-    private bool Parametric => (flags & 16) != 0;
+    public BlenderBindings? Bindings => root.Bindings;
+    public IReadOnlyList<int> VariableIndices { get; }
+    public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
 
     public BlenderPlayer(BlenderChild[] children, int flags = 0, float parameter = 0,
         int master = -1, float minimum = -1, float maximum = 1, float threshold = 0)
-        : this(children, flags, parameter, master, minimum, maximum, threshold, null) { }
+        : this(Direct(children, flags, parameter, master, minimum, maximum, threshold)) { }
+
+    private static Branch Direct(BlenderChild[] children, int flags, float parameter,
+        int master, float minimum, float maximum, float threshold) =>
+        new(-1, "root", flags, master, minimum, maximum, new(threshold, parameter,
+            children.Select(c => c.Key).ToArray(), children.Select(c => c.WorldWeight).ToArray()), null)
+        {
+            Children = children.Select((c, i) => new Leaf(i, c.Clip, null, i) { Mask = c.Mask }).ToArray()
+        };
 
     public static BlenderPlayer FromGenerator(hkbBlenderGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve)
     {
-        var bindings = new BlenderBindings(root, variables);
-        var children = root.m_children.Select(c => new BlenderChild(resolve((hkbClipGenerator)c.m_generator!),
-            c.m_weight, c.m_worldFromModelWeight, c.m_boneWeights?.m_boneWeights.ToArray())).ToArray();
-        return new(children, root.m_flags, root.m_blendParameter, root.m_indexOfSyncMasterChild,
-            root.m_minCyclicBlendParameter, root.m_maxCyclicBlendParameter, root.m_referencePoseWeightThreshold, bindings);
+        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        int group = 0, leaf = 0;
+        Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot)
+        {
+            if (node == null || !seen.Add(node))
+                throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
+            if (node is hkbClipGenerator clip) return new Leaf(leaf++, resolve(clip), parent, slot);
+            if (node is not hkbBlenderGenerator b)
+                throw new NotSupportedException($"Unsupported live generator: {node.m_name} ({node.GetType().Name}).");
+            var bindings = new BlenderBindings(b, variables);
+            var branch = new Branch(--group, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild,
+                b.m_minCyclicBlendParameter, b.m_maxCyclicBlendParameter,
+                new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
+                    b.m_children.Select(c => c.m_weight).ToArray(),
+                    b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings);
+            branch.Children = b.m_children.Select((c, i) =>
+            {
+                var child = Visit(c.m_generator, bindings, i);
+                child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
+                return child;
+            }).ToArray();
+            return branch;
+        }
+        return new((Branch)Visit(root, null, -1));
     }
 
-    private BlenderPlayer(BlenderChild[] children, int flags, float parameter, int master,
-        float minimum, float maximum, float threshold, BlenderBindings? bindings)
+    private BlenderPlayer(Branch root)
     {
-        if (children.Length < 2 || children.Select(c => c.Clip).Distinct().Count() != children.Length ||
-            master < -1 || master >= children.Length || !float.IsFinite(parameter) ||
-            !(threshold >= 0 && float.IsFinite(threshold)))
-            throw new ArgumentException("Expected distinct children, valid master and finite settings.");
-        if ((flags & ~(1 | 4 | 8 | 16 | 32)) != 0 || (flags & 48) == 32)
-            throw new NotSupportedException($"Unsupported blender flags {flags}.");
-        this.flags = flags;
-        this.children = children.ToArray();
-        this.master = master;
-        this.minimum = minimum;
-        this.maximum = maximum;
-        Bindings = bindings;
-        rig = children[0].Clip.Rig;
-        if (children.Any(c => c.Clip.Rig != rig || !(c.WorldWeight >= 0 && c.WorldWeight <= 1)))
-            throw new ArgumentException("Blender children require one rig and valid world weights.");
-        if ((Sync || master >= 0) && children.Any(c => !c.Clip.Loop || c.Clip.Rate < .001))
-            throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
-        if (Sync)
-            for (int i = 0; i < children.Length; i++)
-                for (int j = 0; j < i; j++)
-                {
-                    var a = children[i].Clip;
-                    var b = children[j].Clip;
-                    _ = new PhaseMap(a.Duration, a.Points, b.Duration, b.Points);
-                }
+        this.root = root;
+        List<int> indices = [];
+        IEnumerable<Leaf> Validate(Branch b)
+        {
+            b.Validate();
+            if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
+            var list = b.Children.SelectMany(c => c is Branch group ? Validate(group) : [(Leaf)c]).ToArray();
+            if (b.Synchronized)
+                for (int i = 0; i < list.Length; i++)
+                    for (int j = 0; j < i; j++)
+                    {
+                        var a = list[i].Clip;
+                        var other = list[j].Clip;
+                        _ = new PhaseMap(a.Duration, a.Points, other.Duration, other.Points);
+                    }
+            return list;
+        }
+        leaves = Validate(root).ToArray();
+        VariableIndices = indices.Distinct().ToArray();
+        rig = leaves[0].Clip.Rig;
+        if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
+            throw new ArgumentException("Expected distinct clips on a common rig.");
         reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
-        controls = new ClipClock?[children.Length];
-        clocks = new GraphClock[children.Length];
-        Inputs = new(threshold, parameter, children.Select(c => c.Key).ToArray(),
-            children.Select(c => c.WorldWeight).ToArray());
         Current = Evaluate(0);
-    }
-
-    private float[] Resolve(float[] values, float at)
-    {
-        if (values.Length != children.Length || !values.All(float.IsFinite) || !float.IsFinite(at))
-            throw new ArgumentException("Supply one finite key per child and a finite parameter.");
-        bool cyclic = (flags & 32) != 0;
-        var weights = Parametric
-            ? GeneratorBlend.Parametric(values, at, cyclic ? minimum : null, cyclic ? maximum : null)
-            : values.Select(v => GeneratorBlend.Weight(v, (flags & 4) != 0)).ToArray();
-        if (weights.All(w => w == 0))
-            throw new NotSupportedException("A material replay requires a contributing child.");
-        return weights;
     }
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
-        if ((parameter.HasValue && !Parametric) || (weights != null && Parametric))
+        if ((parameter.HasValue && !root.Parametric) || (weights != null && root.Parametric))
             throw new ArgumentException("Use parameter for fixed keys or weights for ordinary children.");
         if (Bindings != null && (weights != null || parameter != null))
             throw new ArgumentException("Supply saved blender controls through graph variables.");
         if (weights != null || parameter != null)
-            Inputs = Inputs with { Keys = weights?.ToArray() ?? Inputs.Keys, Parameter = parameter ?? Inputs.Parameter };
+            root.Inputs = Inputs with { Keys = weights?.ToArray() ?? Inputs.Keys, Parameter = parameter ?? Inputs.Parameter };
         return Current = Evaluate(dt);
     }
 
@@ -115,118 +189,176 @@ public sealed class BlenderPlayer
     {
         if (!float.IsFinite(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
         List<PlayingClip> playing = [];
-        foreach (int i in Current.Active)
+        void Visit(Branch b, float pose, float motion)
         {
-            var c = children[i];
-            var value = AnimationMovement.Collect(new(cache(c.Clip), controls[i]!.Local, Current.Rates[i], 1),
-                offset, Current.Weights[i], Inputs.WorldWeights[i], KeepActive);
-            if (value is { } e) playing.Add(new(c.Clip.Name, e.PoseWeight, e.Motion));
+            foreach (int i in b.Slots)
+            {
+                float weight = b.Weights[i], world = b.Inputs.WorldWeights[i];
+                if (weight == 0 && !b.KeepActive) continue;
+                if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
+                else
+                {
+                    var c = (Leaf)b.Children[i];
+                    var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion),
+                        offset, weight, world, b.KeepActive);
+                    if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
+                }
+            }
         }
+        Visit(root, 1, 1);
         return playing.ToArray();
+    }
+
+    // AD0EA0 walks the published records backwards. No binding has been copied yet.
+    private void MapSteps(float dt)
+    {
+        root.Step = dt;
+        for (int j = active.Count - 1; j >= 0; j--)
+            if (active[j] is Branch b)
+                foreach (int i in b.Slots)
+                {
+                    var child = b.Children[i];
+                    child.Step = b.Synchronized || i == b.Master ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
+                }
+    }
+
+    // ACDFE0 visits the selected subtree in reverse active-record order.
+    private static void Seek(Node node, float syncTime, List<BlenderOperation> order)
+    {
+        node.Sync = node.Sync with { Local = syncTime };
+        if (node is Leaf c)
+        {
+            order.Add(new(BlenderAction.Seek, c.Index, syncTime));
+            c.Clock = new(c.Clip, GraphClock.SeekSeconds(c.Clip, syncTime, c.Rate, c.Start));
+            return;
+        }
+        var b = (Branch)node;
+        for (int j = b.Slots.Length - 1; j >= 0; j--)
+        {
+            var child = b.Children[b.Slots[j]];
+            Seek(child, b.Sync.MapTo(child.Sync), order);
+        }
+    }
+
+    // AF10B0 activates on descent. Each blender synchronizes after its children.
+    private static void Rebuild(Node node, List<Node> next, List<BlenderOperation> order)
+    {
+        node.Fresh = !node.Active;
+        if (node.Fresh)
+        {
+            node.Copy(order);
+            order.Add(new(BlenderAction.Activate, node.Index));
+            if (node is Branch group) group.Resolve();
+            else
+            {
+                var leaf = (Leaf)node;
+                leaf.Clock = new(leaf.Clip, leaf.Start == leaf.Clip.Animation.Duration ? 0 : leaf.Start);
+                leaf.Delta = BoneTransform.Identity;
+                leaf.Speed = 0;
+            }
+        }
+        if (node is Leaf c)
+            c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start);
+        else
+        {
+            var b = (Branch)node;
+            foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);
+            if (b.Synchronized)
+            {
+                var weights = b.Slots.Select(i => b.Master < 0 ? b.Weights[i] : i == b.Master ? 1f : 0f).ToArray();
+                b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
+                    b.Fresh ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
+                if (!b.KeepActive && b.Sync.Frequency != 0)
+                    foreach (int i in b.Slots)
+                    {
+                        var child = b.Children[i];
+                        if (child.Fresh && i != b.Master) Seek(child, b.Sync.MapTo(child.Sync), order);
+                    }
+            }
+            else b.Sync = b.Master < 0 ? GraphClock.Inactive : b.Children[b.Master].Sync;
+        }
+        next.Add(node);
+    }
+
+    private (GeneratorPose Pose, BoneTransform Delta) Generate(Node node, float weight, float[] weights,
+        List<ClockSample> clocks)
+    {
+        if (node is Leaf c)
+        {
+            weights[c.Index] = weight;
+            clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
+            return (c.Clip.Generate(c.Clock.Local, BoneTransform.Identity, c.Clock.Extracted), c.Delta);
+        }
+        var b = (Branch)node;
+        var inputs = new BlendChild[b.Slots.Length];
+        var deltas = new BoneTransform[inputs.Length];
+        for (int j = 0; j < inputs.Length; j++)
+        {
+            int i = b.Slots[j];
+            var child = b.Children[i];
+            var output = Generate(child, weight * b.Weights[i], weights, clocks);
+            inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], child.Mask);
+            deltas[j] = output.Delta;
+        }
+        return (GeneratorBlend.Generate(inputs, reference, b.Inputs.Threshold),
+            GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, false));
     }
 
     private BlenderFrame Evaluate(float dt)
     {
-        List<BlenderDelta> updates = [], seeks = [];
-        List<int> entered = [], exited = [], active = [];
-        List<Crossing> events = [];
         List<BlenderOperation> order = [];
-        float[] rates = dt == 0 ? children.Select(c => (float)c.Clip.Rate).ToArray() : [.. Current.Rates];
-        var deltas = new BoneTransform[children.Length];
-        var speeds = new double[children.Length];
-        Array.Fill(deltas, BoneTransform.Identity);
-        // AD0EA0 uses the published clocks. A leaving child can still emit a trigger.
-        for (int i = 0; i < children.Length; i++)
+        List<Crossing> events = [];
+        MapSteps(dt);
+        // ACBFBC: even children of a retiring group update before the root.
+        foreach (var node in active)
         {
-            if (controls[i] is not { } control) continue;
-            var clip = children[i].Clip;
-            float step = Sync || i == master ? parent.ChildStep(clocks[i], dt) : dt;
-            // AD0EA0 has already computed the step with last frame's rate.
-            Bindings?.CopyRate(i, rates, order);
-            order.Add(new(BlenderAction.Update, i));
-            updates.Add(new(i, step));
-            double before = control.Local;
-            long cycles = control.Cycles;
-            control.Advance(step, rates[i], events);
-            double after = (control.Cycles - cycles) * clip.Duration + control.Local;
-            deltas[i] = clip.Delta(before, after);
-            speeds[i] = (after - before) / dt;
-        }
-        // ACBFBC: the root copies its own inputs and its cached bindables
-        // after the old children have run, just before virtual update.
-        if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
-        if (dt != 0) order.Add(new(BlenderAction.Blend, -1));
-        float threshold = Inputs.Threshold;
-        var weights = Resolve(Inputs.Keys, Inputs.Parameter);
-        // B01990 -> B027F0, then active-list rebuild. A newly active clip
-        // contributes to this pose but has zero elapsed playback time.
-        for (int i = 0; i < children.Length; i++)
-        {
-            if (weights[i] == 0 && !KeepActive && i != master)
+            node.Copy(order);
+            if (node is Branch b)
             {
-                if (controls[i] != null) exited.Add(i);
+                order.Add(new(BlenderAction.Blend, b.Index, b.Step));
+                b.Resolve();
                 continue;
             }
-            active.Add(i);
-            var clip = children[i].Clip;
-            if (controls[i] == null)
+            var c = (Leaf)node;
+            order.Add(new(BlenderAction.Update, c.Index, c.Step));
+            double before = c.Clock.Local;
+            long cycles = c.Clock.Cycles;
+            c.Clock.Advance(c.Step, c.Rate, events);
+            double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
+            c.Delta = c.Clip.Delta(before, after);
+            c.Speed = (after - before) / dt;
+        }
+        List<Node> next = [];
+        Rebuild(root, next, order);
+        foreach (var node in active) node.Active = false;
+        foreach (var node in next) node.Active = true;
+        foreach (var node in active)
+            if (!node.Active)
             {
-                Bindings?.CopyRate(i, rates, order);
-                order.Add(new(BlenderAction.Activate, i));
-                controls[i] = new(clip);
-                entered.Add(i);
+                node.Copy(order); // B2A21E, in the old record order
+                order.Add(new(BlenderAction.Deactivate, node.Index));
             }
-            clocks[i] = GraphClock.From(clip, controls[i]!.Local, rate: rates[i]);
-        }
-        if (Sync)
-        {
-            var syncWeights = active.Select(i => master < 0 ? weights[i] : i == master ? 1f : 0f).ToArray();
-            parent = GraphClock.Blend(active.Select(i => clocks[i]).ToArray(), syncWeights,
-                dt == 0 ? null : parent.Advanced(dt), threshold);
-            // B021B0 seeks only newly active ordinary children. Forced-active
-            // and master slots never receive the second activation bit.
-            if (!KeepActive && parent.Frequency != 0)
-                foreach (int i in entered)
-                {
-                    if (i == master) continue;
-                    float seek = parent.MapTo(clocks[i]);
-                    seeks.Add(new(i, seek));
-                    clocks[i] = clocks[i] with { Local = seek };
-                    var clip = children[i].Clip;
-                    controls[i] = new(clip, GraphClock.SeekSeconds(clip, seek, rates[i]));
-                }
-        }
-        else parent = master < 0 ? GraphClock.Inactive : clocks[master];
-
-        // B2A21E copies inputs again immediately before deactivation.
-        foreach (int i in exited)
-        {
-            Bindings?.CopyRate(i, rates, order);
-            order.Add(new(BlenderAction.Deactivate, i));
-            controls[i] = null;
-        }
-
-        var inputs = new BlendChild[active.Count];
-        var samples = new ClockSample[active.Count];
-        for (int j = 0; j < active.Count; j++)
-        {
-            int i = active[j];
-            var c = children[i];
-            var clock = controls[i]!;
-            inputs[j] = new(c.Clip.Generate(clock.Local, BoneTransform.Identity, clock.Extracted),
-                weights[i], Inputs.WorldWeights[i], c.Mask);
-            samples[j] = new(c.Clip.Name, clock.Local, weights[i], speeds[i]);
-        }
-        var pose = GeneratorBlend.Generate(inputs, reference, threshold);
+        active = next;
+        float[] weights = new float[leaves.Length];
+        List<ClockSample> samples = [];
+        var (pose, delta) = Generate(root, 1, weights, samples);
         if (pose.Valid?.Contains(false) == true)
             throw new NotSupportedException("A material replay needs a fully populated pose.");
-        var delta = GeneratorBlend.Trajectory(inputs, active.Select(i => deltas[i]).ToArray(), threshold, false);
-        root = MotionClip.Matrix(delta) * root;
+        trajectory = MotionClip.Matrix(delta) * trajectory;
         time += dt;
-        var frame = MotionPlayer.Frame(rig, time, pose.Local, root, samples, events) with
+        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
-        return new(frame, active.ToArray(), weights, active.Select(i => controls[i]!.Elapsed).ToArray(),
-            entered.ToArray(), exited.ToArray(), updates.ToArray(), seeks.ToArray(), parent.Frequency, parent.Local,
-            rates, order.ToArray());
+        int[] Changed(BlenderAction action) => order.Where(o => o.Action == action && o.Index >= 0)
+            .Select(o => o.Index).ToArray();
+        BlenderDelta[] Steps(BlenderAction action) => order.Where(o => o.Action == action)
+            .Select(o => new BlenderDelta(o.Index, o.Seconds)).ToArray();
+        var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
+            n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
+            (n as Branch)?.Weights ?? [], (n as Branch)?.Inputs)).ToArray();
+        return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
+            active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
+            Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),
+            Steps(BlenderAction.Update), Steps(BlenderAction.Seek), root.Sync.Frequency, root.Sync.Local,
+            leaves.Select(c => c.Rate).ToArray(), order.ToArray(), leaves.Select(c => c.Start).ToArray(), nodes);
     }
 }

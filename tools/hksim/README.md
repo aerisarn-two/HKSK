@@ -192,29 +192,39 @@ a `seek` in sync seconds with zero elapsed playback. Keep-active children
 continue updating at zero weight, including triggers. `agent` samples the
 published entries **before** the next control is applied.
 
-Use distinct direct normal clips, at least one contributor
+For `mix.live` use distinct direct normal clips, at least one contributor
 and a complete pose. Synchronization and explicit masters require looping
-clips at rates ≥0.001. No nested live children or subtraction. The
+clips at rates ≥0.001. No subtraction. The
 [gait example](cases/gait-blender.json) uses the clean PineCat bank from
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
 
-For a saved direct blender set `subtree:true`, `initial` to the blender
+For a saved blender tree set `subtree:true`, `initial` to the root blender
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See
 [bound-blender.json](cases/bound-blender.json). `variables` overrides the
 graph's initial words. Changes persist; input N first affects row N+1.
 The adapter checks every child, including inactive ones. It supports
 graph-local REAL bindings to `blendParameter`, `referencePoseWeightThreshold`,
-ordinary child `weight`, `worldFromModelWeight` and clip `playbackSpeed`
-(≥0.001). Explicit `mix.live` uses fixed rates. The `blender.inputs`
+ordinary child `weight`, `worldFromModelWeight`, clip `playbackSpeed`
+(≥0.001) and `startTime` (0 through clip duration). A changed start shifts
+the synchronization origin; it does not restart an already playing clip.
+Explicit `mix.live` uses fixed rates and starts. The `blender.inputs`
 trace records the published fields before smoothing or parameter selection.
-`blender.rates` contains the last rate copied to each clip, including
-inactive slots. `blender.order` records operations: `Copy` indexes graph
-variables, `Blend` denotes the root update and other actions index children.
+`blender.rates` and `blender.starts` retain the last values copied to each
+leaf, including inactive slots. `blender.order` records operations: `Copy`
+indexes graph variables. Other operations index nodes: blenders from −1
+down in preorder, clips from 0 in file traversal order. `blender.nodes`
+lists active records child first, with each group's child IDs, local weights,
+inputs and sync clock. Top-level `weights` are products along each leaf path.
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and shared generators are rejected.
+Nested trees require distinct clip leaves, no master indices and synchronized
+groups below any synchronized parent. In [nested-backstep.json](cases/nested-backstep.json)
+the historical `BackStep` enters `BackArc` at row 6. The two walking clips
+are first sought to zero in slot order, then to 0.3 s in reverse order.
+With a 0.125 s start both draw at 0.425 s. Neither has elapsed playback yet.
 
 ### Material measurements
 
@@ -259,6 +269,7 @@ also require Python `lz4`. No game code is shipped.
 | 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
 | `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [525 live blender sequences](native_blender.py), including 304 synchronized. 13,221 exact snapshots including initialization: 6,658 activations, 5,609 deactivations, 25,526 update deltas, 3,432 seeks, 26,575 local/elapsed clocks, 7,602 events and 25,759 playing entries. |
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
+| 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -321,6 +332,15 @@ when the common marker count is unchanged. The fixture checks frequency
 and time on every row and calls `65237` with a 25 ms prediction offset.
 It compares scheduling and playing entries; the pose kernel is checked
 separately by the generator-output fixture.
+
+For nested blenders `AF10B0` activates on descent and synchronizes on
+return. When an entering group is itself sought, `ACDFE0` propagates
+the target through the subtree in reverse active-record order. One leaf
+can therefore be sought two or three times before its first draw. In
+448 snapshots the maximum was two seeks per leaf and in 80 it was three.
+Old records update child first, even if a parent subsequently retires
+their entire branch. `65237` multiplies each movement contribution by
+the local weight and world weight at each level, preserving file order.
 
 `AD0EA0` maps the step with the **previous** clocks. Each active clip
 then copies its own speed just before update (`ACBFBC`). The default

@@ -301,10 +301,11 @@ and every arm live at once.
 
 For time-varying input use
 [`BlenderPlayer.FromGenerator`](../tools/hksim/README.md#live-blender-replay)
-with a `Variables` table and a direct clip resolver. Each active clip copies
-its own bound speed after step mapping. The blender copies its parameter
-and child descriptors after the old clips run, then rebuilds membership.
-`Current.Order` includes input copies on activation and deactivation.
+with a `Variables` table and a clip resolver. Each active clip copies
+its own bound speed and start after step mapping. Each blender copies its
+parameter and child descriptors after the old children run, then resolves
+membership. `Current.Order` includes input copies on activation and
+deactivation, and recursive seeks from the enclosing blenders.
 
 ### 4.4 Where the speed file joins the graph
 

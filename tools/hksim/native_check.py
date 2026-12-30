@@ -58,7 +58,7 @@ class Native:
         for slot, function in ((4, 0xaf2340), (5, 0xaf2690), (6, 0xaf2940)):
             if pe.qword(base + 0x19e37f0 + 8 * slot) != base + function:
                 raise ValueError(("hkbStateMachine", slot))
-        for slot, function in ((4, 0xb018b0), (5, 0xb01990), (9, 0xb01bb0)):
+        for slot, function in ((4, 0xb018b0), (5, 0xb01990), (7, 0xb01b00), (9, 0xb01bb0), (26, 0xadc050)):
             if pe.qword(base + 0x19de110 + 8 * slot) != base + function:
                 raise ValueError(("hkbBlenderGenerator", slot))
         for slot, function in ((4, 0xb1b750), (5, 0xb1b7c0), (9, 0xb1b7f0), (0x1a, 0xadc050), (0x1c, 0xb1ba40),
@@ -97,6 +97,7 @@ class Native:
                            (0xb02867, 0xb236f0), (0xb1b90f, 0xb002f0),
                            (0xb01a8a, 0xb027f0), (0xb0209f, 0xb236f0), (0xb021d0, 0xadc520),
                            (0xb021e5, 0xadc8d0), (0xb02206, 0xacdfe0),
+                           (0xace12f, 0xadc520), (0xace143, 0xadc8d0),
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
@@ -346,6 +347,8 @@ if __name__ == "__main__":
     result["graphs"] = list(graph_vectors(native))
     from native_blender import vectors as blenders
     result["blenders"] = list(blenders(native))
+    from native_tree import vectors as trees
+    result["trees"] = list(trees(native))
     subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
                    input=json.dumps(result, allow_nan=False), text=True)
     if args.bank:

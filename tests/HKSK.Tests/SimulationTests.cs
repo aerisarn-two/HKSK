@@ -342,9 +342,52 @@ public sealed class SimulationTests
         Assert.Equal(.5f, Assert.Single(player.Collect(_ => null, 0)).Motion.Rate);
         Assert.Equal([.5f, .5f], swap.Rates);
         Assert.Equal([BlenderAction.Copy, BlenderAction.Update, BlenderAction.Copy, BlenderAction.Blend,
-            BlenderAction.Copy, BlenderAction.Activate, BlenderAction.Copy, BlenderAction.Deactivate],
+            BlenderAction.Copy, BlenderAction.Activate, BlenderAction.Seek, BlenderAction.Copy, BlenderAction.Deactivate],
             swap.Order.Select(o => o.Action));
         Assert.Equal([2f, 1f], faster.Rates);
+    }
+
+    [Fact]
+    public void SyncedGroupSeeksItsLeavesAgainAndRetiringChildrenCanStillFire()
+    {
+        var words = HKSK.Engine.Variables.Of(("pace", 1), ("start", .125f));
+        var left = new hkbClipGenerator { m_name = "left", m_variableBindingSet = Bind("startTime", 1) };
+        var branch = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_blendParameter = .5f,
+            m_children = [
+                new() { m_generator = left, m_weight = 0, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "right" }, m_weight = 1, m_worldFromModelWeight = 0 }
+            ]
+        };
+        var root = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_variableBindingSet = Bind("blendParameter", 0),
+            m_children = [
+                new() { m_generator = branch, m_weight = 0, m_worldFromModelWeight = .5f },
+                new() { m_generator = new hkbClipGenerator { m_name = "trot" }, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => g.m_name switch
+        {
+            "left" => Clip("left", x: 8, cues: [new("touch", .3)]),
+            "right" => Clip("right", x: 4),
+            _ => Clip("trot")
+        });
+        words.Set("pace", .5f);
+        var entry = player.Step(.125f);
+        Assert.Equal([0, 1, 1, 0], entry.Seeks.Select(d => d.Child));
+        Assert.Equal([.25, .125, .125], entry.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal(3, entry.Pose.Local[0].Translation.X);
+        Assert.Equal([.125f, 0f, .5f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        words.Set("pace", 1);
+        var outgoing = player.Step(.125f);
+        Assert.Equal("touch", Assert.Single(outgoing.Pose.Crossings).Event);
+        Assert.Equal([0, 1], outgoing.Deactivated);
+        Assert.Equal([2], outgoing.Active);
+        Assert.Equal(0, outgoing.Pose.Local[0].Translation.X);
+        root.m_children[1].m_generator = left;
+        Assert.Throws<NotSupportedException>(() => BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name)));
     }
 
     [Fact]
