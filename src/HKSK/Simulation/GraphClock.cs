@@ -4,6 +4,18 @@ namespace HKSK.Simulation;
 /// Even this identity mapping performs the float phase round trip.</summary>
 internal static class GraphClock
 {
+    // Independent destination seek: B1BF8D -> ACDFE0 -> AE90A0.
+    // The effect supplies sync seconds, not an absolute animation time.
+    public static float Seek(MotionClip clip, float fraction)
+    {
+        float rate = (float)clip.Rate;
+        float duration = clip.Animation.Duration;
+        float frequency = 1 / (duration * (1 / rate));
+        float local = rate * ((1 / frequency) * fraction) + (float)clip.Start;
+        if (local > duration) local -= MathF.Floor(local / duration) * duration;
+        return Math.Max(0, local);
+    }
+
     public static float ChildStep(MotionClip clip, ClipClock clock, float dt)
     {
         float speed = Math.Max(.001f, (float)clip.Rate);

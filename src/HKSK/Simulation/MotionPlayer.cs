@@ -222,8 +222,10 @@ public sealed class MotionPlayer
             previous.Time = previous.Clock.Cycles * destination.Duration + previous.Clock.Local;
             return;
         }
-        var next = Create(destination, entry ?? (fade.StartFraction == 0 ? (double?)null :
-            destination.Duration * fade.StartFraction));
+        if (entry == null && fade.StartFraction != 0)
+            entry = nativeClocks ? GraphClock.Seek(destination, (float)fade.StartFraction)
+                : destination.Duration * fade.StartFraction;
+        var next = Create(destination, entry);
         next.Fade = fade;
         next.TargetState = targetState;
         var active = layers.FindLast(l => l.Clip == destination);
@@ -344,22 +346,23 @@ public sealed class MotionPlayer
             suppressed[i] = !inherited || !to;
             inherited &= from;
         }
-        for (int i = 0; i < layers.Count;)
+        // 59950 enumerates the destination before the source. 58329
+        // consumes that active list in order, even on the retirement step.
+        for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
         {
-            if (layers[i].Clock is { } clock)
-            {
-                var layer = layers[i];
-                int firstEvent = events.Count;
-                float step = machine && layers.Count == 1
-                    ? GraphClock.ChildStep(layer.Clip, clock, (float)dt) : (float)dt;
-                clock.Advance(step, (float)layer.Rate, events);
-                if (suppressed[i])
-                    for (int j = firstEvent; j < events.Count; j++)
-                        events[j] = events[j] with { Suppressed = true };
-                i++;
-                layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
-                continue;
-            }
+            var layer = layers[i];
+            var clock = layer.Clock!;
+            int firstEvent = events.Count;
+            float step = machine && layers.Count == 1
+                ? GraphClock.ChildStep(layer.Clip, clock, (float)dt) : (float)dt;
+            clock.Advance(step, (float)layer.Rate, events);
+            if (suppressed[i])
+                for (int j = firstEvent; j < events.Count; j++)
+                    events[j] = events[j] with { Suppressed = true };
+            layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
+        }
+        for (int i = 0; i < layers.Count && !nativeClocks;)
+        {
             int end = i + 1;
             while (end < layers.Count && layers[end].Link != null) end++;
             Advance(i, end, dt);

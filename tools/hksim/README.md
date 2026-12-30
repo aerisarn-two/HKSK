@@ -131,8 +131,11 @@ distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Synchronized timing and
 continuous two-child `blend` use the analytical path. `targetState` supplies
 the machine's integer ID for effect retirement. `fade.events` can be `Both`,
-`IgnoreFrom`, `IgnoreTo` or `Default` (project setting). Crossings retain the
-`suppressed` mask for inspection; this is not event delivery.
+`IgnoreFrom`, `IgnoreTo` or `Default` (project setting). Native clocks visit
+the newest destination first, then its source recursively. Crossings retain
+the `suppressed` mask; only unsuppressed events reach `MachinePlayer`'s FIFO.
+For distinct generators, `startFraction` seeks in sync time relative to
+the destination's stored start, with wrapping beyond the endpoint.
 
 `agent` requires `trace:true`. `request` uses the pre-step control time plus
 `dt - lag` in seconds. `entries` for a transition are newest destination first.
@@ -196,8 +199,9 @@ also require Python `lz4`. No game code is shipped.
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 461 sequences including 256 seeded cases, 6,390 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
-| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 5,676 steps across 177 sequences: dispatch order in both passes, pending queue, state/time and clip clock exact. |
-| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 1,305 changes of active clip. Activation and deactivation sequences exact, including repeated cuts within one step. |
+| 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 7,140 steps across 270 sequences: both dispatch passes, pending queue, state/time, active effects, clip order and clocks exact. |
+| 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 1,526 clip activations after initialization. Activation and deactivation sequences exact, including repeated cuts within one step. |
+| 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
 | 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | Direct machine-to-clip clock propagation, including unmarked, one-marker and three-marker intervals, single and looping playback, three speeds and nonzero start times. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders and 180 transition stacks of depth 1–3. Peak pose/movement weight error 5.97e−8 over 540 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
@@ -236,6 +240,13 @@ active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+
+For independent fades the graph fixture uses the engine's active list and
+effect timers. A stub class registry identifies the children as ordinary
+generators; the active-node lookup in `ACAF10` runs natively. The newest
+destination advances first, even on a retirement step. With both events
+enabled, a destination cue therefore reaches the machine before a simultaneous
+source cue. The surviving direct clip resumes the aliased clock on the next step.
 
 On fresh positive-rate activation the exact end folds to zero (`AEB524`).
 This differs from reaching the endpoint during playback. `AEA660` sorts

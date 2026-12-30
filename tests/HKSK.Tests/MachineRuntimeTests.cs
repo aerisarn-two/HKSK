@@ -78,6 +78,7 @@ public sealed class MachineRuntimeTests
     }
 
     [Theory]
+    [InlineData(TransitionEvents.Both, 2)]
     [InlineData(TransitionEvents.IgnoreFrom, 2)]
     [InlineData(TransitionEvents.IgnoreTo, 1)]
     public void ChildTriggersRespectTheEffectAndDispatchAfterTheClockStep(TransitionEvents mode, int expected)
@@ -95,11 +96,17 @@ public sealed class MachineRuntimeTests
         var player = new MachinePlayer(graph, Variables.Empty, Resolve, s => int.Parse(s) + 2, mode);
         var result = player.Step(.125f, [1], .125f);
         Assert.Equal([20, 1], result.Before.Select(e => e.EventId));
-        Assert.Equal([30, 21, mode == TransitionEvents.IgnoreFrom ? 3 : 2, 90],
+        int[] delivered = mode switch
+        {
+            TransitionEvents.Both => [30, 21, 3, 2, 90],
+            TransitionEvents.IgnoreFrom => [30, 21, 3, 90],
+            _ => [30, 21, 2, 90]
+        };
+        Assert.Equal(delivered,
             result.After.Select(e => e.EventId));
         Assert.Equal(["1", "0"], result.Entries.Select(e => e.Clip));
         Assert.Equal(expected, player.Runtime.Current.m_stateId);
-        Assert.Single(result.Pose.Crossings, cue => !cue.Suppressed);
+        Assert.Equal(mode == TransitionEvents.Both ? 2 : 1, result.Pose.Crossings.Count(c => !c.Suppressed));
         if (expected == 2)
         {
             Assert.Equal([31, 22], result.Queued);

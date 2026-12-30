@@ -64,11 +64,11 @@ public sealed class MachinePlayer
         if (edge == null) return;
         var target = Clip(states[edge.m_toStateId]);
         var fade = edge.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
-        if (fade is { StartFraction: not 0 })
-            throw new NotSupportedException("Bounded machine replay requires zero transition start fraction.");
         if (sharedEffect)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         bool same = player.Destination == target;
+        if (same && fade is { StartFraction: not 0 })
+            throw new NotSupportedException("Cannot seek a shared generator on re-entry.");
         if (player.ActiveTransitions > 0 && player.IsActive(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
         sharedEffect = same && fade != null;

@@ -17,13 +17,14 @@ def allocator(native):
     u, put = native.u, native.movement.put
     u.mem_map(HEAP, 0x10000)
     put(native.base + 0x20bce08, "Q", STUB + 64)
+    put(STUB + 64 + 8, "Q", STUB + 24)
     put(STUB + 64 + 16, "QQQQ", STUB + 8, STUB, STUB + 8, STUB + 16)
     put(0x121088, "Q", STUB + 24)
     u.mem_write(STUB, b"\xc3"*25)
     def allocate(u, address, size, data):
         if address == STUB + 24:
             length = u.reg_read(x.UC_X86_REG_EDX)
-            if length in (16, 192):  # active array header or default animation control
+            if length in (16, 192, 256, 512):  # active array header, animation control or node map
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + 0x10000 - length
                 put(STUB + 32, "Q", cursor + length)
@@ -152,16 +153,29 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
                 capacity=capacity, start=start, change=change, syncStart=sync_start)
 
 
-def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1):
+def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
+                seconds=0, mode=0, fraction=0):
     """65200 -> 58510. One shared clip or four independent clip generators."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
-    edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
-    machine(native, edges, [])
+    if not seconds:
+        edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
+    machine(native, edges, [], seconds=seconds)
     u, put = native.u, native.movement.put
     graph, infos = 0x131000, 0x132000
     clip, binding, anim, triggers = 0x13c010, 0x13e400, 0x13e600, 0x13e800
     put(CONTEXT + 8, "Q", 0)
     put(CHARACTER + 0x80, "Q", QUEUE)
+    if seconds:
+        # 59492 unwraps two special generator classes. The fixture has neither.
+        registry = 0x13f000
+        put(native.base + 0x3260f70, "Q", registry)
+        put(registry, "Q", registry)
+        put(registry + 32, "QQ", registry + 64, registry + 64)
+        u.mem_write(registry + 64, b"\x48\x89\xc8\xc3")  # return this
+        put(CHARACTER + 0x60, "Q", registry + 128)
+        put(native.base + 0x325a808, "Q", registry + 192)  # single-threaded refcounts
+        put(0x13bd49, "B", mode)
+        put(0x13bd54, "f", fraction)
     # Select the initialized active-node rebuild path (60079 -> 59319).
     put(native.base + 0x3260f60, "B", 1)
     put(0x121090, "Q", STUB + 8)
@@ -188,7 +202,6 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(0x138558 + 128*i, "Q", node)
         put(node, "Q", native.base + 0x19e3418)
         put(node + 0x28, "B", 1)
-        put(node + 0x50, "Q", triggers)
         put(node + 0x60, "ff", starts[i] if starts else 0, rate)
         put(node + 0x72, "B", loop)
     put(CHARACTER + 0x68, "Q", binding - 128)
@@ -201,9 +214,13 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     for i, time in enumerate(markers):
         put(graph + 0x700 + (70+i)*4, "I", 3)  # silent sync point
         all_cues.append((time, 70+i))
-    put(triggers + 16, "QII", triggers+64, len(all_cues), len(all_cues))
-    for i, (time, event) in enumerate(all_cues):
-        put(triggers + 64 + i*32, "f4xI", time, event)
+    assert len(all_cues) <= 6
+    for i, node in enumerate(dict.fromkeys(clips)):
+        array = triggers + 256*i
+        put(node + 0x50, "Q", array)
+        put(array + 16, "QII", array + 64, len(all_cues), len(all_cues))
+        for j, (time, event) in enumerate(all_cues):
+            put(array + 64 + j*32, "f4xI", time, event + (i if seconds and j < len(cues) else 0))
     put(CONTEXT + 8, "Q", graph)
     native.call(0xae7b20, clip, CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
@@ -212,37 +229,49 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         return struct.unpack("<i", u.mem_read(address, 4))[0]
     rows = []
     passes = []
-    activated, deactivated = [], []
+    activated, deactivated, updates = [], [], []
     def observe(u, address, size, data):
         if address == native.base + 0xacd4b0:
             passes.append([])
         elif address == native.base + 0xaf2940:
             passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
+        elif address == native.base + 0xae8210:
+            updates.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
         else:
             log = activated if address == native.base + 0xae7b20 else deactivated
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0)]
+             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210)]
     for events, dt in frames:
         passes.clear()
         activated.clear()
         deactivated.clear()
+        updates.clear()
         for event in events:
             tail = word(QUEUE + 16) % 128
             put(QUEUE + 64 + tail*24, "i20x", event)
             put(QUEUE + 16, "II", tail+1, word(QUEUE + 20)+1)
-        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt)
+        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=150000)
         head, count = word(QUEUE+12), word(QUEUE+20)
         queue = [word(QUEUE + 64 + ((head+i) % 128)*24) for i in range(count)]
-        current = clips[word(SM+0x80)]
-        local, = struct.unpack("<f", u.mem_read(current+0xf0, 4))
+        # Inspect the rebuilt active list, not the state's target pointer.
+        array, = struct.unpack("<Q", u.mem_read(graph+0x98, 8))
+        records, count = struct.unpack("<QI", u.mem_read(array, 12))
+        clocks = []
+        for i in range(count):
+            node, = struct.unpack("<Q", u.mem_read(records + 144*i + 0x58, 8))
+            if node in clips:
+                local, = struct.unpack("<f", u.mem_read(node+0xf0, 4))
+                clocks.append([clips.index(node), local])
         time, = struct.unpack("<f", u.mem_read(SM+0xf0, 4))
         assert len(passes) == 2
-        rows.append([word(SM+0x80), time, local, queue, *passes, activated.copy(), deactivated.copy()])
+        targets = [word(0x13b020 + 40*i) for i in range(word(SM+0xb8))]
+        rows.append([word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
+                     updates.copy(), targets])
     for hook in hooks:
         u.hook_del(hook)
     return dict(cues=cues, frames=frames, rows=rows, starts=starts, loop=loop,
-                rate=rate, markers=markers, duration=duration)
+                rate=rate, markers=markers, duration=duration, seconds=seconds, mode=mode, fraction=fraction)
 
 
 def graph_vectors(native):
@@ -261,6 +290,17 @@ def graph_vectors(native):
         yield graph_steps(native, [(0, 5), (.7, 6), (1, 7)],
                           [([1] if i in (4, 17) else [], dt) for i in range(48)],
                           [0, .125, .3, .7], loop, rate, markers, 41/30)
+    for mode, dt, seconds, schedule in itertools.product((1, 2, 3), (1/30, .1, .125),
+            (.08, .3), ((0,), (1, 2), (0, 0, 0), (1, 2, 3))):
+        frames = [([1]*schedule.count(i), dt) for i in range(16)]
+        yield graph_steps(native, [(i*dt, 5) for i in range(6)], frames, [0]*4, seconds=seconds, mode=mode)
+    for loop, rate, fraction in itertools.product((False, True), (.6, 1, 1.73), (.25, .75, 1)):
+        yield graph_steps(native, [(0, 5), (.7, 5), (1.1, 5)],
+                          [([1] if i in (0, 2, 3) else [], .1) for i in range(16)],
+                          [0, 0, .3, .7], loop, rate, duration=41/30, seconds=.3, mode=1, fraction=fraction)
+    for mode in (1, 2, 3):
+        # Source event 1 interrupts the fade in the second pass unless suppressed.
+        yield graph_steps(native, [(.12, 1)], [([1], .1)] + [([], .1)]*7, [0]*4, seconds=.3, mode=mode)
 
 
 def vectors(native):
