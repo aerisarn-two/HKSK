@@ -618,8 +618,12 @@ one-key lookup. It does not decompress spline poses. The inventory reads HKX
 fixups; six Fishing tagfiles are listed separately, not counted as nulls.
 
 `--bank` checks all keys and one interior sample per interval. On PineCat
-`fe6d4b07…`: 125 clips, 641,194 local transforms (XYZ and scale exact, peak
-quaternion error 1.90e−7), 6,907 candidate movement steps (XYZ below 1e−6).
+`fe6d4b07…`: 125 clips, 641,194 local transforms (zero XYZ, scale and
+quaternion error), 6,907 candidate movement steps (XYZ below 1e−6).
+`C4AD4E`–`C4AE11` selects the quaternion hemisphere and normalizes even
+at the first key. At the endpoint `C4A20D` copies the last key verbatim.
+These results use Unicorn's reciprocal-square-root estimate; physical
+CPUs may seed the Newton refinement differently.
 
 The [machine fixture](native_machine.py) supplies graph-local IDs and a
 bounded allocator. Skyrim compiles the guards and calls their actual

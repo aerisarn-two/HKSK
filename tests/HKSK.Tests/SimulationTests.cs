@@ -26,6 +26,17 @@ public sealed class SimulationTests
         }, points: points, cues: cues);
     }
 
+    [Fact]
+    public void DenseSamplingNormalizesThroughTheLastInteriorSampleButCopiesTheEndpoint()
+    {
+        var key = BoneTransform.Identity with { Rotation = new(0, 0, 0, 1.01f) };
+        var clip = Clip("endpoint", keys: [key, key]);
+        Quaternion At(float time) => clip.Generate(time, BoneTransform.Identity, BoneTransform.Identity).Local[0].Rotation;
+        Assert.Equal(Quaternion.Identity, At(0));
+        Assert.Equal(Quaternion.Identity, At(MathF.BitDecrement(1)));
+        Assert.Equal(key.Rotation, At(1));
+    }
+
     [Theory]
     [InlineData(Timing.Independent, 37)]
     [InlineData(Timing.Duration, 49)]

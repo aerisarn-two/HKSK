@@ -97,19 +97,11 @@ public sealed class RagdollMapper
         if (clip.Start != 0 || clip.Reference != null || clip.Rig.Count != SourceCount ||
             !clip.Rig.Bones.Select(b => b.ParentIndex).SequenceEqual(source.Select(i => (int)i)))
             throw new NotSupportedException($"Expected a zero-start clip on the source rig: {clip.Name}.");
-        static Quaternion Unit(Quaternion q)
-        {
-            float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
-            return q * ReciprocalRoot(square);
-        }
         var local = new BoneTransform[SourceCount];
+        clip.Sample(0, local, 1, resolved: true);
+        // ACDEC2 normalizes the sampled rotation again at graph output.
         for (int i = 0; i < local.Length; i++)
-        {
-            var t = clip.Animation[0, i];
-            // Even at time zero: uncompressed sample, then ACDEC2 in the
-            // graph output pass. The second normalization can change a key.
-            local[clip.Animation.BoneForTrack(i)] = t with { Rotation = Unit(Unit(t.Rotation)) };
-        }
+            local[i] = local[i] with { Rotation = MotionClip.Unit(local[i].Rotation) };
         return Map(local);
     }
 

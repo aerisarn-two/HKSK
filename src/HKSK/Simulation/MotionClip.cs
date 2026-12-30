@@ -60,14 +60,35 @@ public sealed class MotionClip
     {
         float local = (float)(resolved ? time : Local(time));
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
-        int a = (int)key, b = Math.Min(a + 1, Animation.FrameCount - 1);
+        int b = Math.Min((int)key + 1, Animation.FrameCount - 1), a = Math.Max(0, b - 1);
+        float fraction = key - a;
         for (int i = 0; i < pose.Length; i++)
         {
             int bone = Animation.BoneForTrack(i);
-            var value = local >= Animation.Duration ? Animation[Animation.FrameCount - 1, i] :
-                Blend(Animation[a, i], Animation[b, i], key - a);
+            var first = Animation[a, i];
+            var last = Animation[b, i];
+            // C4A20D copies the final key verbatim, even its quaternion.
+            var value = local >= Animation.Duration ? last : Interpolate(first, last, fraction);
             pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
         }
+    }
+
+    // C4AD4E–C4AE11. Even the first key goes through normalization.
+    // One ULP here can move a mapped recovery anchor by several ULPs.
+    private static BoneTransform Interpolate(BoneTransform first, BoneTransform last, float t)
+    {
+        var q = first.Rotation;
+        var r = last.Rotation;
+        float dot = (q.X*r.X + q.Z*r.Z) + (q.Y*r.Y + q.W*r.W);
+        return new(first.Translation * (1 - t) + last.Translation * t,
+            Unit(q * (1 - t) + r * (dot < 0 ? -t : t)),
+            first.Scale * (1 - t) + last.Scale * t);
+    }
+
+    internal static Quaternion Unit(Quaternion q)
+    {
+        float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
+        return square == 0 ? default : q * RagdollMapper.ReciprocalRoot(square);
     }
 
     /// <summary>AE 59257, resolved local time, precomputed delta, no prediction or retargeting.</summary>
