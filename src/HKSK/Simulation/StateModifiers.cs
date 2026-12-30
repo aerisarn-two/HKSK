@@ -31,6 +31,7 @@ internal sealed class StateModifiers
     private readonly ModifierScope root;
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls;
+    internal RagdollControls? Controls => controls;
     private BoneTransform[]? childPose;
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }

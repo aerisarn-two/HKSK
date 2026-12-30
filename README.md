@@ -462,7 +462,8 @@ retain playback when two slots refer to the same generator. Saved
 recovery clips to the ragdoll skeleton and select among them from external
 body positions and pelvis velocity, including under selectors.
 [Ragdoll control traces](docs/behavior-engine.md#ragdoll-control-tracks)
-show per-bone drives and keyframe masks before transition blending. For a saved
+show per-bone drives, keyframe masks and track fractions both before and
+after transition blending. For a saved
 machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications, timer

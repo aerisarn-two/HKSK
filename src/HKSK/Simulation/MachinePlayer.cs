@@ -1,4 +1,5 @@
 using HKSK.Cache;
+using HKFBX.Model;
 using HKSK.Engine;
 using HKX2;
 
@@ -29,6 +30,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
     public RagdollControls[] Drives { get; init; } = [];
+    public RagdollControls? FinalDrives { get; init; }
     public GetUpSample[] GetUps { get; init; } = [];
     public ContactUpdate[] Contacts { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
@@ -285,11 +287,16 @@ public sealed class MachinePlayer
     /// <summary>Advance both event passes. By default run one current-pose modifier pass.
     /// Set generateModifiers to false for an update without current-pose generation.
     /// predictionOffset only controls the movement visitor. Contact points
-    /// reach the previous membership before external events are drained.</summary>
+    /// reach the previous membership before external events are drained.
+    /// Supply the current character-local pose for powered-to-rigid transitions.
+    /// An empty span models a reference-initialized character without writeback.</summary>
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null,
-        bool generateModifiers = true, IReadOnlyList<RagdollContact>? contacts = null)
+        bool generateModifiers = true, IReadOnlyList<RagdollContact>? contacts = null,
+        ReadOnlySpan<BoneTransform> characterPose = default)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
+            throw new ArgumentException("Expected a complete local animation pose.", nameof(characterPose));
         peak = Runtime.ActiveCount;
         activated.Clear();
         deactivated.Clear();
@@ -316,6 +323,7 @@ public sealed class MachinePlayer
             queue.Enqueue(id);
         }
         var before = DispatchBatch();
+        player.CaptureSourcePoses(characterPose);
         var entries = predictionOffset is float offset ? Collect(offset) : [];
         var effectSteps = new float[Runtime.ActiveCount];
         List<ClipUpdate> updates = [];
@@ -333,10 +341,10 @@ public sealed class MachinePlayer
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
-        if (generateModifiers) player.GenerateModifiers();
+        var finalDrives = generateModifiers ? player.GenerateModifiers(characterPose) : null;
         if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
-            modifierEvents.Any(e => e.WasActive != e.Active))
+            modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
         return new(Publish(pose), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
@@ -347,7 +355,7 @@ public sealed class MachinePlayer
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
-            Drives = modifierContext.Drives.ToArray(),
+            Drives = modifierContext.Drives.ToArray(), FinalDrives = finalDrives,
             GetUps = modifierContext.GetUps.ToArray(),
             Contacts = modifierContext.Contacts.Updates.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),

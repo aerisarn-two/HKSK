@@ -218,7 +218,7 @@ try
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping and dense bone twists");
-        coverage.assumptions.Add("Ragdoll control tracks per wrapper, before transition blending and physics");
+        coverage.assumptions.Add("Ragdoll tracks per wrapper and after transitions; reference character pose without scene writeback");
         coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
         if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
@@ -349,7 +349,7 @@ try
                         dampingWritesBeforeGenerate = step?.DampingWritesBeforeGenerate,
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
-                        drives = step?.Drives ?? [],
+                        drives = step?.Drives ?? [], finalDrives = step?.FinalDrives,
                         contacts = step?.Contacts ?? [],
                         getUps = (step?.GetUps ?? []).Select(g => new
                         {

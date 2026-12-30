@@ -608,6 +608,58 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void PoweredToRigidUsesLiveCharacterThenCapturesNextUpdateForTheEffect()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 } });
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "free" },
+            m_modifier = new hkbPoweredRagdollControlsModifier { m_enable = true,
+                m_controlData = new() { m_maxForce = 50 }, m_worldFromModelModeData = new() { m_mode = 4 } }
+        };
+        graph.m_states[1].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "return" },
+            m_modifier = new hkbRigidBodyRagdollControlsModifier { m_enable = true,
+                m_controlData = new() { m_durationToBlend = .5f, m_keyFrameHierarchyControlData = new() } }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBoneCount: 1);
+        foreach (var (position, expected, weight) in new[] { (8, 6, .25f), (12, 6, .5f), (16, 3, .75f) })
+        {
+            var frame = player.Step(.25f, position == 8 ? [1] : [],
+                characterPose: [BoneTransform.Identity with { Translation = position * Vector3.UnitX }]);
+            Assert.Equal(50, frame.Drives[1].Powered![0]!.MaxForce);
+            Assert.True(frame.FinalDrives!.ReplacedSourcePose);
+            Assert.Null(frame.FinalDrives.Powered);
+            Assert.Equal(new DriveFractions(weight, weight, 0, 1-weight, 0, 0), frame.FinalDrives.Fractions);
+            Assert.Equal(expected, frame.Pose.Local[0].Translation.X);
+            Assert.Equal(frame.Pose.Local, player.Snapshot().Local);
+        }
+        var done = player.Step(.25f, []);
+        Assert.False(done.FinalDrives!.ReplacedSourcePose);
+        Assert.Null(done.FinalDrives.WorldFromModel);
+        Assert.Equal(Vector3.Zero, done.Pose.Local[0].Translation);
+    }
+
+    [Fact]
+    public void DrivePaletteHolesAdvanceTheWeightCursorButNotTheDataCursor()
+    {
+        static RagdollControls Drive(float force, params short[] indices) => RagdollControls.Generate(5,
+            [new hkbPoweredRagdollControlsModifier { m_enable = true, m_bones = new() { m_boneIndices = indices },
+                m_controlData = new() { m_maxForce = force } }]);
+        var result = RagdollControls.Transition(Drive(2, 0, 4), Drive(4, 2), .25f)!;
+        // AEC8AA consumes .75, .25, .75 on slots 0, 1 and 2. Slot 4
+        // retains the raw accumulated value.
+        Assert.Equal([2f, null, 4f/3, null, 1.5f], result.Powered!.Select(v => v?.MaxForce));
+    }
+
+    [Fact]
     public void SiblingGatesSwitchDriveAndTimerInTheSameEventPass()
     {
         static hkbModifier Drive(float force) => new hkbPoweredRagdollControlsModifier

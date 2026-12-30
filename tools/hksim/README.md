@@ -207,6 +207,13 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   For externally resolved live rows, call `RagdollControls.Generate`
   directly and read `Targets`. The same container restrictions
   as damping apply. These are commands, not simulated rigid-body motion.
+* `machine.finalDrives` reports the result after the active transition
+  stack. Check `fractions` separately from field values: a 25% powered
+  track can still specify full force. `replacedSourcePose` describes the
+  outermost effect. On a powered-only to rigid fade the source pose can
+  come from character memory. The CLI uses a reference-initialized
+  character with writeback off. To supply the current local animation
+  transforms in C#, pass `characterPose` to `MachinePlayer.Step`.
 * `machine.getUps` records the [get-up alignment](../../docs/behavior-engine.md#get-up-alignment)
   of each surviving wrapper. Supply `ragdoll` as for [pose matching](#pose-matching).
   `pending` is accumulated update time before generation. `initialAlignment`
@@ -639,6 +646,7 @@ also require Python `lz4`. No game code is shipped.
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 65198 → 59309 → 59918 | 32 schedules, 512 pose comparisons (peak error 6.67e−8), 744 exact feedback writes, 440 exact angle copies. Damping and twist in either list order, gate changes, prediction and interrupted fades. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
+| 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
 | 59713 → 59319 | [Sibling gates](native_modifiers.py): 112 schedules, 2,016 exact steps, 9,388 deliveries, 1,152 timer updates and 2,206 BOOL writes. Includes an outer gate, simultaneous switches, timer events, cuts, fades and synchronized entry. |

@@ -47,7 +47,19 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
     internal float PoseWeight(float age, float remaining, float offset)
     {
         float total = age + remaining;
-        return total == 0 ? 0 : (float)Evaluate(Math.Min(age + offset, total) / total);
+        if (total == 0) return 0;
+        // AD7280 rounds square and cube before combining them. A weight
+        // one ULP below 1 can keep an outgoing control track present.
+        float t = Math.Min(age + offset, total) / total;
+        float square = t * t, cube = square * t;
+        return Math.Clamp(Curve switch
+        {
+            BlendCurve.BLEND_CURVE_LINEAR => t,
+            BlendCurve.BLEND_CURVE_SMOOTH => 3 * square - 2 * cube,
+            BlendCurve.BLEND_CURVE_LINEAR_TO_SMOOTH => square - cube + t,
+            BlendCurve.BLEND_CURVE_SMOOTH_TO_LINEAR => 2 * square - cube,
+            _ => throw new NotSupportedException(Curve.ToString())
+        }, 0, 1);
     }
 
     internal float PredictedWeight(float age, float offset)
@@ -108,6 +120,8 @@ public sealed class MotionPlayer
         public ClipClock? Clock;
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
+        public BoneTransform[]? SourcePose, SavedPose;
+        public bool CapturePose;
         public (GraphClock Wrapper, GraphClock Child)? SeekClocks;
         public float Remaining;
     }
@@ -176,7 +190,23 @@ public sealed class MotionPlayer
         }
     }
 
-    internal void GenerateModifiers()
+    // B1C0E4 saves the character pose on the first update after B29D07.
+    // Capturing it on the earlier generation would freeze the wrong frame.
+    internal void CaptureSourcePoses(ReadOnlySpan<BoneTransform> characterPose)
+    {
+        foreach (var layer in layers)
+        {
+            layer.SourcePose = null;
+            if (!layer.CapturePose) continue;
+            layer.SavedPose = CharacterPose(characterPose);
+            layer.CapturePose = false;
+        }
+    }
+
+    private BoneTransform[] CharacterPose(ReadOnlySpan<BoneTransform> pose) =>
+        pose.IsEmpty ? Rig.Bones.Select(b => b.ReferencePose).ToArray() : pose.ToArray();
+
+    internal RagdollControls? GenerateModifiers(ReadOnlySpan<BoneTransform> characterPose = default)
     {
         // ACF9EF visits surviving wrappers in active-record order, even
         // when their events are suppressed or their pose weight is zero.
@@ -194,7 +224,23 @@ public sealed class MotionPlayer
                 modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted);
             }
         }
+        // Generation visits destination first, but each effect consumes
+        // the accumulated output of the older effects as its source.
+        var result = layers[0].Modifiers?.Controls;
+        if (layers.Count == 1) return result;
+        Weights([]);
+        for (int i = 1; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            result = RagdollControls.Transition(result, layer.Modifiers?.Controls, (float)layer.Weight);
+            if (result?.ReplacedSourcePose != true) continue;
+            layer.SourcePose = layer.SavedPose ?? CharacterPose(characterPose);
+            layer.CapturePose = layer.SavedPose == null;
+        }
+        return result;
     }
+
+    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null);
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? []);
@@ -511,6 +557,8 @@ public sealed class MotionPlayer
         layers[0].Sync = null;
         layers[0].Link = null;
         layers[0].Fade = null;
+        layers[0].SavedPose = layers[0].SourcePose = null;
+        layers[0].CapturePose = false;
         layers[0].FixedWeight = null;
         layers[0].Master = -1;
     }
@@ -781,6 +829,7 @@ public sealed class MotionPlayer
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
+            l.SourcePose?.CopyTo(local, 0);
             var pose = l.Tree?.Current.Pose ?? (l.Nested != null ? nestedPose : null);
             if (pose != null || l.Modifiers?.ChangesPose == true)
             {

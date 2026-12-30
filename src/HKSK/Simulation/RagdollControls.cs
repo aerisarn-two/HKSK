@@ -14,10 +14,13 @@ public sealed record PoweredDrive(float MaxForce, float Tau, float Damping,
 public sealed record ModelMode(short Bone0, short Bone1, short Bone2, sbyte Mode);
 public readonly record struct KeyframeTarget(short Bone, Vector4 Position, Quaternion Rotation, Vector3 Scale);
 
-/// <summary>Expanded AE output tracks 4–9 of one modifier generator, before
-/// transition blending. Null tracks have zero on-fraction. A null element
+/// <summary>On-fractions of AE tracks 4–9, independent of palette assignment.</summary>
+public readonly record struct DriveFractions(float Rigid, float BlendDuration, float Powered,
+    float WorldFromModel, float Keyframed, float Targets);
+
+/// <summary>Expanded AE output tracks 4–9. Null tracks have zero on-fraction. A null element
 /// in a drive track denotes an unassigned palette index, not zero force.</summary>
-public sealed class RagdollControls
+public sealed partial class RagdollControls
 {
     public string Generator { get; }
     public int BoneCount { get; }
@@ -27,6 +30,10 @@ public sealed class RagdollControls
     public ModelMode? WorldFromModel { get; private set; }
     public float[]? Keyframed { get; private set; }
     public KeyframeTarget[]? Targets { get; private set; }
+    private DriveFractions? fractions;
+    public DriveFractions Fractions => fractions ?? new(Rigid == null ? 0 : 1, BlendDuration == null ? 0 : 1,
+        Powered == null ? 0 : 1, WorldFromModel == null ? 0 : 1, Keyframed == null ? 0 : 1, Targets == null ? 0 : 1);
+    public bool ReplacedSourcePose { get; private init; }
 
     internal RagdollControls(string generator, int boneCount)
     {

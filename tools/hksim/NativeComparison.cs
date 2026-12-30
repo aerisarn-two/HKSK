@@ -1535,16 +1535,31 @@ internal static class NativeComparison
                     m_poseMatchingBone2 = m[2].GetInt16(), m_mode = m[3].GetSByte() }
             };
         }
-        foreach (var test in cases.EnumerateArray())
-        {
-            var modifiers = test.GetProperty("modifiers").EnumerateArray().Select(s =>
+        static IEnumerable<hkbModifier> Modifiers(JsonElement test) =>
+            test.GetProperty("modifiers").EnumerateArray().Select(s =>
             {
                 var modifier = Modifier(s);
                 modifier.m_enable = s.GetProperty("enable").GetBoolean();
                 return modifier;
             });
-            var tracks = RagdollControls.Generate(test.GetProperty("count").GetInt32(), modifiers,
-                test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean());
+        foreach (var test in cases.EnumerateArray())
+        {
+            int n = test.GetProperty("count").GetInt32();
+            if (test.TryGetProperty("layers", out var layers))
+            {
+                var previous = RagdollControls.Generate(n, Modifiers(test));
+                foreach (var layer in layers.EnumerateArray())
+                {
+                    var dest = RagdollControls.Generate(n, Modifiers(layer));
+                    previous = RagdollControls.Transition(previous, dest, layer.GetProperty("weight").GetSingle())!;
+                    Compare(previous, layer, true);
+                }
+            }
+            else Compare(RagdollControls.Generate(n, Modifiers(test),
+                test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean()), test, false);
+        }
+        void Compare(RagdollControls tracks, JsonElement test, bool transition)
+        {
             var expected = test.GetProperty("tracks");
             void Match(string metric, float[]? actual, JsonElement target)
             {
@@ -1552,15 +1567,27 @@ internal static class NativeComparison
                 if (values == null != (actual == null) || values != null && !values.SequenceEqual(actual!))
                     throw new InvalidDataException($"{metric}: expected {target}, got {JsonSerializer.Serialize(actual)}.");
                 if (actual != null)
-                    for (int i = 0; i < actual.Length; i++) check(metric, actual[i], values![i], 0);
+                    for (int i = 0; i < actual.Length; i++)
+                        check(transition ? "59303 drive fields" : metric, actual[i], values![i], 0);
+            }
+            if (transition)
+            {
+                var f = tracks.Fractions;
+                float[] fractions = [f.Rigid, f.BlendDuration, f.Powered, f.WorldFromModel, f.Keyframed, f.Targets];
+                if (!fractions.SequenceEqual(test.GetProperty("fractions").Deserialize<float[]>()!))
+                    throw new InvalidDataException($"Drive fractions: {test} vs {f}");
+                check("59952 pose replacement", tracks.ReplacedSourcePose ? 1 : 0, test.GetProperty("replaced").GetBoolean() ? 1 : 0, 0);
+                for (int i = 0; i < fractions.Length; i++)
+                    check("59286 drive fraction", fractions[i], test.GetProperty("fractions")[i].GetSingle(), 0);
             }
             object?[] fields = [tracks.Rigid, tracks.BlendDuration, tracks.Powered, tracks.WorldFromModel, tracks.Keyframed];
             for (int i = 0; i < fields.Length; i++)
-                check("59309 ragdoll track presence", fields[i] == null ? 0 : 1, expected[i].ValueKind == JsonValueKind.Null ? 0 : 1, 0);
+                check(transition ? "59303 drive presence" : "59309 ragdoll track presence",
+                    fields[i] == null ? 0 : 1, expected[i].ValueKind == JsonValueKind.Null ? 0 : 1, 0);
             Match("60070 drive duration", tracks.BlendDuration is float d ? [d] : null, expected[1]);
             Match("60069 world mode", tracks.WorldFromModel is { } m ? [m.Bone0, m.Bone1, m.Bone2, m.Mode] : null, expected[3]);
             Match("60071 keyframed", tracks.Keyframed, expected[4]);
-            check("59307 sparse count", tracks.Targets?.Length ?? -1,
+            check(transition ? "59303 sparse count" : "59307 sparse count", tracks.Targets?.Length ?? -1,
                 expected[5].ValueKind == JsonValueKind.Null ? -1 : expected[5].GetArrayLength(), 0);
             if (tracks.Targets is { } targets)
                 for (int j = 0; j < targets.Length; j++)
@@ -1628,6 +1655,7 @@ internal static class NativeComparison
         Matching(data.GetProperty("matching"), Check);
         Recovery(data.GetProperty("recoveries"), Check);
         Drives(data.GetProperty("drives"), Check);
+        Drives(data.GetProperty("driveTransitions"), Check);
         Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
@@ -2174,7 +2202,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 243 : 233) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 248 : 238) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

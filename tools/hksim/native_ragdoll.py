@@ -1,13 +1,13 @@
 """AE 59309: control tracks from real modifier lists over a fresh 58472 output."""
 import struct
 from native_machine import STUB
-from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENTITY
+from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENTITY, CHARACTER, REFERENCE
 
 
 TABLES = {"key": 0x19e1648, "rigid": 0x19e1948, "powered": 0x19e17e8}
 
 
-def sample(native, count, modifiers, offset=0, activate=False):
+def sample(native, count, modifiers, offset=0, activate=False, raw=False):
     assert 0 <= count <= 48 and 1 <= len(modifiers) <= 5
     t = Tracks(native, [IDENTITY])
     put = t.put
@@ -59,10 +59,26 @@ def sample(native, count, modifiers, offset=0, activate=False):
     put(INPUTS, "Q", OUTPUT)
     native.offset(offset)
     native.call(0xb03d40, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
+    if raw:
+        # Supply the same dense pose on both sides. A switch from powered
+        # to rigid can replace the source pose with the character reference.
+        for i in range(3):
+            start, = read(base+16*(i+1)+4, "h")
+            put(base+16*(i+1)+8, "f", 1)
+            for j in range(3 if i == 2 else 1):
+                put(base+start+48*j, "12f", *IDENTITY)
+        put(base+start+144, "I", 15)
+        return bytes(t.u.mem_read(base, read(base, "I")[0]))
+    return dict(count=count, modifiers=modifiers, offset=offset, activate=activate,
+                tracks=decode(read, base, count)[0])
+
+
+def decode(read, base, count):
+    fractions = []
 
     def track(i):
         capacity, size, start, stride, fraction = read(base+16*(i+1), "4hf")
-        assert fraction in (0, 1)
+        fractions.append(fraction)
         if not fraction:
             return None
         p = base+start
@@ -76,8 +92,81 @@ def sample(native, count, modifiers, offset=0, activate=False):
             assert all(-1 <= j < size for j in indices)
             return [read(p+j*stride, "13f" if i == 4 else "5f") if j >= 0 else None for j in indices]
         return read(p, {5: "f", 7: "3hb", 8: f"{count}f"}[i])
-    return dict(count=count, modifiers=modifiers, offset=offset, activate=activate,
-                tracks=[track(i) for i in range(4, 10)])
+    return [track(i) for i in range(4, 10)], fractions
+
+
+def transition(native, count, source, dest, weight, capture=False):
+    t = Tracks(native, [[8, *IDENTITY[1:]]]*3)
+    put = t.put
+    def read(address, fmt):
+        return struct.unpack("<"+fmt, t.u.mem_read(address, struct.calcsize("<"+fmt)))
+    assert len(source) == len(dest) <= 8192
+    for i, data in enumerate((dest, source)):
+        address = OUTPUT+0x100+0x2100*i
+        put(INPUTS+8*i, "Q", address)
+        put(address, "Q", address+16)
+        t.u.mem_write(address+16, data)
+    put(STUB+32, "Q", native.machine_scratch)
+    put(native.stack+40, "3Q", 0, 21, 0)
+    native.call(0xad8310, OUTPUT, 3, count, 0)
+    base, = read(OUTPUT, "Q")
+    put(NODE+0x5b, "B", 1)  # linear: test the exact input weight
+    put(NODE+0x60, "QQ", CHILDREN, CHILDREN+16)
+    put(NODE+0x80, "ff", 1-weight, weight)
+    native.offset(0)
+    native.call(0xb1b9c0, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
+    tracks, fractions = decode(read, base, count)
+    replaced = bool(read(NODE+0x89, "B")[0])
+    start, = read(base+0x34, "h")
+    old, = read(INPUTS+8, "Q")
+    previous, = read(old, "Q")
+    if replaced:
+        assert read(previous+start, "f") == (8,)
+        assert read(previous+0x78, "f") == (0,)
+    if capture:
+        # A first replacement reads the live character pose. 59969
+        # saves the *next update's* value for subsequent generations.
+        assert replaced and weight == .25 and read(base+start, "f") == (6,)
+        t.graph([NODE])
+        put(CHARACTER+0x170, "I", 3)
+        put(NODE+0x70, "QII", 0x13f000, 0, 3)
+        for value, expected in ((12, 6), (16, 3)):
+            put(REFERENCE, "f", value)
+            native.call(0xb1b7c0, NODE, CONTEXT, xmm2=.25)
+            assert read(NODE+0x78, "I") == (3,) and read(0x13f000, "f") == (12,)
+            t.u.mem_write(previous, source)
+            native.offset(0)
+            native.call(0xb1b9c0, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
+            assert read(previous+start, "f") == (12,) and read(base+start, "f") == (expected,)
+        return
+    return bytes(t.u.mem_read(base, len(source))), dict(weight=weight, tracks=tracks, fractions=fractions,
+                                                       replaced=replaced)
+
+
+def transitions(native):
+    from itertools import product
+    for count in (1, 5, 19):
+        def commands(slot):
+            ids = [0, count-1] if count > 1 and not slot else [count//2]
+            return [
+                dict(kind="rigid", enable=True, indices=ids, values=[(i+1)*.17+slot for i in range(13)]),
+                dict(kind="powered", enable=True, indices=ids, values=[slot*200, .3, 1, 2, .4+slot],
+                     mode=[slot, 1, 2, 4-2*slot], weights=[]),
+                dict(kind="key", enable=True, indices=ids, targets=[
+                    [j, True, 5.75, -.75, slot, 3, 0, .25, 0, -.75] for j in ids])]
+        a, b = commands(0), commands(1)
+        groups = [[], a[:1], a[1:2], a, b, b[1:], [b[0]], [a[1] | dict(weights=[.5]*count)],
+                  [a[0], b[0]], [a[2], b[2]], [b[1] | dict(mode=[0, 0, 0, 3])]]
+        raw = [sample(native, count, g or [a[0] | dict(enable=False)], raw=True) for g in groups]
+        transition(native, count, raw[2], raw[1], .25, capture=True)
+        for i, j in product(range(len(groups)), repeat=2):
+            layers = []
+            data = raw[i]
+            for dest, weight in ((j, (0, .1, .25, .5, .99, 1)[(i+j)%6]),
+                                 ((j+1)%len(groups), .333), (i, .0001)):
+                data, result = transition(native, count, data, raw[dest], weight)
+                layers.append(dict(modifiers=groups[dest], **result))
+            yield dict(count=count, modifiers=groups[i], layers=layers)
 
 
 def unpack(data):

@@ -249,7 +249,9 @@ class Native:
                            (0xb29d44, 0xad7280), (0xb1bd71, 0xb26820),
                            (0xb0212a, 0xb26820), (0xb1be6b, 0xb26de0),
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
-                           (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
+                           (0xb29d02, 0xaa5f70), (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
+                           (0xaeda29, 0xaeba90), (0xaeda40, 0xaeba90), (0xaeda4e, 0xaec530),
+                           (0xaebc18, 0xaedb80), (0xaebc4b, 0xaee3b0), (0xb1c136, 0xb1c3d0),
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
                            (0xacc0c9, 0xaef170), (0xaef1ee, 0xadba30),
                            (0xaef23f, 0xaef3c0), (0xaef308, 0xaef420), (0xaff654, 0xb1ecb0),
@@ -511,8 +513,9 @@ if __name__ == "__main__":
     result["mappings"] = list(mappings(native, args.stock))
     from native_recovery import vectors as recoveries
     result["recoveries"] = list(recoveries(native))
-    from native_ragdoll import vectors as drives
+    from native_ragdoll import vectors as drives, transitions as drive_transitions
     result["drives"] = list(drives(native, args.stock))
+    result["driveTransitions"] = list(drive_transitions(native))
     from native_contacts import vectors as contacts
     result["machineContacts"] = list(contacts(native, args.stock))
     from native_interp import vectors as interpolation

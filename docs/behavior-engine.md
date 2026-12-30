@@ -505,12 +505,43 @@ Tracks 5 and 7 each have one slot even when that count is zero.
   (`AEE88C`, `B28F04`); a third can populate it again (`AEE6B0`).
   This describes the published track header, not unused buffer contents.
 
+`RagdollControls.Transition(from, to, weight)` uses the curved destination
+weight. `MachineFrame.FinalDrives` folds the live effects in source-to-target
+order. Wrapper traces retain their private values. `AED200` accumulates
+the source first and then the destination. `AEBBC0` scales each on-fraction
+by the child weight; `AEBBE3` adds the weight itself for a populated track.
+Consequently, a lone contributor's drive value does not fade to zero with
+its fraction. `AEC0CF` copies opaque mode data even for a zero-weight
+destination. Two populated sparse inputs with positive weights publish
+an empty target list; one populated input normalizes its weighted rotation.
+
+For differing palette maps `AEDB80` expands to one slot per bone.
+`AEC8AA` skips the data-pointer increment when the denominator is zero.
+This matters with gaps. With source force 2 on bones 0/4, destination
+force 4 on bone 2 and destination weight .25, the native expanded
+forces are `[2, null, 1.3333334, null, 1.5]`. The denominators .75,
+.25 and .75 apply to the first three slots. The last retains its
+unnormalized value.
+
+At `B29C99` a powered source **without** a rigid track meeting a rigid
+destination loses track 6, keeps track 7 and replaces its local pose.
+`AD7D00` supplies character memory, initially the skeleton reference
+(`AD80C5`). `B29D07` sets a flag. On the next update `B1C136` saves
+the then-current character pose in the effect. Subsequent replacements
+use that saved copy. With character X = 8, 12, 16, destination X = 0 and
+linear weights .25, .5, .75, the generated X values are 6, 6, 3.
+Pass external local poses explicitly for scene-driven inputs; the
+optional graph writeback at `ACDF42` is not inferred.
+
 In the historical 81aw graph, the five writers were each isolated on
 `JumpPhysics` and round-tripped through saved HKX. All 15 generated rows
 matched the native tracks. `KeyframeLowerBody` sets 15 of 19 bits,
 `KeyframeFullRagdoll` all 19. Matching and nonmatching powered controls
-publish force/mode 200/2 and 0/4 respectively. This checks neither the
-final transition mix nor the physics driver's response.
+publish force/mode 200/2 and 0/4 respectively. In the separate isolated
+root control described in [pose matching](../tools/hksim/README.md#pose-matching),
+both .2 s `PhysicalHandoff` mixes matched the native track values and
+fractions at 30 Hz (6 choices × 2 fades × 6 rows). The second destination
+was a plain idle. The physics driver's response remains external.
 
 #### Ragdoll contact listeners
 
