@@ -1,0 +1,15 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "subtree": true,
+  "initial": "BoundChecks",
+  "variables": { "pcCheckPhase": 0 },
+  "variableFrames": {
+    "3": { "pcCheckPhase": 0.5 },
+    "6": { "pcCheckPhase": 2 },
+    "10": { "pcCheckPhase": 0 }
+  },
+  "changes": [],
+  "frames": 15,
+  "trace": true,
+  "agent": {}
+}

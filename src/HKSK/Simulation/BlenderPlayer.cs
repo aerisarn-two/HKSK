@@ -1,5 +1,7 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKSK.Engine;
+using HKX2;
 
 namespace HKSK.Simulation;
 
@@ -19,9 +21,9 @@ public sealed class BlenderPlayer
     private readonly ClipClock?[] controls;
     private readonly GraphClock[] clocks;
     private readonly int flags, master;
-    private readonly float minimum, maximum, threshold;
-    private float[] keys;
-    private float parameter;
+    private readonly float minimum, maximum;
+    public BlenderBindings? Bindings { get; }
+    public BlenderInputs Inputs { get; private set; }
     private GraphClock parent = GraphClock.Inactive;
     private Matrix4x4 root = Matrix4x4.Identity;
     private double time;
@@ -32,6 +34,20 @@ public sealed class BlenderPlayer
 
     public BlenderPlayer(BlenderChild[] children, int flags = 0, float parameter = 0,
         int master = -1, float minimum = -1, float maximum = 1, float threshold = 0)
+        : this(children, flags, parameter, master, minimum, maximum, threshold, null) { }
+
+    public static BlenderPlayer FromGenerator(hkbBlenderGenerator root, Variables variables,
+        Func<hkbClipGenerator, MotionClip> resolve)
+    {
+        var bindings = new BlenderBindings(root, variables);
+        var children = root.m_children.Select(c => new BlenderChild(resolve((hkbClipGenerator)c.m_generator!),
+            c.m_weight, c.m_worldFromModelWeight, c.m_boneWeights?.m_boneWeights.ToArray())).ToArray();
+        return new(children, root.m_flags, root.m_blendParameter, root.m_indexOfSyncMasterChild,
+            root.m_minCyclicBlendParameter, root.m_maxCyclicBlendParameter, root.m_referencePoseWeightThreshold, bindings);
+    }
+
+    private BlenderPlayer(BlenderChild[] children, int flags, float parameter, int master,
+        float minimum, float maximum, float threshold, BlenderBindings? bindings)
     {
         if (children.Length < 2 || children.Select(c => c.Clip).Distinct().Count() != children.Length ||
             master < -1 || master >= children.Length || !float.IsFinite(parameter) ||
@@ -44,8 +60,7 @@ public sealed class BlenderPlayer
         this.master = master;
         this.minimum = minimum;
         this.maximum = maximum;
-        this.threshold = threshold;
-        this.parameter = parameter;
+        Bindings = bindings;
         rig = children[0].Clip.Rig;
         if (children.Any(c => c.Clip.Rig != rig || !(c.WorldWeight >= 0 && c.WorldWeight <= 1)))
             throw new ArgumentException("Blender children require one rig and valid world weights.");
@@ -62,8 +77,9 @@ public sealed class BlenderPlayer
         reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
         controls = new ClipClock?[children.Length];
         clocks = new GraphClock[children.Length];
-        keys = children.Select(c => c.Key).ToArray();
-        Current = Evaluate(0, Resolve(keys, parameter));
+        Inputs = new(threshold, parameter, children.Select(c => c.Key).ToArray(),
+            children.Select(c => c.WorldWeight).ToArray());
+        Current = Evaluate(0);
     }
 
     private float[] Resolve(float[] values, float at)
@@ -84,10 +100,11 @@ public sealed class BlenderPlayer
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         if ((parameter.HasValue && !Parametric) || (weights != null && Parametric))
             throw new ArgumentException("Use parameter for fixed keys or weights for ordinary children.");
-        var resolved = Resolve(weights ?? keys, parameter ?? this.parameter);
-        if (parameter.HasValue) this.parameter = parameter.Value;
-        if (weights != null) keys = weights.ToArray();
-        return Current = Evaluate(dt, resolved);
+        if (Bindings != null && (weights != null || parameter != null))
+            throw new ArgumentException("Supply saved blender controls through graph variables.");
+        if (weights != null || parameter != null)
+            Inputs = Inputs with { Keys = weights?.ToArray() ?? Inputs.Keys, Parameter = parameter ?? Inputs.Parameter };
+        return Current = Evaluate(dt);
     }
 
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
@@ -99,13 +116,13 @@ public sealed class BlenderPlayer
         {
             var c = children[i];
             var value = AnimationMovement.Collect(new(cache(c.Clip), controls[i]!.Local, (float)c.Clip.Rate, 1),
-                offset, Current.Weights[i], c.WorldWeight, KeepActive);
+                offset, Current.Weights[i], Inputs.WorldWeights[i], KeepActive);
             if (value is { } e) playing.Add(new(c.Clip.Name, e.PoseWeight, e.Motion));
         }
         return playing.ToArray();
     }
 
-    private BlenderFrame Evaluate(float dt, float[] weights)
+    private BlenderFrame Evaluate(float dt)
     {
         List<BlenderDelta> updates = [], seeks = [];
         List<int> entered = [], exited = [], active = [];
@@ -127,6 +144,11 @@ public sealed class BlenderPlayer
             deltas[i] = clip.Delta(before, after);
             speeds[i] = (after - before) / dt;
         }
+        // ACBFBC: the root copies its own inputs and its cached bindables
+        // after the old children have run, just before virtual update.
+        if (Bindings != null) Inputs = Bindings.Copy(Inputs);
+        float threshold = Inputs.Threshold;
+        var weights = Resolve(Inputs.Keys, Inputs.Parameter);
         // B01990 -> B027F0, then active-list rebuild. A newly active clip
         // contributes to this pose but has zero elapsed playback time.
         for (int i = 0; i < children.Length; i++)
@@ -174,7 +196,7 @@ public sealed class BlenderPlayer
             var c = children[i];
             var clock = controls[i]!;
             inputs[j] = new(c.Clip.Generate(clock.Local, BoneTransform.Identity, clock.Extracted),
-                weights[i], c.WorldWeight, c.Mask);
+                weights[i], Inputs.WorldWeights[i], c.Mask);
             samples[j] = new(c.Clip.Name, clock.Local, weights[i], speeds[i]);
         }
         var pose = GeneratorBlend.Generate(inputs, reference, threshold);

@@ -52,25 +52,31 @@ internal sealed class SkyrimProject
     public string EventName(int id) => (uint)id < graph.Strings.m_eventNames.Count ?
         graph.Strings.m_eventNames[id] : throw new InvalidDataException($"Invalid event ID: {id}");
 
-    public MachinePlayer Machine(string name, Dictionary<string, float> initial, Dictionary<string, MotionClip> clips)
+    private Variables InitialWords(Dictionary<string, float> initial)
     {
-        var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = Variables.Of(graph.Graph);
         foreach (var (key, value) in initial)
             if (!float.IsFinite(value) || !variables.Set(key, value))
                 throw new InvalidDataException($"Invalid initial variable: {key}");
-        MotionClip ResolveClip(hkbClipGenerator g)
-        {
-            RequirePaths(g);
-            if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
-                throw new NotSupportedException($"Clip event payload on {g.m_name}.");
-            var clip = Read(g.m_name);
-            if (Additive.Contains(g.m_name))
-                throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
-            clips.Add(clip.Name, clip);
-            return clip;
-        }
-        return new(machine, variables, ResolveClip, EventId, DefaultEvents);
+        return variables;
+    }
+
+    private MotionClip DirectClip(hkbClipGenerator g, Dictionary<string, MotionClip> clips)
+    {
+        RequirePaths(g);
+        if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
+            throw new NotSupportedException($"Clip event payload on {g.m_name}.");
+        var clip = Read(g.m_name);
+        if (Additive.Contains(g.m_name))
+            throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
+        clips.Add(clip.Name, clip);
+        return clip;
+    }
+
+    public MachinePlayer Machine(string name, Dictionary<string, float> initial, Dictionary<string, MotionClip> clips)
+    {
+        var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
+        return new(machine, InitialWords(initial), g => DirectClip(g, clips), EventId, DefaultEvents);
     }
 
     public Fade Effect(string name)
@@ -79,6 +85,15 @@ internal sealed class SkyrimProject
         if (effects.Any(e => e.m_variableBindingSet?.m_bindings.Count > 0))
             throw new NotSupportedException($"Provide a resolved effect for bound transition {name}.");
         return effects.Select(Fade.FromEffect).Distinct().Single();
+    }
+
+    public (BlenderPlayer Player, Variables Words) LiveSubtree(string name, Dictionary<string, float> initial,
+        Dictionary<string, MotionClip> clips)
+    {
+        var root = nodes.OfType<hkbBlenderGenerator>().Single(b => b.m_name == name);
+        var variables = InitialWords(initial);
+        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips));
+        return (player, variables);
     }
 
     private float Value(hkbBindable node, string path, float stored)

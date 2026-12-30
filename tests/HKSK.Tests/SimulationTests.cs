@@ -293,6 +293,36 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void BoundBlenderPublishesTheNewWorldWeightOnlyAfterUpdate()
+    {
+        var words = HKSK.Engine.Variables.Of(("gate", 0), ("motion", .5f));
+        static hkbVariableBindingSet Bind(string path, int index) => new()
+        {
+            m_indexOfBindingToEnable = -1,
+            m_bindings = [new() { m_bitIndex = -1, m_memberPath = path, m_variableIndex = index }]
+        };
+        var root = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "a" }, m_weight = 1,
+                    m_variableBindingSet = Bind("worldFromModelWeight", 1) },
+                new() { m_generator = new hkbClipGenerator { m_name = "b" }, m_worldFromModelWeight = 1,
+                    m_variableBindingSet = Bind("weight", 0) }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name));
+        words.Set("gate", 1);
+        words.Set("motion", 0);
+        Assert.Equal(.5f, Assert.Single(player.Collect(_ => null, 0)).Motion.Weight);
+        Assert.Equal([1], player.Step(.1f).Activated);
+        Assert.Equal([0f, 1f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        Assert.Throws<ArgumentException>(() => player.Step(.1f, weights: [1, 0]));
+        root.m_children[1].m_variableBindingSet = Bind("unknown", 0);
+        Assert.Throws<NotSupportedException>(() => BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name)));
+    }
+
+    [Fact]
     public void LiveBlenderUpdatesOutgoingChildrenButGeneratesTheNewPose()
     {
         var a = Clip("walk", cues: [new("outgoing", .08)]);

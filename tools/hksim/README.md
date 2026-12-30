@@ -199,6 +199,18 @@ clips at rates ≥0.001. No nested live children or subtraction. The
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
 
+For a saved direct blender set `subtree:true`, `initial` to the blender
+name and `variableFrames` to a dictionary of frame numbers and graph
+variable writes (use `{}` to keep the initial values). See
+[bound-blender.json](cases/bound-blender.json). `variables` overrides the
+graph's initial words. Changes persist; input N first affects row N+1.
+The adapter checks every child, including inactive ones. It supports
+graph-local REAL bindings to `blendParameter`, `referencePoseWeightThreshold`,
+ordinary child `weight` and `worldFromModelWeight`. The `blender.inputs`
+trace records the published fields before smoothing or parameter selection.
+Unknown writes, property or bit bindings, changing parameter keys, bound
+clips and shared generators are rejected.
+
 ### Material measurements
 
 `skin` specifies `path`, `contact` and a `groups` dictionary of bone name
@@ -240,7 +252,8 @@ also require Python `lz4`. No game code is shipped.
 | 59303 `AED200` → 59302 `AECF00` → 64112 `BF1D70` | Complete transform tracks: linear translation/scale, hemisphere-corrected normalized quaternion lerp. |
 | 65508 `C4A170` → 65509 `C4A1B0` → 65517 `C4AC00` | Interleaved animation sampling, tested separately from blending. |
 | 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
-| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [397 live blender sequences](native_blender.py), including 208 synchronized. 10,789 exact snapshots including initialization: 4,930 activations, 4,137 deactivations, 21,222 update deltas, 2,344 seeks, 22,015 local/elapsed clocks, 6,323 events and 21,199 playing entries. |
+| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [461 live blender sequences](native_blender.py), including 256 synchronized. 12,005 exact snapshots including initialization: 5,794 activations, 4,873 deactivations, 23,374 update deltas, 2,888 seeks, 24,295 local/elapsed clocks, 6,766 events and 23,479 playing entries. |
+| 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 64 of these sequences use REAL inputs, 7,296 native copies across 1,216 exact order and member snapshots. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -289,7 +302,12 @@ uses an identity event map and has no world listeners. It does not exercise
 cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
 
 The blender fixture runs the same scheduler with two to four clips and
-externally supplied parameters or ordinary weights. `B027F0` sets the
+externally supplied parameters or ordinary weights. The bound cases
+provide resolved offsets and a prebuilt bindable cache. Initial copy
+is explicit. During `58510`, `ACBFBC` copies the root inputs, then the
+cached child descriptors (even inactive ones), after clip updates and
+before `B01990`. This checks runtime copy order, not path resolution,
+output bindings or the producers of the variable values. `B027F0` sets the
 first child-state byte for membership and the second for a new ordinary
 activation. `B021B0` checks the latter before mapping and seeking. Master
 and keep-active slots bypass this entry seek. `60046` blends intervals

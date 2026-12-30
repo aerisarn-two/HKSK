@@ -138,7 +138,49 @@ internal static class NativeComparison
                         new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())));
                 return new BlenderChild(clip, initial[1][i].GetSingle(), test.GetProperty("world")[i].GetSingle());
             }).ToArray();
-            var player = new BlenderPlayer(children, flags, initial[0].GetSingle(), test.GetProperty("master").GetInt32(),
+            bool bound = test.GetProperty("bound").GetBoolean(), parametric = (flags & 16) != 0;
+            int master = test.GetProperty("master").GetInt32();
+            int count = parametric ? 2 + children.Length : 1 + 2 * children.Length;
+            var variables = Variables.Of(Enumerable.Range(0, count).Select(i => ($"v{i}", 0f)).ToArray());
+            void Set(JsonElement values)
+            {
+                int index = 0;
+                variables.Set(index++, values[2].GetSingle());
+                if (parametric) variables.Set(index++, values[0].GetSingle());
+                for (int i = 0; i < children.Length; i++)
+                {
+                    if (!parametric) variables.Set(index++, values[1][i].GetSingle());
+                    variables.Set(index++, values[3][i].GetSingle());
+                }
+            }
+            BlenderPlayer BoundPlayer()
+            {
+                int index = 0;
+                hkbVariableBindingSet Bind(params string[] paths) => new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = paths.Select(path => new hkbVariableBindingSetBinding
+                    {
+                        m_memberPath = path, m_variableIndex = index++, m_bitIndex = -1
+                    }).ToList()
+                };
+                var root = new hkbBlenderGenerator
+                {
+                    m_flags = (short)flags, m_indexOfSyncMasterChild = (short)master,
+                    m_minCyclicBlendParameter = -1, m_maxCyclicBlendParameter = 1,
+                    m_variableBindingSet = Bind(parametric ? ["referencePoseWeightThreshold", "blendParameter"] :
+                        ["referencePoseWeightThreshold"]),
+                    m_children = children.Select(c => new hkbBlenderGeneratorChild
+                    {
+                        m_generator = new hkbClipGenerator { m_name = c.Clip.Name },
+                        m_weight = parametric ? c.Key : 0,
+                        m_variableBindingSet = Bind(parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"])
+                    }).ToList()
+                };
+                Set(initial);
+                return BlenderPlayer.FromGenerator(root, variables, c => children[int.Parse(c.m_name)].Clip);
+            }
+            var player = bound ? BoundPlayer() : new BlenderPlayer(children, flags, initial[0].GetSingle(), master,
                 threshold: test.GetProperty("threshold").GetSingle());
             int step = 0;
             foreach (var row in test.GetProperty("rows").EnumerateArray())
@@ -146,7 +188,12 @@ internal static class NativeComparison
                 if (step > 0)
                 {
                     var input = test.GetProperty("frames")[step - 1];
-                    if ((flags & 16) != 0) player.Step(input[1].GetSingle(), parameter: input[0][0].GetSingle());
+                    if (bound)
+                    {
+                        Set(input[0]);
+                        player.Step(input[1].GetSingle());
+                    }
+                    else if (parametric) player.Step(input[1].GetSingle(), parameter: input[0][0].GetSingle());
                     else player.Step(input[1].GetSingle(), weights: input[0][1].Deserialize<float[]>());
                 }
                 var result = player.Current;
@@ -166,6 +213,14 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Blender {index}, flags {flags}, step {step}, {key}: " +
                             $"native {row.GetProperty(key)}, managed {JsonSerializer.Serialize(deltas)}.");
                     check("59530 " + key, deltas.Length, expected.Length, 0);
+                }
+                if (bound)
+                {
+                    var fields = player.Inputs;
+                    Match<float>("60016 bound members", "members", [fields.Threshold, fields.Parameter,
+                        .. fields.Keys.SelectMany((k, i) => new[] { k, fields.WorldWeights[i] })]);
+                    Match<int>("58522 copy order", "order", [.. result.Updates.Select(d => -2-d.Child),
+                        .. player.Bindings!.Indices, .. step > 0 ? new[] { -1 } : Array.Empty<int>()]);
                 }
                 Match("59534 activation", "entered", result.Activated);
                 Match("59534 deactivation", "exited", result.Deactivated);
@@ -747,7 +802,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 118 : 113) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 120 : 115) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }
