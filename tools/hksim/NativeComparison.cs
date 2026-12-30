@@ -1277,7 +1277,7 @@ internal static class NativeComparison
         static RagdollSample Sample(JsonElement f) => new(
             Enumerable.Range(0, 3).ToDictionary(i => i, i => V(f[3][i])),
             new Dictionary<int, Vector3> { [0] = V(f[4]) });
-        static hkbPoseMatchingGenerator Match(int first, int count) => new()
+        static hkbPoseMatchingGenerator Match(int first, int count, JsonElement controls) => new()
         {
             m_name = first.ToString(), m_indexOfSyncMasterChild = -1,
             m_worldFromModelRotation = Quaternion.Identity, m_blendSpeed = first == 0 ? 1 : 8,
@@ -1285,10 +1285,12 @@ internal static class NativeComparison
             m_startPlayingEventId = 13, m_startMatchingEventId = 11,
             m_rootBoneIndex = 0, m_otherBoneIndex = 1, m_anotherBoneIndex = 2,
             m_children = Enumerable.Range(first, count).Select(i => new hkbBlenderGeneratorChild
-                { m_generator = new hkbClipGenerator { m_name = i.ToString() }, m_worldFromModelWeight = 1 }).ToList()
+                { m_generator = new hkbClipGenerator { m_name = i.ToString() },
+                    m_worldFromModelWeight = controls[i][1].GetSingle() }).ToList()
         };
         foreach (var test in cases.EnumerateArray())
         {
+            var controls = test.GetProperty("controls");
             MotionClip Resolve(hkbClipGenerator clip)
             {
                 int id = int.Parse(clip.m_name);
@@ -1298,12 +1300,12 @@ internal static class NativeComparison
                 {
                     Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
                     TrackToBone = [2, 1, 0], Transforms = [.. pose.Reverse(), .. Enumerable.Repeat(BoneTransform.Identity, 3)]
-                }, loop: false, cues: test.GetProperty("cues").EnumerateArray()
+                }, loop: false, rate: controls[id][0].GetSingle(), cues: test.GetProperty("cues").EnumerateArray()
                     .Select(c => new Cue((id + c[1].GetInt32()).ToString(), c[0].GetSingle())));
             }
             var selector = new hkbManualSelectorGenerator
             {
-                m_name = "selector", m_generators = [Match(0, 2), Match(2, 4)],
+                m_name = "selector", m_generators = [Match(0, 2, controls), Match(2, 4, controls)],
                 m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
                     m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex" }] }
             };
@@ -1373,6 +1375,17 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Recovery FIFO {i}: {row[11]} vs {string.Join(',', delivered)}");
                 for (int j = 0; j < delivered.Length; j++)
                     check("58510 recovery event", delivered[j], row[11][j].GetInt32(), 0);
+                var playing = machine?.Collect(.025f) ?? tree!.Collect(_ => null, .025f);
+                if (playing.Length != row[12].GetArrayLength()) throw new InvalidDataException($"Recovery visitor count {i}");
+                for (int j = 0; j < playing.Length; j++)
+                {
+                    var p = playing[j];
+                    float[] actual = [p.Motion.Rate, p.PoseWeight, p.Motion.Weight, p.Motion.LocalTime];
+                    var expected = row[12][j].Deserialize<float[]>()!;
+                    if (!actual.SequenceEqual(expected))
+                        throw new InvalidDataException($"Recovery visitor {i}/{j}: {row[12][j]} vs {string.Join(',', actual)}");
+                    check("65237 recovery entry", p.Motion.Weight, expected[2], 0);
+                }
             }
         }
     }
@@ -1927,7 +1940,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 222 : 212) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 223 : 213) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 }

@@ -63,8 +63,8 @@ try
         if (project == null || !plan.Trace || !bodyRows.ContainsKey(0) ||
             bodyRows.Any(p => p.Key < 0 || p.Key > plan.Frames || p.Value == null) ||
             plan.Events == null || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null) ||
-            plan.Agent != null || plan.Subtree == (plan.Machine != null))
-            throw new InvalidDataException("Supply ragdoll row 0, events and trace for one saved subtree or machine without agent.");
+            plan.Subtree == (plan.Machine != null))
+            throw new InvalidDataException("Supply ragdoll row 0, events and trace for one saved subtree or machine.");
         samplesByRow = bodyRows.ToDictionary(p => p.Key, p => p.Value.Read());
         ragdoll = project.Ragdoll(samplesByRow[0]);
         if (samplesByRow.Values.Any(s => s.Positions.Keys.Concat(s.Velocities.Keys)

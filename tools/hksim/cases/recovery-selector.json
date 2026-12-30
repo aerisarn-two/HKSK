@@ -51,5 +51,6 @@
   "changes": [],
   "frames": 86,
   "hz": 30,
+  "agent": {},
   "trace": true
 }

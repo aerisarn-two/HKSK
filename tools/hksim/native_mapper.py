@@ -122,7 +122,7 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
     if schedule is None:
         native.call(0xb04330, NODE, CONTEXT, limit=500000)
     else:
-        result = schedule(native, graph, root, rag, bones, clips, arena)
+        result = schedule(tracks, graph, root, rag, bones, clips, arena)
     u.mem_write(tls+8, saved)
     if schedule is not None:
         u.mem_unmap(arena, 0x20000)

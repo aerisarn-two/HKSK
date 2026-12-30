@@ -5,13 +5,13 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_blender import bind_reals
 from native_mapper import sample
-from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE
+from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, OUTPUT
 from native_tree import selector_binding, selector_node
 
 
-def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False):
+def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
-    def run(native, graph, root, rag, bones, clips, arena):
+    def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
 
         def read(p, fmt):
@@ -33,6 +33,10 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
                 put(desc, "Q", native.base+0x19de0e8)  # B01269 hkbBlenderGeneratorChild
                 put(desc+40, "B", 1)
         for j in range(len(clips)):
+            if controls:
+                rate, world = controls[j]
+                put(clips[j]+100, "f", rate)
+                put(read(arena+8192+8*j, "Q")[0]+68, "f", world)
             put(0x13e500+128*j+20, "f", duration)
             array = 0x13e800+256*j
             triggers = clip_cues[j]
@@ -121,8 +125,12 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             assert matcher not in (NODE, other) and read(matcher, "Q")[0] == native.base+0x19de8b0
             children, length = read(matcher+96, "QI")
             weights = [read(read(children+8*j, "Q")[0]+64, "f")[0] for j in range(length)]
+            put(CONTEXT+8, "Q", graph)
+            entries = tracks.visit(sm if owner else root, .025, 0x134000)
+            put(CONTEXT+8, "Q", 0)
+            playing = [read(OUTPUT+264+32*k, "4f") for k in range(entries)]
             rows.append([*read(root+89, "b"), *read(matcher+208, "B3xiiffB"), weights,
-                         clocks, updates.copy(), seeks.copy(), events.copy()])
+                         clocks, updates.copy(), seeks.copy(), events.copy(), playing])
         for hook in hooks:
             u.hook_del(hook)
         return rows
@@ -146,7 +154,8 @@ def vectors(native):
             frames.append([selection, events.get(i, []), 0 if i == 0 else (1/30, .0625, .125)[k%3],
                            candidates[idx], [.25 if i % 5 else .125, 0, 0]])
         cues = [(.025, 11 if k % 4 < 2 else 40), (.125, 50)]
+        controls = [(.5+j/4, (j%3)*.5) if k >= 12 else (1, 1) for j in range(6)]
         for owner in (False, True):
             triggers = [[(t, e+j) for t, e in cues] for j in range(6)]
-            rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner)
-            yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner)
+            rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls)
+            yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls)

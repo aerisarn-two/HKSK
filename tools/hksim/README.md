@@ -419,13 +419,21 @@ playing when it last deactivated.
 the same 24 under a single-state machine, using actual matcher clones,
 temporary candidate graphs and synthetic rigid bodies. The comparison
 covers 2,496 snapshots, 2,900 active clocks, 2,848 updates, 188 seeks and
-920 event deliveries. An additional historical check used 81aw's six
+904 event deliveries. An additional historical check used 81aw's six
 first poses, forward mapper, duration, trigger times and IDs. At 30 Hz
 with `GetUpStart` on step 10, each clip sent its first two events on row
 34 and `GetUpEnd` on row 72. In the selector case the step-15 event goes
 to the outgoing arm. `Rest_ShoulderR` enters frozen on row 16; the blend
 to `Rest_RecoverR` starts on row 19. Its final two simultaneous cues
 arrive on row 47 as the selector re-enters the other arm.
+
+The `agent` trace is independent of the displayed blend. AE 65237 checks
+the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
+and forwards the incoming visitor weights to **each active leaf**, ignoring
+both its matching weight and `worldFromModelWeight`. The 2,900 playing
+entries agree exactly, including 404 two-leaf snapshots and zero world
+weight controls. In the example, row 19 draws a 0.2667/0.7333 pose. Both
+pre-step entries in row 20 have weight 1. Neither clip has a movement block.
 
 For already mapped candidates,
 `BlenderPlayer.FromPoseMatching` takes a saved `hkbPoseMatchingGenerator`,

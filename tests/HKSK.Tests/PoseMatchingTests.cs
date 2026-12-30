@@ -100,6 +100,13 @@ public sealed class PoseMatchingTests
         var switched = player.StepMatching(.0625f, B, new(0, .2f, 0), []);
         Assert.Equal(1, player.Matcher.Current);
         Assert.Equal(.0625f, switched.Pose.Local[0].Translation.X);
+        Assert.Equal([.9375f, .0625f], switched.Weights);
+        Assert.All(player.Collect(_ => null, .025f), entry =>
+        {
+            Assert.Equal(1, entry.PoseWeight);
+            Assert.Equal(1, entry.Motion.Weight);
+            Assert.Equal(.025f, entry.Motion.LocalTime);
+        });
         var play = player.StepMatching(.0625f, A, default, [13]);
         Assert.All(play.Updates, u => Assert.Equal(0, u.Seconds));
         player.StepMatching(.0625f, A, default, []);

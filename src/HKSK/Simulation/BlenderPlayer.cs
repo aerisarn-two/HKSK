@@ -342,7 +342,11 @@ public sealed class BlenderPlayer
         {
             foreach (int i in b.Slots)
             {
-                float weight = b.Weights[i], world = b.Inputs.WorldWeights[i];
+                // C438EE checks for the exact blender class. A pose matcher
+                // takes C43E20 instead: enumerate active children and forward
+                // both incoming visitor weights unchanged (C43F25).
+                float weight = b.Matcher == null ? b.Weights[i] : 1;
+                float world = b.Matcher == null ? b.Inputs.WorldWeights[i] : 1;
                 if (weight == 0 && !b.KeepActive) continue;
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
                 else
