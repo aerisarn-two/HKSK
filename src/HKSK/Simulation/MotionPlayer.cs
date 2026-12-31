@@ -159,7 +159,7 @@ public sealed class MotionPlayer
 
         public void Seek(float seconds)
         {
-            Clock = ClipClock.Seek(Clip, seconds, (float)Rate, Start);
+            Clock!.Seek(seconds, (float)Rate, Start);
             Time = Clock.Local;
         }
         public float Age;
@@ -595,9 +595,6 @@ public sealed class MotionPlayer
                 ? c.Points.Where(p => markers == null || markers.Contains(p.Name)) : [];
             if (nativeClocks)
             {
-                if (previous.Fraction != null || next.Fraction != null ||
-                    previous.Clip.PingPong != PingPongMode.Off || destination.PingPong != PingPongMode.Off)
-                    throw new NotSupportedException("Native sync requires single-play or looping clips.");
                 if (markers != null && Points(previous.Clip).Select(p => p.Name).Intersect(
                     Points(destination).Select(p => p.Name)).Count() != markers.Count)
                     throw new ArgumentException("Expected distinct markers present in both clips.");
@@ -696,9 +693,8 @@ public sealed class MotionPlayer
         if (to.Fade is not { Timing: Timing.Markers, StartFraction: 0 } ||
             from.Tree?.Sync.Frequency == 0 || to.Tree?.Sync.Frequency == 0)
             throw new NotSupportedException("Expected synchronized trees and no destination start fraction.");
-        if (from.Fraction != null || to.Fraction != null || from.Clips.Concat(to.Clips).Any(
-            c => c.PingPong != PingPongMode.Off || Math.Abs(c.Rate) < .001))
-            throw new NotSupportedException("Expected single-play or looping leaves with absolute rates >= .001.");
+        if (from.Clips.Concat(to.Clips).Any(c => Math.Abs(c.Rate) < .001))
+            throw new NotSupportedException("Expected leaves with absolute rates >= .001.");
         to.Sync = new();
     }
 

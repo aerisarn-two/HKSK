@@ -417,12 +417,22 @@ live local time. Each layer owns its copied values.
 
 Mode 2 uses a different time source. `AEB484` initializes local time from
 `userControlledTimeFraction` without folding the last key back to zero.
-`AE82FD` clamps subsequent inputs. For uncropped clips `AEA1E8` multiplies
-the previous and current fractions by the duration with no wrap. `AE9F35`
+`AE82FD` clamps subsequent inputs. `AEA1E8` multiplies the previous and
+current fractions by the trimmed duration and adds the crop head to each.
+`AE91FA` seeks the local pose at +F0 but preserves the previous fraction
+at +F8, elapsed time at +F4 and completion at +104. A synchronized entry
+therefore cannot by itself create a scrub event. `AE9F35`
 orders the two endpoints before testing regular triggers; `AE8441` skips
 the acyclic clock and `AE8539` saves the new fraction. Reverse scrubbing
 therefore traverses the same cues in the same order as forward scrubbing,
 but the extracted reference delta remains directional.
+
+Mode 3 uses the same synchronized entry path. `AE914E` clears the
+return bit; `AE91CB` sets it when a round-trip seek reflects into the
+second leg. The published period is doubled at `AE8E80` unless flag 2
+is set. These synchronized mode fixtures are synthetic: the actor scan
+found 54 controlled clips (50 direct blender slots, none synchronized
+or under an explicit master) and no ping-pong clips.
 
 `hkbModifierGenerator` can also wrap a leaf or group below a blender
 descriptor. During `AD0EA0`, map the blender step to the outermost

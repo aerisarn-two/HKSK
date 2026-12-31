@@ -175,7 +175,8 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None):
+                modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
+                trace_modes=False):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
@@ -339,11 +340,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                          probe if modifiers or nested or overlays else None, tree and tree.get("returning")) | dict(
+                          probe if modifiers or nested or overlays else None,
+                          trace_modes or tree and tree.get("returning")) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
-        pingPong=ping_pong, assets=probe.assets if overlays else None)
+        pingPong=ping_pong, assets=probe.assets if overlays else None, traceModes=trace_modes)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -489,7 +491,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                 data, size = struct.unpack("<QI", u.mem_read(node+0xe0, 12))
                 assert 0 <= size <= 2
                 samples.append([struct.unpack("<f", u.mem_read(node+0xf4, 4))[0],
-                                [struct.unpack("<fff", u.mem_read(data+16*j, 12)) for j in range(size)]])
+                                [struct.unpack("<fff", u.mem_read(data+16*j, 12)) for j in range(size)],
+                                bool(u.mem_read(node+0x104, 1)[0]), bool(u.mem_read(node+0x106, 1)[0])])
             row.append(samples)
         row.append(seeks.copy())
         rows.append(row)

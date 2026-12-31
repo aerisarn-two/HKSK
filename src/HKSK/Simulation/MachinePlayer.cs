@@ -187,7 +187,8 @@ public sealed class MachinePlayer
 
     /// <summary>One snapshot per live control. Pose echoes are not additional playing clips.</summary>
     public IEnumerable<ControlSample> ActiveControls => player.ActiveControls.Select(c =>
-        new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray()));
+        new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray())
+            { Finished = c.Clock.Finished, Returning = c.Clock.Returning });
 
     /// <summary>Inspect the currently published entries outside the two event passes.</summary>
     public PlayingClip[] Collect(float offset) => player.Collect(c => c.Cache, offset);

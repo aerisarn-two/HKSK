@@ -45,3 +45,29 @@ def trees(native):
                   for i in range(30)]
         yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)], frames, [0, .125, 0, 0],
                           loop=loops, seconds=.5, mode=1, sync=list(specs(markers)), tree=tree)
+
+
+def special_modes(native):
+    """AE90A0 seeks followed by mode 2 external samples or mode 3 reversals."""
+    for mode, group, dt, markers, schedule, trim in itertools.product(
+            (None, 0, 2), (False, True), (1/30, .125), (0, 1, 2), ((2, 4), (13, 26)), (False, True)):
+        shapes = [(d, r, [(0, .08), (1, .31)][:markers]) for d, r in
+                  ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        control = [0, .75, 1, .5, .25, .25, 0, .6, .875, 1, .125]
+        tree = direct = None
+        if group:
+            tree = dict(groups=[[1, 2]], states=[0, -1, 3, 0], blendFlags=17, initial=[.25])
+            if mode is None:
+                tree.update(controlled=True, initial=[.25, .6])
+        elif mode is None:
+            direct = dict(start=False, initial=[.6]*4, controlled=True)
+        frames = []
+        for i in range(40):
+            frame = ([1] if i in schedule else [], dt)
+            if tree or direct:
+                frame += ([control[(i+j*3) % len(control)] for j in range(len((tree or direct)["initial"]))],)
+            frames.append(frame)
+        yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18), (.7, 24)], frames,
+                          [0, .125, .2, 0], loop=False, seconds=.5, mode=1, sync=shapes, tree=tree,
+                          direct=direct, ping_pong=mode, trace_modes=True,
+                          trims=[(.125, .25), (0, 0), (.2, .4), (0, .2)] if trim else None)

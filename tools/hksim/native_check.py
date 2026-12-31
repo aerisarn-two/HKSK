@@ -670,6 +670,7 @@ if __name__ == "__main__":
     import native_noncyclic
     result["blenders"].extend(native_noncyclic.blenders(native))
     result["graphs"].extend(native_noncyclic.graphs(native))
+    result["graphs"].extend(native_noncyclic.special_modes(native))
     result["machineTrees"].extend(native_noncyclic.trees(native))
     from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors, nested_deltas
     result["trees"] = list(trees(native))

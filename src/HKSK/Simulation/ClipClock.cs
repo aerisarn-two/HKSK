@@ -3,7 +3,11 @@ using HKFBX.Model;
 namespace HKSK.Simulation;
 
 public readonly record struct PoseEcho(float Offset, float Weight, float Slope);
-public readonly record struct ControlSample(string Clip, float Local, float Elapsed, PoseEcho[] Echoes);
+public readonly record struct ControlSample(string Clip, float Local, float Elapsed, PoseEcho[] Echoes)
+{
+    public bool Finished { get; init; }
+    public bool Returning { get; init; }
+}
 
 /// <summary>Signed single, loop and ping-pong playback. AE 59253 with default animation control.</summary>
 public sealed class ClipClock
@@ -56,6 +60,7 @@ public sealed class ClipClock
         float offset = Local - (clip.ControlStart(start) + clip.CropStart);
         if (offset < 0) offset += clip.AssetDuration;
         Local = FreshStart(clip, start, rate);
+        beforeSeek = null;
         Elapsed = 0;
         Cycles = 0;
         Finished = false;
@@ -112,14 +117,13 @@ public sealed class ClipClock
         }
     }
 
-    // AE91FA seeks local time; AE920C sets +105, leaving both the
-    // completion latch (+104) and acyclic clock (+F4) intact.
-    internal void SeekMatchStart() => Local = GraphClock.SeekSeconds(clip, 0).Time;
-
-    internal static ClipClock Seek(MotionClip clip, float seconds, float? rate = null, float? start = null)
+    // AE91FA seeks +F0, leaving the completion latch (+104), elapsed
+    // clock (+F4) and previous controlled fraction (+F8) intact.
+    private float? beforeSeek;
+    internal void Seek(float seconds, float? rate = null, float? start = null)
     {
-        var (time, returning) = GraphClock.SeekSeconds(clip, seconds, rate, start);
-        return new(clip, time) { Returning = returning };
+        beforeSeek ??= Local;
+        (Local, Returning) = GraphClock.SeekSeconds(clip, seconds, rate, start);
     }
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
@@ -136,8 +140,11 @@ public sealed class ClipClock
     {
         if (!float.IsFinite(fraction)) throw new ArgumentOutOfRangeException(nameof(fraction));
         float end = ControlledStart(clip, Math.Clamp(fraction, 0, 1));
-        Regular(Local, end, false, events);
-        Extracted = Extract(Local, end, 0, scale);
+        // AEA1FE reconstructs the start from +F8, not the sought pose.
+        float from = beforeSeek ?? Local;
+        beforeSeek = null;
+        Regular(from, end, false, events);
+        Extracted = Extract(from, end, 0, scale);
         Local = end;
         Finished = false;
     }
@@ -190,6 +197,7 @@ public sealed class ClipClock
         if (!(dt > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
         bool ping = clip.PingPong != PingPongMode.Off;
+        beforeSeek = null;
         rate = UpdateRate(rate);
         if (Returning) rate = -rate;
         float delta = dt * clip.ControlRate(rate);

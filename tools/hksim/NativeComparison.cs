@@ -866,6 +866,21 @@ internal static class NativeComparison
                             player.Runtime.ActiveAges, deltas, result.NestedUpdates.SelectMany(u => u.EffectSteps).Concat(result.EffectSteps),
                             result.Entries.Select(e => e.Clip) }));
                 var seekRow = row[row.GetArrayLength() - 1];
+                if (test.TryGetProperty("traceModes", out var traceModes) && traceModes.GetBoolean())
+                {
+                    var samples = player.ActiveControls.ToArray();
+                    var expected = row[row.GetArrayLength() - 2];
+                    if (samples.Length != expected.GetArrayLength()) throw new InvalidDataException("Mode control count.");
+                    for (int j = 0; j < samples.Length; j++)
+                    {
+                        var c = samples[j];
+                        var v = expected[j];
+                        if (c.Elapsed != v[0].GetSingle() || c.Finished != v[2].GetBoolean() ||
+                            c.Returning != v[3].GetBoolean() || c.Clip != row[2][j][0].ToString())
+                            throw new InvalidDataException($"Mode graph step {i}, sync {sync}: {c} vs {v}.");
+                        check("59253 synchronized modes", c.Elapsed, v[0].GetSingle(), 0);
+                    }
+                }
                 var seeks = seekRow.EnumerateArray().Select(v => new ClipSeek(v[0].ToString(), v[1].GetSingle()));
                 if (!result.Seeks.SequenceEqual(seeks))
                     throw new InvalidDataException($"Graph step {i}, sync {sync}, fraction {test.GetProperty("fraction")}, " +
@@ -3709,7 +3724,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 399 : 377) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 400 : 378) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

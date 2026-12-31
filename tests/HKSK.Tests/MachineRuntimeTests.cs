@@ -287,6 +287,32 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SynchronizedEntryDoesNotScrubFromTheSoughtPose()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f, m_flags = 2, m_eventMode = 1 } });
+        graph.m_states[0].m_generator = new hkbClipGenerator { m_name = "source" };
+        graph.m_states[1].m_generator = new hkbClipGenerator
+        {
+            m_name = "scrub", m_mode = 2, m_userControlledTimeFraction = .25f
+        };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, loop: false, cues: g.m_mode == 2 ? [new("41", .5)] : []), int.Parse);
+        player.Step(.75f, []);
+        var entry = player.Step(.125f, [1]);
+        Assert.Equal(new ClipSeek("scrub", .75f), Assert.Single(entry.Seeks));
+        Assert.DoesNotContain(entry.After, e => e.EventId == 41);
+        var control = Assert.Single(player.ActiveControls, c => c.Clip == "scrub");
+        Assert.Equal(.25f, control.Local);
+        Assert.Equal(0f, control.Elapsed);
+        Assert.False(control.Finished);
+    }
+
+    [Fact]
     public void ArmAlarmFollowsItsOwnCueAndPrecedesTheNextClipEvenOnRetirement()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

@@ -62,7 +62,7 @@ one phase and no directed overrides. Trees may synchronize their own
 children. Use zero destination start fraction. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
-Synchronized effects require synchronized tree roots with single-play or looping leaves
+Synchronized effects require synchronized tree roots with leaf rates of magnitude at least .001
 and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
@@ -73,12 +73,14 @@ activation. Updating `startTime` moves the synchronization origin without
 restarting the clip. Bound destinations require zero start fraction and
 distinct generators for fades.
 
-Machine clips and independent tree leaves also accept mode 2, with a
+Machine clips and tree leaves also accept mode 2, with a
 stored or graph REAL `userControlledTimeFraction`. Activate in [0,1];
 later updates clamp to that range. The endpoint 1 selects the last key.
 Scrubbing either way fires regular cues in file order over
 `[min(old,new), max(old,new))`. Holding a pose emits nothing. The
-acyclic clock stays frozen. The movement visitor still reports the
+acyclic clock stays frozen. A synchronization seek changes the pose but
+does not move the previous fraction used for cues and extraction.
+The movement visitor still reports the
 published playback speed, not the derivative of the supplied fraction.
 
 Mode 3 (`WithPingPong`) publishes a non-cyclic clock. The default period
@@ -89,7 +91,9 @@ the predicted endpoint on odd wraps, and `AE843B` flips the direction
 for the next update. `AEA4D3` extracts motion directly between endpoints,
 without adding a cycle. The visitor still reports the stored speed.
 Negative round-trip seeks that place the native control outside the
-playable interval are rejected. Use independent transitions and blenders.
+playable interval are rejected. Both modes support synchronized fades
+and blenders. `machine.controls` exposes completion (`finished`) and
+the mode 3 direction bit (`returning`) separately from elapsed time.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
@@ -131,7 +135,7 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Synchronization requires single-play or looping clips, rate magnitudes of at least .001 and compatible
+Synchronization requires rate magnitudes of at least .001 and compatible
 marker order.
 
 The first arm of an independent parametric blender (flags 16, no master)
@@ -506,7 +510,7 @@ Use the clip names from your bank or project. `nativeClocks` defaults on for
 fixed playback and agent traces. It supports independent single/loop/ping-pong clocks,
 distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Set `nativeClocks:true`
-for synchronized fades between distinct single-play or looping generators at fixed
+for synchronized fades between distinct single-play, looping or ping-pong generators at fixed
 rates, without a destination start fraction. Interrupted fades may mix
 independent and synchronized effects. `Duration` removes all markers.
 `Markers` uses common IDs in compatible cyclic order. A continuous two-child
@@ -1035,6 +1039,7 @@ also require Python `lz4`. No game code is shipped.
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 682 activation times and 12,216 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |
 | `AEA30D`, `AE843B`, `AE8E80`, `AE91CB` | [Mode 3](native_ping_pong.py): 108 controls, 2,376 exact direction bits and clocks, 32 re-entry schedules, 48 graph schedules, 3,072 steps, 4,152 clip updates, 1,008 effect updates and 72 seeks. |
+| `AE91FA`, `AEA1FE`, `AE8539` | [Synchronized modes 2 and 3](native_noncyclic.py): 144 synthetic schedules, 5,760 steps, 9,013 exact local/elapsed clocks and completion/direction pairs, 9,265 clip deltas, 2,774 effect deltas and 731 seeks. Includes trims, zero to two markers, interruptions and changing blender membership. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |

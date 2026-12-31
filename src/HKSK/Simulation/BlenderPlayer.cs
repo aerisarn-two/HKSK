@@ -66,7 +66,6 @@ public sealed class BlenderPlayer
     private sealed class Leaf(int index, MotionClip clip, BlenderBindings? bindings, int slot) : Node(index, clip.Name)
     {
         public readonly MotionClip Clip = clip;
-        public bool Controlled => bindings?.Controlled(slot) == true;
         public float Rate = (float)clip.Rate, Start = (float)clip.Start;
         public float? Fraction;
         public ClipClock Clock = null!;
@@ -223,8 +222,8 @@ public sealed class BlenderPlayer
                 throw new NotSupportedException($"Expected an independent pose matcher: {Name}.");
             if (needsSync || Synchronized || master >= 0)
                 foreach (var leaf in Children.OfType<Leaf>())
-                    if (leaf.Controlled || leaf.Clip.PingPong != PingPongMode.Off || Math.Abs(leaf.Clip.Rate) < .001)
-                        throw new NotSupportedException("Clock propagation requires single-play or looping clips with absolute rates >= .001.");
+                    if (Math.Abs(leaf.Clip.Rate) < .001)
+                        throw new NotSupportedException("Clock propagation requires absolute rates >= .001.");
             if (Selector != null)
             {
                 if (Children.Length is < 1 or > 128)
@@ -704,7 +703,7 @@ public sealed class BlenderPlayer
         if (node is Leaf c)
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
-            c.Clock = ClipClock.Seek(c.Clip, syncTime, c.Rate, c.Start);
+            c.Clock.Seek(syncTime, c.Rate, c.Start);
             return;
         }
         var b = (Branch)node;
@@ -825,7 +824,7 @@ public sealed class BlenderPlayer
                         void Reset(Leaf leaf)
                         {
                             order.Add(new(BlenderAction.Seek, leaf.Index));
-                            leaf.Clock.SeekMatchStart();
+                            leaf.Clock.Seek(0);
                         }
                         if (child is Leaf direct) Reset(direct);
                         else if (child is Branch group)

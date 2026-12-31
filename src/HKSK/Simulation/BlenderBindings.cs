@@ -16,7 +16,6 @@ public sealed class BlenderBindings
     private readonly List<(int Index, string Path, int Child)> copies = [];
     private readonly List<(int Index, string Path)>[] clipCopies;
     private readonly Dictionary<int, float> fractions = [];
-    internal bool Controlled(int slot) => fractions.ContainsKey(slot);
     public IEnumerable<int> Indices => copies.Select(c => c.Index)
         .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
