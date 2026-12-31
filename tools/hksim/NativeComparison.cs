@@ -3882,6 +3882,16 @@ internal static class NativeComparison
             }).ToArray()
         };
         if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+        if (manager is { } tagged && tagged.TryGetProperty("tags", out var tags))
+            foreach (var state in machine.m_states)
+            {
+                var tag = tags[slot][state.m_stateId];
+                if (tag.ValueKind == JsonValueKind.Number)
+                    state.m_generator = new BSiStateTaggingGenerator
+                    {
+                        m_iStateToSetAs = tag.GetInt32(), m_iPriority = 2, m_pDefaultGenerator = state.m_generator
+                    };
+            }
         if (manager is { } config && config.TryGetProperty("payloads", out var payloads) &&
             payloads.ValueKind == JsonValueKind.Array)
         {
@@ -4185,9 +4195,13 @@ internal static class NativeComparison
         {
             var words = test.TryGetProperty("actions", out var actions) ? ActionWords(actions) : null;
             bool movement = test.TryGetProperty("movt", out _);
+            bool tagged = test.TryGetProperty("tags", out _);
             if (movement)
                 words = test.GetProperty("exposed").EnumerateArray().Select(e =>
-                    Variables.Of((e.GetBoolean() ? "iState" : "Other", 0f))).ToArray();
+                    Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new() { m_stringData = new() { m_variableNames = [e.GetBoolean() ? "iState" : "Other"] } }
+                    })).ToArray();
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
                 new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))
                 {
@@ -4206,8 +4220,9 @@ internal static class NativeComparison
                         m.GetProperty("load").GetSingle(), m.GetProperty("mode").GetInt32(), m.GetProperty("status").GetInt16(),
                         m.GetProperty("blocked").GetBoolean(), m.GetProperty("listener").GetBoolean());
                     for (int j = 0; j < bindings.Length; j++)
-                        words![j].Space.Set(test.GetProperty("exposed")[j].GetBoolean() ? "iState" : "Other",
-                            m.GetProperty("states")[j].GetInt32());
+                        if (tagged)
+                            check("BCF2A6 state tags", words![j].Word(0), m.GetProperty("states")[j].GetInt32(), 0);
+                        else words![j].Set(0, m.GetProperty("states")[j].GetInt32());
                 }
                 else if (words != null) CheckActions(actions, row.GetProperty("action"), manager, words, Pending, check);
                 if (row.TryGetProperty("calls", out var calls))
@@ -4220,6 +4235,18 @@ internal static class NativeComparison
                 var result = manager.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
                 if (manager.MovementTypes != null)
                     CheckMovementTypes(row.GetProperty("movt"), manager.MovementTypes.Current, result.MovementVisits, check);
+                if (tagged)
+                {
+                    var m = row.GetProperty("movt");
+                    var writes = result.Updates.SelectMany((u, j) => (u?.MachineWrites ?? []).Select(w => (j, w.Value)));
+                    if (!writes.SequenceEqual(m.GetProperty("writes").EnumerateArray().Select(w =>
+                            (w[0].GetInt32(), w[1].GetInt32()))) ||
+                        !result.MovementVisits.Where(v => v.Read.HasValue).Select(v => v.State!.Value)
+                            .SequenceEqual(m.GetProperty("sampled").Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Movement tag timing at {index}: {m}.");
+                    for (int j = 0; j < bindings.Length; j++)
+                        check("BCF2A6 state tags", words![j].Word(0), m.GetProperty("after")[j].GetInt32(), 0);
+                }
                 if (row.TryGetProperty("pending", out _)) Pending(row);
                 var batches = result.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
                 var expected = row.GetProperty("passes");
@@ -6424,6 +6451,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
         ManagerCases(data.GetProperty("movementTypes"), Check);
+        ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
         ManagerCases(data.GetProperty("actionGraphs"), Check);
         AnimationTweener tweener = new();
@@ -6796,7 +6824,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 647 : 625) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 648 : 626) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

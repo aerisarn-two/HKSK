@@ -145,7 +145,7 @@ public sealed class MachinePlayer
 
     /// <summary>BE03D0 input for a single direct, unbound clip.</summary>
     public ClipHorizon DirectHorizon => player.ActiveTransitions == 0 &&
-        Runtime.Current.m_generator is hkbClipGenerator { m_variableBindingSet: null } &&
+        MachineRuntime.Playback(Runtime.Current) is hkbClipGenerator { m_variableBindingSet: null } &&
         player.DestinationClock is { } clock ? clock.Horizon() :
         throw new NotSupportedException("Expected one direct unbound clip.");
 
@@ -595,7 +595,7 @@ public sealed class MachinePlayer
     private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
-            states.Values.Any(s => s.m_generator is not hkbClipGenerator { m_variableBindingSet: null } ||
+            states.Values.Any(s => MachineRuntime.Playback(s) is not hkbClipGenerator { m_variableBindingSet: null } ||
                 s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
             throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
     }

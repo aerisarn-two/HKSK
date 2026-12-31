@@ -22,7 +22,8 @@ public readonly record struct MovementTypeChange(MovementProfile Previous, Movem
 
 /// <summary>BCF2A6 callback. Source is the triggering wrapper. Read is the
 /// selected wrapper, or null if no lookup ran. A store need not send a message.</summary>
-public readonly record struct MovementTypeVisit(int Source, int? Read, bool Stored, MovementTypeChange? Message);
+public readonly record struct MovementTypeVisit(int Source, int? Read, bool Stored, MovementTypeChange? Message,
+    int? State = null);
 
 /// <summary>6B2320 → 6B5240. Keep one instance per NPC, updating Input
 /// before each manager pass. Names represent canonical interned keys.</summary>
@@ -56,24 +57,24 @@ public sealed class MovementTypeRuntime
     {
         if (Input.Blocked) return new(source, null, false, null);
         MovementProfile next = MovementProfile.Empty;
-        int? read = null;
+        int? read = null, sampled = null;
         if ((uint)selected < graphs.Length)
         {
             read = selected;
             var graph = graphs[selected];
             var words = graph.Player.GraphWords;
             int slot = words.IndexOf("iState");
-            int state = slot >= 0 ? words.Word(slot) : -1;
-            if ((uint)state < graph.MovementNames.Count && graph.MovementNames[state] is string name &&
+            if (slot >= 0) sampled = words.Word(slot);
+            if (sampled is int state && (uint)state < graph.MovementNames.Count && graph.MovementNames[state] is string name &&
                 types.TryGetValue(name, out var type))
                 next = type;
         }
         // 6B52EB compares only the fixed-string identity. In particular,
         // resampling SpeedMult alone does not replace the cached data.
-        if (Current.Name == next.Name) return new(source, read, false, null);
+        if (Current.Name == next.Name) return new(source, read, false, null, sampled);
         var previous = Current;
         Current = next.Name == null ? next : next with { Speeds = Adjust(next.Speeds, Input) };
-        return new(source, read, true, Input.HasMessageInterface ? new(previous, Current) : null);
+        return new(source, read, true, Input.HasMessageInterface ? new(previous, Current) : null, sampled);
     }
 
     private static MovementSpeeds Adjust(MovementSpeeds speeds, MovementTypeInput input)

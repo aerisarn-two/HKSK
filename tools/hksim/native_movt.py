@@ -1,7 +1,8 @@
 """Actor graph callback → selected iState → MOVT → MovementTypeChange."""
 import struct
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as x
+from native_machine import STATES
 from native_movement import bits
 from native_pump import schedule
 
@@ -50,6 +51,7 @@ class MovementTypes:
             self.names[key] = name
             keys.append(key)
         self.words = []
+        self.tagged = "tags" in config
         for j, w in enumerate(wrappers):
             project, graph = self.get(w+0x200, "QQ")
             slots, = self.get(graph+0xd8)
@@ -63,6 +65,20 @@ class MovementTypes:
             order = config["order"][j]
             put(project+0xe8, "Q8xI", table+64, len(order))
             put(table+64, f"{len(order)}Q", *(keys[k] for k in order))
+            if self.tagged:
+                # Direct C44D70 rewrite result: initial state is untagged.
+                # Run the actual listener vtables on entry/exit in the pump.
+                storage = arena+0x4400+512*j
+                put(graph+0x30, "Q", w)
+                put(w+0x1c0, "I4xQ", 4, storage)
+                put(self.words[-1], "i", 0)
+                for i, value in enumerate(config["tags"][j]):
+                    if value is None:
+                        continue
+                    state, = self.get(STATES+graph-0x131000+i*8)
+                    ptr = storage+128+64*i
+                    put(state+0x30, "QII", ptr, 1, 1)
+                    put(ptr, "QQ8xii", ptr+8, base+0x1a12bc8, value, 2)
         put(base+0x209a294, "I", 1)
         put(base+0x209a2a0, "Q", registry+256)
         put(base+0x209a2b0, "Q", registry)
@@ -78,6 +94,13 @@ class MovementTypes:
                       (self.stub+1, self.stub+2, *(base+r for r in
                        (0xbcedb0, 0x6b2320, 0xbccea0, 0xbd0560, 0x702560, 0x6b5355, 0x1573e0, 0xce3250, 0xce3510,
                         0xeb2360)))]
+        if self.tagged:
+            for ptr in self.words:
+                self.hooks.append(u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=ptr, end=ptr+3))
+
+    def write(self, u, access, at, size, value, _):
+        assert size == 4
+        self.writes.append([self.words.index(at), value])
 
     def get(self, at, fmt="Q"):
         return struct.unpack("<"+fmt, self.native.u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -99,6 +122,8 @@ class MovementTypes:
             assert (self.slot in self.calls) == (self.get(rcx+0x243, "B")[0] == 0)
         elif r == 0xbd0560:
             self.reads.append(self.wrappers.index(rcx))
+            if self.tagged:
+                self.sampled.append(self.get(self.words[self.reads[-1]], "i")[0])
         elif r == 0x702560:
             assert rcx == self.process
             self.stores.append(self.slot)
@@ -122,9 +147,13 @@ class MovementTypes:
         put = self.native.movement.put
         k = step+self.seed
         self.calls, self.reads, self.stores, self.sent = [], [], [], []
-        states = [(0, 0, 1, 2, -1, 3, 5, 1, 0, 2, 1)[(k+3*j) % 11] for j in range(2)]
-        for ptr, state in zip(self.words, states):
-            put(ptr, "i", state)
+        self.writes, self.sampled = [], []
+        if self.tagged:
+            states = [self.get(ptr, "i")[0] for ptr in self.words]
+        else:
+            states = [(0, 0, 1, 2, -1, 3, 5, 1, 0, 2, 1)[(k+3*j) % 11] for j in range(2)]
+            for ptr, state in zip(self.words, states):
+                put(ptr, "i", state)
         blocked, listener = k % 9 == 2, k % 7 != 5
         scale = (73, 100, 145)[k % 3]
         self.speed = (100, 0, -85.25, 117.5, 50)[k % 5]
@@ -141,7 +170,10 @@ class MovementTypes:
 
     def snapshot(self):
         assert self.get(self.manager+8, "I")[0] == 17
-        return dict(calls=self.calls, reads=self.reads, stores=self.stores, sent=self.sent, current=self.profile(self.current))
+        data = dict(calls=self.calls, reads=self.reads, stores=self.stores, sent=self.sent, current=self.profile(self.current))
+        if self.tagged:
+            data.update(writes=self.writes, sampled=self.sampled, after=[self.get(ptr, "i")[0] for ptr in self.words])
+        return data
 
     def close(self):
         for hook in self.hooks:
@@ -150,7 +182,7 @@ class MovementTypes:
             self.native.u.mem_write(ptr, data)
 
 
-def movement_types(native):
+def movement_types(native, tagged=False):
     for seed in range(24):
         types = [[(i+1)*17.75+j*3.125 for j in range(14)] for i in range(3)]
         overrides = [[i, [12.4+3.1*j+(j % 2)*35+i*6 for j in range(11)]] for i in (1, 2, 1)]
@@ -159,4 +191,9 @@ def movement_types(native):
                       order=[[0, 1, 2, 3], [2, 0, 3, 1]], exposed=[seed % 8 != 3, seed % 8 != 5],
                       payloads=None, first=seed % 3, mask=seed % 4, limits=[100, 100],
                       shared=False, mute=seed % 2 == 0, jobs=False)
-        yield dict(**config, rows=list(schedule(native, 900, .03125, .35, False, False, config)))
+        if tagged:
+            config.update(tags=[[None, 1, 3, 2], [None, 3, 2, 1]], exposed=[True, True])
+        rows = list(schedule(native, 900, .03125, .35, False, False, config))
+        if tagged:
+            assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
+        yield dict(**config, rows=rows)

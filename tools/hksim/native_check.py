@@ -905,6 +905,7 @@ def collect(native, args, output):
     result["zeroManager"] = list(embedded(native, zero=True))
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
+    result["taggedTypes"] = list(movement_types(native, tagged=True))
     from native_notify import notifications
     result["notifications"] = list(notifications(native))
     from native_actions import action_graphs
