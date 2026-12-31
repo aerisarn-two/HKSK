@@ -978,6 +978,63 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ChildFootTrackReachesOuterSolverBeforeASecondWriterOverridesIt()
+    {
+        var rig = new Skeleton { Name = "leg", Bones = [
+            new Bone("root", -1, BoneTransform.Identity), new Bone("hip", 0, BoneTransform.Identity),
+            new Bone("knee", 1, BoneTransform.Identity), new Bone("ankle", 2, BoneTransform.Identity)] };
+        BoneTransform At(float y, float z) => BoneTransform.Identity with { Translation = new(0, y, z) };
+        static hkbFootIkControlsModifier Writer(string name, float gain) => new()
+        {
+            m_enable = true, m_name = name, m_controlData = new() { m_gains = new() { m_onOffGain = gain } }
+        };
+        var child = Machine(new Edge { m_eventId = 12, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 } });
+        child.m_states[0].m_generator = new hkbClipGenerator { m_name = "rest" };
+        child.m_states[1].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "reach" }, m_modifier = Writer("inner", 1)
+        };
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = child,
+            m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
+                new hkbFootIkModifier
+                {
+                    m_enable = true, m_name = "probe", m_useTrackData = true,
+                    m_raycastDistanceUp = 16, m_raycastDistanceDown = 12,
+                    m_legs = [new()
+                    {
+                        m_hipIndex = 1, m_kneeIndex = 2, m_ankleIndex = 3, m_kneeAxisLS = Vector4.UnitX,
+                        m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
+                        m_minAnkleHeightMS = -10, m_maxAnkleHeightMS = 60,
+                        m_maxKneeAngleDegrees = 179, m_maxAnkleAngleDegrees = 60, m_ungroundedEvent = new() { m_id = -1 }
+                    }]
+                }, Writer("outer", .25f)] }
+        };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 4, FrameCount = 1, FrameDuration = 1,
+            Transforms = [At(0, 0), At(0, 22), At(4, -9), At(-4, -7)]
+        }), int.Parse, castFootRay: _ => null);
+        var first = player.Step(.1f, []);
+        Assert.Null(Assert.Single(first.Feet).InputTrack);
+        Assert.Empty(first.Feet[0].Queries);
+        var fade = player.Step(.25f, [12]);
+        Assert.Equal(["inner", "outer"], fade.FootWriters.Select(s => s.Modifier));
+        var probe = Assert.Single(fade.Feet);
+        Assert.Single(probe.Queries);
+        Assert.Equal(.25f, probe.InputTrack!.Fraction);
+        Assert.Equal(1, probe.InputTrack.Gains[0]);
+        Assert.Equal(1, fade.FinalFootTrack!.Fraction);
+        Assert.Equal(.25f, fade.FinalFootTrack.Gains[0]);
+        Assert.Null(player.Step(.25f, [], generateModifiers: false).FinalFootTrack);
+        Assert.Equal(.75f, Assert.Single(player.Step(.25f, []).Feet).InputTrack!.Fraction);
+        Assert.Equal(.25f, probe.InputTrack.Fraction);
+    }
+
+    [Fact]
     public void FootQueriesRunOncePerGenerationAndMissEventsReadThePreviousResult()
     {
         var rig = new Skeleton { Name = "leg", Bones = [

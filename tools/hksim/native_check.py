@@ -79,6 +79,7 @@ class Native:
             ("hkbKeyframeBonesModifier", 0x19e1648, 0xb16150, 0xad21e0, 0xad20e0),
             ("hkbGetUpModifier", 0x19e0830, 0xb0fe50, 0xb0fe70, 0xad20e0),
             ("hkbFootIkModifier", 0x19e0558, 0xb0aee0, 0xb0b0a0, 0xb0b2b0),
+            ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a710, 0xb0a750, 0xad20e0),
             ("BSRagdollContactListenerModifier", 0x1a03038, 0xbb1fa0, 0xbb2370, 0xbb1fc0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
@@ -98,6 +99,7 @@ class Native:
                                       (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
                                       (0x19de8b0, 12, 0xb04b30), (0x19de8b0, 1, 0xb04320),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
+                                      (0x19e03e8, 12, 0xb0a6a0),
                                       (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
                                       (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
@@ -174,6 +176,7 @@ class Native:
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
+                           (0xb0a6f8, 0xb0a580), (0xb0a739, 0xb27910), (0xb0a77f, 0xb27910),
                            (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
                            (0xb0d574, 0xa9dd40), (0xa9e219, 0xaa0a10), (0xa9e2f4, 0x3fa250),
                            (0xb0ba72, 0xb0d360), (0xb0c563, 0xaa4ee0), (0xb0b9ed, 0xaf0820),
@@ -285,7 +288,7 @@ class Native:
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x19db000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
-                       (0x19c2000, 0x19c4000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
+                       (0x19c2000, 0x19c5000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
                        (0x19cf000, 0x19d0000),
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
@@ -517,6 +520,8 @@ if __name__ == "__main__":
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
     result["footModifiers"] = list(native_foot.modifiers(native, args.stock))
+    result["footWriters"] = list(native_foot.writers(native))
+    result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)
         with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:

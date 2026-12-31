@@ -80,6 +80,12 @@ public sealed class Properties
         return _types.TryGetValue(name, out var type) && type == VariableType.VARIABLE_TYPE_BOOL;
     }
 
+    internal bool TryReal(string name, out float value)
+    {
+        value = AsReal(name);
+        return _types.TryGetValue(name, out var type) && type == VariableType.VARIABLE_TYPE_REAL;
+    }
+
     /// <summary>The value as a real, whatever it is declared as.</summary>
     public float AsReal(string name)
     {

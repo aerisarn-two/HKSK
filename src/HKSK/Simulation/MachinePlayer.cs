@@ -30,6 +30,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
     public FootSample[] Feet { get; init; } = [];
+    public FootControlSample[] FootWriters { get; init; } = [];
+    public FootControlTrack? FinalFootTrack { get; init; }
     public RagdollControls[] Drives { get; init; } = [];
     public RagdollControls? FinalDrives { get; init; }
     public GetUpSample[] GetUps { get; init; } = [];
@@ -307,10 +309,11 @@ public sealed class MachinePlayer
     /// predictionOffset only controls the movement visitor. Contact points
     /// reach the previous membership before external events are drained.
     /// Supply the current character-local pose for powered-to-rigid transitions.
-    /// An empty span models a reference-initialized character without writeback.</summary>
+    /// An empty span models a reference-initialized character without writeback.
+    /// A null footDriver represents no scene driver; an empty list is a driver with zero legs.</summary>
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null,
         bool generateModifiers = true, IReadOnlyList<RagdollContact>? contacts = null,
-        ReadOnlySpan<BoneTransform> characterPose = default)
+        ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
     {
         if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
@@ -328,6 +331,8 @@ public sealed class MachinePlayer
         modifierContext.DampingWrites.Clear();
         modifierContext.Twists.Clear();
         modifierContext.Feet.Clear();
+        modifierContext.FootWriters.Clear();
+        modifierContext.FootDriver = footDriver?.ToArray();
         modifierContext.Drives.Clear();
         modifierContext.GetUps.Clear();
         modifierContext.Contacts.Begin(contacts);
@@ -360,7 +365,7 @@ public sealed class MachinePlayer
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
-        var finalDrives = generateModifiers ? player.GenerateModifiers(characterPose) : null;
+        var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
@@ -376,7 +381,8 @@ public sealed class MachinePlayer
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
             Feet = modifierContext.Feet.ToArray(),
-            Drives = modifierContext.Drives.ToArray(), FinalDrives = finalDrives,
+            FootWriters = modifierContext.FootWriters.ToArray(), FinalFootTrack = tracks.Foot,
+            Drives = modifierContext.Drives.ToArray(), FinalDrives = tracks.Drives,
             GetUps = modifierContext.GetUps.ToArray(),
             Contacts = modifierContext.Contacts.Updates.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),

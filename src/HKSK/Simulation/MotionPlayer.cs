@@ -120,7 +120,7 @@ public sealed class MotionPlayer
         public ClipClock? Clock;
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
-        public RagdollControls? Controls;
+        public ModifierTracks Controls;
         public BoneTransform[]? SourcePose, SavedPose;
         public bool CapturePose;
         public GraphClock[]? SeekClocks;
@@ -210,14 +210,14 @@ public sealed class MotionPlayer
     private BoneTransform[] CharacterPose(ReadOnlySpan<BoneTransform> pose) =>
         pose.IsEmpty ? Rig.Bones.Select(b => b.ReferencePose).ToArray() : pose.ToArray();
 
-    internal RagdollControls? GenerateModifiers(ReadOnlySpan<BoneTransform> characterPose = default)
+    internal ModifierTracks GenerateModifiers(ReadOnlySpan<BoneTransform> characterPose = default)
     {
         // ACF9EF visits surviving wrappers in active-record order, even
         // when their events are suppressed or their pose weight is zero.
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
-            layer.Controls = layer.Nested?.Player.GenerateModifiers(characterPose);
+            layer.Controls = layer.Nested?.Player.GenerateModifiers(characterPose) ?? default;
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
@@ -236,8 +236,10 @@ public sealed class MotionPlayer
         for (int i = 1; i < layers.Count; i++)
         {
             var layer = layers[i];
-            result = RagdollControls.Transition(result, layer.Controls, (float)layer.Weight);
-            if (result?.ReplacedSourcePose != true) continue;
+            float weight = (float)layer.Weight;
+            result = new(RagdollControls.Transition(result.Drives, layer.Controls.Drives, weight),
+                FootControls.Transition(result.Foot, layer.Controls.Foot, weight));
+            if (result.Drives?.ReplacedSourcePose != true) continue;
             layer.SourcePose = layer.SavedPose ?? CharacterPose(characterPose);
             layer.CapturePose = layer.SavedPose == null;
         }

@@ -32,7 +32,7 @@ def allocator(native):
             origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
             twist = length == 144 and origin == 0xb196ca
-            foot = length == 240 and origin == 0xb0d567
+            foot = (length, origin) in ((240, 0xb0d567), (176, 0xb0a6e4))
             # 59575: matching utility, temporary clip clone and dense
             # generator output from 58472 via the AA3A10 header.
             matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272),

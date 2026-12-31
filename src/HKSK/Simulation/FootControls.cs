@@ -1,14 +1,43 @@
 using System.Numerics;
+using HKSK.Engine;
+using HKX2;
 
 namespace HKSK.Simulation;
 
 public readonly record struct LegFeedback(Vector4 GroundPosition, float VerticalError, bool Hit, bool Planted);
 public sealed record FootControlTrack(float[] Gains, float Fraction);
 public sealed record FootControl(bool Enabled, float[] Gains, LegFeedback[] Legs);
+public sealed record FootControlSample(string Generator, string Modifier, FootControlTrack Track, LegFeedback[] Legs);
 
 /// <summary>AE 59309 / 60056: control generation and feedback, not scene IK.</summary>
 public static class FootControls
 {
+    /// <summary>Track 11 through a blending transition. Fraction is not a second gain weight.</summary>
+    public static FootControlTrack? Transition(FootControlTrack? from, FootControlTrack? to, float weight)
+    {
+        if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weight));
+        if (from is not { Fraction: > 0 }) from = null;
+        if (to is not { Fraction: > 0 }) to = null;
+        if (from == null && to == null) return null;
+        if (from is { Gains.Length: not 12 } || to is { Gains.Length: not 12 })
+            throw new ArgumentException("Expected 12 foot IK gains.");
+        float left = 1 - weight;
+        float fraction = (from?.Fraction ?? 0) * left + (to?.Fraction ?? 0) * weight;
+        if (fraction == 0) return null;
+        float inverse = 1 / ((from != null ? left : 0) + (to != null ? weight : 0));
+        var gains = new float[12];
+        for (int i = 0; i < gains.Length; i++)
+            gains[i] = ((from?.Gains[i] ?? 0) * left + (to?.Gains[i] ?? 0) * weight) * inverse;
+        return new(gains, fraction);
+    }
+
+    internal static void CopyFeedback(Span<LegFeedback> legs, ReadOnlySpan<LegFeedback> driver)
+    {
+        int count = Math.Min(legs.Length, driver.Length);
+        driver[..count].CopyTo(legs);
+        legs[count..].Clear();
+    }
+
     public static FootControlTrack Apply(FootControlTrack child, IEnumerable<FootControl> modifiers,
         ReadOnlySpan<LegFeedback> driver, float timeOffset = 0)
     {
@@ -19,9 +48,67 @@ public static class FootControls
             if (!m.Enabled) continue;
             if (m.Gains.Length != 12) throw new ArgumentException("Expected 12 foot IK gains.");
             result = new((float[])m.Gains.Clone(), 1);
-            for (int i = 0; i < m.Legs.Length; i++)
-                m.Legs[i] = i < driver.Length ? driver[i] : default;
+            CopyFeedback(m.Legs, driver);
         }
         return result;
+    }
+}
+
+internal sealed class FootControlRuntime
+{
+    private readonly LegFeedback[] legs;
+    private readonly int[] signals;
+    private readonly float[] gains;
+    private readonly int[] indices;
+    internal const string Prefix = "controlData/gains/";
+    private static readonly string[] Names = [
+        "onOffGain", "groundAscendingGain", "groundDescendingGain", "footPlantedGain", "footRaisedGain",
+        "footUnlockGain", "worldFromModelFeedbackGain", "errorUpDownBias", "alignWorldFromModelGain",
+        "hipOrientationGain", "maxKneeAngleDifference", "ankleOrientationGain"];
+
+    public FootControlRuntime(hkbFootIkControlsModifier node, bool cloned, Func<string, VariableType, int> bind,
+        Dictionary<string, float> properties)
+    {
+        // B0A6B0 retains an unbound original. The bound clone constructor at
+        // B0A580 copies the gains but iterates its own initially empty leg array.
+        var rows = cloned && node.m_variableBindingSet != null ? [] : node.m_legs;
+        if (rows.Any(l => l.m_ungroundedEvent is { m_payload: not null } or { m_id: < -1 }))
+            throw new NotSupportedException($"Invalid foot control event on {node.m_name}.");
+        legs = rows.Select(l => new LegFeedback(l.m_groundPosition, l.m_verticalError, l.m_hitSomething, l.m_isPlantedMS)).ToArray();
+        signals = rows.Select(l => l.m_ungroundedEvent?.m_id ?? -1).ToArray();
+        var g = node.m_controlData.m_gains;
+        gains = [g.m_onOffGain, g.m_groundAscendingGain, g.m_groundDescendingGain, g.m_footPlantedGain,
+            g.m_footRaisedGain, g.m_footUnlockGain, g.m_worldFromModelFeedbackGain, g.m_errorUpDownBias,
+            g.m_alignWorldFromModelGain, g.m_hipOrientationGain, g.m_maxKneeAngleDifference, g.m_ankleOrientationGain];
+        indices = new int[gains.Length];
+        for (int i = 0; i < indices.Length; i++)
+        {
+            string path = Prefix + Names[i];
+            indices[i] = bind(path, VariableType.VARIABLE_TYPE_REAL);
+            if (!properties.Remove(path, out float value)) continue;
+            if (indices[i] != -1) throw new NotSupportedException($"Duplicate gain input {path}.");
+            gains[i] = value;
+        }
+    }
+
+    public void ReadDriver(LegFeedback[]? driver, bool generate)
+    {
+        // B0A710 and B0A750 keep the previous fields if the driver is absent.
+        // B0A8D0 still calls B27910 with zero rows during generation.
+        if (driver != null || generate) FootControls.CopyFeedback(legs, driver);
+    }
+
+    public void Raise(Queue<int> events)
+    {
+        for (int i = 0; i < legs.Length; i++)
+            if (signals[i] >= 0 && legs[i] is { Planted: true, Hit: false }) events.Enqueue(signals[i]);
+    }
+
+    public FootControlSample Generate(string wrapper, string name, Variables words)
+    {
+        var values = gains.ToArray();
+        for (int i = 0; i < values.Length; i++)
+            if (indices[i] >= 0) values[i] = words.Real(indices[i]);
+        return new(wrapper, name, new(values, 1), legs.ToArray());
     }
 }

@@ -1592,6 +1592,25 @@ internal static class NativeComparison
         }
     }
 
+    private static MachinePlayer WrapperPlayer(hkbGenerator child, Variables words, int? boneCount = null,
+        Properties? properties = null)
+    {
+        var rig = new Skeleton { Name = "controls", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var sm = new hkbStateMachine
+        {
+            m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
+            m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+            m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
+            m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+            m_states = [new() { m_enable = true, m_generator = child }]
+        };
+        return new(sm, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
+    }
+
     private static void Drives(JsonElement cases, Action<string, double, double, double> check)
     {
         static IEnumerable<hkbModifier> Modifiers(JsonElement test) =>
@@ -1606,23 +1625,10 @@ internal static class NativeComparison
             int n = test.GetProperty("count").GetInt32();
             if (test.TryGetProperty("wrappers", out var rows))
             {
-                var rig = new Skeleton { Name = "drives", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
                 hkbGenerator child = new hkbClipGenerator { m_name = "rest" };
                 foreach (var modifier in Modifiers(test))
                     child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
-                var sm = new hkbStateMachine
-                {
-                    m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
-                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
-                    m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
-                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
-                    m_states = [new() { m_enable = true, m_generator = child }]
-                };
-                var player = new MachinePlayer(sm, Variables.Empty, g => new(g.m_name, rig, new()
-                {
-                    Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
-                    Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-                }), int.Parse, ragdollBoneCount: n);
+                var player = WrapperPlayer(child, Variables.Empty, n);
                 var step = player.Step(.1f, []);
                 if (step.Drives.Length != rows.GetArrayLength() || step.Drives[^1] != step.FinalDrives)
                     throw new InvalidDataException("Unexpected wrapper output count or final track.");
@@ -2297,8 +2303,6 @@ internal static class NativeComparison
         }
         foreach (var row in data.GetProperty("modifiers").EnumerateArray())
         {
-            static LegFeedback Leg(JsonElement a) => new(new(a[0].GetSingle(), a[1].GetSingle(),
-                a[2].GetSingle(), a[3].GetSingle()), a[4].GetSingle(), a[5].GetInt32() != 0, a[6].GetInt32() != 0);
             int enabled = row.GetProperty("enabled").GetInt32();
             var modifiers = row.GetProperty("gains").EnumerateArray().Select((g, i) =>
                 new FootControl((enabled & (1 << i)) != 0, g.Deserialize<float[]>()!, new LegFeedback[4])).ToArray();
@@ -2340,6 +2344,7 @@ internal static class NativeComparison
         }
         FootTargets(data.GetProperty("footTargets").EnumerateArray(), Check);
         FootModifiers(data.GetProperty("footModifiers"), Check);
+        FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -2365,8 +2370,88 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 274 : 264) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 279 : 269) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static LegFeedback Leg(JsonElement a) => new(new(a[0].GetSingle(), a[1].GetSingle(),
+        a[2].GetSingle(), a[3].GetSingle()), a[4].GetSingle(), a[5].GetInt32() != 0, a[6].GetInt32() != 0);
+
+    private static hkbFootIkGains Gains(float[] g) => new()
+    {
+        m_onOffGain = g[0], m_groundAscendingGain = g[1], m_groundDescendingGain = g[2],
+        m_footPlantedGain = g[3], m_footRaisedGain = g[4], m_footUnlockGain = g[5],
+        m_worldFromModelFeedbackGain = g[6], m_errorUpDownBias = g[7], m_maxKneeAngleDifference = g[10],
+        m_alignWorldFromModelGain = g[8], m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
+    };
+
+    private static void FootWriters(JsonElement cases, JsonElement transitions, Action<string, double, double, double> check)
+    {
+        static hkbVariableInfo Real() => new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_REAL };
+        foreach (var spec in cases.EnumerateArray())
+        {
+            var writer = new hkbFootIkControlsModifier
+            {
+                m_enable = true, m_controlData = new() { m_gains = Gains(spec[2].Deserialize<float[]>()!) },
+                m_legs = Enumerable.Range(0, spec[1].GetInt32()).Select(i =>
+                    new hkbFootIkControlsModifierLeg { m_ungroundedEvent = new() { m_id = 30+i } }).ToArray()
+            };
+            if (spec[0].GetBoolean())
+            {
+                string[] paths = ["onOffGain", "worldFromModelFeedbackGain", "alignWorldFromModelGain", "ankleOrientationGain"];
+                writer.m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = paths.Select((path, i) => new hkbVariableBindingSetBinding
+                    {
+                        m_memberPath = "controlData/gains/" + path, m_bitIndex = -1,
+                        m_variableIndex = i == 3 ? 0 : i, m_bindingType = (sbyte)(i == 3 ? 1 : 0)
+                    }).ToArray()
+                };
+            }
+            var words = Variables.Of(new hkbBehaviorGraph { m_data = new()
+            {
+                m_stringData = new() { m_characterPropertyNames = ["ankle"] },
+                m_characterPropertyInfos = [Real()], m_variableInfos = [Real(), Real(), Real()]
+            }});
+            var properties = Properties.Of(new hkbCharacterData
+            {
+                m_stringData = new() { m_characterPropertyNames = ["other", "ankle"] },
+                m_characterPropertyInfos = [Real(), Real()],
+                m_characterPropertyValues = new() { m_wordVariableValues = [new(), new() { m_value = 0x3f200000 }] }
+            });
+            var machine = WrapperPlayer(new hkbModifierGenerator
+            {
+                m_modifier = writer, m_generator = new hkbClipGenerator { m_name = "stand" }
+            }, words, properties: properties);
+            foreach (var row in spec[3].EnumerateArray())
+            {
+                for (int i = 0; i < row[1].GetArrayLength(); i++) words.Set(i, row[1][i].GetSingle());
+                var step = machine.Step(1f/30, [], footDriver: row[0].ValueKind == JsonValueKind.Null ? null :
+                    row[0].EnumerateArray().Select(Leg).ToArray());
+                var sample = step.FootWriters.Single();
+                if (step.FinalFootTrack != sample.Track || sample.Track.Fraction != 1)
+                    throw new InvalidDataException("Missing foot control track.");
+                check("B0A750 foot requests", step.After.Select(e => e.EventId).SequenceEqual(
+                    row[2].Deserialize<int[]>()!) ? 1 : 0, 1, 0);
+                check("B27910 feedback array", sample.Legs.SequenceEqual(row[4].EnumerateArray().Select(Leg)) ? 1 : 0, 1, 0);
+                for (int i = 0; i < 12; i++) check("B27890 gains", sample.Track.Gains[i], row[3][i].GetSingle(), 0);
+            }
+        }
+        static FootControlTrack? Track(JsonElement row) => row.ValueKind == JsonValueKind.Null ? null :
+            new(row[1].Deserialize<float[]>()!, row[0].GetSingle());
+        foreach (var spec in transitions.EnumerateArray())
+        {
+            var source = Track(spec[0]);
+            foreach (var step in spec[1].EnumerateArray())
+            {
+                source = FootControls.Transition(source, Track(step[0]), step[1].GetSingle());
+                var expected = Track(step[2]);
+                check("59952 foot fraction", source?.Fraction ?? 0, expected?.Fraction ?? 0, 0);
+                if (expected != null)
+                    for (int i = 0; i < 12; i++) check("59952 foot gain", source!.Gains[i], expected.Gains[i], 0);
+            }
+        }
     }
 
     private static void FootModifiers(JsonElement cases, Action<string, double, double, double> check)
@@ -2381,13 +2466,7 @@ internal static class NativeComparison
                 m_legs = [], m_lockFeetWhenPlanted = spec[1].GetBoolean(), m_useCharacterUpVector = !spec[1].GetBoolean(),
                 m_useTrackData = spec[5].GetBoolean(),
                 m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34,
-                m_gains = new()
-                {
-                    m_onOffGain = g[0], m_groundAscendingGain = g[1], m_groundDescendingGain = g[2],
-                    m_footPlantedGain = g[3], m_footRaisedGain = g[4], m_footUnlockGain = g[5],
-                    m_worldFromModelFeedbackGain = g[6], m_errorUpDownBias = g[7], m_maxKneeAngleDifference = g[10],
-                    m_alignWorldFromModelGain = g[8], m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
-                }
+                m_gains = Gains(g)
             };
             var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
             if (spec.GetArrayLength() == 11)

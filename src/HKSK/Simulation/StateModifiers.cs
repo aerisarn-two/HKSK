@@ -25,6 +25,8 @@ public readonly record struct ModifierEnable(string Modifier, EnableOperation Op
 public readonly record struct ExpressionUpdate(string Modifier, int Statement, int ResultBits,
     string? Variable, int? Word, int? Raised, bool Suppressed);
 
+internal readonly record struct ModifierTracks(RagdollControls? Drives, FootControlTrack? Foot);
+
 /// <summary>One activation of a state-local modifier generator. The saved nodes are immutable.</summary>
 internal sealed class StateModifiers
 {
@@ -34,6 +36,7 @@ internal sealed class StateModifiers
     public int Depth { get; }
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls, inherited;
+    private FootControlTrack? footTrack;
     private BoneTransform[]? childPose;
     private BoneTransform[]? solvedPose;
     private BoneTransform childWorld;
@@ -59,6 +62,7 @@ internal sealed class StateModifiers
             if (!ExclusiveNodes.Add(node))
                 throw new NotSupportedException($"Expected distinct modifiers: {node.m_name}.");
             var bindings = new Dictionary<string, int>();
+            var gainProperties = new Dictionary<string, float>();
             bool? property = null;
             if (node.m_variableBindingSet is { } set)
             {
@@ -76,6 +80,16 @@ internal sealed class StateModifiers
                             !context.Properties.TryBool(name, out bool value))
                             throw new NotSupportedException($"Unresolved BOOL property on {node.m_name}.enable.");
                         property = value;
+                        continue;
+                    }
+                    if (node is hkbFootIkControlsModifier &&
+                        b.m_bindingType == (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY &&
+                        b.m_memberPath.StartsWith(FootControlRuntime.Prefix, StringComparison.Ordinal))
+                    {
+                        if (context == null || words.PropertyNameOf(b.m_variableIndex) is not { } gain ||
+                            words.PropertyTypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL ||
+                            !context.Properties.TryReal(gain, out float real) || !gainProperties.TryAdd(b.m_memberPath, real))
+                            throw new NotSupportedException($"Unresolved REAL property on {node.m_name}.{b.m_memberPath}.");
                         continue;
                     }
                     if (b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
@@ -152,6 +166,21 @@ internal sealed class StateModifiers
                 case BSRagdollContactListenerModifier listener when !bound && node.m_enable && context?.Cloned == true:
                     actions = context.Contacts.Bind(listener, events);
                     break;
+                case hkbFootIkControlsModifier writer when context != null && !context.SkipGenerate(node):
+                {
+                    var operation = new FootControlRuntime(writer, context.Cloned, Binding, gainProperties);
+                    actions += (pass, _, suppressed, _) =>
+                    {
+                        if (pass == ModifierPass.Deactivate) return;
+                        operation.ReadDriver(context.FootDriver, pass == ModifierPass.Generate);
+                        if (pass == ModifierPass.Update && !suppressed) operation.Raise(events);
+                        if (pass != ModifierPass.Generate) return;
+                        var sample = operation.Generate(wrapper.m_name, node.m_name, words);
+                        footTrack = sample.Track;
+                        context.FootWriters.Add(sample);
+                    };
+                    break;
+                }
                 case hkbFootIkModifier foot:
                 {
                     if (context?.CastFootRay is not { } cast || rig == null || !context.Cloned)
@@ -167,7 +196,7 @@ internal sealed class StateModifiers
                         {
                             var pose = childPose!.ToArray();
                             Modify(pose);
-                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld, cast, context.FootScratch);
+                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld, cast, context.FootScratch, footTrack);
                             // Cache the entire ordered prefix. Snapshots must never cast again.
                             solvedPose = pose;
                             twists.Clear();
@@ -502,10 +531,11 @@ internal sealed class StateModifiers
                 default:
                     throw new NotSupportedException($"Unsupported modifier {node.GetType().Name}: {node.m_name}.");
             }
-            if (bindings.Count != 0)
-                throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
+            if (bindings.Count != 0 || gainProperties.Count != 0)
+                throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.Concat(gainProperties.Keys).First()}.");
             bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbKeyframeBonesModifier
-                or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier;
+                or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier
+                or hkbFootIkControlsModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
@@ -570,10 +600,12 @@ internal sealed class StateModifiers
         }
     }
 
-    public RagdollControls? Generate(BoneTransform[]? local = null, BoneTransform world = default,
-        RagdollControls? childControls = null)
+    public ModifierTracks Generate(BoneTransform[]? local = null, BoneTransform world = default,
+        ModifierTracks childControls = default)
     {
-        inherited = inner?.Generate(local, world, childControls) ?? childControls;
+        var child = inner?.Generate(local, world, childControls) ?? childControls;
+        inherited = child.Drives;
+        footTrack = child.Foot;
         twists.Clear();
         solvedPose = null;
         controls = null;
@@ -582,7 +614,7 @@ internal sealed class StateModifiers
         childWorld = world;
         root.Generate();
         childPose = null;
-        return controls ?? inherited;
+        return new(controls ?? inherited, footTrack);
     }
 
     public void Modify(Span<BoneTransform> pose)

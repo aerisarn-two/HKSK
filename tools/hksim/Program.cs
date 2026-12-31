@@ -84,6 +84,9 @@ try
         throw new InvalidDataException("randomState requires machine event replay.");
     if (plan.FootPlaneZ.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("footPlaneZ requires machine event replay.");
+    if (plan.FootDriver != null && (plan.Events == null || plan.Subtree ||
+        plan.FootDriver.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null)))
+        throw new InvalidDataException("footDriver requires in-range steps in a saved machine replay.");
     if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
         (plan.Events == null || plan.Subtree || plan.SpeedCache != null && plan.PassThroughSpeed))
         throw new InvalidDataException("Use either speedCache or passThroughSpeed with machine event replay.");
@@ -230,6 +233,8 @@ try
         coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
         if (plan.FootPlaneZ.HasValue)
             coverage.assumptions.Add($"Foot modifier queries intersect a fixed plane at Z={plan.FootPlaneZ}; all filters accepted");
+        if (plan.FootDriver != null)
+            coverage.assumptions.Add("Foot controls read externally supplied scene-driver feedback on the listed steps");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
         if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
         if (plan.PassThroughSpeed) coverage.assumptions.Add("Speed sampler passes goalSpeed through");
@@ -361,7 +366,7 @@ try
                         twists = step?.Twists ?? [],
                         feet = (step?.Feet ?? []).Select(f => new
                         {
-                            f.Modifier, f.Delta, f.Offset, f.Limits, f.Result.Error, f.Result.Legs,
+                            f.Modifier, f.Delta, f.Offset, f.Limits, f.InputTrack, f.Result.Error, f.Result.Legs,
                             errorTranslation = XYZ(f.Result.ErrorTranslation),
                             groundRotation = new[] { f.Result.GroundRotation.X, f.Result.GroundRotation.Y,
                                 f.Result.GroundRotation.Z, f.Result.GroundRotation.W },
@@ -373,6 +378,16 @@ try
                                 fraction = q.Hit?.Fraction, normal = q.Hit is { } hit ? XYZ(hit.Normal) : null
                             })
                         }),
+                        footWriters = (step?.FootWriters ?? []).Select(w => new
+                        {
+                            w.Generator, w.Modifier, w.Track,
+                            legs = w.Legs.Select(l => new
+                            {
+                                groundPosition = new[] { l.GroundPosition.X, l.GroundPosition.Y, l.GroundPosition.Z, l.GroundPosition.W },
+                                l.VerticalError, l.Hit, l.Planted
+                            })
+                        }),
+                        finalFootTrack = step?.FinalFootTrack,
                         drives = step?.Drives ?? [], finalDrives = step?.FinalDrives,
                         contacts = step?.Contacts ?? [],
                         getUps = (step?.GetUps ?? []).Select(g => new
@@ -400,7 +415,8 @@ try
                 float dt = 1f / plan.Hz;
                 step = machine.Step(dt, events.GetValueOrDefault(frame) ?? [],
                     plan.Agent == null ? null : dt - plan.Agent.Lag,
-                    contacts: plan.Contacts?.GetValueOrDefault(frame)?.Select(c => c.Read()).ToArray());
+                    contacts: plan.Contacts?.GetValueOrDefault(frame)?.Select(c => c.Read()).ToArray(),
+                    footDriver: plan.FootDriver?.GetValueOrDefault(frame)?.Select(l => l.Read()).ToArray());
                 depth = Math.Max(depth, step.PeakDepth);
             }
             while (next < changes.Length && changes[next].Frame == frame)
@@ -513,6 +529,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public Dictionary<int, ContactInput[]>? Contacts { get; init; }
     public float? FootPlaneZ { get; init; }
+    public Dictionary<int, FootDriverInput[]>? FootDriver { get; init; }
     public uint? RandomState { get; init; }
     public string? SpeedCache { get; init; }
     public bool PassThroughSpeed { get; init; }
@@ -526,6 +543,13 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Surface? Skin { get; init; }
     public string[] Supports { get; init; } = [];
     public Dictionary<string, Input> Inputs { get; init; } = [];
+}
+internal readonly record struct FootDriverInput([property: JsonRequired] float[] GroundPosition,
+    [property: JsonRequired] float VerticalError, [property: JsonRequired] bool Hit, [property: JsonRequired] bool Planted)
+{
+    public LegFeedback Read() => GroundPosition is [var x, var y, var z, var w] && GroundPosition.All(float.IsFinite)
+        && float.IsFinite(VerticalError) ? new(new(x, y, z, w), VerticalError, Hit, Planted)
+        : throw new InvalidDataException("Expected four finite groundPosition components and a finite verticalError.");
 }
 internal readonly record struct ContactInput([property: JsonRequired] int A, [property: JsonRequired] int B,
     [property: JsonRequired] float Distance)

@@ -286,6 +286,7 @@ numbered by.
 For temporal playback, pass `properties: Properties.Of(characterData)`
 to `MachinePlayer`. The Skyrim adapter does this when it opens a machine.
 `enable` accepts a character BOOL on a modifier list or a supported leaf.
+Foot control gains also accept REAL properties.
 The graph supplies the property **name and type**, the character supplies
 the value. For example, `IsDeer` moves from graph slot 5 to character
 slot 6; `IsCow` moves from 3 to 16. An unresolved property is an error.
@@ -487,6 +488,34 @@ receive 11.25, 7.5, 3 and about 0.857 degrees. `MachinePlayer` captures
 each angle in modifier order and applies it to the child pose before
 transition blending. Repeated snapshots neither advance the filter nor
 accumulate extra rotation. Only complete skeletal poses are supported.
+
+#### Foot control tracks
+
+`hkbFootIkControlsModifier` writes twelve gains to track 11 at `B27890`
+and sets the fraction to one. Each wrapper inherits its child's track;
+writers replace it in list order. A solver sees only the writers that
+precede it on its own output. `FootControls.Transition` combines the two
+fractions using the curved pose weights. It normalizes the gains by the
+sum of the weights with tracks present, **without** multiplying those
+weights by the fractions again. This distinction matters after an
+interruption. `MachineFrame.FootWriters` retains intermediate writes and
+`FinalFootTrack` reports the composed output.
+
+The scene driver supplies leg feedback separately. `B0A710` and `B0A750`
+refresh the leg rows at activation and update if the driver exists.
+Update requests the configured ungrounded events for planted misses in
+leg order. `B0A8D0` refreshes the rows again during generation, clearing
+them if no driver is present. `B27910` zeroes missing rows for a short
+driver. `MachinePlayer.Step(footDriver: ...)` accepts one sample per
+update, stable through generation. The ray callback used for placement
+does not supply these rows.
+
+An unbound control retains its original pointer at `B0A6B0`. A control
+with a binding set instead takes `B0A580`: the constructor copies all
+twelve gains but initializes an empty leg array. The clone can write
+track 11 even though it has no leg rows to raise events from. Replay
+accepts graph and character REAL inputs below `controlData/gains/`.
+Vector output bindings and shared active control nodes are unsupported.
 
 #### Foot support queries
 

@@ -285,6 +285,119 @@ def dragon(native, archive, caster, read, calls, hits):
         yield [count, bool(lock), settings, reference, rows, False, [], parents, distances, mask, fields]
 
 
+def writers(native):
+    """Clone, activate, update and generate a track-11 writer with changing driver feedback."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT, NODE, INPUTS
+    from native_machine import STUB, QUEUE
+    from native_blender import bind_reals
+    from native_properties import install
+    native.u.mem_map(0x920000, 0x2000)
+    for bound, count in itertools.product((False, True), (0, 2, 4)):
+        t = Tracks(native, [IDENTITY])
+        put, u = t.put, t.u
+        source, legs, graph, driver = 0x138010, 0x138400, 0x131000, 0x13a000
+        def read(p, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+        put(STUB+32, "Q", native.machine_scratch)
+        put(source, "Q", native.base+0x19e03e8)
+        put(source+66, "B5xB", 2, 1)
+        gains = [(j+1)*.063 for j in range(12)]
+        put(source+80, "12fQii", *gains, legs, count, count)
+        for j in range(count):
+            put(legs+48*j+16, "i", 30+j)
+        if bound:
+            put(source+16, "Q", 0x139400)
+        native.call(0xb0a6a0, source, CONTEXT)
+        node = u.reg_read(x.UC_X86_REG_RAX)
+        assert (node != source) == bound and read(node+80, "12f") == read(source+80, "12f")
+        data, n = read(node+128, "Qi")
+        assert n == (0 if bound else count)
+        t.graph([node])
+        put(graph+0x88, "Q", graph+0x600)
+        put(CONTEXT+8, "Q", graph)
+        put(CONTEXT+24, "Q", QUEUE)
+        put(QUEUE, "QI", QUEUE+64, 32)
+        put(NODE+72, "Q", node)
+        put(INPUTS, "Q", OUTPUT)
+        put(node+0x28, "B", 1)
+        if bound:
+            words, _ = bind_reals(put, graph, [node], [[80, 104, 112, 124]])
+            # Last field uses a behavior-local property at index 0, mapped to character index 1.
+            put(0x139400+64+3*40+28, "ibB", 0, -1, 1)
+            install(native, graph, dict(local=["ankle"], localTypes=[4],
+                    character=[["other", "ankle"], [0, 0x3f200000], [4, 4]]))
+        rows = []
+        for i, size in enumerate((2, 4, 1, 0, -1, 5, 2, -1)):
+            feedback = [[i, j, -j, 1, i*.25+j, int(j%2 == 1), int(i%2 == 0)] for j in range(size)]
+            put(CHARACTER+64, "Q", driver if size >= 0 else 0)
+            put(driver+16, "Qii", driver+64, max(size, 0), 5)
+            for j, leg in enumerate(feedback):
+                put(driver+64+48*j, "4f24xfBB", *leg)
+            values = [i*.1, .6, .05*i] if bound else []
+            if bound:
+                put(words, "3f", *values)
+            if i == 0:
+                native.call(0xb0a710, node, CONTEXT)
+            put(QUEUE+12, "3i", 0, 0, 0)
+            native.call(0xb0a750, node, CONTEXT, xmm2=1/30)
+            events = [read(QUEUE+64+24*j, "i")[0] for j in range(read(QUEUE+20, "i")[0])]
+            p = OUTPUT+16
+            put(OUTPUT, "Q", p)
+            put(p, "II", 512, 12)
+            put(p+192, "4hf", 12, 12, 256, 4, 0)
+            native.offset(0)
+            native.call(0xb03d40, NODE, CONTEXT, INPUTS, OUTPUT)
+            assert read(p+200, "f") == (1,)
+            if bound:
+                assert [read(p+256+4*j, "f")[0] for j in (0, 6, 8)] == list(read(words, "3f"))
+                assert read(p+256+44, "f") == (.625,)
+            rows.append([feedback if size >= 0 else None, values, events, read(p+256, "12f"),
+                         [read(data+48*j, "4f16xfBB") for j in range(n)]])
+        yield [bound, count, gains, rows]
+    native.u.mem_unmap(0x920000, 0x2000)
+
+
+def transitions(native):
+    """Real 58472 outputs through successive 59952 effects and a separate 59309 output."""
+    from native_tracks import Tracks, IDENTITY, CONTEXT, OUTPUT, NODE, INPUTS
+    from native_machine import STUB
+    from native_ragdoll import sample, transition
+    empty = sample(native, 3, [dict(kind="key", indices=[], enable=False)], raw=True)
+    def decode(blob):
+        size, count, start, stride, fraction = struct.unpack_from("<4hf", blob, 192)
+        assert (size, count, stride) == (12, 12, 4)
+        return [fraction, struct.unpack_from("<12f", blob, start)] if fraction else None
+    def wrap(blob, gains):
+        t = Tracks(native, [IDENTITY])
+        put, node = t.put, 0x138010
+        t.graph([node])
+        put(STUB+32, "Q", native.machine_scratch)
+        put(native.stack+40, "3Q", 0, 21, 0)
+        native.call(0xad8310, OUTPUT, 3, 3, 0)
+        put(INPUTS, "Q", OUTPUT+16)
+        put(OUTPUT+16, "Q", OUTPUT+32)
+        native.u.mem_write(OUTPUT+32, blob)
+        put(NODE+72, "Q", node)
+        put(node, "Q", native.base+0x19e03e8)
+        put(node+66, "B5xB", 2, int(gains is not None))
+        if gains:
+            put(node+80, "12f", *gains)
+        native.offset(0)
+        native.call(0xb03d40, NODE, CONTEXT, INPUTS, OUTPUT)
+        base, = struct.unpack("<Q", native.u.mem_read(OUTPUT, 8))
+        return bytes(native.u.mem_read(base, len(blob)))
+    bank = [empty] + [wrap(empty, [(i+1)*.192+j*.033 for j in range(12)]) for i in range(3)]
+    for a, b, weight in itertools.product(range(4), range(4), (0, .0001, .1, .25, .6, .99, 1)):
+        data, steps = bank[a], []
+        for j, w in ((b, weight), ((b+1)%4, .333), (a, .75)):
+            data, _ = transition(native, 3, data, bank[j], w)
+            inherited = wrap(data, None)
+            assert decode(inherited) == decode(data)
+            data = inherited
+            steps.append([decode(bank[j]), w, decode(data)])
+        yield [decode(bank[a]), steps]
+
+
 def modifiers(native, archive=None):
     """Run the actual modifier's activate, update and modify slots over dense local poses."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT

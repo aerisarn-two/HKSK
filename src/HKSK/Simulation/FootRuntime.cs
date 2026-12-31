@@ -6,7 +6,10 @@ namespace HKSK.Simulation;
 
 public readonly record struct FootQuery(FootRay Ray, FootRayHit? Hit);
 public sealed record FootSample(string Modifier, float Delta, float Offset, float[] Limits,
-    FootQuery[] Queries, FootFrame Result);
+    FootQuery[] Queries, FootFrame Result)
+{
+    public FootControlTrack? InputTrack { get; init; }
+}
 
 /// <summary>One graph record. Update reads the last completed generation, even if a job was skipped.</summary>
 internal sealed class FootRuntime
@@ -60,7 +63,7 @@ internal sealed class FootRuntime
     }
 
     public FootSample Generate(BoneTransform[] pose, BoneTransform world, Func<FootRay, FootRayHit?> cast,
-        FootProbeScratch? scratch)
+        FootProbeScratch? scratch, FootControlTrack? track)
     {
         float shift = offset < 0 ? 0 : words.Real(offset);
         float[] limits = new float[legs.Length];
@@ -72,10 +75,10 @@ internal sealed class FootRuntime
             var hit = cast(ray);
             queries.Add(new(ray, hit));
             return hit;
-        }, scratch: scratch);
+        }, track, scratch);
         aggregate = result.Error;
         result.Legs.CopyTo(legs, 0);
-        return new(node.m_name, delta, shift, limits, queries.ToArray(), result);
+        return new(node.m_name, delta, shift, limits, queries.ToArray(), result) { InputTrack = track };
     }
 
     public void Publish()

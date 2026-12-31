@@ -20,6 +20,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public FootAxes? FootAxes { get; init; }
     public FootProbeScratch? FootScratch { get; init; }
     public List<FootSample> Feet { get; } = [];
+    public LegFeedback[]? FootDriver { get; set; }
+    public List<FootControlSample> FootWriters { get; } = [];
     public int? RagdollBones { get; } = ragdollBones;
     public RagdollInput? Ragdoll { get; } = ragdoll;
     public List<GetUpSample> GetUps { get; } = [];
