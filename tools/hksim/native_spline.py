@@ -181,6 +181,7 @@ def samples(native, archive, stream):
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
     assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}, "attack": {}, "goat": {}, "switch": {}}
+    human_masks, spider_mask = {}, {}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
@@ -194,6 +195,15 @@ def samples(native, archive, stream):
                 if name == "meshes/actors/dlc02/riekling/character assets/skeleton.hkx":
                     assets["riekling"] = raw
                 folder, _, filename = name.rpartition("/")
+                if (name in ("meshes/actors/character/behaviors/weapequip.hkx",
+                             "meshes/actors/character/characters/defaultmale.hkx",
+                             "meshes/actors/character/character assets/skeleton.hkx") or
+                        folder == "meshes/actors/character/animations" and
+                        filename[:-4] in ("1hm_idle", "mrh_and_mlh_forceequip", "staff_idle", "h2h_equip")):
+                    human_masks[filename[:-4]] = raw
+                if name.startswith("meshes/actors/dwarvenspider/") and filename[:-4] in (
+                        "dwarvenspiderbehavior", "dwarvenspidercenturion", "skeleton", "attack_spin", "idle_headparts"):
+                    spider_mask[filename[:-4]] = raw
                 if name.startswith("meshes/actors/goat/") and filename[:-4] in (
                         "skeleton", "goatproject", "quadrupedbehavior", "noncombatidle", "mt_idle", "idle-goatcall", "idleshake"):
                     assets["goat"][filename[:-4]] = raw
@@ -282,6 +292,9 @@ def samples(native, archive, stream):
         import native_saved_blender
         for kind in ("staff", "sabrecat", "twohand", "right", "switch"):
             native_saved_blender.samples(native, assets[kind], stream, kind)
+        for kind in ("leftMask", "rightMask"):
+            native_saved_blender.samples(native, human_masks, stream, kind)
+        native_saved_blender.samples(native, spider_mask, stream, "headMask")
         import native_attack
         native_attack.samples(native, assets["attack"], stream)
         import native_goat

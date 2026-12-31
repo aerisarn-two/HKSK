@@ -13,19 +13,54 @@ from native_tree import blender_node
 from reference_audit import inspect
 
 
-def left_arm(raw):
+def character_mask(raw, name):
     """Resolve the character's pointer word independently of the behavior slot."""
     start, objects, links = inspect(raw)
     character, = (i for i, t in objects.items() if t == "hkbCharacterData")
     names = array(raw, start, links, links[character+152]+80, 8)
-    slot, = (i for i, p in enumerate(names) if raw[start+links[p]:].startswith(b"LeftArm\0"))
+    slot, = (i for i, p in enumerate(names) if raw.startswith(name.encode()+b"\0", start+links[p]))
     values = links[character+128]
     index, = struct.unpack_from("<i", raw, start+links[values+16]+4*slot)
     mask = links[links[values+48]+8*index]
-    assert (slot, index) == (16, 6) and objects[mask] == "hkbBoneWeightArray"
+    assert objects[mask] == "hkbBoneWeightArray"
     weights = [struct.unpack_from("<f", raw, start+p)[0] for p in array(raw, start, links, mask+48, 4)]
-    assert len(weights) == 99 and weights.count(1) == 27
-    return weights
+    assert (slot, index, len(weights), weights.count(1)) == {
+        "LeftArm": (16, 6, 99, 27), "RightArm": (22, 12, 99, 27), "HeadPartsBlend": (0, 0, 41, 4)
+    }[name]
+    return slot, index, weights
+
+
+def bind_mask(native, graph, root, local, slot, variant, weights):
+    """ADBA30 copies a cached child's property through its saved member path."""
+    from native_recovery import mask_registries
+    u, put = native.u, native.movement.put
+    a = 0x1064000
+    u.mem_write(a, bytes(4096))
+    mask_registries(native, a+1024)
+    mask, bindings, desc = a+1280, a+2048, root+512
+    n = len(weights)
+    put(mask+48, f"QII{n}f", mask+64, n, n, *weights)
+    character, = struct.unpack("<Q", u.mem_read(CHARACTER+0x140, 8))
+    put(character+128, "Q", a)
+    put(a+16, "QII", a+64, slot+1, slot+1)
+    put(a+48, "QII", a+192, variant+1, variant+1)
+    put(a+64+slot*4, "i", variant)
+    put(a+192+variant*8, "Q", mask)
+    put(graph+0x630, "QII", a+320, local+1, local+1)
+    put(a+324+6*local, "B", 5)
+    put(graph+0xd0, "Q", a+448)
+    put(a+464, "QII", a+512, local+1, local+1)
+    put(a+512+local*4, "i", slot)
+    put(root+24, "QII", a+640, 1, 1)
+    put(a+640, "Q", desc)
+    put(desc, "Q", native.base+0x19de0e8)
+    put(desc+16, "Q", bindings)
+    put(desc+40, "B", 1)
+    put(bindings+16, "QIIi", bindings+64, 1, 1, -1)
+    put(bindings+64, "Q", native.base+0x19d35c8)
+    put(bindings+64+28, "ibB", local, -1, 1)
+    native.call(0xaffaf0, bindings, desc)
+    return mask
 
 
 def samples(native, assets, stream, kind):
@@ -35,6 +70,9 @@ def samples(native, assets, stream, kind):
         "twohand": ("staggerbehavior", "2HM_StaggerBack_Blend", 99, 5, (1, .875, .625, .375, .125)),
         "right": ("rieklingbehavior", "Blend_MT_Right", 86, 4, (100, 210, 350, 240, 150)),
         "switch": ("0_master", "MLh_Equip_SneakStanding_BoneSwitch", 99, 2, (0,)*5),
+        "leftMask": ("weapequip", "1HMForceEquip_MagicBlend", 99, 2, (0,)*5),
+        "rightMask": ("weapequip", "H2H_Staff_EquipBlend", 99, 2, (0,)*5),
+        "headMask": ("dwarvenspiderbehavior", "Attack_SpinBlend", 41, 2, (0,)*5),
     }[kind]
     rig, behavior = assets["skeleton"], assets[behavior_name]
     start, objects, links = inspect(behavior)
@@ -46,6 +84,7 @@ def samples(native, assets, stream, kind):
     def text(field):
         return behavior[start+links[field]:].split(b"\0", 1)[0].decode()
     switch = kind == "switch"
+    masked = kind.endswith("Mask")
     generator = "BSBoneSwitchGenerator" if switch else "hkbBlenderGenerator"
     saved, = (i for i,t in objects.items() if t == generator and text(i+56) == root_name)
     data, = (i for i,t in objects.items() if t == "hkbBehaviorGraphData")
@@ -92,14 +131,14 @@ def samples(native, assets, stream, kind):
         assert read(links[desc+56]+56, "i") == (1,)
         sources = [links[saved+80], links[desc+48]]
         arms[root] = clips
-        native_switch.install(native, root, clips, [left_arm(assets["defaultmale"])])
+        native_switch.install(native, root, clips, [character_mask(assets["defaultmale"], "LeftArm")[2]])
         put(root+48, "Q", *read(saved+48, "Q"))
     elif kind == "staff":
         staff, nested = blend(root, saved, [clips[0], group])
         sources = [staff, *blend(group, nested, clips[1:])]
     else:
         sources = blend(root, saved, clips)
-    if not switch:
+    if not switch and not masked:
         words, _ = bind_reals(put, graph, [group if kind == "staff" else root], [[0x4c]])
     for i, (clip, source) in enumerate(zip(clips, sources, strict=True)):
         assert objects[source] == "hkbClipGenerator"
@@ -120,6 +159,17 @@ def samples(native, assets, stream, kind):
 
     if switch:
         files.append(assets["defaultmale"])
+    if masked:
+        files.append(assets["dwarvenspidercenturion" if kind == "headMask" else "defaultmale"])
+        desc = links[links[saved+96]+8]
+        binding, = entries(links[desc+16]+16, 40)
+        local, bit, source = read(binding+28, "ibb")
+        assert text(binding) == "boneWeights" and (bit, source) == (-1, 1)
+        prop = text(links[links[data+120]+64]+local*8)
+        assert prop == {"leftMask": "LeftArm", "rightMask": "RightArm", "headMask": "HeadPartsBlend"}[kind]
+        registers = [native.base+p for p in (0x3270910, 0x3260f70)]
+        saved_reg = [bytes(u.mem_read(p, 8)) for p in registers]
+        mask = bind_mask(native, graph, root, local, *character_mask(files[-1], prop))
     events, updates, rows = [], [], []
     def dispatch(u, address, size, data):
         events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
@@ -132,11 +182,13 @@ def samples(native, assets, stream, kind):
     try:
         for step in range(91):
             value = parameters[min(step//18,4)]
-            if not switch:
+            if not switch and not masked:
                 put(words, "f", value)
             if not step:
                 put(CONTEXT+8, "Q", graph)
                 native.call(0xadba30, root, CONTEXT)
+                if masked:
+                    assert struct.unpack("<Q", u.mem_read(root+512+56, 8)) == (mask,)
                 native.call(0xad20d0 if switch else 0xb018b0, root, CONTEXT)
                 native.call(0xb29f40, graph, CONTEXT)
                 put(CONTEXT+8, "Q", 0)
@@ -175,5 +227,8 @@ def samples(native, assets, stream, kind):
     finally:
         u.hook_del(hook)
         u.hook_del(step_hook)
+        if masked:
+            for pointer, original in zip(registers, saved_reg):
+                u.mem_write(pointer, original)
     stream.write(json.dumps([kind, [base64.b64encode(raw).decode() for raw in files], rows],
                             allow_nan=False).encode()+b"\n")

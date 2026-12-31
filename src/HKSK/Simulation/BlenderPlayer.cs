@@ -563,7 +563,7 @@ public sealed partial class BlenderPlayer
             }
             if (node is not hkbBlenderGenerator b)
                 throw new NotSupportedException($"Unsupported live generator: {node.m_name} ({node.GetType().Name}).");
-            var bindings = new BlenderBindings(b, variables);
+            var bindings = new BlenderBindings(b, variables, properties);
             var branch = new Branch(--group, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild,
                 b.m_minCyclicBlendParameter, b.m_maxCyclicBlendParameter,
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
@@ -572,7 +572,7 @@ public sealed partial class BlenderPlayer
             branch.Children = b.m_children.Select((c, i) =>
             {
                 Node child = Visit(c.m_generator, bindings, i);
-                child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
+                child.Mask = bindings.Masks[i];
                 return child;
             }).ToArray();
             return branch;

@@ -1031,6 +1031,19 @@ can also supply the final subtraction descriptor. Selecting an additive
 arm disables subtraction immediately. Top-level `weights` are products
 along each leaf path.
 
+For a blender child whose only binding is `boneWeights`, a fixed character
+property replaces the saved mask, even if the descriptor already contains
+one. `AFFAF0` resolves the member, `ADBACC` dispatches the child copy and
+`B1EFAC` → `B1F0A3` dereferences the character's variant index and stores
+the pointer. For instance, `weapequip.hkx` maps local slot 0 (`LeftArm`)
+to character slot 16 and variant 6 in `characters/defaultmale.hkx`. The
+live mask has 27 unit weights, not the 43 in the saved placeholder.
+The [spider spin](cases/spider-spin.json) on
+`meshes/actors/dwarvenspider/dwarvenspidercenturionproject.hkx` starts
+with a null descriptor mask and obtains four bones from `HeadPartsBlend`.
+The stock differential checks both cases and `RightArm` across 273
+snapshots, 546 clocks, 15 deliveries and 21,749 exact published locals.
+
 `BSBoneSwitchGenerator` supports distinct normal clips, with a default
 and ordered overrides. A positive mask entry replaces translation and
 rotation if the override has that bone. The last such write wins, even

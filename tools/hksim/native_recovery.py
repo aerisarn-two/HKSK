@@ -56,14 +56,9 @@ def handoff(tracks, graph, root, sm, table, state, bones, alarm, source_count, t
     return job, timer, getup
 
 
-def face_groups(native, arena, graph, clips, groups, weights):
-    """Wolf layout: four descriptor pairs, one shared second clip. The
-    two registry lookups return the CRT-initialized PE classes; path lookup,
-    property remapping, variant lookup and pointer copies run in Skyrim."""
+def mask_registries(native, reg):
+    """Supply the CRT-initialized bone weight and blender descriptor classes."""
     u, put, base = native.u, native.movement.put, native.base
-    candidate_groups(native, arena, [clips[i] for i in (0, 1, 2, 1, 3, 1, 4, 1)], groups)
-    a = arena+0x1a000
-    reg, mask = a+1024, a+1280
     def registry(ptr, obj, cls):
         put(base+ptr, "Q", obj)
         put(obj, "Q", obj)
@@ -72,6 +67,17 @@ def face_groups(native, arena, graph, clips, groups, weights):
         u.mem_write(obj+80, b"\x48\x89\xc8\xc3")
     registry(0x3270910, reg, 0x325bf70)
     registry(0x3260f70, reg+128, 0x325cd10)
+
+
+def face_groups(native, arena, graph, clips, groups, weights):
+    """Wolf layout: four descriptor pairs, one shared second clip. The
+    two registry lookups return the CRT-initialized PE classes; path lookup,
+    property remapping, variant lookup and pointer copies run in Skyrim."""
+    put, base = native.movement.put, native.base
+    candidate_groups(native, arena, [clips[i] for i in (0, 1, 2, 1, 3, 1, 4, 1)], groups)
+    a = arena+0x1a000
+    mask = a+1280
+    mask_registries(native, a+1024)
     n = len(weights)
     assert 0 < n <= 50
     put(mask+48, f"QII{n}f", mask+64, n, n, *weights)

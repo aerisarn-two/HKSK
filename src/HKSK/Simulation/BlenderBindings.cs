@@ -19,7 +19,9 @@ public sealed class BlenderBindings
     public IEnumerable<int> Indices => copies.Select(c => c.Index)
         .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
-    internal BlenderBindings(hkbGenerator generator, Variables variables)
+    internal float[]?[] Masks { get; } = [];
+
+    internal BlenderBindings(hkbGenerator generator, Variables variables, Properties? properties = null)
     {
         this.variables = variables;
         void Add(hkbBindable? target, int child, params string[] paths)
@@ -91,14 +93,23 @@ public sealed class BlenderBindings
             return;
         }
         var root = (hkbBlenderGenerator)generator;
+        Masks = new float[]?[root.m_children.Count];
         clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
         bool parametric = (root.m_flags & 16) != 0;
         Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
         for (int i = 0; i < root.m_children.Count; i++)
         {
             var child = root.m_children[i];
-            Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
-            Add(child.m_boneWeights, i);
+            // ADBACC -> B1F0A3 replaces the descriptor pointer, including
+            // non-null saved placeholders. The character mask is immutable.
+            if (child.m_variableBindingSet is { m_bindings: [{ m_memberPath: "boneWeights" }] } set)
+                Masks[i] = Properties.BoundBoneWeights(set, "boneWeights", variables, properties);
+            else
+            {
+                Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
+                Add(child.m_boneWeights, i);
+                Masks[i] = child.m_boneWeights?.m_boneWeights.ToArray();
+            }
             if (child.m_generator is hkbClipGenerator clip) Clip(clip, i);
         }
     }

@@ -86,6 +86,18 @@ public sealed class Properties
     internal float[] BoneWeights(string name) => _boneWeights.TryGetValue(name, out var weights)
         ? weights.ToArray() : throw new NotSupportedException($"Expected a fixed hkbBoneWeightArray property: {name}.");
 
+    internal static float[] BoundBoneWeights(hkbVariableBindingSet set, string member, Variables words,
+        Properties? properties)
+    {
+        if (set.m_indexOfBindingToEnable != -1 || set.m_bindings is not
+            [{ m_bitIndex: -1, m_bindingType: (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY } binding] ||
+            binding.m_memberPath != member || properties == null ||
+            words.PropertyNameOf(binding.m_variableIndex) is not { } name ||
+            words.PropertyTypeOf(binding.m_variableIndex) != VariableType.VARIABLE_TYPE_POINTER)
+            throw new NotSupportedException($"Expected a fixed character property for {member}.");
+        return properties.BoneWeights(name);
+    }
+
     internal bool TryBool(string name, out bool value)
     {
         value = _words.TryGetValue(name, out int word) && word != 0;

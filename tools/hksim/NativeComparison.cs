@@ -2377,6 +2377,9 @@ internal static class NativeComparison
             "twohand" => ("2HM_StaggerBack_Blend", 99, 164, 16),
             "right" => ("Blend_MT_Right", 86, 182, 76),
             "switch" => ("MLh_Equip_SneakStanding_BoneSwitch", 99, 182, 4),
+            "leftMask" => ("1HMForceEquip_MagicBlend", 99, 182, 2),
+            "rightMask" => ("H2H_Staff_EquipBlend", 99, 182, 4),
+            "headMask" => ("Attack_SpinBlend", 41, 182, 9),
             _ => throw new InvalidDataException("Unknown saved blender.")
         };
         var files = data[1].EnumerateArray().Select(raw =>
@@ -2386,7 +2389,7 @@ internal static class NativeComparison
         bool isSwitch = data[0].GetString() == "switch";
         hkbGenerator root = isSwitch ? files[1].All<BSBoneSwitchGenerator>().Single(b => b.m_name == name)
             : files[1].All<hkbBlenderGenerator>().Single(b => b.m_name == name);
-        var properties = isSwitch ? Properties.Of(files[^1].First<hkbCharacterData>()) : null;
+        var properties = files[^1].First<hkbCharacterData>() is { } character ? Properties.Of(character) : null;
         var variables = Variables.Of(graph);
         bool staff = data[0].GetString() == "staff";
         string[] names = isSwitch ? ["SneakMTIdle", "MLh_Equip"] :
@@ -2398,7 +2401,7 @@ internal static class NativeComparison
         int step = 0, clocks = 0, events = 0;
         foreach (var row in data[2].EnumerateArray())
         {
-            if (!isSwitch)
+            if (properties == null)
                 variables.Set(staff ? "fMagicForceEquipBlendValue" : name == "Blend_MT_Right" ? "SpeedSampled" :
                     "staggerMagnitude", row[0].GetSingle());
             player ??= BlenderPlayer.FromGenerator(root, variables, resolve, properties: properties);
@@ -2757,7 +2760,8 @@ internal static class NativeComparison
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
-            if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right" or "switch")
+            if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right" or "switch" or
+                "leftMask" or "rightMask" or "headMask")
             {
                 saved.Add(row[0].GetString()!, SavedBlender(row));
                 continue;
@@ -2859,7 +2863,7 @@ internal static class NativeComparison
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
         return (mirrors, bindings, reflected, sparse, attack, goat) == (50, 240, 56425, 6708, 29700, 6160) &&
-            saved.Count == 5 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86 + 99) &&
+            saved.Count == 8 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86 + 99 + 99 + 99 + 41) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }

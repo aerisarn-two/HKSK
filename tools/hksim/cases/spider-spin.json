@@ -1,0 +1,12 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "dwarvenspiderbehavior.hkx",
+  "initial": "Attack_SpinBlend",
+  "subtree": true,
+  "variableFrames": {},
+  "frames": 90,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

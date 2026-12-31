@@ -45,12 +45,6 @@ public static class BoneSwitch
                 throw new NotSupportedException("Dynamic bone switch mask entries are not verified.");
             return child.m_spBoneWeight?.m_boneWeights.ToArray();
         }
-        if (set.m_indexOfBindingToEnable != -1 || set.m_bindings is not
-            [{ m_memberPath: "spBoneWeight", m_bitIndex: -1,
-               m_bindingType: (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY } binding] ||
-            properties == null || words.PropertyNameOf(binding.m_variableIndex) is not { } name ||
-            words.PropertyTypeOf(binding.m_variableIndex) != VariableType.VARIABLE_TYPE_POINTER)
-            throw new NotSupportedException("Expected a fixed character property for spBoneWeight.");
-        return properties.BoneWeights(name);
+        return Properties.BoundBoneWeights(set, "spBoneWeight", words, properties);
     }
 }
