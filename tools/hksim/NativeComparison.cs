@@ -3944,7 +3944,7 @@ internal static class NativeComparison
                 Flag("interacting"), Flag("mounted"), Flag("jobs"), Flag("predict")));
             var frame = update.Apply(new(.03125f, null, 0));
             int[] actual = [frame.BoneLimit, frame.Force ? 1 : 0, frame.AllowPrediction ? 1 : 0,
-                frame.UseDistance ? 1 : 0, update.Jobs ? 1 : 0, update.WrapperFlag ? 1 : 0];
+                frame.UseDistance ? 1 : 0, update.Jobs ? 1 : 0, frame.WrapperFlag ? 1 : 0];
             if (!Enumerable.Range(0, update.PredictionReads).SequenceEqual(row.GetProperty("reads").Deserialize<int[]>()!))
                 throw new InvalidDataException($"Actor prediction reads: {row}.");
             check("6B6300 update data", update.NextFlags, row.GetProperty("after").GetUInt32(), 0);
@@ -4042,8 +4042,11 @@ internal static class NativeComparison
         int limit = row.TryGetProperty("limit", out var requested) ? requested.GetInt32() : capped ? 0 : ushort.MaxValue;
         float eye = row.TryGetProperty("eye", out var x) ? x.GetSingle() : 900;
         if (row.TryGetProperty("limit", out _)) force = row.GetProperty("force").GetBoolean();
+        bool driver = row.TryGetProperty("feet", out var feet);
         return new(new(delta, new Vector3(i == 0 ? eye : 0, 0, 0), 80, Force: force,
-                BoneLimit: limit, UseDistance: !capped || distance.GetBoolean()),
+                BoneLimit: limit, UseDistance: !capped || distance.GetBoolean(),
+                WrapperFlag: driver && feet.GetProperty("allowed").GetBoolean(),
+                SceneFootEnabled: driver ? feet.GetProperty("enabled").GetBoolean() : null),
             world.ValueKind == JsonValueKind.Null ? null : Read(world),
             (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
             row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
@@ -4231,12 +4234,13 @@ internal static class NativeComparison
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
                 new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))
                 {
-                    BoneLevels = partial ? [new(300*300, 3), new(675*675, 2)] : [],
+                    BoneLevels = partial ? [new(300*300, 3), new(675*675, 2, false)] : [],
                     MovementNames = movement ? MovementNames(test, i) : []
                 }).ToArray();
             GraphManager manager = new(bindings) { MovementTypes = movement ? MovementTypes(test) : null };
             var locals = new BoneTransform[bindings.Length];
             var slots = bindings.Select(_ => new BoneTransform[partial ? bones.GetInt32() : 1]).ToArray();
+            var solvers = new bool[bindings.Length];
             void Pending(JsonElement source) => CheckPending(bindings, source, index);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
@@ -4287,6 +4291,24 @@ internal static class NativeComparison
                 for (int i = 0; i < bindings.Length; i++)
                 {
                     var p = result.Publications[i].Output;
+                    if (row.TryGetProperty("feet", out var feet))
+                    {
+                        var driver = feet.GetProperty("drivers")[i];
+                        var pass = result.Publications[i].Feet!.Value;
+                        solvers[i] |= driver.TryGetProperty("seed", out _);
+                        bool released = pass.Reset && solvers[i];
+                        if (released) solvers[i] = false;
+                        if (pass.Flag != driver.GetProperty("flag").GetBoolean() ||
+                            pass.TimedDelta.HasValue != driver.TryGetProperty("timed", out _) ||
+                            (pass.Reset ? "reset" : "process") != driver.GetProperty("pass").GetString() ||
+                            released != driver.TryGetProperty("released", out _) ||
+                            solvers[i] != driver.GetProperty("active").GetBoolean() ||
+                            pass.World is { } world && (world != Read(driver.GetProperty("world")) ||
+                                p.Pose.Local.Length != driver.GetProperty("bones").GetInt32()))
+                            throw new InvalidDataException($"Foot dispatch {index}:{i} {pass} vs {driver}.");
+                        check("BCF2FF foot driver", pass.Reset ? 0 : pass.TimedDelta!.Value,
+                            driver.GetProperty("delta").GetSingle(), 0);
+                    }
                     bool embedded = row.TryGetProperty("roots", out var roots);
                     if (embedded)
                     {
@@ -6886,6 +6908,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
         ManagerCases(data.GetProperty("partialManager"), Check);
+        ManagerCases(data.GetProperty("sceneFeet"), Check);
         ManagerCases(data.GetProperty("movementTypes"), Check);
         ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
@@ -7260,7 +7283,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 659 : 637) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 660 : 638) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -470,6 +470,9 @@ class Native:
                            (0xbcc81a, 0xbcae00), (0xbccd1e, 0xbcb640), (0xbcb73a, 0x2fbdf0),
                            (0xbcb814, 0xaa8420), (0xbcb858, 0x551c60), (0xbcbd0b, 0xbda400),
                            (0xbcc9a8, 0xbd72c0), (0xbcc9d1, 0xbccd60), (0xbccded, 0xaed200),
+                           (0xbcf2ff, 0xad4280), (0xbccab6, 0xad2300), (0xbccac4, 0xad41c0),
+                           (0xbccc0a, 0xaeca70), (0xbccc1f, 0xad2300), (0xbccc9a, 0xad41c0),
+                           (0xbccd0c, 0xad41c0),
                            (0xbcce2e, 0xbf1d70), (0xbccb3c, 0xbd9090),
                            (0xbe047a, 0xadd7d0), (0xbe0493, 0xace3b0), (0xbe04c3, 0xae9710),
                            (0xbceee4, 0xbcc2c0), (0xbcf043, 0xbe03d0), (0xbcf207, 0xbcc2c0),
@@ -956,6 +959,7 @@ def collect(native, args, output):
     result["embeddedManager"] = list(embedded(native))
     result["zeroManager"] = list(embedded(native, zero=True))
     result["partialManager"] = list(embedded(native, partial=True))
+    result["sceneFeet"] = list(embedded(native, feet=True))
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
     result["taggedTypes"] = list(movement_types(native, tagged=True))

@@ -6,16 +6,28 @@ namespace HKSK.Simulation;
 
 /// <summary>One +190 bone count entry. DistanceSquared is compared to
 /// horizontal eye distance squared after reciprocal node scaling.</summary>
-public readonly record struct BoneLod(float DistanceSquared, int Count);
+public readonly record struct BoneLod(float DistanceSquared, int Count, bool FootIk = true);
 
 /// <summary>BCEDB0 input for an active graph with a scene root. Supply the
 /// root's world translation minus the optional eye position and its bound
 /// radius. The three switches are update bytes +2A/+2B/+2C. RootOffset
 /// is the first mapped bone's world position minus the scene bound center,
-/// or null if the mapping is absent.</summary>
+/// or null if the mapping is absent. WrapperFlag is +2E. SceneFootEnabled
+/// is the global switch at 20C5B00, or null without an attached driver
+/// and character foot info.</summary>
 public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float Radius, float Scale = 1,
     int BoneLimit = ushort.MaxValue, bool Force = false, bool AllowPrediction = true,
-    bool UseDistance = true, bool PredictionDisabled = false, Vector3? RootOffset = null);
+    bool UseDistance = true, bool PredictionDisabled = false, Vector3? RootOffset = null,
+    bool WrapperFlag = false, bool? SceneFootEnabled = null);
+
+/// <summary>Wrapper +249 and the two driver calls. TimedDelta is null
+/// when AD4280 was skipped. Null World means AD41C0 resets the driver;
+/// otherwise AD2300 receives this temporary track 0 and the published
+/// locals. Three-track outputs return before running any leg solver.</summary>
+public readonly record struct SceneFootPass(bool Flag, float? TimedDelta, BoneTransform? World)
+{
+    public bool Reset => World == null;
+}
 
 /// <summary>Null Update means reuse; zero means generate with zero elapsed time.</summary>
 public sealed record GraphPublication(float? Update, int Requested, int Buffer, Vector2 Offsets,
@@ -27,10 +39,11 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     /// <summary>Track 2 before interpolation. Its length is the request on
     /// the last generation, not necessarily this publication's request.</summary>
     public ReadOnlyMemory<BoneTransform> BufferedLocals { get; init; }
+    public SceneFootPass? Feet { get; init; }
 }
 
 /// <summary>BCEDB0 followed by BCF480 with synchronous generation, dense
-/// normal outputs and no scene IK, ragdoll or post-generation callbacks.</summary>
+/// normal outputs and optional foot driver dispatch without track 11.</summary>
 public sealed class GraphCadence
 {
     private readonly int bones;
@@ -61,7 +74,8 @@ public sealed class GraphCadence
         return Publish(plan, plan.Update is float dt ? generate(dt, plan.Count) : null, character);
     }
 
-    internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, GeneratorPose? Previous);
+    internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, GeneratorPose? Previous,
+        SceneFootPass? Feet);
     internal BoneTransform Character => character;
 
     internal Plan Schedule(GraphFrame frame, float deadline)
@@ -72,7 +86,12 @@ public sealed class GraphCadence
             frame.RootOffset is { } root && !float.IsFinite(Dot(root, root)) ||
             frame.EyeOffset is { } eye && !float.IsFinite(Dot(eye, eye)))
             throw new ArgumentException("Invalid animation update data.");
-        int count = Request(frame);
+        var (count, footIk) = Request(frame);
+        // BCEDFB copies +2E first. Only the enabled branch at BCF2FF
+        // records scene time (also on reuse) and masks +249 with LOD.
+        SceneFootPass? feet = frame.SceneFootEnabled is bool enabled
+            ? new(frame.WrapperFlag && (!enabled || footIk), enabled ? frame.Delta : null, null)
+            : null;
         var times = offsets - new Vector2(frame.Delta);
         bool firstLater = times.X >= times.Y;
         float high = firstLater ? times.X : times.Y;
@@ -96,18 +115,22 @@ public sealed class GraphCadence
                 if (high <= 0) times = new(0, float.MinValue);
             }
         }
-        return new(update, count, times, previous);
+        return new(update, count, times, previous, feet);
     }
 
     internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input)
     {
-        var (update, count, times, previous) = plan;
+        var (update, count, times, previous, feet) = plan;
         if (update.HasValue != (generated != null) || generated != null && generated.Local.Length != count)
             throw new InvalidDataException("Generated pose does not match the scheduled request.");
         var next = generated ?? current;
         if (next == null) throw new InvalidOperationException("Missing graph output.");
         var result = PosePublication.Publish(input, previous ?? next, next, times, count,
             weights, olderEnabled: previous != null);
+        // BCCA33 replaces the interpolated world's temporary copy with
+        // the input character frame. BCCC0A copies the current output as-is.
+        if (feet is { Flag: true, TimedDelta: not null } pass && result.Pose.Local.Length > 0)
+            feet = pass with { World = result.Interpolated ? input : next.World };
         older = previous;
         current = next;
         if (update.HasValue) buffer ^= 1;
@@ -115,33 +138,35 @@ public sealed class GraphCadence
         weights = result.Weights;
         character = result.World.Character;
         return new(update, count, buffer, times, result)
-            { BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local };
+            { BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet };
     }
 
     // BCC2C0 uses XY only. Each matching threshold takes the larger
     // of its count and the original capped request, not the last result.
-    private int Request(GraphFrame frame)
+    private (int Count, bool FootIk) Request(GraphFrame frame)
     {
-        if (frame.Force) return bones;
+        if (frame.Force) return (bones, true);
         int limit = Math.Min(bones, frame.BoneLimit);
         if (!frame.UseDistance)
         {
             // BCC3DA compares the mapped world translation with the scene
             // bound, not the eye. A missing slot or exact contact keeps zero.
             if (limit == 0 && frame.RootOffset is { } root && Dot(root, root) > frame.Radius * frame.Radius)
-                return 1;
-            return limit;
+                return (1, false);
+            return (limit, false);
         }
         int result = bones;
-        if (frame.EyeOffset is not { } eye) return result;
+        bool footIk = true;
+        if (frame.EyeOffset is not { } eye) return (result, footIk);
         float inverse = 1 / frame.Scale;
         float squared = (eye.X*eye.X + eye.Y*eye.Y) * (inverse * inverse);
         foreach (var level in levels)
         {
             if (squared <= level.DistanceSquared) break;
             result = Math.Max(level.Count, limit);
+            footIk = level.FootIk;
         }
-        return result;
+        return (result, footIk);
     }
 
     // BCEF6B instead uses XYZ and a bound-radius adjustment. With +2C

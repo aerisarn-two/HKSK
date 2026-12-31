@@ -127,8 +127,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
-    probe = feedback = notify = actions = movt = None
+    probe = feedback = notify = actions = movt = feet = None
     try:
+        if "feet" in config:
+            from native_scene_foot import SceneFeet
+            feet = SceneFeet(native, wrappers, frame, get)
         if "feedback" in config:
             from native_feedback import Feedback
             feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
@@ -173,6 +176,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 probe.prepare(step)
             extra = {}
+            if feet:
+                feet.prepare(step, config["feet"])
             if movt:
                 extra["movt"] = movt.prepare(step)
             if config.get("zero"):
@@ -228,6 +233,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 continue
             if "references" in config:
                 extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
+            if feet:
+                extra["feet"] = feet.snapshot()
             if "bones" in config:
                 extra["requested"] = requested.copy()
                 extra["locals"] = [[get(w+0xa00+48*j, "12f") for j in range(config["bones"])] for w in wrappers]
@@ -241,6 +248,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
     finally:
+        if feet:
+            feet.close()
         if movt:
             movt.close()
         if actions:
@@ -277,15 +286,17 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native, zero=False, partial=False):
+def embedded(native, zero=False, partial=False, feet=False):
     for k in range(16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                       shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
                       references=references(k))
         if zero:
             config["zero"] = True
-        if partial:
+        if partial or feet:
             config["bones"] = 4
+        if feet:
+            config["feet"] = k
         rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
         assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
         yield dict(**config, rows=rows)

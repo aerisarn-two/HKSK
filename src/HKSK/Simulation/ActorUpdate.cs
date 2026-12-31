@@ -18,7 +18,8 @@ public readonly record struct ActorUpdate(uint NextFlags, ushort BoneLimit, bool
 
     public GraphFrame Apply(GraphFrame scene) => scene with
     {
-        BoneLimit = BoneLimit, Force = Force, AllowPrediction = AllowPrediction, UseDistance = UseDistance
+        BoneLimit = BoneLimit, Force = Force, AllowPrediction = AllowPrediction, UseDistance = UseDistance,
+        WrapperFlag = WrapperFlag
     };
 
     public static ActorUpdate Prepare(ActionActor actor, int selected, ActorUpdateInput input)
