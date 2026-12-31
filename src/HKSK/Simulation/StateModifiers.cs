@@ -33,8 +33,7 @@ internal sealed class StateModifiers
     private float updateStep;
     public int Depth { get; }
     private readonly List<(Twist Operation, float Angle)> twists = [];
-    private RagdollControls? controls;
-    internal RagdollControls? Controls => controls ?? inner?.Controls;
+    private RagdollControls? controls, inherited;
     private BoneTransform[]? childPose;
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }
@@ -189,7 +188,7 @@ internal sealed class StateModifiers
                         if (pass != ModifierPass.Generate) return;
                         if (controls == null)
                         {
-                            controls = inner?.Controls?.CopyFor(wrapper.m_name) ?? new(wrapper.m_name, count);
+                            controls = inherited?.CopyFor(wrapper.m_name) ?? new(wrapper.m_name, count);
                             context.Drives.Add(controls);
                         }
                         // B16150 clears isValid. No supported graph binding
@@ -544,9 +543,10 @@ internal sealed class StateModifiers
         }
     }
 
-    public void Generate(BoneTransform[]? local = null, BoneTransform world = default)
+    public RagdollControls? Generate(BoneTransform[]? local = null, BoneTransform world = default,
+        RagdollControls? childControls = null)
     {
-        inner?.Generate(local, world);
+        inherited = inner?.Generate(local, world, childControls) ?? childControls;
         twists.Clear();
         controls = null;
         GeneratedWorld = inner?.GeneratedWorld;
@@ -554,6 +554,7 @@ internal sealed class StateModifiers
         childWorld = world;
         root.Generate();
         childPose = null;
+        return controls ?? inherited;
     }
 
     public void Modify(Span<BoneTransform> pose)

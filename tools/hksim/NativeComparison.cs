@@ -225,7 +225,8 @@ internal static class NativeComparison
         if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
         if (spec.TryGetProperty("depth", out var depth))
         {
-            int childCount = child is hkbStateMachine ? 1 : 4;
+            int childCount = child is hkbStateMachine ? 1 :
+                spec.TryGetProperty("children", out var count) ? count.GetInt32() : 4;
             foreach (var modifier in list.m_modifiers)
                 child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
             for (int j = 0; j < depth.GetInt32()-2; j++)
@@ -292,7 +293,9 @@ internal static class NativeComparison
             hkbGenerator[] states = nodes;
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             test.TryGetProperty("modifiers", out var spec);
-            if (nested) spec = hierarchy.GetProperty("wrapper");
+            bool innerControls = nested && hierarchy.GetProperty("wrapper").ValueKind == JsonValueKind.Null &&
+                hierarchy.GetProperty("timers").ValueKind == JsonValueKind.Object;
+            if (nested) spec = hierarchy.GetProperty(innerControls ? "timers" : "wrapper");
             bool wrapped = spec.ValueKind == JsonValueKind.Object;
             bool damping = wrapped && spec.TryGetProperty("damping", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
@@ -479,8 +482,8 @@ internal static class NativeComparison
                             m_modifier = new hkbModifierList
                             {
                                 m_enable = true, m_userData = 1,
-                                m_modifiers = spec.GetProperty("sharedDrives")[j].EnumerateArray()
-                                    .Select(tag => writers[tag.GetString()!]).ToList()
+                                m_modifiers = writers.Where(pair => spec.GetProperty("sharedDrives")[j].EnumerateArray()
+                                    .Any(tag => tag.GetString() == pair.Key)).Select(pair => pair.Value).ToList()
                             }
                         }).ToArray();
                 }
@@ -540,8 +543,19 @@ internal static class NativeComparison
                 if (hierarchy.TryGetProperty("timers", out var timers) && timers.ValueKind == JsonValueKind.Object)
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
-                graph.m_states[1].m_generator = wrapped ? Wrap(child, spec, 0) : child;
-                graph.m_states[2].m_generator = nodes[3];
+                if (sharedDrives)
+                {
+                    graph.m_states[0].m_generator = nodes[0];
+                    ((hkbModifierGenerator)states[0]).m_generator = child;
+                    graph.m_states[1].m_generator = states[0];
+                    graph.m_states[2].m_generator = states[3];
+                    for (int j = 0; j < child.m_states.Count; j++) child.m_states[j].m_generator = states[j+1];
+                }
+                else
+                {
+                    graph.m_states[1].m_generator = wrapped && !innerControls ? Wrap(child, spec, 0) : child;
+                    graph.m_states[2].m_generator = nodes[3];
+                }
                 var enter = graph.m_states[0].m_transitions!.m_transitions[0];
                 var leave = graph.m_states[1].m_transitions!.m_transitions[0];
                 enter.m_toNestedStateId = hierarchy.GetProperty("target").GetInt32();
@@ -756,7 +770,8 @@ internal static class NativeComparison
                 }
                 if (sharedDrives)
                 {
-                    var calls = row[13].GetProperty("calls");
+                    var observed = nested ? row[14][5] : row[13];
+                    var calls = observed.GetProperty("calls");
                     if (result.Drives.Length != calls.GetArrayLength() || result.FinalDrives == null)
                         throw new InvalidDataException($"Missing shared drive output at step {i}: {calls}");
                     for (int j = 0; j < result.Drives.Length; j++)
@@ -766,12 +781,14 @@ internal static class NativeComparison
                         if (drive.Keyframed != null) tags.Add("key");
                         if (drive.Rigid != null) tags.Add("rigid");
                         if (drive.Powered != null) tags.Add("powered");
-                        if (!tags.SequenceEqual(calls[j][1].Deserialize<string[]>()!))
+                        var called = calls[j][1].Deserialize<string[]>()!;
+                        if (nested && drive.Generator == "0" ? !called.All(tags.Contains) : !tags.SequenceEqual(called))
                             throw new InvalidDataException($"Shared writer mismatch at step {i}: {calls}");
-                        check("65198 shared outputs", int.Parse(drive.Generator), calls[j][0].GetInt32(), 0);
+                        check(nested ? "65198 nested outputs" : "65198 shared outputs",
+                            int.Parse(drive.Generator), calls[j][0].GetInt32(), 0);
                     }
-                    DriveSample.Compare(result.FinalDrives, row[13], check, shared: true);
-                    continue;
+                    DriveSample.Compare(result.FinalDrives, observed, check, shared: true);
+                    if (!nested) continue;
                 }
                 if (contacts)
                 {
@@ -866,7 +883,7 @@ internal static class NativeComparison
                         check("59696 assignments", writes[j].Item2, observed[1][j][1].GetUInt32(), 0);
                     continue;
                 }
-                if (wrapped && !scalar)
+                if (wrapped && !scalar && !sharedDrives)
                 {
                     var expected = nested ? row[14][5] : row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
@@ -915,7 +932,7 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = stacked && !nested ? "58510 wrapper chain" :
+                    string metric = innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
                         spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
@@ -2320,7 +2337,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 254 : 244) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 256 : 246) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

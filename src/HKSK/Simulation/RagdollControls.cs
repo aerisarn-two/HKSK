@@ -48,7 +48,8 @@ public sealed partial class RagdollControls
     internal RagdollControls CopyFor(string generator) => new(generator, BoneCount)
     {
         Rigid = Rigid?.ToArray(), BlendDuration = BlendDuration, Powered = Powered?.ToArray(),
-        WorldFromModel = WorldFromModel, Keyframed = Keyframed?.ToArray(), Targets = Targets?.ToArray()
+        WorldFromModel = WorldFromModel, Keyframed = Keyframed?.ToArray(), Targets = Targets?.ToArray(),
+        fractions = this.fractions
     };
 
     /// <summary>Generate a list of resolved live members on fresh tracks.
@@ -133,13 +134,16 @@ public sealed partial class RagdollControls
                 if (BoneCount == 0) break;
                 if (!activate) WriteTargets(key);
                 Keyframed = new float[BoneCount];
+                if (fractions is { } mask) fractions = mask with { Keyframed = 1 };
                 foreach (int i in key.m_keyframedBonesList?.m_boneIndices ?? [])
                     if ((uint)i < BoneCount) Keyframed[i] = 1;
                 break;
             case hkbRigidBodyRagdollControlsModifier rigid:
                 var r = rigid.m_controlData.m_keyFrameHierarchyControlData;
                 BlendDuration = rigid.m_controlData.m_durationToBlend;
+                if (fractions is { } duration) fractions = duration with { BlendDuration = 1 };
                 if (BoneCount == 0 || rigid.m_bones?.m_boneIndices.Count > BoneCount) break;
+                if (fractions is { } rb) fractions = rb with { Rigid = 1 };
                 Assign(Rigid ??= new RigidDrive?[BoneCount], rigid.m_bones,
                     new RigidDrive(r.m_hierarchyGain, r.m_velocityDamping, r.m_accelerationGain, r.m_velocityGain,
                         r.m_positionGain, r.m_positionMaxLinearVelocity, r.m_positionMaxAngularVelocity,
@@ -149,8 +153,12 @@ public sealed partial class RagdollControls
             case hkbPoweredRagdollControlsModifier powered:
                 var mode = powered.m_worldFromModelModeData;
                 if (mode.m_mode != 3)
+                {
                     WorldFromModel = new(mode.m_poseMatchingBone0, mode.m_poseMatchingBone1, mode.m_poseMatchingBone2, mode.m_mode);
+                    if (fractions is { } world) fractions = world with { WorldFromModel = 1 };
+                }
                 if (BoneCount == 0 || powered.m_bones?.m_boneIndices.Count > BoneCount) break;
+                if (fractions is { } motors) fractions = motors with { Powered = 1 };
                 var p = powered.m_controlData;
                 var value = new PoweredDrive(p.m_maxForce, p.m_tau, p.m_damping,
                     p.m_proportionalRecoveryVelocity, p.m_constantRecoveryVelocity);

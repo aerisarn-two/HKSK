@@ -121,20 +121,31 @@ def install(native, graph, clips, spec):
             put(state + 0x40 + 8*side, "Q", events)
             put(events + 16, "QII", events + 32, 1, 1)
             put(events + 32, "i", 60 + i + 2*side)
-    modifier, child = None, CHILD
-    if spec["wrapper"]:
+    modifier, child, destination = None, CHILD, clips[3]
+    if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
+        from native_shared_drives import DriveProbe
+        modifier = DriveProbe(native, graph, [CHILD, *clips[1:]], spec["wrapper"], extra=clips[:1])
+        child, first, second, destination = modifier.wrappers
+        put(CHILD+0x258, "Q", first)
+        put(CHILD+0x458, "Q", second)
+    elif spec["wrapper"]:
         from native_modifiers import wrap
         (child,), modifier = wrap(native, graph, [CHILD], spec["wrapper"], CHILD+0xa00)
-        if spec["timers"]:
-            # A parent latch owns movement; each child state has its own
-            # hkbTimerModifier. Observe both timers in one ordered stream.
-            nodes, timers = wrap(native, graph, clips[1:3], spec["timers"], 0x135600)
+    if spec["timers"]:
+        from native_modifiers import wrap
+        # A parent latch can own movement with two unbound child timers.
+        # With unwrapped parent, observe the child's own bindings and gates.
+        nodes, timers = wrap(native, graph, clips[1:3], spec["timers"], 0x135600)
+        if modifier:
+            assert not timers.words and not timers.gates
             timers.close()
             modifier.timers = timers.timers
-            for i, node in enumerate(nodes):
-                put(CHILD + 0x258 + i*0x200, "Q", node)
+        else:
+            modifier = timers
+        for i, node in enumerate(nodes):
+            put(CHILD + 0x258 + i*0x200, "Q", node)
     put(0x138558 + 128, "Q", child)
-    put(0x138558 + 256, "Q", clips[3])
+    put(0x138558 + 256, "Q", destination)
     for i, (event, target, source, dest) in enumerate((
             (1, 1, -1, spec["target"]), (spec["event"], 2, spec["guard"], -1), (3, 0, -1, -1))):
         edge = 0x139000 + (i+1)*0x500 + 32
@@ -190,6 +201,16 @@ def vectors(native):
         yield scenario(native, 22, -1, 4, .16, mode, dt, sequence, fade, wrapper=wrapper, timers=timers)
     yield from synchronized(native)
     native.u.mem_map(0x924000, 4096)
+    for depth, reverse, markers, mode, early, gate in itertools.product(
+            (1, 2, 4), (False, True), (0, 2), (1, 2, 3), (False, True), (False, True)):
+        spec = dict(alarm=.125, event=60, slot=1, reverse=reverse, children=2)
+        if depth != 1:
+            spec["depth"] = depth
+        if gate:
+            spec["branches"] = [[7, 8, True], [8, 7, False]]
+        sequence = [[], [1, 8]] + ([] if early else [[]]*6) + [[2, 7], [], [8], [7, 8], [], [], [4], [7]] + [[]]*8
+        yield scenario(native, 32, -1, 4, .25, mode, .0625, sequence, True,
+                       timers=spec, markers=markers, outer_sync=True, inner_sync=True)
     for depth, reverse, markers, mode, early in itertools.product(
             (2, 4), (False, True), range(3), (1, 2, 3), (False, True)):
         wrapper = dict(depth=depth, alarm=.11, event=60, slot=1, reverse=reverse)

@@ -145,7 +145,7 @@ public sealed class MachinePlayer
     private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
-        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation, timers);
+        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
@@ -161,16 +161,19 @@ public sealed class MachinePlayer
         return player.Collect(c => c.Cache, offset, poseWeight, motionWeight);
     }
 
-    private StateModifiers? Activate(hkbGenerator? node)
+    private StateModifiers? Activate(hkbGenerator? node) => Activate(node, player);
+
+    private StateModifiers? Activate(hkbGenerator? node, MotionPlayer owner)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
         var chain = new Stack<hkbModifierGenerator>();
         ActiveGenerators.Unwrap(wrapper, chain);
         StateModifiers? group = null;
         do
-            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, player.Rig, group);
+            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, owner.Rig, group);
         while (chain.Count != 0);
-        if (player.SharesModifiers(group))
+        // The initial child can activate before the parent's player exists.
+        if (owner.SharesModifiers(group) || (owner != player && player?.SharesModifiers(group) == true))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
         return group;
@@ -275,13 +278,12 @@ public sealed class MachinePlayer
         {
             int id = queue.Dequeue();
             var child = player.Nested;
-            var received = player.NestedSuppressed ? null : child?.Dispatch(id);
-            bool rebuild = player.DispatchModifiers(id, modifierEvents);
+            bool rebuild = player.DispatchModifiers(id, modifierEvents, out var received);
             var edge = Runtime.Dispatch(id);
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received };
             Apply(edge);
             CommitChild(child);
-            if (rebuild) player.RebuildModifiers(edge != null);
+            if (rebuild) player.RebuildModifiers(edge != null || received?.TargetState != null);
         }
         return batch;
     }

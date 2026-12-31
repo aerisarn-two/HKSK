@@ -13,13 +13,13 @@ JOB = 0x925000
 
 
 class DriveProbe(Probe):
-    def __init__(self, native, graph, states, spec):
+    def __init__(self, native, graph, states, spec, *, extra=()):
         u, put = native.u, native.movement.put
         self.graph = graph
         self.wrappers, self.calls = [], []
         put(SM + 0x7c, "i", -1)
         u.mem_write(JOB, bytes(4096))
-        nodes = {SM, *states}
+        nodes = {SM, *states, *extra}
         self.writers = {}
         for i, kind in enumerate(("key", "rigid", "powered")):
             node = JOB + 512 + 256*i
@@ -37,7 +37,7 @@ class DriveProbe(Probe):
                 put(node+96, "Q", node+128)
                 put(node+176, "QIIhh", node+192, 2, 2, *spec["writers"][kind]["indices"])
         for i, state in enumerate(states):
-            root = 0x134010 + i*0x400
+            root = JOB + 1536 + i*512
             group = root+128
             nodes.update((root, group))
             u.mem_write(root, bytes(512))
@@ -98,18 +98,33 @@ class DriveProbe(Probe):
         return dict(calls=self.calls, tracks=tracks, fractions=fractions)
 
 
+def settings(lists):
+    return dict(sharedDrives=lists, clone=True, writers={
+        "key": dict(kind="key", indices=[0, 2]),
+        "rigid": dict(kind="rigid", indices=None, values=[.125*(i+1) for i in range(13)]),
+        "powered": dict(kind="powered", indices=None, weights=None, mode=[0, 1, 2, 2],
+                        values=[200, .8, 1, 2, 1])})
+
+
 def vectors(native):
     native.u.mem_map(JOB, 4096)
     for kind, fade, mode in itertools.product(TABLES, (None, 0, 2), (1, 2, 3)):
         if fade is None and mode != 1:
             continue
         lists = [[tag for tag in TABLES if tag == kind or i == 1 or i == 2 and tag == "key"] for i in range(4)]
-        spec = dict(sharedDrives=lists, clone=True, writers={
-            "key": dict(kind="key", indices=[0, 2]),
-            "rigid": dict(kind="rigid", indices=None, values=[.125*(i+1) for i in range(13)]),
-            "powered": dict(kind="powered", indices=None, weights=None, mode=[0, 1, 2, 2],
-                            values=[200, .8, 1, 2, 1])})
+        spec = settings(lists)
         frames = [([1] if i in (2, 4, 10) else [], .0625) for i in range(17)]
         yield graph_steps(native, [], frames, [0, .125, .2, .25], seconds=0 if fade is None else .25,
                           flags=[fade or 0]*4, mode=mode, modifiers=spec)
+    native.u.mem_unmap(JOB, 4096)
+
+
+def nested_vectors(native):
+    from native_nested import scenario
+    native.u.mem_map(JOB, 4096)
+    for kind, other, sync, early in itertools.product(TABLES, TABLES, (False, True), (False, True)):
+        spec = settings([[kind], [other], [t for t in TABLES if t != other], [t for t in TABLES if t in (kind, other)]])
+        sequence = [[1]] + ([] if early else [[]]*5) + [[2], [], [4]] + [[]]*6
+        yield scenario(native, 22, -1, 4, .25, 1, .0625, sequence, True,
+                       wrapper=spec, markers=2, outer_sync=sync, inner_sync=sync)
     native.u.mem_unmap(JOB, 4096)

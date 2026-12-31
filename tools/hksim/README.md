@@ -95,12 +95,12 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
-unbound direct clips or wrap them in an `hkbTimerModifier`. Use one live
+unbound direct clips with their own modifier chains. Use one live
 child machine, distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades work at either level.
 Synchronization requires cyclic clips, positive rates and compatible
-marker order. Deeper nesting and child modifier chains are outside this path.
+marker order. Deeper nesting is outside this path.
 
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. A child can remain live after its parent changes state.
@@ -637,9 +637,10 @@ also require Python `lz4`. No game code is shipped.
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [801 two-machine sequences](native_nested.py), 15,747 exact steps, 39,050 ordered deliveries, 10,763 child updates, 927 activations and 891 deactivations. 24,387 playing entries, peak weight error 2.39e−7. |
-| Nested modifiers in the same fixture | 408 sequences, 8,412 steps, 4,296 timer updates, 6,621 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
-| 58357 `ACDFE0` → 59259 `AE90A0` | 468 of the two-machine schedules synchronize the child effect. 1,500 exact seeks, including simultaneous transitions, repeated rebuilds, one or two markers and duration-only clocks. |
+| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 981 sequences, 19,221 exact steps, 48,621 ordered deliveries, 13,121 child updates, 1,107 activations and 1,071 deactivations. 29,466 playing entries, peak weight error 2.39e−7. |
+| Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
+| 65198 nested outputs | 36 additional drive schedules within that total. 981 wrapper outputs, 20,115 exact final fields. Parent writes preserve the other tracks' partial on-fractions from the child effect. |
+| 58357 `ACDFE0` → 59259 `AE90A0` | 630 of the two-machine schedules synchronize the child effect. 2,034 exact seeks, including simultaneous transitions, repeated rebuilds, one or two markers and duration-only clocks. |
 | 58510 → 58383 | [168 wrapper chains](native_modifiers.py) around direct clips, depths 2–4. 3,192 exact steps, 9,492 timer updates, 5,574 BOOL writes, 8,600 gate deliveries and 270 seeks. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
@@ -754,7 +755,7 @@ resolves the target ID, stores the index at `AF7339` and consumes it at
 child's current **ID** to the source guard. Fades call `AF9570` at
 `AF7FEA` between parent exit and entry. Cuts defer the child exit until
 deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
-In 6,720 updates the child's mapped step differed from the parent's step.
+In 7,986 updates the child's mapped step differed from the parent's step.
 
 `ACE0D4` and `ACE10A` resolve machine and child to the same clock during
 a seek. The phase round trip at `ACE12F` → `ACE143` overwrites that clock.

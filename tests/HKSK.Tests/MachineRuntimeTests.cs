@@ -142,6 +142,57 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ParentWriterPreservesChildFadeFractionsAndChildGateRoutesItsAlarm()
+    {
+        var child = Machine(new Edge { m_eventId = 12, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 } });
+        child.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_name = "free", m_generator = new hkbModifierGenerator
+            {
+                m_generator = new hkbClipGenerator { m_name = "old" },
+                m_modifier = new hkbEventDrivenModifier
+                {
+                    m_enable = true, m_activateEventId = 7, m_deactivateEventId = 8,
+                    m_modifier = new hkbTimerModifier { m_enable = true, m_alarmTimeSeconds = .125f,
+                        m_alarmEvent = new() { m_id = 12 } }
+                }
+            },
+            m_modifier = new hkbPoweredRagdollControlsModifier { m_enable = true,
+                m_controlData = new() { m_maxForce = 50 }, m_worldFromModelModeData = new() { m_mode = 4 } }
+        };
+        child.m_states[1].m_generator = new hkbModifierGenerator
+        {
+            m_name = "return", m_generator = new hkbClipGenerator { m_name = "new" },
+            m_modifier = new hkbRigidBodyRagdollControlsModifier { m_enable = true,
+                m_controlData = new() { m_durationToBlend = .5f, m_keyFrameHierarchyControlData = new() } }
+        };
+        var parent = Machine();
+        parent.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_name = "mask", m_generator = child,
+            m_modifier = new hkbKeyframeBonesModifier { m_enable = true,
+                m_keyframedBonesList = new() { m_boneIndices = [0] } }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(parent, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBoneCount: 1);
+        Assert.Empty(player.Step(.25f, []).Timers);
+        var eventStep = player.Step(.25f, [7]);
+        Assert.Equal(12, Assert.Single(eventStep.Timers).Alarm);
+        Assert.Contains(eventStep.After, e => e.EventId == 12 && e.Child?.TargetState == 1);
+        var step = player.Step(.25f, [8],
+            characterPose: [BoneTransform.Identity with { Translation = 8 * Vector3.UnitX }]);
+        Assert.Empty(step.Timers);
+        Assert.Equal(["return", "free", "mask"], step.Drives.Select(d => d.Generator));
+        Assert.Equal(new DriveFractions(.25f, .25f, 0, .75f, 1, 0), step.FinalDrives!.Fractions);
+        Assert.Equal(6, step.Pose.Local[0].Translation.X);
+    }
+
+    [Fact]
     public void ExpressionEventsTestPositiveValuesAndReadEarlierAssignmentsInTheSamePass()
     {
         var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });
@@ -709,7 +760,7 @@ public sealed class MachineRuntimeTests
         var step = player.Step(.25f, [1]);
         Assert.Equal(["wrapper1", "wrapper0"], step.Drives.Select(d => d.Generator));
         Assert.NotSame(step.Drives[0].Keyframed, step.Drives[1].Keyframed);
-        Assert.Equal([0f, 1f], step.FinalDrives!.Keyframed);
+        Assert.Equal([0f, 1f], step.FinalDrives!.Keyframed!);
         Assert.Equal(1, step.FinalDrives.Fractions.Keyframed);
         Assert.Equal("wrapper1", Assert.Single(player.Step(.75f, []).Drives).Generator);
         mask.m_keyframeInfo = [new() { m_boneIndex = 1, m_isValid = true }];

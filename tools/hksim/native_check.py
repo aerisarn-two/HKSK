@@ -531,6 +531,7 @@ if __name__ == "__main__":
     result["machineExpressions"] = list(evaluations(native))
     from native_nested import vectors as nested
     result["nestedMachines"] = list(nested(native))
+    result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
     from native_blender import vectors as blenders
     result["blenders"] = list(blenders(native))
     from native_tree import vectors as trees

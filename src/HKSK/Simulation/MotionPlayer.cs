@@ -120,6 +120,7 @@ public sealed class MotionPlayer
         public ClipClock? Clock;
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
+        public RagdollControls? Controls;
         public BoneTransform[]? SourcePose, SavedPose;
         public bool CapturePose;
         public GraphClock[]? SeekClocks;
@@ -153,17 +154,6 @@ public sealed class MotionPlayer
     private GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);
     internal NestedMachine? Nested => layers.Find(l => l.Nested != null)?.Nested;
-    internal bool NestedSuppressed
-    {
-        get
-        {
-            int index = layers.FindIndex(l => l.Nested != null);
-            if (index < 0) return false;
-            Span<bool> mask = stackalloc bool[layers.Count];
-            Suppression(mask);
-            return mask[index];
-        }
-    }
     internal IEnumerable<(string Clip, float Local)> ActiveClocks
     {
         get
@@ -209,6 +199,7 @@ public sealed class MotionPlayer
     {
         foreach (var layer in layers)
         {
+            layer.Nested?.Player.CaptureSourcePoses(characterPose);
             layer.SourcePose = null;
             if (!layer.CapturePose) continue;
             layer.SavedPose = CharacterPose(characterPose);
@@ -226,26 +217,26 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
-            layer.Nested?.Player.GenerateModifiers();
+            layer.Controls = layer.Nested?.Player.GenerateModifiers(characterPose);
             if (layer.Modifiers is not { } modifiers) continue;
-            if (!modifiers.NeedsWorld) modifiers.Generate();
+            if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
             {
                 var child = layer.Tree?.Current.Pose ?? layer.Nested?.Player.Snapshot();
                 var local = child?.Local ?? new BoneTransform[Rig.Count];
                 if (child == null) layer.Clock!.Sample(local, 1);
-                modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted);
+                layer.Controls = modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted, layer.Controls);
             }
         }
         // Generation visits destination first, but each effect consumes
         // the accumulated output of the older effects as its source.
-        var result = layers[0].Modifiers?.Controls;
+        var result = layers[0].Controls;
         if (layers.Count == 1) return result;
         Weights([]);
         for (int i = 1; i < layers.Count; i++)
         {
             var layer = layers[i];
-            result = RagdollControls.Transition(result, layer.Modifiers?.Controls, (float)layer.Weight);
+            result = RagdollControls.Transition(result, layer.Controls, (float)layer.Weight);
             if (result?.ReplacedSourcePose != true) continue;
             layer.SourcePose = layer.SavedPose ?? CharacterPose(characterPose);
             layer.CapturePose = layer.SavedPose == null;
@@ -253,19 +244,25 @@ public sealed class MotionPlayer
         return result;
     }
 
-    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null);
+    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Nested?.Player.HasSourcePose == true);
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? []);
 
-    internal bool DispatchModifiers(int id, List<ModifierEvent> trace)
+    internal bool DispatchModifiers(int id, List<ModifierEvent> trace, out ChildDispatch? received)
     {
+        received = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
         Suppression(suppressed);
         bool changed = false;
         for (int i = layers.Count - 1; i >= 0; i--)
             if (!suppressed[i])
             {
+                if (layers[i].Nested is { } child)
+                {
+                    changed |= child.Player.DispatchModifiers(id, trace, out _);
+                    received = child.Dispatch(id);
+                }
                 layers[i].Tree?.Dispatch(id);
                 if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
             }
@@ -274,6 +271,7 @@ public sealed class MotionPlayer
 
     internal void RebuildModifiers(bool transitioned)
     {
+        Nested?.Player.RebuildModifiers(transitioned);
         for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(true);
         if (!transitioned)
         {
@@ -557,6 +555,8 @@ public sealed class MotionPlayer
         if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
     }
 
+    internal void DeactivateAll() => Deactivate(layers.Count);
+
     private void Deactivate(int count)
     {
         for (int i = count - 1; i >= 0; i--)
@@ -736,7 +736,8 @@ public sealed class MotionPlayer
     public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
-        GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null)
+        GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
+        bool retiringBranch = false)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -853,6 +854,9 @@ public sealed class MotionPlayer
         // AF2690 sends the state-change notification before B2A22F
         // deactivates the retiring subtree (which can enqueue events too).
         updateMachine?.Invoke();
+        // The entire child will leave during the parent rebuild. Keep
+        // the previous active order, including any retiring child effects.
+        if (retiringBranch) return Snapshot(events);
         // ACC1C2 rebuilds only after the previous active list has updated.
         // Newly enabled children activate before retiring records deactivate.
         if (machine)
