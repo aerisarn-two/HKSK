@@ -589,15 +589,18 @@ public sealed class MotionPlayer
             ConnectTree(previous, next);
         else if (fade.Timing != Timing.Independent)
         {
-            if (!previous.Clip.Loop || !destination.Loop)
-                throw new NotSupportedException("Sync requires two cyclic clips.");
+            if (!nativeClocks && (!previous.Clip.Loop || !destination.Loop))
+                throw new NotSupportedException("Analytical sync requires two cyclic clips.");
             IEnumerable<SyncPoint> Points(MotionClip c) => fade.Timing == Timing.Markers
                 ? c.Points.Where(p => markers == null || markers.Contains(p.Name)) : [];
-            var link = new PhaseMap(previous.Clip.PlayDuration, Points(previous.Clip), destination.PlayDuration, Points(destination));
-            if (markers != null && link.Shared.Count != markers.Count)
-                throw new ArgumentException("Expected distinct markers present in both clips.");
             if (nativeClocks)
             {
+                if (previous.Fraction != null || next.Fraction != null ||
+                    previous.Clip.PingPong != PingPongMode.Off || destination.PingPong != PingPongMode.Off)
+                    throw new NotSupportedException("Native sync requires single-play or looping clips.");
+                if (markers != null && Points(previous.Clip).Select(p => p.Name).Intersect(
+                    Points(destination).Select(p => p.Name)).Count() != markers.Count)
+                    throw new ArgumentException("Expected distinct markers present in both clips.");
                 if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) || fade.StartFraction != 0 ||
                     Math.Abs(previous.Rate) < .001 || Math.Abs(next.Rate) < .001)
                     throw new NotSupportedException("Native sync requires absolute rates >= .001 and no start fraction.");
@@ -607,6 +610,9 @@ public sealed class MotionPlayer
             }
             else
             {
+                var link = new PhaseMap(previous.Clip.PlayDuration, Points(previous.Clip), destination.PlayDuration, Points(destination));
+                if (markers != null && link.Shared.Count != markers.Count)
+                    throw new ArgumentException("Expected distinct markers present in both clips.");
                 next.Link = link;
                 next.Time = destination.Local(link.At(previous.Time).Time);
             }
@@ -690,13 +696,9 @@ public sealed class MotionPlayer
         if (to.Fade is not { Timing: Timing.Markers, StartFraction: 0 } ||
             from.Tree?.Sync.Frequency == 0 || to.Tree?.Sync.Frequency == 0)
             throw new NotSupportedException("Expected synchronized trees and no destination start fraction.");
-        foreach (var a in from.Clips)
-            foreach (var b in to.Clips)
-            {
-                if (!a.Loop || !b.Loop || Math.Abs(a.Rate) < .001 || Math.Abs(b.Rate) < .001)
-                    throw new NotSupportedException("Expected cyclic leaves with absolute rates >= .001.");
-                _ = new PhaseMap(a.PlayDuration, a.Points, b.PlayDuration, b.Points);
-            }
+        if (from.Fraction != null || to.Fraction != null || from.Clips.Concat(to.Clips).Any(
+            c => c.PingPong != PingPongMode.Off || Math.Abs(c.Rate) < .001))
+            throw new NotSupportedException("Expected single-play or looping leaves with absolute rates >= .001.");
         to.Sync = new();
     }
 

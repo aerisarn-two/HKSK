@@ -62,7 +62,7 @@ one phase and no directed overrides. Trees may synchronize their own
 children. Use zero destination start fraction. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
-Synchronized effects require synchronized tree roots with cyclic leaves
+Synchronized effects require synchronized tree roots with single-play or looping leaves
 and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
@@ -131,7 +131,7 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Synchronization requires cyclic clips, rate magnitudes of at least .001 and compatible
+Synchronization requires single-play or looping clips, rate magnitudes of at least .001 and compatible
 marker order.
 
 The first arm of an independent parametric blender (flags 16, no master)
@@ -502,7 +502,7 @@ Use the clip names from your bank or project. `nativeClocks` defaults on for
 fixed playback and agent traces. It supports independent single/loop/ping-pong clocks,
 distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Set `nativeClocks:true`
-for synchronized fades between distinct cyclic generators at fixed
+for synchronized fades between distinct single-play or looping generators at fixed
 rates, without a destination start fraction. Interrupted fades may mix
 independent and synchronized effects. `Duration` removes all markers.
 `Markers` uses common IDs in compatible cyclic order. A continuous two-child
@@ -513,6 +513,21 @@ the newest destination first, then its source recursively. Crossings retain
 the `suppressed` mask; only unsuppressed events reach `MachinePlayer`'s FIFO.
 For distinct generators, `startFraction` seeks in sync time relative to
 the destination's stored start, with wrapping beyond the endpoint.
+
+`BlenderNodeState.Cyclic` and `Points` report the published clock. At
+`B2687D` the first active child supplies cyclicity on initialization or
+when the shared marker count changes. Otherwise the previous parent
+keeps its bit, even after that child leaves. A non-cyclic donor measures
+the first segment from zero (`B26A1A`) and adds a separately averaged
+tail after the last marker (`B26B91`). Even one marker splits playback.
+The parent time can wrap while single-play controls hold their final pose
+and keep accumulating mapped elapsed time.
+
+[Native single-play and mixed-clock checks](native_noncyclic.py) cover
+144 blender schedules: 5,040 parent clocks and cyclic bits, 6,864 markers,
+12,204 clip clocks, 11,880 updates, 396 seeks, 1,707 events and 11,340
+visitor entries exactly. Another 108 direct and 24 tree schedules check
+4,392 machine steps, including interrupted fades and endpoint markers.
 
 `agent` requires `trace:true`. `request` uses the pre-step control time plus
 `dt - lag` in seconds. `entries` for a transition are newest destination first.

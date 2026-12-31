@@ -119,6 +119,28 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     {
         var a = children[0];
         var shared = a.Points.Where(p => children.All(c => c.Points.Any(q => p.Name == q.Name))).ToArray();
+        if (shared.Length != 0)
+        {
+            // Validate the active intersection, not an analytical PhaseMap:
+            // a native leaf can publish an endpoint at exactly its duration.
+            foreach (var child in children)
+            {
+                int first = Array.FindIndex(child.Points, p => p.Name == shared[0].Name);
+                int next = 0;
+                for (int i = 0; i < child.Points.Length; i++)
+                {
+                    string id = child.Points[(first+i) % child.Points.Length].Name;
+                    if (next < shared.Length && id == shared[next].Name)
+                    {
+                        if (next > 0 && id == shared[next-1].Name)
+                            throw new NotSupportedException("Repeated shared synchronization marker.");
+                        next++;
+                    }
+                    else if (Array.Exists(shared, p => p.Name == id))
+                        throw new InvalidDataException("Common sync points differ in cyclic order.");
+                }
+            }
+        }
         GraphClock origin = previous is { } old && old.Points.Length == shared.Length
             ? old : a with { Points = shared };
         // B2686D–B268A4: after a zero-frequency interruption, a change in
@@ -131,14 +153,17 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
         float sum = 0;
         for (int j = 0; j < children.Length; j++)
             if (children[j].Frequency != 0) sum += weights[j];
+        // B2687D copies the donor's cyclic bit only on initialization or
+        // a marker-count change. With the previous parent it stays latched.
+        bool segmented = shared.Length > (origin.Loop ? 1 : 0);
         if (sum == 0)
         {
-            if (shared.Length >= 2)
+            if (segmented)
                 throw new NotSupportedException("Zero timing weight with shared marker segments produces a nonfinite clock.");
             return Inactive;
         }
         float frequency;
-        if (shared.Length < 2)
+        if (!segmented)
         {
             float duration = 0;
             // B26D21 skips a zero-frequency child, not its siblings.
@@ -154,6 +179,7 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
             {
                 string name = shared[i].Name, last = shared[i == 0 ? shared.Length - 1 : i - 1].Name;
                 float t = c.At(Array.FindIndex(c.Points, p => p.Name == name));
+                if (!origin.Loop && i == 0) return t; // B26A1A: from zero, not the last marker
                 float start = c.At(Array.FindIndex(c.Points, p => p.Name == last));
                 return (t > start ? t : c.Period + t) - start;
             }
@@ -165,9 +191,23 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
                 length += segment * (1 / sum);
                 shared[i] = new(shared[i].Name, length);
             }
+            if (!origin.Loop)
+            {
+                // B269CC and B26B91: the tail has a separate accumulator
+                // and uses division, not multiplication by the reciprocal.
+                float tail = 0;
+                string last = shared[^1].Name;
+                for (int j = 0; j < children.Length; j++)
+                {
+                    if (weights[j] <= 0) continue;
+                    var c = children[j];
+                    tail += (c.Period - c.At(Array.FindIndex(c.Points, p => p.Name == last))) * weights[j];
+                }
+                length += tail / sum;
+            }
             frequency = 1 / length;
         }
-        var parent = new GraphClock(frequency, 0, true, shared);
+        var parent = new GraphClock(frequency, 0, origin.Loop, shared);
         return parent with { Local = parent.Decode(phase) };
     }
 }

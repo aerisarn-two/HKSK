@@ -17,6 +17,8 @@ public sealed record BlenderNodeState(int Index, string Name, float Frequency, f
     public MatchState? Match { get; init; }
     public bool Additive { get; init; }
     public bool Subtracting { get; init; }
+    public bool Cyclic { get; init; }
+    public IReadOnlyList<SyncPoint> Points { get; init; } = [];
 }
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
@@ -48,6 +50,7 @@ public sealed class BlenderPlayer
     private sealed class Leaf(int index, MotionClip clip, BlenderBindings? bindings, int slot) : Node(index, clip.Name)
     {
         public readonly MotionClip Clip = clip;
+        public bool Controlled => bindings?.Controlled(slot) == true;
         public float Rate = (float)clip.Rate, Start = (float)clip.Start;
         public float? Fraction;
         public ClipClock Clock = null!;
@@ -204,8 +207,8 @@ public sealed class BlenderPlayer
                 throw new NotSupportedException($"Expected an independent pose matcher: {Name}.");
             if (needsSync || Synchronized || master >= 0)
                 foreach (var leaf in Children.OfType<Leaf>())
-                    if (!leaf.Clip.Loop || Math.Abs(leaf.Clip.Rate) < .001)
-                        throw new NotSupportedException("Clock propagation requires cyclic clips with absolute rates >= .001.");
+                    if (leaf.Controlled || leaf.Clip.PingPong != PingPongMode.Off || Math.Abs(leaf.Clip.Rate) < .001)
+                        throw new NotSupportedException("Clock propagation requires single-play or looping clips with absolute rates >= .001.");
             if (Selector != null)
             {
                 if (Children.Length is < 1 or > 128)
@@ -512,17 +515,8 @@ public sealed class BlenderPlayer
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
             foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
-            var list = b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
+            return b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
                 Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)c]).ToArray();
-            if (b.Synchronized)
-                for (int i = 0; i < list.Length; i++)
-                    for (int j = 0; j < i; j++)
-                    {
-                        var a = list[i].Clip;
-                        var other = list[j].Clip;
-                        _ = new PhaseMap(a.PlayDuration, a.Points, other.PlayDuration, other.Points);
-                    }
-            return list;
         }
         leaves = Validate(root).Distinct().ToArray();
         VariableIndices = indices.Distinct().ToArray();
@@ -1130,6 +1124,7 @@ public sealed class BlenderPlayer
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
             (n as Branch)?.Weights ?? [], n is Branch { Selector: null } blend ? blend.Inputs : null)
             { Selection = (n as Branch)?.Selection, Match = (n as Branch)?.State,
+                Cyclic = n.Sync.Loop, Points = Array.AsReadOnly(n.Sync.Points),
                 Additive = n.Additive, Subtracting = n is Branch { Subtracting: true } }).ToArray();
         return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),

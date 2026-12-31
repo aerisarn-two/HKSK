@@ -162,6 +162,10 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         row = dict(clocks=clocks, parent=parent, weights=weights, updates=updates.copy(),
                    entered=entered.copy(), exited=exited.copy(), events=dispatched.copy(), seeks=seeks.copy(),
                    playing=playing)
+        if isinstance(loop, list):
+            size, cyclic = u.mem_read(record+0x4c, 2)
+            row["cyclic"] = bool(cyclic)
+            row["points"] = [struct.unpack("<if", u.mem_read(record+j*8, 8)) for j in range(size)]
         if overlays:
             inputs = 0x13bf00
             u.mem_write(0x13b000, bytes(0x1000))

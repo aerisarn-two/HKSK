@@ -300,6 +300,12 @@ internal static class NativeComparison
         return wrapped;
     }
 
+    private static bool Loop(JsonElement test, int index)
+    {
+        var loop = test.GetProperty("loop");
+        return (loop.ValueKind == JsonValueKind.Array ? loop[index] : loop).GetBoolean();
+    }
+
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check,
         SpeedProjectBlock? speedBlock = null)
     {
@@ -635,7 +641,7 @@ internal static class NativeComparison
                 {
                     Duration = duration, TrackCount = 1, FrameCount = 2,
                     FrameDuration = duration, Transforms = [pose, pose]
-                }, loop: test.GetProperty("loop").GetBoolean(), start: starts?[index] ?? 0,
+                }, loop: Loop(test, index), start: starts?[index] ?? 0,
                     rate: synchronized ? sync[index][1].GetSingle() : test.GetProperty("rate").GetSingle(),
                     points: synchronized ? sync[index][2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle()))
                         : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
@@ -1336,7 +1342,7 @@ internal static class NativeComparison
             {
                 float duration = s[0].GetSingle();
                 var clip = new MotionClip(i.ToString(), skeleton, BlendAsset(duration, overlays ? assets[i] : null),
-                    loop: test.GetProperty("loop").GetBoolean(), start: start[i], rate: s[1].GetSingle(),
+                    loop: Loop(test, i), start: start[i], rate: s[1].GetSingle(),
                     additive: overlays && assets[i].GetProperty("additive").GetBoolean(),
                     points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
@@ -1459,6 +1465,16 @@ internal static class NativeComparison
                 Match("59534 deactivation", "exited", result.Deactivated);
                 Match("60040 live weights", "weights", result.Weights);
                 Match("59530 parent", "parent", [result.Frequency, result.SyncTime]);
+                if (row.TryGetProperty("cyclic", out var cyclic))
+                {
+                    var parent = result.Nodes[^1];
+                    check("60046 cyclic donor", parent.Cyclic ? 1 : 0, cyclic.GetBoolean() ? 1 : 0, 0);
+                    var points = row.GetProperty("points").EnumerateArray().Select(p =>
+                        new SyncPoint((p[0].GetInt32()-70).ToString(), p[1].GetSingle()));
+                    if (!parent.Points.SequenceEqual(points))
+                        throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("points")}, " +
+                            $"managed {JsonSerializer.Serialize(parent.Points)}");
+                }
                 Deltas("updates", result.Updates);
                 Deltas("seeks", result.Seeks);
                 var clocks = row.GetProperty("clocks").EnumerateArray().Select(c =>
@@ -3664,7 +3680,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 394 : 372) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 395 : 373) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

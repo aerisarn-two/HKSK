@@ -373,7 +373,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
         put(node + 0x28, "B", 1)
         put(node + 0x60, "ff", starts[i] if starts else 0, speed)
         put(node + 0x70, "h", i)
-        put(node + 0x72, "B", loop)
+        put(node + 0x72, "B", loop[i] if isinstance(loop, list) else loop)
         slot = binding - 384 + 64*i
         put(binding - 480 + i*8, "Q", slot)
         put(slot + 16, "Q", binding + i*128)

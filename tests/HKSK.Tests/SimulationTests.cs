@@ -99,6 +99,24 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SinglePlaySyncKeepsTheHeadAndTailWhileTheParentClockWraps()
+    {
+        MotionClip Once(string name, float duration, double marker) => new(name, rig, Clip(name, duration).Animation,
+            loop: false, points: [new("hit", marker)]);
+        var player = new BlenderPlayer([new(Once("a", 1, .25), .5f), new(Once("b", 2, .5), .5f)], 1);
+        var parent = player.Current.Nodes[^1];
+        Assert.False(parent.Cyclic);
+        Assert.Equal(.375, Assert.Single(parent.Points).Time);
+        var hit = player.Step(.375f);
+        Assert.Equal([.25, .5], hit.Pose.Clocks.Select(c => c.Local));
+        player.Step(1.125f);
+        var after = player.Step(.375f);
+        Assert.Equal(.375f, after.SyncTime);
+        Assert.Equal([1d, 2d], after.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal([1.25f, 2.5f], after.Elapsed);
+    }
+
+    [Fact]
     public void MixerReclassifiesAnInterruptedEffectWhenItsNormalSourceRetires()
     {
         var body = MotionPlayer.ForMixer(Clip("body", x: 10));

@@ -1,6 +1,6 @@
 namespace HKSK.Simulation;
 
-/// <summary>Two cyclic children of one native synchronized blending effect.</summary>
+/// <summary>Two children of one native synchronized blending effect.</summary>
 internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
 {
     private GraphClock left, right;

@@ -666,6 +666,10 @@ if __name__ == "__main__":
     from native_blender import vectors as blenders, overlay_vectors
     result["blenders"] = list(blenders(native))
     result["blenders"].extend(overlay_vectors(native))
+    import native_noncyclic
+    result["blenders"].extend(native_noncyclic.blenders(native))
+    result["graphs"].extend(native_noncyclic.graphs(native))
+    result["machineTrees"].extend(native_noncyclic.trees(native))
     from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors
     result["trees"] = list(trees(native))
     result["trees"].extend(tree_overlays(native))
