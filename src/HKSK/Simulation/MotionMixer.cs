@@ -95,6 +95,8 @@ public sealed class MotionMixer
                 continue;
             }
             var player = input.Player!;
+            if (player.Destination?.SparseNormal == true)
+                throw new NotSupportedException("Sparse normal clips require isolated playback.");
             var frame = dt.HasValue ? player.Step(dt.Value) : player.Snapshot();
             deltas[i] = dt.HasValue ? player.LastDelta : BoneTransform.Identity;
             native &= frame.Extracted.HasValue;

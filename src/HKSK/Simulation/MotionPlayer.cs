@@ -407,7 +407,8 @@ public sealed class MotionPlayer
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
         if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
-        if (clip.Cropped) throw new NotSupportedException($"Cropped controls require fixed matcher candidates: {clip.Name}.");
+        if (clip.Cropped && (!nativeClocks || inputs != null))
+            throw new NotSupportedException($"Cropped controls require fixed native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
@@ -494,6 +495,10 @@ public sealed class MotionPlayer
         IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
+        if (fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
+            throw new NotSupportedException("Sparse normal clips require isolated playback or a cut.");
+        if (destination.Cropped && fade is { StartFraction: not 0 })
+            throw new NotSupportedException("Cropped destinations require a zero start fraction.");
         if (inputs != null && fade is { StartFraction: not 0 })
             throw new NotSupportedException("Bound destinations require a zero start fraction.");
         if (markers != null && fade?.Timing != Timing.Markers)
@@ -1145,6 +1150,8 @@ public sealed class MotionPlayer
             else l.Clip.Sample(time, local, (float)l.Weight, resolved: true);
             clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
+        if (layers.Count == 1 && Destination is { SparseNormal: true } isolated)
+            isolated.Fill(local, 1);
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
         if (!nativeClocks) return frame;
         return frame with { WorldFromIdentity = world, Extracted = motion };

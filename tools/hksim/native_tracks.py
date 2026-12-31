@@ -196,11 +196,12 @@ class Tracks:
             self.native.call((0x53ff70, 0x53ffc0)[i], NODE, r8=OUTPUT + i*16, xmm1=t)
         return [t, *struct.unpack("<3f4x4f", self.u.mem_read(OUTPUT, 32))]
 
-    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None):
+    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None, flags=0):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         self.put(clip, "Q", self.native.base + 0x19e3418)
         self.put(clip + 0x64, "f", rate)
         self.put(clip + 0x72, "B", 2 if fractions else loop)
+        self.put(clip + 0x73, "B", flags)
         if fractions:
             self.put(clip + 0xf8, "f", start/duration)
         self.put(clip + 0x88, "Q", control)
@@ -244,7 +245,7 @@ class Tracks:
             motion = struct.unpack("<12f", self.u.mem_read(clip + 0xb0, 48))
             result.append([time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion])
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
-                    reference=reference, scale=scale, fractions=fractions)
+                    reference=reference, scale=scale, fractions=fractions, flags=flags)
 
     def bound_clip(self, binding, time, output=OUTPUT):
         self.put(0x138088, "Q", 0x138200)
@@ -410,6 +411,13 @@ class Tracks:
         return self.result()
 
 
+def extraction_clocks(native):
+    for flags, rate, scale, loop in itertools.product((1, 32, 33), (.5, 1, 1.73), (.7, 1.25), (0, 1)):
+        yield Tracks(native, [IDENTITY]).clock(1, .375, rate, loop,
+            [.125]*13 + [.35, 1.25, .02], [[0, 0, 0, 0], [.5, .1, 0, .4], [.25, .7, .2, 1.3]],
+            scale, flags=flags)
+
+
 def controlled_clocks(native):
     fractions = [.25, .75, .25, 0, 0, 1, 1.25, -.1, .63, .36, .8, .25]
     for duration, start, rate, reference in itertools.product((1, 41/30), (0, .75, 1), (.6, 1.73),
@@ -491,6 +499,7 @@ def track_vectors(native):
               for reference, scale in ((None, 1), ([[0,0,0,0],[.5,.1,0,.4],[.25,.7,.2,1.3]], .7),
                                        ([[0,0,0,0],[.5,-.4,.05,-.8],[.8,-.4,.2,-.8]], 1.3))]
     clocks.extend(controlled_clocks(native))
+    clocks.extend(extraction_clocks(native))
     collections = [Tracks(native, [IDENTITY]).collect(
         [[.24, 2, .27, .54, 1], [.37, .4, .7, 1, 0], [.6, 1, 0, 1, 0], [.9, .8, 1.2, 0, 1]],
         offset, flags) for offset in (-.05, 0, .04, .2) for flags in (0, 4, 8, 12)]

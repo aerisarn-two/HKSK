@@ -29,6 +29,29 @@ public sealed class SimulationTests
     }
 
     [CorpusFact]
+    public void DragonTakeOffRepeatsOnlyEmbeddedMotionAndPublishesTheMissingBone()
+    {
+        var rig = HkxAnimationFile.ReadSkeleton(Corpus.Path_("actors", "dragon", "character assets", "skeleton.hkx"));
+        var path = Corpus.Path_("actors", "dragon", "animations", "mttakeoff45.hkx");
+        UncompressedAnimation.Read(path, out _, out var embedded, out var binding);
+        var reference = Assert.IsType<hkaDefaultAnimatedReferenceFrame>(embedded);
+        var clip = MotionClip.FromSpline("CLIP_TakeOff_Default", rig, binding!, false,
+            reference: new(reference.m_duration, Vector3.UnitZ, reference.m_referenceFrameSamples))
+            .WithCrop(.6666667f, 0).WithExtraction(ExtractionMode.ContinueAtEnd);
+        Assert.False(clip.Generate(0, BoneTransform.Identity, BoneTransform.Identity).Has(83));
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(clip.CropStart, player.Snapshot().Clocks.Single().Local);
+        for (int i = 0; i < 131; i++) player.Step(1d / 30);
+        var final = player.Step(1d / 30).Publish(rig);
+        Assert.Equal(5, final.Clocks.Single().Local);
+        Assert.Equal(0, final.Clocks.Single().Rate);
+        Assert.Equal(68.26709f, final.Extracted!.Value.Translation.Y);
+        Assert.Equal(rig.Bones[83].ReferencePose.Translation, final.Local[83].Translation);
+        Assert.Empty(final.Crossings);
+        Assert.Throws<NotSupportedException>(() => player.Transition(clip, new Fade(.1)));
+    }
+
+    [CorpusFact]
     public void Draugr2GSIdleFillsTheLastBoneAfterCharacterScaling()
     {
         var skeleton = HkxAnimationFile.ReadSkeleton(Corpus.Path_("actors", "draugr", "character assets", "skeleton.hkx"));

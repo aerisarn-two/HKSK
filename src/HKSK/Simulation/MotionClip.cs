@@ -7,12 +7,16 @@ namespace HKSK.Simulation;
 
 public readonly record struct Cue(string Name, double Time, bool Once = false);
 
+/// <summary>Embedded motion only. The AnimationData visitor is independent of this policy.</summary>
+public enum ExtractionMode { Normal, ContinueAtEnd, Ignore }
+
 /// <summary>A clip bound to one skeleton. Clock times are in asset seconds.</summary>
 public sealed class MotionClip
 {
     private sealed record Asset(SampledAnimation? Dense, RootMotion Root, SplineSampler? Spline = null,
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
-        float CropStart = 0, float CropEnd = 0, bool FillMissing = false);
+        float CropStart = 0, float CropEnd = 0, bool FillMissing = false,
+        ExtractionMode Extraction = ExtractionMode.Normal);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -21,6 +25,7 @@ public sealed class MotionClip
     public SampledAnimation Animation => asset.Dense ?? asset.Grid!.Value;
     public SplineSampler? Spline => asset.Spline;
     public bool Additive => asset.Additive;
+    internal bool SparseNormal => valid != null && !asset.FillMissing && !Additive;
     public float AssetDuration => asset.Dense?.Duration ?? Spline!.Duration;
     public int FrameCount => asset.Dense?.FrameCount ?? Spline!.FrameCount;
     public RootMotion RootMotion => asset.Root;
@@ -30,6 +35,7 @@ public sealed class MotionClip
     internal bool Cropped => CropStart != 0 || CropEnd != 0;
     public CacheSampler? Cache { get; }
     public AnimatedReference? Reference { get; }
+    public ExtractionMode Extraction => asset.Extraction;
     public bool Loop { get; }
     public double Start { get; }
     public double Rate { get; }
@@ -66,7 +72,13 @@ public sealed class MotionClip
     public MotionClip WithPlayback(double start, double rate, IEnumerable<SyncPoint> points) =>
         new(Name, Rig, asset, Loop, start, rate, points, Cues, Cache, Reference);
 
-    /// <summary>Fixed single-play matcher controls. Start is relative to the
+    public MotionClip WithExtraction(ExtractionMode mode)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        return new(Name, Rig, asset with { Extraction = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+    }
+
+    /// <summary>Fixed single-play controls. Start is relative to the
     /// trimmed interval, as are regular cues. Samples and control clocks stay in asset seconds.</summary>
     public MotionClip WithCrop(float head, float tail) =>
         new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, Start, Rate, Points, Cues, Cache, Reference);
@@ -84,9 +96,9 @@ public sealed class MotionClip
         Start = start;
         Rate = rate;
         Points = PhaseMap.Validate(Duration, points ?? []);
-        if (Cropped && (loop || reference != null || Points.Count != 0 ||
+        if (Cropped && (loop || Points.Count != 0 ||
             !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0)))
-            throw new NotSupportedException($"Expected a fixed single-play crop without markers or embedded motion: {name}.");
+            throw new NotSupportedException($"Expected a fixed single-play crop without markers: {name}.");
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
         if (!(rate > 0 && double.IsFinite(rate) && start >= 0 && start <= Duration) ||
@@ -98,7 +110,7 @@ public sealed class MotionClip
         if (Spline is { } spline)
         {
             var map = asset.Mapping!;
-            if (spline.TrackCount > rig.Count || (!Additive && !asset.FillMissing && spline.TrackCount != rig.Count) ||
+            if (spline.TrackCount > rig.Count ||
                 (map.Length > 0 && map.Length != spline.TrackCount) ||
                 map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Length)
                 throw new InvalidDataException($"Invalid spline track binding in {name}.");
@@ -142,13 +154,7 @@ public sealed class MotionClip
                     throw new InvalidDataException($"Invalid spline transform in {Name} at {local}, track {i}.");
                 pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
             }
-            if (asset.FillMissing && valid != null)
-                for (int i = 0; i < valid.Length; i++)
-                {
-                    if (valid[i]) continue;
-                    var value = Additive ? BoneTransform.Identity : Rig.Bones[i].ReferencePose;
-                    pose[i] = weight == 1 ? value : Blend(pose[i], value, weight);
-                }
+            if (asset.FillMissing) Fill(pose, weight);
             return;
         }
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
@@ -162,6 +168,19 @@ public sealed class MotionClip
             // C4A20D copies the final key verbatim, even its quaternion.
             var value = local >= Animation.Duration ? last : Interpolate(first, last, fraction);
             pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
+        }
+    }
+
+    // AECE40 runs at clip generation for flag 8, otherwise at the
+    // graph boundary (ACDE51) with the final pose validity bits.
+    internal void Fill(BoneTransform[] pose, float weight)
+    {
+        if (valid == null) return;
+        for (int i = 0; i < valid.Length; i++)
+        {
+            if (valid[i]) continue;
+            var value = Additive ? BoneTransform.Identity : Rig.Bones[i].ReferencePose;
+            pose[i] = weight == 1 ? value : Blend(pose[i], value, weight);
         }
     }
 

@@ -21,7 +21,8 @@ public sealed class ClipClock
     {
         this.clip = clip;
         double time = start ?? FreshStart(clip, (float)clip.Start);
-        if (!(time >= 0 && time <= clip.Duration)) throw new ArgumentOutOfRangeException(nameof(start));
+        if (!(time >= clip.CropStart && time <= clip.CropStart + clip.PlayDuration))
+            throw new ArgumentOutOfRangeException(nameof(start));
         Local = (float)time;
     }
 
@@ -124,7 +125,7 @@ public sealed class ClipClock
         foreach (var cue in clip.Cues)
             if (!cue.Once && lo <= (float)cue.Time && (float)cue.Time < hi)
                 events.Add(new(clip.Name, cue.Name, cue.Time));
-        Extracted = clip.Reference?.Delta(Local, end, 0, scale) ?? BoneTransform.Identity;
+        Extracted = Extract(Local, end, 0, scale);
         Local = end;
         Finished = false;
     }
@@ -179,8 +180,15 @@ public sealed class ClipClock
                 if (cue.Once && Elapsed <= (float)cue.Time && (float)cue.Time < elapsed)
                     events.Add(new(clip.Name, cue.Name, cue.Time));
         }
-        Extracted = !Finished && clip.Reference != null ?
-            clip.Reference.Delta(Local, end, wraps, scale) : BoneTransform.Identity;
+        // AEA340: once already finished, flag 1 repeats the final dt
+        // of embedded motion. This window does not use playback speed.
+        if (!Finished) Extracted = Extract(Local, end, wraps, scale);
+        else if (clip.Extraction == ExtractionMode.ContinueAtEnd)
+        {
+            float limit = clip.CropStart + clip.PlayDuration;
+            Extracted = Extract(Math.Max(0, limit - dt), limit, 0, scale);
+        }
+        else Extracted = BoneTransform.Identity;
         // AE835A and AE83D3 skip the local store and regular trigger
         // pass after completion, even if a matcher has sought backwards.
         if (!Finished) Local = end;
@@ -195,4 +203,9 @@ public sealed class ClipClock
             else echoes[i] = e with { Weight = w };
         }
     }
+
+    // AEA490 skips even the completed-control path for flag 32.
+    private BoneTransform Extract(float from, float to, int wraps, float scale) =>
+        clip.Extraction == ExtractionMode.Ignore || clip.Reference == null ? BoneTransform.Identity :
+            clip.Reference.Delta(from, to, wraps, scale);
 }

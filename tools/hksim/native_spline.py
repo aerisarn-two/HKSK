@@ -26,16 +26,49 @@ def relocate(native, raw, data):
     return data+binding
 
 
+def reference(rig, n):
+    start, objects, links = inspect(rig)
+    skel, = (i for i, t in objects.items() if t == "hkaSkeleton" and
+             struct.unpack_from("<I", rig, start+i+64)[0] == n)
+    return list(struct.iter_unpack("<12f", rig[start+links[skel+56]:][:48*n]))
+
+
+def dragon(native, assets, stream):
+    """Unfilled clip output, then the actual graph's fill and normalization pass."""
+    assert len(assets["flight"]) == 13
+    assert "meshes/actors/dragon/animations/dlc01/special_waterdiveexit.hkx" in assets["flight"]
+    rig = assets["dragon"]
+    ref = reference(rig, 84)
+    output, job = 0x13b000, 0x13d000
+    for name, raw in sorted(assets["flight"].items()):
+        binding = relocate(native, raw, 0x1010000)
+        anim, = struct.unpack("<Q", native.u.mem_read(binding+24, 8))
+        duration, tracks = struct.unpack("<fI", native.u.mem_read(anim+20, 8))
+        assert tracks == 83
+        rows = []
+        for i in range(9):
+            time = f32(duration*i/8)
+            f = Tracks(native, ref)
+            f.bound_clip(binding, time, output)
+            native.offset(0)
+            native.call(0xae87d0, 0x138000, CONTEXT, 0, output, limit=300000)
+            local = output+176
+            assert int.from_bytes(native.u.mem_read(local+48*84, 16), "little") == (1 << 83)-1
+            f.put(job+0x48, "QQ", CONTEXT, output)
+            native.call(0xacdd80, 0, job)
+            assert int.from_bytes(native.u.mem_read(local+48*84, 12), "little") == (1 << 96)-1
+            rows.append([time, 1, base64.b64encode(native.u.mem_read(local, 48*84)).decode()])
+        stream.write(json.dumps(["publish", name, base64.b64encode(rig).decode(),
+                                 base64.b64encode(raw).decode(), 84, rows]).encode()+b"\n")
+
+
 def fill(native, assets, stream):
     """AE8BCA flag 8: normal reference bones vs additive identity."""
     for key, names, n in (("draugr", ("mtidle", "2hmidle", "2gsidle"), 84),
                           ("riekling", ("lip_dst", "lip_th"), 86),
                           ("rig", ("wolf_face_offset",), 50)):
         rig = assets[key]
-        start, objects, links = inspect(rig)
-        skel, = (i for i, t in objects.items() if t == "hkaSkeleton" and
-                 struct.unpack_from("<I", rig, start+i+64)[0] == n)
-        ref = list(struct.iter_unpack("<12f", rig[start+links[skel+56]:][:48*n]))
+        ref = reference(rig, n)
         for name in names:
             raw = assets[name]
             binding = relocate(native, raw, 0x1010000)
@@ -161,13 +194,15 @@ def samples(native, archive, stream):
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
-    assets = {}
+    assets = {"flight": {}}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
                 if not name.endswith(".hkx"):
                     continue
                 raw = payload(source, *entry)
+                if name == "meshes/actors/dragon/character assets/skeleton.hkx":
+                    assets["dragon"] = raw
                 if name == "meshes/actors/draugr/character assets/skeleton.hkx":
                     assets["draugr"] = raw
                 if name == "meshes/actors/dlc02/riekling/character assets/skeleton.hkx":
@@ -190,6 +225,8 @@ def samples(native, archive, stream):
                 for i, kind in objects.items():
                     if kind != "hkaSplineCompressedAnimation":
                         continue
+                    if name.startswith("meshes/actors/dragon/animations/") and i+32 in links:
+                        assets["flight"][name] = raw
                     body = bytearray(raw[start:])
                     assert len(body) <= 0x100000
                     struct.pack_into("<Q", body, i, base + 0x1a0bb88)
@@ -219,6 +256,7 @@ def samples(native, archive, stream):
                     count += 1
         assert count == 6126, count
         fill(native, assets, stream)
+        dragon(native, assets, stream)
         wolf(native, assets, stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)

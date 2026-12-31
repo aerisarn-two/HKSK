@@ -162,7 +162,8 @@ def stock(native, path):
                 without = trial(*args, False)
                 assert [r[:2] for r in rows] == [r[:2] for r in without]
                 assert any(any(r[1]) for r in rows) and any(any(r[2][:3]) for r in rows)
-                cases.append(dict(clip=clip["clip"], slot=slot, rows=rows))
+                cases.append(dict(clip=clip["clip"], slot=slot, rows=rows, duration=duration,
+                                  flags=clip["flags"], crop=clip["crop"], reference=samples))
     assert len(cases) == 15
     print(f"Dragon: {len(cases)} generators, {sum(len(c['rows']) for c in cases)} steps. "
           "Removing embedded motion: identical requests. Zero cache: zero. Missing slot: unavailable.", flush=True)

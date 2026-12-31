@@ -149,6 +149,8 @@ public sealed class RagdollMapper
 
     private BoneTransform[] ActivationPose(MotionClip clip)
     {
+        if (clip.SparseNormal)
+            throw new NotSupportedException($"Sparse normal clips require isolated playback: {clip.Name}.");
         if (clip.Reference != null || clip.Rig.Count != SourceCount ||
             !clip.Rig.Bones.Select(b => b.ParentIndex).SequenceEqual(source.Select(i => (int)i)))
             throw new NotSupportedException($"Expected a clip without embedded motion on the source rig: {clip.Name}.");

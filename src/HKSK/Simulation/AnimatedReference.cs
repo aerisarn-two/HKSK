@@ -33,7 +33,11 @@ public sealed class AnimatedReference
             float w = key - i;
             v = samples[i] * (1 - w) + samples[i + 1] * w;
         }
-        return new(new(v.X, v.Y, v.Z), Quaternion.CreateFromAxisAngle(up, v.W), Vector3.One);
+        // AA46D0 calls the two CRT imports with a rounded half angle.
+        // Match the differential harness' double trig rounded to float:
+        // a one-bit difference can shift a 2,048-unit pivot by 0.00012.
+        var (s, c) = Math.SinCos(v.W * .5f);
+        return new(new(v.X, v.Y, v.Z), new Quaternion(up * (float)s, (float)c), Vector3.One);
     }
 
     // AE 65606 uses q*v*conjugate(q) with the unit-quaternion simplification.

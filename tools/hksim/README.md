@@ -27,9 +27,10 @@ For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play/looping
-animations with flags 0, 8 (fill missing bones), 16 (ignore slot annotations)
-or their combination, and no enforced duration. Trimming is supported for
-fixed single-play matcher controls (see below). Check `bindingsNotEvaluated`:
+animations without enforced duration. Supported flag bits: 1 (continue
+extraction), 8 (fill missing bones), 16 (ignore slot annotations) and 32
+(disable extraction). Trimming is supported for fixed single-play native
+clocks, including matcher controls (see below). Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
 <a id="single-machine-event-replay"></a>
@@ -734,7 +735,8 @@ and `startTime` are relative to that interval; sampling, control clocks and
 the movement visitor use absolute asset seconds. `AE9F6E` subtracts the
 head from both trigger endpoints. The 24 cropped schedules include nonzero
 starts and tails, 1,248 snapshots, 184 seeks and 440 event deliveries.
-Use unbound single-play clips without sync markers or embedded motion for this path.
+Use unbound single-play clips without sync markers for this path. Embedded
+motion is supported on directed controls, not on matcher candidates.
 
 `ClipTriggers.Resolve` takes annotation IDs already mapped into the graph.
 Flag 16 skips slot annotations, retaining authored triggers. On a fresh
@@ -970,8 +972,31 @@ tables and preallocated packer buffers, and checks 10,597 remapped entries
 and two requests per movement block (13,450 total, peak XYZ error 9.54e−7,
 angles exact). The [dragon experiment](../../docs/animation-data.md#44-differential-check-on-17104)
 uses real embedded curves, crop settings and cache records with a synthetic
-one-key lookup. It does not decompress spline poses. The inventory reads HKX
-fixups; six Fishing tagfiles are listed separately, not counted as nulls.
+one-key lookup. On all 1,344 updates of 15 generators, the managed control
+time, embedded XYZ and quaternion deltas, and AnimationData XYZ and angle
+requests agree exactly. `AA46D0` uses the harness's CRT sine/cosine imports
+(double trig rounded to float). The inventory reads HKX fixups; six Fishing
+tagfiles are listed separately, not counted as nulls.
+
+`MotionClip.WithExtraction` controls only the embedded track. After
+single-play completion, flag 1 (`AEA340`) reuses the last **dt** seconds
+of motion, independent of playback speed. Flag 32 (`AEA490`) overrides
+flag 1. The 36 synthetic schedules cover 576 steps with both flags alone
+and together. For a stock example, use [dragon-takeoff.json](cases/dragon-takeoff.json)
+with `meshes/actors/dragon/dragonproject.hkx` from the directory containing
+`meshes/`. `CLIP_TakeOff_Default` starts at 0.6666667 s. On row 132 its
+clock stays at 5 s, the extracted Y delta is 68.26709, and the available
+AnimationData request is zero. The CLI uses pre-update visitor prediction;
+the native cache fixture compares the post-update entry with zero offset.
+
+The separate spline fixture generates all 13 embedded-motion dragon clips,
+including DLC01's `special_waterdiveexit.hkx`, on their original rig.
+With flag 8 clear, `MotionClip.Generate` leaves bone
+83 absent. At the isolated output boundary `MotionPlayer.Snapshot` fills
+it from the reference pose, then `PoseFrame.Publish` normalizes the result.
+All 9,828 local transforms agree with `AE87D0` followed by `ACDD80`.
+Sparse normal playback is limited to isolated clips and cuts: filling a
+child before blending would change the parent's per-bone weights.
 
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file

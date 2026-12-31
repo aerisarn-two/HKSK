@@ -1580,20 +1580,25 @@ internal static class NativeComparison
     {
         HavokFile File(int index) => HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(data[index].GetBytesFromBase64()));
         var rig = AnimationRig(File(2).All<hkaSkeleton>().Single(s => s.m_bones.Count == data[4].GetInt32()));
+        bool publish = data[0].GetString() == "publish";
         var clip = MotionClip.FromSpline(data[1].GetString()!, rig, File(3).All<hkaAnimationBinding>().Single(),
-            fillMissing: true);
+            loop: false, fillMissing: !publish);
         int count = 0;
         foreach (var row in data[5].EnumerateArray())
         {
-            var pose = clip.Generate(row[0].GetSingle(), BoneTransform.Identity, BoneTransform.Identity, row[1].GetSingle());
+            float time = row[0].GetSingle();
+            var pose = clip.Generate(time, BoneTransform.Identity, BoneTransform.Identity, row[1].GetSingle());
+            if (publish && (pose.Has(83) || Enumerable.Range(0, 83).Any(i => !pose.Has(i))))
+                throw new InvalidDataException("Expected 83 authored dragon bones before publication.");
+            var local = publish ? new MotionPlayer(clip, time, nativeClocks: true).Snapshot().Publish(rig).Local : pose.Local;
             var raw = row[2].GetBytesFromBase64();
             if (raw.Length != rig.Count*48) throw new InvalidDataException("Invalid filled pose.");
             for (int i = 0; i < rig.Count; i++)
             {
                 float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
                 var want = new BoneTransform(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
-                if (!pose.Has(i) || pose.Local[i] != want)
-                    throw new InvalidDataException($"{clip.Name}@{row[0]} bone {i}: {pose.Local[i]} vs {want}");
+                if ((!publish && !pose.Has(i)) || local[i] != want)
+                    throw new InvalidDataException($"{clip.Name}@{row[0]} bone {i}: {local[i]} vs {want}");
                 count++;
             }
         }
@@ -1776,11 +1781,16 @@ internal static class NativeComparison
     public static int Splines()
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
-        int wolf = 0, rejected = 0, filled = 0;
+        int wolf = 0, rejected = 0, filled = 0, published = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "publish")
+            {
+                published += FilledClip(row);
+                continue;
+            }
             if (row[0].GetString() == "fill")
             {
                 filled += FilledClip(row);
@@ -1846,8 +1856,9 @@ internal static class NativeComparison
         Console.WriteLine($"C4CA00 splines: {files} files, {samples} samples, {transforms} transforms, " +
             $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files, {rejected} rejected poses.");
         Console.WriteLine($"59257 flag 8: {filled} exact local transforms.");
-        return (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled) ==
-            (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266) ? 0 : 1;
+        Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
+        return (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
+            (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }
 
     public static int Bank(string directory)
@@ -2847,6 +2858,8 @@ internal static class NativeComparison
                 row.GetProperty("loop").GetInt32() != 0, row.GetProperty("start").GetSingle(),
                 row.GetProperty("rate").GetSingle(), cues: cues, reference: samples == null ? null :
                     new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))));
+            int flags = row.TryGetProperty("flags", out var flag) ? flag.GetInt32() : 0;
+            if (flags != 0) clip = clip.WithExtraction((flags & 32) != 0 ? ExtractionMode.Ignore : ExtractionMode.ContinueAtEnd);
             bool controlled = row.TryGetProperty("fractions", out var fractions) && fractions.ValueKind == JsonValueKind.Array;
             var clock = new ClipClock(clip, controlled ? clip.Start : null);
             int i = 0;
@@ -2864,6 +2877,8 @@ internal static class NativeComparison
                 var delta = Read(native[4]);
                 Check("59274 extracted XYZ", Vector3.Distance(delta.Translation, clock.Extracted.Translation), 0);
                 Check("59274 extracted quaternion", (delta.Rotation - clock.Extracted.Rotation).Length(), 0);
+                if (flags != 0)
+                    Check("59274 flagged motion", Vector3.Distance(delta.Translation, clock.Extracted.Translation), 0);
             }
         }
         foreach (var run in data.GetProperty("reentries").EnumerateArray())
@@ -3025,9 +3040,24 @@ internal static class NativeComparison
                 if (binding.CacheIndex != item.GetProperty("slot").GetInt32() || binding.Movement == null)
                     throw new InvalidDataException($"Missing or mismatched movement slot for {name}");
                 var sampler = CacheSampler.FromBlock(binding.Movement);
+                float duration = item.GetProperty("duration").GetSingle();
+                var crop = item.GetProperty("crop");
+                var samples = item.GetProperty("reference").Deserialize<float[][]>()!;
+                var clip = new MotionClip(name, rig, Clip(name, duration, []).Animation, false, cache: sampler,
+                    reference: new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))))
+                    .WithCrop(crop[0].GetSingle(), crop[1].GetSingle())
+                    .WithExtraction(item.GetProperty("flags").GetInt32() == 1 ? ExtractionMode.ContinueAtEnd : ExtractionMode.Normal);
+                var player = new MotionPlayer(clip, nativeClocks: true);
                 foreach (var row in item.GetProperty("rows").EnumerateArray())
                 {
-                    var request = AnimationMovement.Request([new(sampler, row[0].GetSingle(), 1, 1)], dt);
+                    var frame = player.Step(dt);
+                    var playing = player.Playing(sampler, 0);
+                    Check("65237 Dragon time", playing.LocalTime == row[0].GetSingle() ? 1 : 0, 1);
+                    var delta = frame.Extracted!.Value;
+                    var refDelta = row[2].Deserialize<float[]>()!;
+                    Check("59274 Dragon XYZ", Vector3.Distance(delta.Translation, new(refDelta[0], refDelta[1], refDelta[2])), 0);
+                    Check("59274 Dragon quaternion", (delta.Rotation - new Quaternion(refDelta[3], refDelta[4], refDelta[5], refDelta[6])).Length(), 0);
+                    var request = AnimationMovement.Request([playing], dt);
                     float[] a = row[1].Deserialize<float[]>()!;
                     Check("32703 Dragon XYZ", Vector3.Distance(request.Translation, new(a[0], a[1], a[2])), 0);
                     Check("32703 Dragon angles", Vector3.Distance(request.Angles, new(a[3], a[4], a[5])), 0);
@@ -3150,7 +3180,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 330 : 320) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 334 : 321) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

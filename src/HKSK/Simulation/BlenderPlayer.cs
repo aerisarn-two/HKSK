@@ -483,6 +483,8 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
+            if (b.Children.OfType<Leaf>().Any(l => l.Clip.SparseNormal))
+                throw new NotSupportedException($"Sparse normal clips require isolated playback: {b.Name}.");
             if (!b.CandidateGroup && b.Matching == null && b.Children.OfType<Leaf>().Any(l => l.Clip.Cropped))
                 throw new NotSupportedException($"Cropped controls require fixed matcher candidates: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive) &&

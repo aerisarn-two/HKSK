@@ -248,6 +248,8 @@ public sealed class MachinePlayer
     {
         if (clips.TryGetValue(clip, out var cached)) return cached;
         var resolved = read(clip);
+        if (resolved.SparseNormal)
+            throw new NotSupportedException($"Sparse normal clips require isolated playback: {clip.m_name}.");
         if (clips.ContainsValue(resolved))
             throw new NotSupportedException("Distinct generators need distinct clip instances.");
         clips.Add(clip, resolved);
