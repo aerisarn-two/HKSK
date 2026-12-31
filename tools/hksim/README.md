@@ -166,6 +166,15 @@ starts `StandingIdleBehavior` in `quadrupedbehavior.hkx`. Its `NonCombatIdle_BFR
 enters `NonCombatIdleBehavior_Goat` in `noncombatidle.hkx`. `idleGoatCallStart`
 maps 95 → 11 on row 3. The bleat on row 12 maps back from 41 to 211.
 
+`native_goat.py` isolates that standing state, the reference and the
+three exercised child states. It uses the two saved event tables, the
+original wildcard edges, `SlowBlend` initial value, clip triggers,
+annotations, animation bindings and 56-bone rig. The reference and graph
+generate into separate outputs (`AE7230`, `ACC560`). All 110 steps, 166
+active clocks, 24 ordered deliveries and 6,160 published local transforms
+agree exactly. The fixture prelinks symbols and the duration word; it
+does not run project loading or the combat branch.
+
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with

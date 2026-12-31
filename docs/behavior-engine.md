@@ -334,6 +334,12 @@ maps local to shared, then `B1ED14` maps the symbol to the root word.
 Reference and graph nodes each add an aliased clock traversal before
 the child machine. They can change the low bits of mapped seconds.
 
+On activation, `AE7EA5` translates character annotation IDs into the
+owning file's table. Authored triggers are already local. The activation
+uses local event flags, and publishing a cue maps back into the common
+namespace. A saved goat call exercises this round trip through two
+different tables (`SoundPlay.NPCGoatbleat`: 211 → 41 → 211).
+
 The distinction matters on Skyrim SE 1.7.104:
 
 * Event gates change **before** selection, even while interruption is

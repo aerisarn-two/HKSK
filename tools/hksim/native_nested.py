@@ -236,16 +236,19 @@ def install(native, graph, states, spec):
 
 def id_table(native, table, names):
     u, put = native.u, native.movement.put
-    put(table+16, "QIIQII", table+256, len(names), len(names), table+1024, len(names), 255)
-    u.mem_write(table+1024, b"\xff"*4096)
+    assert len(set(names)) == len(names) <= 384
+    mask = 255 if len(names) < 192 else 511
+    entries = table + (1024 if mask == 255 else 2048)
+    put(table+16, "QIIQII", table+256, len(names), len(names), entries, len(names), mask)
+    u.mem_write(entries, b"\xff"*(16*(mask+1)))
     used = set()
     for i, key in enumerate(names):
         put(table+256+4*i, "i", key)
-        j = (((key+1) >> 4)*0x9e3779b1) & 255
+        j = (((key+1) >> 4)*0x9e3779b1) & mask
         while j in used:
-            j = (j+1) & 255
+            j = (j+1) & mask
         used.add(j)
-        put(table+1024+16*j, "QQ", key+1, i)
+        put(entries+16*j, "QQ", key+1, i)
 
 
 def reference(native, graph, child, ids, rates):

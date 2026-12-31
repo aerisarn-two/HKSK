@@ -1738,6 +1738,58 @@ internal static class NativeComparison
         return new(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
     }
 
+    private static int SavedGoat(JsonElement data)
+    {
+        var files = data[1].EnumerateArray().Select(raw =>
+            HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
+        var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == 56));
+        var outer = files[^2].First<hkbBehaviorGraph>()!;
+        var root = files[^2].All<hkbStateMachine>().Single(m => m.m_name == "StandingIdleBehavior");
+        var links = new BehaviorLinks(outer, path => path.Equals(@"Behaviors\NonCombatIdle.hkx", StringComparison.OrdinalIgnoreCase)
+            ? files[1].First<hkbBehaviorGraph>() : null);
+        string[] names = ["Main_Idle", "Idle_GoatCallClip", "Idle_GoatShakeClip"];
+        var resolve = SavedClips(files, rig, names, namedCues: true);
+        var defaults = (TransitionEvents)files[^1].First<hkbProjectData>()!.m_defaultEventMode;
+        var player = new MachinePlayer(root, links.Words, resolve, links.EventId, defaults, links: links);
+        int Index(string clip) => Array.IndexOf(names, clip);
+        int steps = 0, clocks = 0, events = 0;
+        foreach (var frame in data[2].EnumerateArray())
+        {
+            var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!);
+            var row = data[3][steps++];
+            var linked = row[14];
+            var child = linked[0][0];
+            var state = player.Nested!;
+            var deliveries = result.Before.Concat(result.After).SelectMany(e =>
+                new[] { (1, e.Child!.Value.LocalEventId), (0, e.EventId) });
+            if (player.Runtime.Current.m_stateId != row[0].GetInt32() || player.Runtime.TimeInState != row[1].GetSingle() ||
+                state.Id != child[0].GetInt32() || state.TimeInState != child[1].GetSingle() ||
+                state.PreviousId != child[2].GetInt32() ||
+                !state.Active.Zip(state.Ages).SequenceEqual(child[3].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle()))) ||
+                !player.ActiveClocks.Select(c => (Index(c.Clip), c.Local)).SequenceEqual(
+                    row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle()))) ||
+                !result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!) ||
+                !result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!) ||
+                !result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!) ||
+                !deliveries.SequenceEqual(linked[1].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()))) ||
+                !result.Activated.Select(Index).SequenceEqual(row[6].Deserialize<int[]>()!) ||
+                !result.Deactivated.Select(Index).SequenceEqual(row[7].Deserialize<int[]>()!) ||
+                !result.ClipUpdates.Select(u => Index(u.Clip)).SequenceEqual(row[8].Deserialize<int[]>()!) ||
+                !result.ClipUpdates.Select(u => u.Delta).SequenceEqual(row[11].Deserialize<float[]>()!) ||
+                !result.NestedUpdates.Single().EffectSteps.SequenceEqual(row[12].Deserialize<float[]>()!))
+                throw new InvalidDataException($"Linked goat step {steps}: state, clock, delta or event mismatch.");
+            var raw = linked[6].GetBytesFromBase64();
+            for (int j = 0; j < rig.Count; j++)
+                if (result.Pose.Local[j] != Local(raw, j))
+                    throw new InvalidDataException($"Linked goat {steps}/{j}: {result.Pose.Local[j]} vs {Local(raw, j)}.");
+            clocks += row[2].GetArrayLength();
+            events += linked[1].GetArrayLength();
+        }
+        if ((steps, clocks, events) != (110, 166, 24)) throw new InvalidDataException("Incomplete linked goat capture.");
+        Console.WriteLine($"AE7230 linked goat: {steps} steps, {clocks} clocks, {events} deliveries, {steps * rig.Count} exact published local transforms.");
+        return steps * rig.Count;
+    }
+
     private static int SavedAttack(JsonElement data)
     {
         var files = data[1].EnumerateArray().Select(raw =>
@@ -1856,7 +1908,8 @@ internal static class NativeComparison
         return step * rig.Count;
     }
 
-    private static Func<hkbClipGenerator, MotionClip> SavedClips(HavokFile[] files, Skeleton rig, string[] names)
+    private static Func<hkbClipGenerator, MotionClip> SavedClips(HavokFile[] files, Skeleton rig, string[] names,
+        bool namedCues = false)
     {
         var graph = files[1].First<hkbBehaviorGraph>()!;
         var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
@@ -1872,7 +1925,7 @@ internal static class NativeComparison
             {
                 uint flags = graph.m_data!.m_eventInfos[t.EventId].m_flags;
                 if ((flags & 2) != 0) markers.Add(new(tags[t.EventId], syncTime));
-                if ((flags & 1) == 0) cues.Add(new(t.EventId.ToString(), t.Time, t.Acyclic));
+                if ((flags & 1) == 0) cues.Add(new(namedCues ? tags[t.EventId] : t.EventId.ToString(), t.Time, t.Acyclic));
             }
             return MotionClip.FromSpline(g.m_name, rig, binding, g.m_mode == 1, g.m_startTime, g.m_playbackSpeed,
                 markers, cues, enforcedDuration: g.m_enforcedDuration);
@@ -2171,7 +2224,7 @@ internal static class NativeComparison
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
         int wolf = 0, rejected = 0, filled = 0, published = 0;
-        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0, attack = 0;
+        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0, attack = 0, goat = 0;
         Dictionary<string, int> saved = [];
         while (Console.ReadLine() is { } line)
         {
@@ -2180,6 +2233,11 @@ internal static class NativeComparison
             if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right")
             {
                 saved.Add(row[0].GetString()!, SavedBlender(row));
+                continue;
+            }
+            if (row[0].GetString() == "goat")
+            {
+                goat += SavedGoat(row);
                 continue;
             }
             if (row[0].GetString() == "attack")
@@ -2273,7 +2331,7 @@ internal static class NativeComparison
         Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
-        return (mirrors, bindings, reflected, sparse, attack) == (50, 240, 56425, 6708, 29700) &&
+        return (mirrors, bindings, reflected, sparse, attack, goat) == (50, 240, 56425, 6708, 29700, 6160) &&
             saved.Count == 4 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
