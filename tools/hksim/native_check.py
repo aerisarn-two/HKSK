@@ -47,6 +47,7 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 2, 0x1098920),
                                             ("bhkCharProxyController", 0x1a89578, 4, 0x1098a30),
                                             ("bhkCharProxyController", 0x1a89578, 5, 0x1098a80),
+                                            ("bhkCharProxyController", 0x1a89578, 6, 0x1098b20),
                                             ("bhkCharProxyController", 0x1a89578, 19, 0x10991e0),
                                             ("bhkCharProxyController", 0x1a89578, 8, 0x1098b80),
                                             ("bhkCharProxyController", 0x1a89578, 15, 0x10987c0),
@@ -227,6 +228,7 @@ class Native:
                            (0x10658c3, 0xb97880), (0x10658cd, 0xb98550),
                            (0x106516b, 0x10667c0), (0x1065476, 0x10660b0), (0x1065496, 0xaa46d0),
                            (0x106561a, 0x1066290), (0x106576c, 0xb97880),
+                           (0x1098b35, 0xb9ddd0), (0x1065450, 0x1065d20),
                            (0x1066331, 0xaa3f40), (0x106636e, 0xaa3fe0), (0x106637d, 0xaab1a0),
                            (0x10663b2, 0xaa3fe0), (0x10663c1, 0xaab1a0), (0x1098ae4, 0xb65e30),
                            (0xaa3fee, 0xaa46d0), (0xaa3ffb, 0xaa3f40), (0xaab1b4, 0xaaae50),
@@ -744,6 +746,8 @@ def collect(native, args, output):
     result["quadruped"] = list(native_proxy.quadruped(native))
     result["rotation"] = list(native_proxy.rotation(native))
     result["yawFrames"] = list(native_jump.controller_frames(native, adjusted=True))
+    import native_stride
+    result["stride"] = list(native_stride.stride(native))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

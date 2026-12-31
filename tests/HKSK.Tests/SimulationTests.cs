@@ -248,6 +248,35 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void CachedSupportKeepsOldAnchorsWhileThePhantomAndActorOffsetRotate()
+    {
+        var geometry = new ControllerGeometry(.25f, 1.5f, .375f);
+        var settings = new ProxyManifold(geometry.NormalThreshold, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f), new(0, .25f, .375f),
+            settings, 1, RotationFlags.Quadruped | RotationFlags.CanPitch);
+        var start = new Vector3(0, 0, 1.25f);
+        var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
+        var fixedBody = new ProxyBody(default, default, default, 5);
+        var scene = new ProxyScene(new(0, 0, -9.81f), q => [floor.CastSphere(q, .075f, .25f, 0, fixedBody)],
+            _ => throw new InvalidOperationException(), _ => 1, _ => false,
+            (_, _) => throw new InvalidOperationException(), (_, _) => .2f);
+        var state = new QuadrupedProxy(body, Matrix4x4.CreateTranslation(start), default, default,
+            [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, fixedBody))], new(0, 0, .25f));
+        var actor = new MoveFinishActor(default, -500, 100);
+        var first = state.Step(new(.03f, default, 0), scene, actor);
+        var turn = new ControllerFrame(.03f, default, 1);
+        var cached = first.State.Step(turn, scene, actor);
+        var fresh = first.State.Step(turn with { ForceSupport = true }, scene, actor);
+        Assert.False(cached.Steps[0].Refreshed);
+        Assert.Equal(first.Steps[0].Integration.Advances[0].OrientationAnchors,
+            cached.Steps[0].Integration.Advances[0].OrientationAnchors);
+        Assert.NotEqual(cached.Steps[0].Integration.Advances[0].OrientationAnchors[0],
+            fresh.Steps[0].Integration.Advances[0].OrientationAnchors[0]);
+        Assert.Equal(start, cached.State.Phantom.Translation);
+        Assert.NotEqual(first.Finish!.Value.ActorPosition, cached.Finish!.Value.ActorPosition);
+    }
+
+    [Fact]
     public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

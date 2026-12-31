@@ -53,13 +53,16 @@ public readonly record struct ProxyAdvance(float MinimumTime, ProxyPlane[] Const
     public ProxyContact[] Manifold { get; init; } = [];
     public ProxyContact[] OrientationContacts { get; init; } = [];
     public Vector3[] OrientationAnchors { get; init; } = [];
+    public Vector3 ControllerNormal { get; init; }
+    public bool TryStep { get; init; }
+    public bool CanJump { get; init; }
 }
 
 public readonly record struct ProxyResult(Vector3 Position, Vector3 Velocity, Vector3 PreviousDisplacement,
     float Remaining, bool Fast, ProxyAdvance[] Advances);
 
 /// <summary>1098C90, ordinary grounded proxy with fixed or keyframed
-/// rigid surfaces and cached material. All vectors are in Havok units.</summary>
+/// rigid surfaces. All vectors are in Havok units.</summary>
 public static class ProxyIntegration
 {
     /// <summary>Single surface with an initially empty manifold.</summary>
@@ -140,6 +143,7 @@ public static class ProxyIntegration
                 accepted.Length == 0 ? null : accepted[0].Point.Distance)
             {
                 Refreshed = refreshed, Manifold = accepted, OrientationContacts = notifications.ToArray(),
+                ControllerNormal = contacts.Normal, TryStep = contacts.TryStep, CanJump = contacts.CanJump,
                 OrientationAnchors = orientation == null ? [] : orientation.Anchors.ToArray()
             });
         }

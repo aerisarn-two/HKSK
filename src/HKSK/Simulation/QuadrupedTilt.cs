@@ -31,6 +31,14 @@ public sealed class QuadrupedTilt
     // 10CA084 writes into the orientation object, not temporary storage.
     internal void SetCapsuleEnds(Vector3 a, Vector3 b) => (anchors[0], anchors[1]) = (a, b);
 
+    internal QuadrupedTilt NextPass() => new(span, anchors);
+
+    private QuadrupedTilt(float span, Vector3[] previous)
+    {
+        this.span = span;
+        previous.CopyTo(anchors, 0);
+    }
+
     public QuadrupedTilt(ControllerGeometry geometry, Matrix4x4 actor, bool shapeTypeNine = false)
     {
         ProxyStep.CheckFrame(actor);

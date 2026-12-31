@@ -3,6 +3,8 @@ import itertools
 import math
 import random
 import struct
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
@@ -461,8 +463,9 @@ def corner_scenes():
                 i % 7 == 0, sensitivity, i % 5 != 0
 
 
-def integration(native, multiple=False, rotating=False, quad=False):
-    """1098C90 through phantom position publication. Supply plane scene queries."""
+@contextmanager
+def proxy_scene(native, quad):
+    """Unattached proxy, collectors and optional quadruped with capsule."""
     from native_jump import movement_settings
     from native_machine import STUB
     movement_settings(native)
@@ -507,16 +510,8 @@ def integration(native, multiple=False, rotating=False, quad=False):
         native.call(0x10dd3d0, controller+0x350)
         def read(at, fmt):
             return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
-        def surface(at):
-            i, residue = divmod(read(at+0x30, "Q")[0]-body-0x20, 0x400)
-            assert residue == 0 and 0 <= i < len(surfaces)
-            return i
-        def contacts():
-            ptr, count = read(proxy+0x20, "Qi")
-            assert 0 <= count <= 8
-            return [(surface(ptr+64*j), read(ptr+64*j, "3f"), read(ptr+64*j+28, "f")[0]) for j in range(count)]
         if quad:
-            from native_movement import unary_float, bits
+            from native_movement import unary_float
             u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
             capsule = arena+0x2a00
             put(controller+0x590, "Q", arena+0x2b00)
@@ -537,6 +532,38 @@ def integration(native, multiple=False, rotating=False, quad=False):
             put(atan, "Q", stub+65)
             u.mem_write(stub+64, b"\xc3\xc3")
             hooks.append(u.hook_add(UC_HOOK_CODE, unary_float, math.atan, begin=stub+65, end=stub+65))
+        yield SimpleNamespace(arena=arena, controller=controller, proxy=proxy, phantom=phantom, body=body,
+                              orient=orient, table=table, stub=stub, world=world, hooks=hooks, read=read)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(STUB+32, saved)
+        if quad:
+            u.mem_write(atan, old_atan)
+            u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        if own_tls:
+            u.mem_unmap(tls, 4096)
+        u.mem_unmap(arena, 0x6000)
+
+
+def integration(native, multiple=False, rotating=False, quad=False):
+    """1098C90 through phantom position publication. Supply plane scene queries."""
+    from native_machine import STUB
+    from native_movement import bits
+    u, base, put = native.u, native.base, native.movement.put
+    with proxy_scene(native, quad) as scene:
+        arena, controller, proxy, phantom = scene.arena, scene.controller, scene.proxy, scene.phantom
+        orient, body, stub, hooks, read = scene.orient, scene.body, scene.stub, scene.hooks, scene.read
+        def surface(at):
+            i, residue = divmod(read(at+0x30, "Q")[0]-body-0x20, 0x400)
+            assert residue == 0 and 0 <= i < len(surfaces)
+            return i
+        def contacts():
+            ptr, count = read(proxy+0x20, "Qi")
+            assert 0 <= count <= 8
+            return [(surface(ptr+64*j), read(ptr+64*j, "3f"), read(ptr+64*j+28, "f")[0]) for j in range(count)]
+        if quad:
             def track(u, address, size, _):
                 dst = u.reg_read(x.UC_X86_REG_RDX)
                 if address == stub+64:
@@ -715,17 +742,6 @@ def integration(native, multiple=False, rotating=False, quad=False):
                        **scene, moving=moving, advances=advances,
                        casts=casts, inputs=inputs, outputs=outputs, result=read(phantom+0x120, "3f"),
                        final=read(proxy+0x60, "3f4x3f"), fast=bool(read(controller+0x598, "B")[0]))
-    finally:
-        for hook in hooks:
-            u.hook_del(hook)
-        u.mem_write(STUB+32, saved)
-        if quad:
-            u.mem_write(atan, old_atan)
-            u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
-        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
-        if own_tls:
-            u.mem_unmap(tls, 4096)
-        u.mem_unmap(arena, 0x6000)
 
 
 def rotation(native):

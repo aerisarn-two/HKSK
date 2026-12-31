@@ -17,19 +17,25 @@ public readonly record struct MoveFinishResult(Vector3 EventPosition, Vector3 Ac
 /// Ordinary loaded-reference position setter, with no cell migration.</summary>
 public static class ProxyMoveFinish
 {
-    public static MoveFinishResult Publish(Matrix4x4 phantom, Vector3 localOffset, MoveFinishActor actor,
-        bool hit, float fallStartZ, Func<float, float>? adjustFallDamage = null)
+    /// <summary>1098920 with R8B set. Also used for the unsupported-ground cast.</summary>
+    public static Vector3 Position(Matrix4x4 phantom, Vector3 localOffset)
     {
         ProxyStep.CheckFrame(phantom);
-        if (!float.IsFinite(localOffset.LengthSquared()) || !float.IsFinite(actor.Position.LengthSquared()) ||
-            !float.IsFinite(fallStartZ))
-            throw new InvalidDataException("Invalid move-finish input.");
+        if (!float.IsFinite(localOffset.LengthSquared())) throw new InvalidDataException("Invalid controller offset.");
         // 1098920 subtracts the rotated +C0 offset before game-unit conversion.
         var x = new Vector3(phantom.M11, phantom.M12, phantom.M13);
         var y = new Vector3(phantom.M21, phantom.M22, phantom.M23);
         var z = new Vector3(phantom.M31, phantom.M32, phantom.M33);
         var offset = (y * localOffset.Y + x * localOffset.X) + z * localOffset.Z;
-        var position = phantom.Translation - offset;
+        return phantom.Translation - offset;
+    }
+
+    public static MoveFinishResult Publish(Matrix4x4 phantom, Vector3 localOffset, MoveFinishActor actor,
+        bool hit, float fallStartZ, Func<float, float>? adjustFallDamage = null)
+    {
+        if (!float.IsFinite(actor.Position.LengthSquared()) || !float.IsFinite(fallStartZ))
+            throw new InvalidDataException("Invalid move-finish input.");
+        var position = Position(phantom, localOffset);
         var published = position * CharacterJump.ToGame;
         if (!actor.Has3D || !actor.HasCell) return new(published, actor.Position, hit, 0, null);
         var applied = actor.PreserveZ && !(actor.HasController && actor.NoSim)

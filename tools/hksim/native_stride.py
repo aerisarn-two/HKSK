@@ -1,0 +1,160 @@
+"""Uninterrupted 1064D20 quadruped frames through the actor's move-finish sink."""
+import random
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import STUB
+from native_proxy import UP, ZERO, proxy_scene, with_materials
+
+
+def stride(native):
+    with proxy_scene(native, True) as scene:
+        yield from with_materials(native, run(native, scene))
+
+
+def run(native, scene):
+    u, base, put = native.u, native.base, native.movement.put
+    c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
+    arena, stub, body, orient = scene.arena, scene.stub, scene.body, scene.orient
+    ground, manager, frame, table = (arena+i for i in (0x600, 0x700, 0x800, 0x900))
+    actor, loaded, registry = (arena+i for i in (0x400, 0xb00, 0xc00))
+    saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x17c8440, 0x31df300, 0x31df418)]
+    try:
+        # bhkWorld and the phantom wrapper have a null lock target. The
+        # controller still obtains the world via its actual +78 dispatch.
+        put(scene.world, "Q", table)
+        put(arena+0x2b00, "Q", table)
+        put(table+0x138, "QQ", stub, stub+96)
+        put(table+0x198, "Q", stub+64)
+        u.mem_write(stub+96, b"\x31\xc0\xc3")
+        put(c+0x1f8, "Q", manager)
+        put(manager+0x10, "Q", ground)
+        native.call(0x10c82a0, ground)
+        put(c+0x248, "f", 1)
+        put(c+0xc0, "4f", .125, -.25, 0, 0)
+        put(c+0x234, "f", .375)
+        put(proxy+0xb0, "f", 1)
+        # One loaded non-player sink, in the same cell throughout.
+        put(base+0x17c8440, "Q", stub+112)
+        u.mem_write(stub+112, bytes.fromhex("b8 01000000 c3"))
+        put(base+0x31df300, "Q", 0)
+        put(base+0x31df418, "Q", registry)
+        put(c+0x10, "Q8xI", arena+0xe00, 1)
+        put(arena+0xe00, "Q", actor+0xd8)
+        put(actor, "Q", base+0x191b548)
+        put(actor+0xd8, "Q", base+0x191c0e8)
+        put(actor+0x1a, "B", 0x3e)
+        put(actor+0x60, "QQ", loaded, loaded)
+        put(loaded+0x28, "I", 16)
+        put(loaded+0x68, "Q", loaded)
+
+        def watch(u, at, size, _):
+            rva = at-base
+            dst = u.reg_read(x.UC_X86_REG_RDX)
+            if at == stub+16:
+                # Plane oracle: a sphere with radius already included in clearance.
+                a = read(dst, "3f")
+                b = read(u.reg_read(x.UC_X86_REG_R8), "3f")
+                near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                casts.append((bool(near), a, b))
+                for j, (normal, gap) in enumerate(((UP, clearance+(a[2]-1.25)), ((-1, 0, 0), wall-a[0]))):
+                    approach = sum((p-q)*n for p, q, n in zip(a, b, normal))
+                    for target, value in ((near, gap if near and gap <= .075 else None),
+                                          (u.reg_read(x.UC_X86_REG_R9), gap/approach if 0 < gap <= approach else None)):
+                        if value is None:
+                            continue
+                        ptr, count = read(target+16, "Qi")
+                        assert count < 8
+                        point = [p-(gap+.25)*n if target == near else p+(q-p)*value-.25*n
+                                 for p, q, n in zip(a, b, normal)]
+                        put(ptr+64*count, "8fQi4xQi", *point, 0, *normal, value, phantom+0x20, -1,
+                            body+j*0x400+0x20, -1)
+                        put(target+24, "I", count+1)
+            elif at == stub+64:
+                ray = read(dst, "3f4x3f")
+                if ray[2]-ray[5] < 2:
+                    probes.append(ray)
+                    put(dst+0x80, "Q", scene.world)
+                    put(dst+48, "4f", *UP, 0)
+                    put(dst+64, "f", .25)
+                    u.reg_write(x.UC_X86_REG_RAX, 1)
+                else:
+                    f = fractions[len(rays)]
+                    rays.append(ray)
+                    if f is not None:
+                        put(dst+64, "f", f)
+                    u.reg_write(x.UC_X86_REG_RAX, int(f is not None))
+            elif rva == 0x10c9ca0:
+                checks.append(len(steps))
+            elif rva == 0x1067e90:
+                assert read(dst+48, "Q")[0] == body+0x420
+                tests.append(len(steps))
+            elif rva == 0x1098c90:
+                steps.append(dict(input=read(c+0x90, "3f"), normal=read(c+0x110, "3f"),
+                                  flags=read(c+0x218, "I")[0], surface=read(c+0x1a0, "I")[0]))
+            elif rva == 0x106591f:
+                steps[-1].update(position=read(phantom+0x120, "3f"), velocity=read(proxy+0x60, "3f"),
+                                 old=read(proxy+0x70, "3f"), flagsAfter=read(c+0x218, "I")[0],
+                                 finalNormal=read(c+0x110, "3f"), heights=read(orient+0x50, "4f"),
+                                 anchors=[read(orient+16+i*16, "3f") for i in range(4)])
+            elif rva == 0x6b21b0:
+                events.append(read(dst, "3f"))
+            else:
+                if rva == 0x2f60c0:
+                    put(dst, "I", 123)
+                    u.reg_write(x.UC_X86_REG_RAX, dst)
+                else:
+                    u.reg_write(x.UC_X86_REG_RAX, 0)
+                u.reg_write(x.UC_X86_REG_RIP, stub+17)
+        for at in (stub+16, stub+64, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
+                                                        0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0))):
+            scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
+
+        rng = random.Random(78275)
+        clearance, = struct.unpack("<f", struct.pack("<f", .05))
+        for i in range(128):
+            wall = rng.choice((clearance, .125, .25, 1))
+            top = rng.choice((1, 1.25, 1.5, 1.75, 2))
+            stairs = i // 4 % 2 == 0
+            flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
+            put(c+0x218, "Iiffff", flags, 11, 0, .75, .065, 0)
+            put(c+0x110, "4f", *UP, 0)
+            put(c+0x1a0, "I", 2)
+            put(c+0x1c0, "4f", 0, 0, 0, 0)
+            put(c+0x70, "4f", 0, -1, 0, 0)
+            put(c+0x24c, "3f", 0, 0, .25)
+            put(proxy+0x20, "QiiQiiQii", proxy+0x200, 1, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
+            put(proxy+0x200, "8fQi4xQi", 0, 0, .95, 0, *UP, .05, phantom+0x20, -1, body+0x20, -1)
+            put(proxy+0x60, "8f", *ZERO, 0, *ZERO, 0)
+            put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1.25, 0)
+            for j in range(2):
+                ptr, box = body+j*0x400, arena+0x4800+j*0x100
+                put(ptr+0x20, "Q", box)
+                put(ptr+0x40, "b7xB3xI", -32, 1, 1)
+                put(ptr+0x2b8, "Q", ptr+0x300)
+                put(ptr+0x310, "QHH", ptr+0x340, 0, 8)
+                put(ptr+0x160, "B", 5)
+                put(box, "Q8xQI", base+0x19e6e00, box+0x80, 3)
+                put(box+0xa0, "I", 899511101 if stairs and j else 3741512247)
+                put(box+0x20, "f12x4f", .025, .475, .975, .475, 0)
+                put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
+            for k in range(10):
+                put(STUB+32, "Q", native.machine_scratch)
+                casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
+                fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
+                dt = rng.choice((.016, .033, .05, .075))
+                move = (ZERO, ZERO, (3, 1, 0), (6, 0, 0), (4, -2, 0), ZERO, (1, 0, 0),
+                        (6, 0, 0), (-5, 0, 0), ZERO)[k]
+                yaw = 0 if k < 4 else rng.choice((0, .3, -.75, 1.3))
+                force = k == 0 or i % 3 == 0
+                put(frame, "8fB", dt, 0, 0, yaw, *move, 1, force)
+                native.call(0x1064d20, c, frame, limit=1000000)
+                assert len(events) == 1 and read(c+0x200, "i")[0] == 0
+                yield dict(scene=i, frame=k, wall=wall, top=top, stairs=stairs, flags=flags, dt=dt, move=move,
+                           yaw=yaw, force=force, fractions=fractions, checks=checks, casts=casts, steps=steps,
+                           probes=probes, rays=rays, tests=tests, event=events[0], actor=read(actor+0x54, "3f"),
+                           basis=read(phantom+0xf0, "3f4x3f4x3f"), tilt=read(c+0x24c, "3f"),
+                           timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))
+    finally:
+        for at, value in saved:
+            u.mem_write(at, value)
