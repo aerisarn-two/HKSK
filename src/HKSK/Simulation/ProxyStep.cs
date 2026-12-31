@@ -6,7 +6,8 @@ namespace HKSK.Simulation;
 public readonly record struct StepRay(Vector3 Start, Vector3 End, float Fraction);
 public readonly record struct StepDecision(int CapsuleEnd, StepRay? LocalRay)
 {
-    public bool Allowed => LocalRay is { Fraction: >= 1 };
+    public bool StairMaterial { get; init; }
+    public bool Allowed => StairMaterial || LocalRay is { Fraction: >= 1 };
 }
 
 /// <summary>1067E90 with a phantom capsule and an unkeyed rigid box.
@@ -37,9 +38,20 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
         return v;
     }
 
+    /// <summary>1051D10 and 1067F4A: unkeyed recognized shapes can pass
+    /// before the capsule test. Other outcomes require their shape's cast.</summary>
+    public static StepDecision CheckStairShape(int shapeType, uint materialId, Func<uint, bool> isStairs)
+    {
+        if (shapeType is not (16 or 24 or 31 or 32) || !isStairs(materialId))
+            throw new NotSupportedException("Expected an unkeyed shape with a verified stairs shortcut.");
+        return new(-1, null) { StairMaterial = true };
+    }
+
     /// <summary>Test an existing steep contact against the same box. The
-    /// ray is in box space. A missing ray denotes rejection before casting.</summary>
-    public StepDecision CheckBox(Vector3 point, Vector3 normal, Matrix4x4 box, Vector3 halfExtents, float convexRadius)
+    /// ray is in box space. A missing ray denotes rejection before casting.
+    /// Supply the box's material lookup for a box with a material wrapper.</summary>
+    public StepDecision CheckBox(Vector3 point, Vector3 normal, Matrix4x4 box, Vector3 halfExtents, float convexRadius,
+        Func<bool>? isStairs = null)
     {
         CheckFrame(Actor);
         CheckFrame(box);
@@ -76,7 +88,8 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
         }
         var from = Local(start);
         var to = Local(end);
-        return new(index, new(from, to, CastBox(from, to, halfExtents + new Vector3(convexRadius))));
+        float fraction = CastBox(from, to, halfExtents + new Vector3(convexRadius));
+        return new(index, new(from, to, fraction)) { StairMaterial = fraction < 1 && isStairs?.Invoke() == true };
     }
 
     // B37200 excludes rays starting inside, and treats both endpoints

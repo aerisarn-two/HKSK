@@ -67,8 +67,33 @@ def simplex(native):
         u.mem_unmap(arg, 4096)
 
 
-def manifold(native):
-    """1098E90, cached material, supplied manifold and 1067E90 step decisions."""
+def stairs(native):
+    """Run the registered material callback with a synthetic one-bucket MATT table."""
+    u, base, put = native.u, native.base, native.movement.put
+    records = 0x1810000
+    u.mem_map(records, 4096)
+    saved = [(base+at, bytes(u.mem_read(base+at, size))) for at, size in
+             ((0x3337660, 8), (0x207e29c, 4), (0x207e2a8, 8), (0x207e2b8, 8))]
+    try:
+        assert bytes(u.mem_read(base+0x3fd79f, 7)) == bytes.fromhex("488d0d0a50f2ff")
+        assert bytes(u.mem_read(base+0x10542a0, 8)) == bytes.fromhex("48890db9332e02c3")
+        put(base+0x3337660, "Q", base+0x3227b0)
+        put(base+0x207e29c, "I", 1)
+        put(base+0x207e2a8, "Q", records+48)
+        put(base+0x207e2b8, "Q", records)
+        for i, mat in enumerate((3741512247, 899511101)):
+            form = records+0x100+i*0x100
+            put(records+i*24, "I4xQQ", mat, form, records+(i+1)*24)
+            put(form+0x44, "I", 2+i)
+        yield from manifold(native, materials=True)
+    finally:
+        for at, data in saved:
+            u.mem_write(at, data)
+        u.mem_unmap(records, 4096)
+
+
+def manifold(native, materials=False):
+    """1098E90 with a supplied manifold, optional real step and material checks."""
     from native_jump import movement_settings
     movement_settings(native)
     u, base, put = native.u, native.base, native.movement.put
@@ -99,12 +124,26 @@ def manifold(native):
         put(proxy+0xc8, "QiiQ", proxy+0x100, 1, 1, 0)
         put(proxy+0x100, "Q", controller-16)
         put(controller+0x304, "I", 1)
+        if materials:
+            phantom, capsule = arena+0x2800, arena+0x2a00
+            put(controller+0x590, "Q", arena+0x2b00)
+            put(arena+0x2b10, "Q", phantom)
+            put(proxy+0x80, "Q", phantom)
+            put(phantom+0x20, "Q8xQ8xb7xB", capsule, phantom+0xf0, -32, 2)
+            put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+            put(capsule+0x18, "I4xf12x8f", 5, .25, 0, .5, .25, 0, 0, -.5, .25, 0)
+            put(controller+0x290, "ff", .25, 1.5)
+            put(controller+0x30c, "ff", .3, .125)
+            put(orient, "Q", base+0x1a92d08)
+            native.call(0x10c9ca0, orient, controller)
         def read(at, fmt):
             return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
         def step(u, address, size, _):
             assert u.reg_read(x.UC_X86_REG_RCX) == controller
             i = (u.reg_read(x.UC_X86_REG_RDX)-points)//64
             probes.append(i)
+            if materials:
+                return
             sp = u.reg_read(x.UC_X86_REG_RSP)
             u.reg_write(x.UC_X86_REG_RAX, int(rows[i][-1]))
             u.reg_write(x.UC_X86_REG_RIP, read(sp, "Q")[0])
@@ -123,6 +162,17 @@ def manifold(native):
             raw.append(row[:7]+row[8:])
         for rva, fn in ((0x1067e90, step), (0xc2cf30, inspect), (0xb9d493, extracted)):
             hooks.append(u.hook_add(UC_HOOK_CODE, fn, begin=base+rva, end=base+rva))
+        if materials:
+            def observe(u, address, size, _):
+                if address == base+0x3227b0:
+                    lookups.append(u.reg_read(x.UC_X86_REG_ECX))
+                elif address == base+0x10683c4:
+                    rays.append((probes[-1], read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "f")[0]))
+                else:
+                    i = (u.reg_read(x.UC_X86_REG_RDX)-points)//64
+                    (notices if address == base+0x10c9e60 else support).append(i)
+            for rva in (0x3227b0, 0x10683c4, 0x10c9e60, 0x1067d50):
+                hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=base+rva, end=base+rva))
         rng = random.Random(62635)
         normals = [UP, (.6, 0, .8), (-.8, 0, .6), (0, .8, .6), (1, 0, 0), (0, 0, -1)]
         for z in (.01, .08, .081, .199, .2, .4, .599, .7, .999):
@@ -136,9 +186,20 @@ def manifold(native):
             cases.append((rows, i % 3, rng.choice((.4, .6, .9)), rng.choice((.5, .6, .8)), i % 2 == 0, i % 5 == 0))
         for index, (rows, mode, threshold, slope, moving, chase) in enumerate(cases):
             constraints, probes, raw = [], [], []
+            if materials:
+                lookups, rays, notices, support, shapes = [], [], [], [], []
+                cached = 3741512247 if index % 8 == 0 else 0
+                initial = index % 3 == 0
+                put(controller+0x304, "II", cached, 7)
+                put(controller+0x100, "4f", 7, 8, 9, 0)
+                rows = [(((-abs(n[0]) if index % 4 else n[0]), n[1], n[2]), d, 4, layer, None)
+                        for n, d, _, layer, _ in rows]
             previous = 0 if index < 120 else rng.randrange(3)
             put(controller+0x200, "ii", mode, previous)
-            put(controller+0x218, "I", 0x10404 | (8 if moving else 0) | (0x800 if chase else 0))
+            flags = 0x10404 | (8 if moving else 0) | (0x800 if chase else 0)
+            if materials:
+                flags = (flags if index % 5 == 0 else flags & ~0x10000) | (initial << 24)
+            put(controller+0x218, "I", flags)
             put(controller+0x300, "f", threshold)
             put(proxy+0x20, "Qii", points, len(rows), 8)
             put(proxy+0x88, "ff", .75, .125)
@@ -152,9 +213,28 @@ def manifold(native):
                 put(body+0x1b0, "8f", .125, 0, 0, 0, .25, 0, 0, 10)
                 put(body+0x200, "4f", 0, .1, 0, 0)
                 put(body+0x230, "8f", j+.5, 1, -.5, 0, 0, 0, -.125, 0)
+                if materials:
+                    shape, wrapper = arena+0x4800+j*0x200, arena+0x4900+j*0x200
+                    mat = rng.choice((0, 3741512247, 899511101, 899511101, 777))
+                    kind = rng.choice((3, 3, 16, 24, 31, 32)) if mat == 899511101 else 3
+                    top = rng.choice((.25, .55, .8))
+                    pos = (rng.choice((.15, .3)), rng.choice((-.5, 0, .5)), rng.choice((.1, .4, .75)))
+                    put(points+64*j, "3f", *pos)
+                    put(points+64*j+32, "Q", phantom+0x20)
+                    put(body+0x20, "Q", shape)
+                    put(body+0x170, "16f", 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, pos[0]+.5, 0, top-.5, 0)
+                    put(shape, "Q8xQI", base+0x19e6e00, wrapper, kind)
+                    put(shape+0x20, "f12x4f", .025, 1, .475, .475, 0)
+                    put(wrapper+0x20, "I", mat)
+                    shapes.append((pos, top, mat, kind))
             native.call(0x1098e90, controller, limit=500000)
+            extra = {}
+            if materials:
+                extra = dict(shapes=shapes, cached=cached, initial=initial, bit16=index % 5 == 0, lookups=lookups, rays=rays,
+                             notices=notices, support=support, heights=read(orient+0x50, "4f"),
+                             material=read(controller+0x304, "II"), linear=read(controller+0x100, "3f"))
             yield dict(rows=rows, mode=mode, previous=previous, threshold=threshold, slope=slope, moving=moving,
-                       chase=chase, raw=raw, planes=constraints, probes=probes, flags=read(controller+0x218, "I")[0],
+                       **extra, chase=chase, raw=raw, planes=constraints, probes=probes, flags=read(controller+0x218, "I")[0],
                        veto=bool(read(controller+0x31c, "B")[0]), normal=read(controller+0x110, "3f"),
                        count=read(controller+0x2a8, "I")[0], surface=read(controller+0x1a0, "I")[0],
                        surfaceNormal=read(controller+0x1b0, "3f"), velocity=read(controller+0x1c0, "3f"))

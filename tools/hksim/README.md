@@ -1096,8 +1096,17 @@ manifold. It covers motion types 1, 4 and 5, with a Z-up character.
   `SurfaceVelocity` averages the original contributing velocities.
 * `Constraints` retains those velocities and the extra slope planes.
   These are support-query constraints. The integration callback can
-  apply different adjustments. Scene collision detection, material
-  lookup and orientation callbacks are outside this comparison.
+  apply different adjustments.
+* The optional `onSupport(index, notify)` runs in listener order. Pass
+  the contact position to `QuadrupedTilt.Observe` when `notify` is true.
+  With `checkSupport` (bit 16), walkable planes skip the notification;
+  accepted steps still notify. A rejected steep plane can contribute
+  support without notifying the orientation.
+* Feed each support candidate to `ProxySurface.Observe` with its unkeyed
+  material ID and an `isStairs` lookup. `1067D50` records the layer,
+  body's linear velocity and stairs flag until the first nonzero ID
+  locks the cache. Zero allows the next candidate to replace all three.
+  This velocity differs from the solver's velocity at the contact.
 
 ### Integrating a proxy against multiple surfaces
 
@@ -1193,11 +1202,19 @@ The quadruped orientation slot transforms both capsule ends, adds the
 rise to Z and picks the closer end in 3D (second on a tie). The biped
 slot uses the supplied controller position plus rise. After facing and
 height checks, Skyrim casts horizontally toward the contact for radius
-plus reach. A clear ray accepts the step. Pass `decision.Allowed` back
-to `ProxyManifold.Check` for that contact. This is a geometric test at
-contact, not route planning or a jump animation trigger. The comparison
-checks the decision and notification call, not subsequent body tilt,
-mesh subshape keys or special material callbacks.
+plus reach. A clear ray accepts the step. On a hit, the optional box
+material callback can still accept it if the material has the stairs
+flag. For unkeyed types 16, 24, 31 and 32, `CheckStairShape` covers
+the earlier positive material shortcut before any capsule test. It
+rejects a fallback requiring a different shape cast.
+
+Pass `decision.Allowed` back to `ProxyManifold.Check` for that contact.
+Step acceptance, the controller's cached `OnStairs` bit and route planning
+are separate. The native fixture runs the installed `3227B0` callback
+and `3226F0` lookup against a synthetic material table. The decision
+uses bit 0 of the resolved MATT flags, not a hardcoded list of material
+names or IDs. Keyed mesh casts and discovery of scene contacts remain
+outside this comparison.
 
 ### Quadruped orientation
 
@@ -2068,6 +2085,7 @@ when `/tmp` is a RAM filesystem.
 | `C2CF30`–`C2E268` | [Proxy simplex](native_proxy.py): 2,592 solves, 8,004 exact interactions. Includes 287 partial advances, 159 cases reaching four active planes, moving surfaces, friction, priority and singular contacts. Positions, velocities, times, penalties and status match exactly. |
 | `1098E90`, `B9D340`, `BA04D0`, `10976A0` | [Proxy support](native_proxy.py): 1,320 manifolds, 3,714 extracted contacts, 2,124 supplied step decisions and 6,241 final constraints. Exactly 772 supported, 186 sliding and 362 unsupported surfaces; 350 `CanJump` and 664 `TryStep` results. |
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
+| `10976A0`, `1067D50`, `1068740`, `10542B0`, `3227B0` | [Stair material and quadruped support](native_proxy.py): 1,320 support checks, 3,714 supplied contacts, 2,124 step probes, 561 early material passes, 767 box rays and 27 accepted blocked rays. Exact 1,814 material lookups, 2,953 support visits, 2,269 orientation notifications and 5,280 height slots. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

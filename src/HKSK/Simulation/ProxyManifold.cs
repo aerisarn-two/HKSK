@@ -20,6 +20,14 @@ public readonly record struct ProxyPoint(Vector3 Position, Vector3 Normal, float
 public readonly record struct ProxySupport(ControllerContact Contact, bool TryStep, bool HasLayerTwo,
     int SupportCount, Vector3 SurfaceNormal, Vector3 SurfaceVelocity, ProxyPlane[] Constraints);
 
+/// <summary>1067D50 on an unkeyed rigid body. The first nonzero material
+/// locks the cache. Linear velocity excludes rotation and recovery.</summary>
+public readonly record struct ProxySurface(uint MaterialId, int Layer, Vector3 LinearVelocity, bool OnStairs)
+{
+    public ProxySurface Observe(ProxyPoint point, uint materialId, Func<uint, bool> isStairs) =>
+        MaterialId != 0 ? this : new(materialId, point.Layer, point.Body.Linear, isStairs(materialId));
+}
+
 /// <summary>1098E90 with an existing contact manifold and the Skyrim
 /// 10976A0 listener. NormalThreshold and MaxSlopeCosine are independent.</summary>
 public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlopeCosine, float KeepDistance,
@@ -64,7 +72,8 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
         bool LayerTwo, int Count, bool Veto, Vector3 Normal);
 
     internal Prepared Prepare(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
-        bool moving, bool chaseBip, Func<int, bool>? canStep, float elapsed, bool fast)
+        bool moving, bool chaseBip, Func<int, bool>? canStep, float elapsed, bool fast,
+        bool checkSupport = false, Action<int, bool>? onSupport = null)
     {
         if (!Enum.IsDefined(mode) || !Enum.IsDefined(previousMode) || !float.IsFinite(NormalThreshold) ||
             !float.IsFinite(MaxSlopeCosine) || !float.IsFinite(KeepDistance) || !float.IsFinite(RecoverySpeed))
@@ -95,13 +104,16 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             planes[i] = plane;
             float z = plane.Normal.Z;
             if (z < 0) continue;
+            bool notify = false;
             if (z >= NormalThreshold)
             {
+                notify = !checkSupport;
                 canJump |= mode == previousMode;
                 if (!moving) planes[i] = plane with { ExtraDown = 5.770000457763672f };
             }
             else if (canStep?.Invoke(i) ?? throw new InvalidDataException("Missing steep-contact step decision."))
             {
+                notify = true;
                 // 1097D15 skips the step edits above squared speed 500.
                 if (!fast)
                 {
@@ -121,17 +133,21 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
                 }
                 if (z < .2f) continue;
             }
+            onSupport?.Invoke(i, notify);
             normal = count++ == 0 ? plane.Normal : normal + plane.Normal;
         }
         return new(planes, tryStep, canJump, layerTwo, count, count == steepOnly, Normalize(normal));
     }
 
     /// <summary>Supply the scene's 1067E90 decision for each steep contact.
-    /// Layers 1 and 2, default orientation, no mount or material override.</summary>
+    /// Layers 1 and 2, no mount. onSupport receives a point index and
+    /// whether to notify the orientation before observing its material.
+    /// checkSupport is bit 16; it suppresses ordinary slope notifications.</summary>
     public ProxySupport Check(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
-        bool moving, bool chaseBip = false, Func<int, bool>? canStep = null)
+        bool moving, bool chaseBip = false, Func<int, bool>? canStep = null, bool checkSupport = false,
+        Action<int, bool>? onSupport = null)
     {
-        var prepared = Prepare(points, mode, previousMode, moving, chaseBip, canStep, 0, false);
+        var prepared = Prepare(points, mode, previousMode, moving, chaseBip, canStep, 0, false, checkSupport, onSupport);
         var planes = prepared.Planes;
         // B9D730 removes surface motion for the downward solve, then
         // averages the original velocities of the contributing planes.

@@ -4053,12 +4053,13 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var rows = test.GetProperty("rows");
+            bool materials = test.TryGetProperty("shapes", out var shapes);
             var points = rows.EnumerateArray().Select((r, i) =>
             {
                 int motion = r[2].GetInt32();
                 var body = motion == 1 ? ProxyBody.Swept(new(.125f, 0, 0), new(.25f, 0, 0), new(0, .1f, 0), 10)
                     : new ProxyBody(new(.25f, 0, 0), new(i+.5f, 1, -.5f), new(0, 0, -.125f), motion);
-                return new ProxyPoint(new(1, 2, 3), V(r[0]), r[1].GetSingle(), body, r[3].GetInt32());
+                return new ProxyPoint(materials ? V(shapes[i][0]) : new(1, 2, 3), V(r[0]), r[1].GetSingle(), body, r[3].GetInt32());
             }).ToArray();
             var model = new ProxyManifold(test.GetProperty("threshold").GetSingle(), test.GetProperty("slope").GetSingle(),
                 .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
@@ -4069,15 +4070,20 @@ internal static class NativeComparison
                 if (plane != new ProxyPlane(V(p), p[3].GetSingle(), V(p, 4), p[7].GetSingle(), p[8].GetSingle(),
                     p[9].GetSingle(), p[10].GetSingle(), p[11].GetInt32()))
                     throw new InvalidDataException($"Proxy plane {i}: {test}, managed {plane}");
-                check("BA04D0 contact extraction", plane.Offset, p[3].GetSingle(), 0);
+                check(materials ? "BA04D0 stair extraction" : "BA04D0 contact extraction", plane.Offset, p[3].GetSingle(), 0);
             }
             bool moving = test.GetProperty("moving").GetBoolean(), chase = test.GetProperty("chase").GetBoolean();
             List<int> probes = [];
+            var listener = materials ? new StairListener(test, points) : null;
+            bool bit16 = !materials || test.GetProperty("bit16").GetBoolean();
             var result = model.Check(points, (ControllerMode)test.GetProperty("mode").GetInt32(),
                 (ControllerMode)test.GetProperty("previous").GetInt32(), moving, chase,
-                i => { probes.Add(i); return rows[i][4].GetBoolean(); });
+                i => { probes.Add(i); return listener?.Step(i) ?? rows[i][4].GetBoolean(); },
+                bit16, listener == null ? null : listener.Observe);
+            listener?.Verify(check);
             var contact = result.Contact;
-            int flags = 0x10000 | (moving ? 8 : 0) | (chase ? 0x800 : 0) | (contact.Potential ? 512 : 0) |
+            int flags = (bit16 ? 0x10000 : 0) | (listener?.Surface.OnStairs == true ? 1 << 24 : 0) |
+                (moving ? 8 : 0) | (chase ? 0x800 : 0) | (contact.Potential ? 512 : 0) |
                 (contact.CanJump ? 1024 : 0) | (result.TryStep ? 4 : 0) | (result.HasLayerTwo ? 0x20000000 : 0);
             var expected = test.GetProperty("planes");
             if (flags != test.GetProperty("flags").GetInt32() || contact.Veto != test.GetProperty("veto").GetBoolean() ||
@@ -4086,7 +4092,7 @@ internal static class NativeComparison
                 result.SurfaceVelocity != V(test.GetProperty("velocity")) || expected.GetArrayLength() != result.Constraints.Length ||
                 !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(e => e.GetInt32())))
                 throw new InvalidDataException($"Proxy check: {test}, managed {result}, flags {flags}");
-            check("1098E90 proxy support", flags, test.GetProperty("flags").GetInt32(), 0);
+            check(materials ? "1098E90 stair support" : "1098E90 proxy support", flags, test.GetProperty("flags").GetInt32(), 0);
             for (int i = 0; i < result.Constraints.Length; i++)
             {
                 var p = expected[i];
@@ -4094,8 +4100,69 @@ internal static class NativeComparison
                 if (plane with { Velocity = default } != new ProxyPlane(V(p), p[3].GetSingle(), default,
                     p[4].GetSingle(), p[5].GetSingle(), p[6].GetSingle(), p[7].GetSingle(), p[8].GetInt32()))
                     throw new InvalidDataException($"Proxy constraint {i}: {test}, managed {plane}");
-                check("10976A0 support constraints", plane.Offset, p[3].GetSingle(), 0);
+                check(materials ? "10976A0 stair constraints" : "10976A0 support constraints", plane.Offset, p[3].GetSingle(), 0);
             }
+        }
+    }
+
+    private sealed class StairListener(JsonElement test, ProxyPoint[] points)
+    {
+        private readonly QuadrupedTilt tilt = new(new(.25f, 1.5f, .3f), Matrix4x4.Identity);
+        private readonly ProxyStep query = new(Matrix4x4.Identity, default, new(0, .5f, .25f),
+            new(0, -.5f, .25f), .25f, .3f, .125f, true);
+        private readonly List<uint> lookups = [];
+        private readonly List<int> notices = [], support = [];
+        private readonly List<(int, float)> rays = [];
+        public ProxySurface Surface = new(test.GetProperty("cached").GetUInt32(), 7, new(7, 8, 9),
+            test.GetProperty("initial").GetBoolean());
+
+        private bool IsStairs(uint id)
+        {
+            lookups.Add(id);
+            return id == 899511101; // Flagged entry in the supplied two-record MATT table.
+        }
+
+        public bool Step(int i)
+        {
+            var shape = test.GetProperty("shapes")[i];
+            uint id = shape[2].GetUInt32();
+            int kind = shape[3].GetInt32();
+            if (kind != 3) return ProxyStep.CheckStairShape(kind, id, IsStairs).Allowed;
+            var point = points[i];
+            var box = Matrix4x4.CreateTranslation(point.Position.X + .5f, 0, shape[1].GetSingle() - .5f);
+            box.M11 = box.M22 = 0;
+            box.M12 = 1;
+            box.M21 = -1;
+            var step = query.CheckBox(point.Position, point.Normal, box, new(1, .475f, .475f), .025f, () => IsStairs(id));
+            if (step.LocalRay is StepRay ray) rays.Add((i, ray.Fraction));
+            return step.Allowed;
+        }
+
+        public void Observe(int i, bool notify)
+        {
+            if (notify)
+            {
+                notices.Add(i);
+                tilt.Observe(points[i].Position);
+            }
+            support.Add(i);
+            Surface = Surface.Observe(points[i], test.GetProperty("shapes")[i][2].GetUInt32(), IsStairs);
+        }
+
+        public void Verify(Action<string, double, double, double> check)
+        {
+            var material = test.GetProperty("material");
+            var v = test.GetProperty("linear");
+            if (Surface.MaterialId != material[0].GetUInt32() || Surface.Layer != material[1].GetInt32() ||
+                Surface.LinearVelocity != new Vector3(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle()) ||
+                !lookups.SequenceEqual(test.GetProperty("lookups").EnumerateArray().Select(e => e.GetUInt32())) ||
+                !rays.SequenceEqual(test.GetProperty("rays").EnumerateArray().Select(e => (e[0].GetInt32(), e[1].GetSingle()))) ||
+                !notices.SequenceEqual(test.GetProperty("notices").EnumerateArray().Select(e => e.GetInt32())) ||
+                !support.SequenceEqual(test.GetProperty("support").EnumerateArray().Select(e => e.GetInt32())))
+                throw new InvalidDataException($"Stair listener: {test}, managed {Surface}, rays {string.Join("; ", rays)}, lookups {string.Join("; ", lookups)}");
+            check("1067D50 surface material", Surface.MaterialId, material[0].GetUInt32(), 0);
+            for (int i = 0; i < 4; i++)
+                check("10C9E60 support heights", tilt.Height(i) ?? 1.17549435e-38f, test.GetProperty("heights")[i].GetSingle(), 0);
         }
     }
 
@@ -4275,6 +4342,7 @@ internal static class NativeComparison
         IntegrationCases(data.GetProperty("integration"), Check);
         CornerCases(data.GetProperty("corners"), Check);
         CornerCases(data.GetProperty("rotating"), Check);
+        ManifoldCases(data.GetProperty("stairs"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5341,7 +5409,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 566 : 544) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 571 : 549) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

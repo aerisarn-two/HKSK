@@ -75,6 +75,33 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void StairHitCanNotifyTheQuadrupedEvenWhenTheFloorOwnsTheMaterial()
+    {
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),
+            .25f, .3f, .125f, true);
+        ProxyBody body = new(default, Vector3.UnitX, Vector3.UnitZ, 4);
+        ProxyPoint floor = new(new(0, -.5f, 0), Vector3.UnitZ, .05f, body);
+        ProxyPoint wall = new(new(.3f, .5f, .4f), -Vector3.UnitX, .05f, body, 2);
+        var hit = query.CheckBox(wall.Position, wall.Normal, Matrix4x4.CreateTranslation(.8f, 0, .3f),
+            new(.475f, 1, .475f), .025f, () => true);
+        Assert.Equal(.8f, hit.LocalRay!.Value.Fraction);
+        var tilt = new QuadrupedTilt(new(.25f, 1.5f, .3f), Matrix4x4.Identity);
+        ProxySurface surface = default;
+        ProxyPoint[] points = [floor, wall];
+        var result = model.Check(points, ControllerMode.Grounded, ControllerMode.Grounded, true,
+            canStep: _ => hit.Allowed, checkSupport: true, onSupport: (i, notify) =>
+            {
+                if (notify) tilt.Observe(points[i].Position);
+                surface = surface.Observe(points[i], (uint)(i + 1), id => id == 2);
+            });
+        Assert.True(result.TryStep);
+        Assert.Equal(new ProxySurface(1, 1, Vector3.UnitX, false), surface);
+        Assert.Equal(.4f, tilt.Height(0));
+        Assert.Null(tilt.Height(1));
+    }
+
+    [Fact]
     public void SteepContactCanSupportTheControllerWithoutPermittingAJump()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

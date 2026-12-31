@@ -238,6 +238,8 @@ class Native:
                            (0x6b2277, 0x6797c0), (0x6b22c9, 0xccb290),
                            (0x1067f11, 0x1051d10), (0x10ca084, 0xaa71c0), (0x1068393, 0xaa7200),
                            (0x10683a7, 0xaa7200), (0x10685f3, 0x1068740),
+                           (0x3fd7a6, 0x10542a0), (0x3227b4, 0x3226f0), (0x322705, 0xce2570),
+                           (0x1067e51, 0x10542b0), (0x1067f3f, 0x10542b0), (0x106878d, 0x10542b0),
                            (0x1097294, 0x1063880), (0x1099a63, 0x1063880),
                            (0x1063b92, 0x15a98e8), (0x1063bb8, 0x15a98ee),
                            (0x10ca4bd, 0x10ca620), (0x10ca530, 0x10ca620),
@@ -442,6 +444,7 @@ class Native:
                        (0x1063000, 0x1064000), (0x1099000, 0x109a000), (0x1868000, 0x1869000),
                        (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
                        (0x1051000, 0x1052000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
+                       (0x1054000, 0x1055000), (0x322000, 0x323000), (0x207e000, 0x207f000),
                        (0xb37000, 0xb38000), (0x19e6000, 0x19e7000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219e000), (0x3337000, 0x3338000),
@@ -727,6 +730,7 @@ def collect(native, args, output):
     result["integration"] = list(native_proxy.integration(native))
     result["corners"] = list(native_proxy.corners(native))
     result["rotating"] = list(native_proxy.rotating(native))
+    result["stairs"] = list(native_proxy.stairs(native))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
