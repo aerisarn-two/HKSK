@@ -836,6 +836,34 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SwitchingBetweenOneAndBothHandsRetainsTheSelectedHandClock()
+    {
+        var words = HKSK.Engine.Variables.Of(("slot", 0));
+        var left = new hkbManualSelectorGenerator { m_generators = [new hkbClipGenerator { m_name = "left" }] };
+        var right = new hkbManualSelectorGenerator { m_generators = [new hkbClipGenerator { m_name = "right" }] };
+        var both = new BSBoneSwitchGenerator
+        {
+            m_pDefaultGenerator = right,
+            m_ChildrenA = [new() { m_pGenerator = left, m_spBoneWeight = new() { m_boneWeights = [1] } }]
+        };
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [right, both, left], m_variableBindingSet = Bind("selectedGeneratorIndex", 0)
+        };
+        var player = BlenderPlayer.FromGenerator(selector, words, g => Clip(g.m_name, x: g.m_name == "left" ? 2 : 1));
+        words.Set("slot", 1);
+        var enter = player.Step(.125f);
+        Assert.Equal([.125, 0], enter.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal(2, enter.Pose.Local[0].Translation.X);
+        Assert.Equal([1f, 0f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        words.Set("slot", 2);
+        var leave = player.Step(.125f);
+        Assert.Empty(leave.Activated);
+        Assert.Equal(.125, Assert.Single(leave.Pose.Clocks).Local);
+        Assert.Equal(1, Assert.Single(player.Collect(_ => null, 0)).Motion.Weight);
+    }
+
+    [Fact]
     public void RepeatedClipUsesBothDescriptorMasksButOnlyTheFirstMovementWeight()
     {
         var shared = new hkbClipGenerator { m_name = "shared" };

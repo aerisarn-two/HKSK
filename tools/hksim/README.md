@@ -1188,6 +1188,14 @@ once on row 11 and `Magic_Equip_Out` once on row 15. The override selector
 changes to `StaffRight_Idle` at row 16 and back to `MRh_Idle` at row 22.
 This tests the saved blend, not entry through the outer equip machine.
 
+[magic-ready-hands.json](cases/magic-ready-hands.json) isolates
+`MagicReady_LHSelector_MSG` in `magicbehavior.hkx`. The same two hand
+selectors feed the single-hand paths and `DualMagicReady_BoneSwitchGen`.
+Row 5 keeps `MRh_Idle` at 1/6 s and adds `MLh_Idle` at zero. Row 17
+removes the right staff, retaining `Staff_Idle` at 4/30 s. The movement
+request first uses that left hand alone on row 18. Both hands return
+on row 25; only `MRh_Idle` restarts.
+
 [sneak-equip-switch.json](cases/sneak-equip-switch.json) resolves the
 saved `spBoneWeight` property by name: behavior slot 5 → `LeftArm` →
 male character slot 16 → variant 6. This selects 27 of 99 bones; the
@@ -1687,6 +1695,7 @@ when `/tmp` is a RAM filesystem.
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |
+| `B03500`, `AF14B1`, `BB35E0` | [Shared selectors on both switch arms](native_switch.py): 128 schedules, 3,456 snapshots, 16,848 active records, 5,984 clip updates, 2,312 events, 6,208 visitor entries and 11,536 exact valid local transforms. Includes nested switches and independently changing selectors. |
 | `63118`, `ACDD80` | [Stock left-hand equip](native_saved_blender.py): 91 snapshots, 182 clocks, 4 deliveries and 9,009 exact published local transforms. The native fixture supplies the resolved mask from the character file. Managed replay loads the original descriptor binding. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |

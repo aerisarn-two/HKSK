@@ -94,6 +94,32 @@ public static class ActiveGenerators
         node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
         !ReferenceEquals(a, b);
 
+    // Clip-only selector graphs can reuse a selector both on its own
+    // and as one side of a switch. FromState checks cycles on descent.
+    internal static bool SelectsClips(hkbGenerator? node)
+    {
+        if (node is not hkbManualSelectorGenerator selector) return false;
+        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        Stack<hkbGenerator> pending = new();
+        pending.Push(selector);
+        while (pending.TryPop(out var next))
+        {
+            if (!seen.Add(next)) continue;
+            if (next is hkbManualSelectorGenerator s)
+            {
+                foreach (var arm in s.m_generators) pending.Push(arm);
+            }
+            else if (next is not (hkbClipGenerator or BSBoneSwitchGenerator { m_pDefaultGenerator: hkbClipGenerator,
+                         m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] }) && !SwitchesSelectors(next)) return false;
+        }
+        return true;
+    }
+
+    internal static bool SwitchesSelectors(hkbGenerator? node) =>
+        node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbManualSelectorGenerator basis,
+            m_ChildrenA: [{ m_pGenerator: hkbManualSelectorGenerator layer }] } &&
+        basis.m_generators.All(g => g is hkbClipGenerator) && layer.m_generators.All(g => g is hkbClipGenerator);
+
     internal static hkbStateMachine? OverlayBasis(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] } ? basis : null;

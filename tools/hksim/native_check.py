@@ -805,6 +805,7 @@ def collect(native, args, output):
     result["boneSwitch"] = list(native_switch.vectors(native))
     result["switchTrees"] = list(native_switch.trees(native))
     result["switchPaths"] = list(native_switch.paths(native))
+    result["selectorSwitches"] = list(native_switch.paths(native, nested=True))
     result["repeatedMachines"] = list(selected_machines(native, mixed=True, repeated=True))
     import native_selectors
     native_selectors.forward_outputs(native)

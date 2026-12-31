@@ -1,0 +1,21 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "magicbehavior.hkx",
+  "subtree": true,
+  "initial": "MagicReady_LHSelector_MSG",
+  "variables": { "iRightHandType": 9, "iLeftHandType": 0 },
+  "variableFrames": {
+    "4": { "iLeftHandType": 9 },
+    "8": { "iRightHandType": 8 },
+    "12": { "iLeftHandType": 8 },
+    "16": { "iRightHandType": 0 },
+    "20": { "iLeftHandType": 9 },
+    "24": { "iRightHandType": 9 },
+    "28": { "iLeftHandType": 0 }
+  },
+  "changes": [],
+  "frames": 32,
+  "hz": 30,
+  "trace": true,
+  "agent": {}
+}

@@ -43,7 +43,9 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
     clips = [0x13c010 + i*0x210 for i in range(len(specs))]
-    blends = [root + i*0x410 for i in range(len(groups))]
+    # Keep the binding arena at 139000 and the four clip buffers at
+    # 13A000. Trees have no state-machine effect clones at 13D000.
+    blends = [root+i*0x410 if i < 4 else 0x13d000+(i-4)*0x410 for i in range(len(groups))]
     nodes = {**{i: p for i, p in enumerate(clips)}, **{-1-i: p for i, p in enumerate(blends)}}
     ids = {p: i for i, p in nodes.items()}
     if cyclic:
@@ -59,7 +61,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     graph_nodes(native, graph, [root], clips, [0]*len(clips), loop, specs, cues, True)
     assets = overlay_assets(put, overlays) if overlays else []
     world = []
-    assert len(groups) == len(flags) <= 4
+    assert len(groups) == len(flags) <= 6
     switch_nodes = {blends[i]: s for i, s in enumerate(switches or []) if s}
     kinds = selectors or [None]*len(groups)
     for i, (node, children) in enumerate(zip(blends, groups)):
@@ -221,6 +223,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                         parents, owner = struct.unpack("<i8xi", u.mem_read(rec+0x6c, 16))
                         assert parents == 2 and owner == length-2
         if overlays:
+            assert length <= 9  # eight child buffers and the root output
             # Generate in native active-record order. Feed the child output
             # directly to the parent, including sparse bits and the blend hint.
             outputs = {}

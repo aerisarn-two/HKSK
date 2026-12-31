@@ -536,12 +536,12 @@ public sealed partial class BlenderPlayer
                 bool direct = bones.m_ChildrenA.Count > 0 && bones.m_ChildrenA.All(c => c.m_pGenerator is hkbClipGenerator);
                 bool supported = bones.m_pDefaultGenerator is hkbClipGenerator && (direct || bones.m_ChildrenA switch
                 {
-                    [{ m_pGenerator: hkbManualSelectorGenerator s }] => s.m_generators.All(g => g is hkbClipGenerator),
+                    [{ m_pGenerator: hkbManualSelectorGenerator s }] => ActiveGenerators.SelectsClips(s),
                     [{ m_pGenerator: hkbBlenderGenerator group }] => ActiveGenerators.IndependentPair(group) &&
                         group.m_children.All(c => c.m_generator is hkbClipGenerator),
                     _ => false
                 });
-                if (!overlay && !(node == root && pair) && !supported)
+                if (!overlay && !(node == root && pair) && !supported && !ActiveGenerators.SwitchesSelectors(bones))
                     throw new NotSupportedException($"Unsupported bone switch arms on {bones.m_name}.");
                 var switchBindings = new BlenderBindings(bones, variables, properties);
                 controls ??= new(ReferenceEqualityComparer.Instance);
@@ -574,6 +574,7 @@ public sealed partial class BlenderPlayer
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();
+                if (selector.m_generators.All(g => g is hkbClipGenerator)) controls.Add(selector, manual);
                 return manual;
             }
             if (node is hkbPoseMatchingGenerator match)

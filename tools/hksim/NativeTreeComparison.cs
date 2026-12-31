@@ -42,7 +42,8 @@ internal static class NativeTreeComparison
         }
     }
 
-    public static void Run(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
+    public static void Run(JsonElement cases, Skeleton rig, Action<string, double, double, double> check,
+        string? pathLabel = null)
     {
         int index = 0;
         foreach (var test in cases.EnumerateArray())
@@ -182,7 +183,7 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = paths ? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
+                string label = paths ? pathLabel ?? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
                     : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector";
                 if (player.Cyclic is { } state)
