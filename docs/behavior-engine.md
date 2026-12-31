@@ -502,6 +502,20 @@ The smaller fraction wins, with ties going to the primary. The projected
 point can lie outside the original segment. This standalone query does
 not move bones or provide a collision scene.
 
+`FootPlant` owns one leg's state across generations. Pass a rigid
+world transform, the animated ankle and the current ankle in model
+space. The first selects plant height and the base rotation; the
+second positions the probes. A locked foot keeps its world anchor
+while the character moves. At the planted threshold the lock releases
+and the lateral correction decays by the unlock gain per call.
+
+An actual miss drops the lock. A hit below the allowed minimum also
+reports no support, but can keep the lock. Either can still yield a
+joint target while the old correction fades out. Below weight 0.01
+the solver skips the joint call and ankle override. `FootTarget.Hit`,
+`Locked` and `Position.HasValue` therefore answer different questions.
+`Rotation` is the model-space ankle override, after the joint solve.
+
 #### Ragdoll control tracks
 
 `RagdollControls.Generate` runs an ordered list on fresh tracks. In machine

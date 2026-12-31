@@ -10,6 +10,9 @@ public readonly record struct FootSupport(Vector3 Position, Vector3 Normal);
 /// <summary>AE 56978: resolve a foot's two world-space probes against a supplied scene.</summary>
 public static class FootPlacement
 {
+    // A9EE32–A9EE44 adds X and Y before Z, ignoring the fourth lane.
+    internal static float Dot(Vector3 a, Vector3 b) => (a.X * b.X + a.Y * b.Y) + a.Z * b.Z;
+
     public static FootSupport? Cast(Vector3 primary, Vector3 secondary, Vector3 up,
         float above, float below, uint? filter, Func<FootRay, FootRayHit?> cast)
     {
@@ -19,8 +22,6 @@ public static class FootPlacement
             throw new ArgumentOutOfRangeException(nameof(above), "Expected a positive finite ray length.");
 
         FootRay Segment(Vector3 point) => new(point + up * above, point - up * below, filter);
-        // A9EE32–A9EE44 adds X and Y before Z, ignoring the fourth lane.
-        static float Dot(Vector3 a, Vector3 b) => (a.X * b.X + a.Y * b.Y) + a.Z * b.Z;
 
         var ray = Segment(primary);
         var best = cast(ray);

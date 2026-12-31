@@ -2338,6 +2338,7 @@ internal static class NativeComparison
                 Check("56978 ground normal", Vector3.Distance(hit.Normal, V(row[8][1])), 0);
             }
         }
+        FootTargets(data.GetProperty("footTargets"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -2363,8 +2364,50 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 260 : 250) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 264 : 254) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static void FootTargets(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var spec in cases.EnumerateArray())
+        {
+            var plant = new FootPlant(new(V(spec[1]), Vector3.UnitZ, Vector3.UnitZ, 0, 6, 16, 18, -3,
+                16, 12, spec[0].GetBoolean()));
+            var g = spec[2].Deserialize<float[]>()!;
+            var gains = new FootGains(g[0], g[1], g[2], g[3], g[4], g[5]);
+            foreach (var row in spec[4].EnumerateArray())
+            {
+                int calls = 0;
+                FootRayHit? Cast(FootRay ray)
+                {
+                    var args = row[4][calls];
+                    if (ray.Filter != args[2].Deserialize<uint?>() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                        throw new InvalidDataException($"Plant query {calls}: {row} vs {ray}.");
+                    var response = row[3][calls++];
+                    return response.ValueKind == JsonValueKind.Null ? null :
+                        new(response[0].GetSingle(), V(response[1]));
+                }
+                var ankle = Read(row[1]);
+                var result = plant.Step(Read(row[0]), ankle, ankle, gains, row[2].GetBoolean(),
+                    spec[3].Deserialize<uint?>(), Cast);
+                if (calls != row[4].GetArrayLength() || result.Position.HasValue != (row[5].GetArrayLength() == 1) ||
+                    result.WorldNormal != V(row[6]) || result.VerticalError != row[6][3].GetSingle() ||
+                    result.Hit != (row[6][4].GetInt32() != 0) || result.Weight != row[7][0].GetSingle() ||
+                    plant.PreviousHeight != row[7][1].GetSingle() || plant.PreviousOffset != row[8][0].GetSingle() ||
+                    result.Locked != (row[8][1].GetInt32() != 0) || plant.Anchor != V(row[9]) ||
+                    plant.EndAnchor != V(row[9], 3) || plant.UnlockOffset != V(row[9], 6))
+                    throw new InvalidDataException($"Plant: {row} vs {result}, {plant.PreviousHeight}, " +
+                        $"{plant.PreviousOffset}, {plant.Anchor}, {plant.EndAnchor}, {plant.UnlockOffset}.");
+                check("56977 plant state", calls, row[4].GetArrayLength(), 0);
+                check("56977 plant weight", result.Weight, row[7][0].GetSingle(), 0);
+                if (result.Position is { } p)
+                    check("56977 joint target", Vector3.Distance(p, V(row[5][0])), 0, 0);
+                var rotation = new Quaternion(V(row[10]), row[10][3].GetSingle());
+                check("56977 ankle tilt", (result.Rotation - rotation).Length(), 0, 0);
+            }
+        }
     }
 
     private static BoneTransform Read(JsonElement row)

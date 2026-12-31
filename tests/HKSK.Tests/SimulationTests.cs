@@ -38,6 +38,27 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void LowTargetsKeepTheFootLockWhileAMissDropsItAndFadesOut()
+    {
+        var up = Vector3.UnitZ;
+        var plant = new FootPlant(new(Vector3.Zero, up, up, 0, 6, 16, 18, -3, 16, 12, true));
+        var ankle = BoneTransform.Identity with { Translation = up * 4 };
+        FootTarget Step(float? fraction) => plant.Step(BoneTransform.Identity, ankle, ankle,
+            new(.5f, 1, 1, 1, 1, 1), true, null, _ => fraction is float t ? new(t, up) : null);
+        Assert.True(Step(.75f).Locked);
+        var low = Step(1);
+        Assert.False(low.Hit);
+        Assert.True(low.Locked);
+        Assert.Equal(.25f, low.Weight);
+        var miss = Step(null);
+        Assert.False(miss.Locked);
+        Assert.Equal(.125f, miss.Weight);
+        Assert.NotNull(miss.Position);
+        for (int i = 0; i < 4; i++) miss = Step(null);
+        Assert.Null(miss.Position);
+    }
+
+    [Fact]
     public void DenseSamplingNormalizesThroughTheLastInteriorSampleButCopiesTheEndpoint()
     {
         var key = BoneTransform.Identity with { Rotation = new(0, 0, 0, 1.01f) };
