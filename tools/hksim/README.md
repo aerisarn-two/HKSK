@@ -174,7 +174,7 @@ runs `attackStart_PineBite` and `attackStart_PineGuardBite` at step 20
 produce `HitFrame` on rows 35 and 38 and `attackStop` on 64 and 62.
 These are offline graph events with external speed inputs.
 
-Three historical controls exercise shared branches on the unmodified root,
+Four historical controls exercise shared branches on the unmodified root,
 with `build/hksim/skin81aw.json` and a synthetic ground plane:
 
 * [Early guard return](cases/root-guard-return.json): stop three steps
@@ -195,6 +195,18 @@ with `build/hksim/skin81aw.json` and a synthetic ground plane:
   backwards trot on 72, forward trot on 87 and `Act_PlantTrot16` on 102.
   Full guard returns on 109. The abrupt sprint departure gives 11.731441
   loaded front-left slip on row 47.
+* [Bite from backwards trot](cases/root-guard-attack.json): turn at
+  −100°/s, reverse at step 58, then attack and zero Speed at 70. Row 72
+  still includes `Guard_Trot_B_RM` in the movement request, while the
+  generated source pose has switched to guard idle and two backward walk
+  clips. The request is available with zero XYZ. Rear-right vertex 2671
+  slips 12.253921 and front-left minimum Z is −1.596071 on that row.
+  For a control, set only `TurnDelta: 0` at 70, then zero Speed and
+  Direction at 76. The source stays in backwards trot through the fade.
+  Slip still reaches 8.769688. Both runs emit `HitFrame` on 88 and
+  `attackStop` on 112. With either turn sign, forward or backward travel
+  and `attackStart_PineGuardLeft` or `attackStart_PineGuardRight` at 70,
+  the two events arrive on rows 85 and 114.
 
 These are negative physical controls. The measurements use projected
 motion, not observed controller travel or ground contact in Skyrim.
