@@ -7,7 +7,7 @@ from native_movement import bits
 from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False):
+def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -151,6 +151,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             put(strings+0x578, "Q", strings+0x680)
             put(strings+0x670, "I", 0x7fff)
             u.mem_write(strings+0x680, b"bIsSynced\0")
+            if actions:
+                from native_actions import layouts
+                action_layouts = list(layouts())
             if not feedback:
                 hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b61c0, end=base+0x6b61c0))
         for i in range(0, 252, 9 if managed else 1):
@@ -164,6 +167,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                     put(graph, "QI4xI", graph+64, 1, 0)
                     if feedback:
                         config.update(feedback=(middle, high, strings), seed=i//9, carry=True)
+                        if actions:
+                            layout = action_layouts[i//9 % len(action_layouts)]
+                            config.update(actions=layout["actions"], notify=layout["notify"])
                 schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
@@ -201,6 +207,12 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                                  mask=row["mask"], updates=row["updates"])
                     if feedback:
                         extra.update(feedback=row["feedback"], muted=row["muted"])
+                        if actions:
+                            extra.update(action=row["action"])
+                            if row["feedback"]["ran"]:
+                                extra.update({key: row[key] for key in ("pending", "states", "passes", "sent")})
+                            if not step:
+                                extra.update(actions=config["actions"], notify=config["notify"])
                         if step == 0:
                             extra.update(references=config["references"], attached=i % 2)
                     elif embedded:

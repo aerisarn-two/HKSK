@@ -8,7 +8,7 @@ from native_pump import schedule
 
 
 class Actions(Notify):
-    def __init__(self, native, arena, manager, wrappers, shift, config):
+    def __init__(self, native, arena, manager, wrappers, shift, config, feedback=None):
         super().__init__(native, arena, manager, wrappers, shift, config["notify"])
         self.layout = config["actions"]
         u, base, put = native.u, native.base, native.movement.put
@@ -16,7 +16,19 @@ class Actions(Notify):
             arena+i for i in (0x400, 0x800, 0xa00, 0xe00, 0x1400, 0x1800, 0x19f0))
         self.roots, self.nodes, self.forms = arena+0x2000, arena+0x3000, arena+0x5000
         self.queue = arena+0x1a00
-        self.trampolines = [(base+r, bytes(u.mem_read(base+r, 8))) for r in (0x17c9170, 0x3243f28, 0x21a05f0)]
+        if feedback:
+            self.actor, self.middle, self.high = feedback.actor, feedback.middle, feedback.high
+            self.process, = self.get(self.actor+0xf8, "Q")
+            put(self.actor+0x28, "I", 10)
+            # Actor slot +3C8 installs the +E0 subobject as the post-channel functor.
+            u.reg_write(x.UC_X86_REG_RSI, self.actor)
+            u.reg_write(x.UC_X86_REG_RDI, feedback.frame)
+            u.emu_start(base+0x6b63f0, base+0x6b63fb, count=2)
+            assert self.get(feedback.frame+32, "Q")[0] == self.actor+0xe0
+        self.trampolines = [(base+r, bytes(u.mem_read(base+r, 8))) for r in
+                            (0x17c9170, 0x3243f28, 0x21a05f0, 0x31df410, 0x219e540, 0x219e548)]
+        put(base+0x219e540, "QQ", 0, 0)  # initialized empty fixed string
+        put(base+0x31df410, "Q", arena+0x7400)
         put(base+0x17c9170, "Q", self.stub+1)
         put(base+0x3243f28, "Q", self.stub+8)
         u.mem_write(self.stub+1, b"\xc3")
@@ -29,21 +41,28 @@ class Actions(Notify):
             put(key-16, "I4xI", 0x7fff, len(name))
             u.mem_write(key, name+b"\0")
             self.graph_keys[offset] = key
+            if feedback:
+                put(config["feedback"][2]+offset, "Q", key)
         for i, w in enumerate(wrappers):
             project, graph = self.get(w+0x200, "QQ")
             slots = self.get(graph+0xd8, "Q")[0]
-            words = self.get(slots+16, "Q")[0]+4
+            first = 9 if feedback else 1
+            words = self.get(slots+16, "Q")[0]+4*first
             self.words.append(words)
-            put(slots+24, "I", 6)
+            put(slots+24, "I", first+5)
             put(words, "5i", *([-77]*5))
             table = arena+0x6200+i*256
             put(project+0x7c, "I", 1)
             put(project+0x88, "Q", table+192)
-            put(project+0x98, "Q", table)
+            if feedback:
+                old, = self.get(project+0x98, "Q")
+                put(old+7*24+16, "Q", table)
+            else:
+                put(project+0x98, "Q", table)
             layout = self.layout["slots"][i]
             for k, j in enumerate(layout):
                 tail = table+24*(k+1) if k+1 < len(layout) else table+192
-                put(table+24*k, "Qi4xQ", arena+0x6010+64*j, j+1, tail)
+                put(table+24*k, "Qi4xQ", arena+0x6010+64*j, j+first, tail)
         put(self.actor, "Q", base+0x191b548)
         put(self.actor+0x1a, "B", 0x3e)
         put(self.actor+0x38, "Q", base+0x191bec0)
@@ -52,6 +71,8 @@ class Actions(Notify):
         self.npc, self.race, registry = arena+0x6500, arena+0x6800, arena+0x7000
         put(self.actor+0x40, "Q", self.npc)
         put(self.npc+0x1a, "B", 0x2b)
+        put(self.npc+0x1f8, "f", 1)
+        put(self.race+0xf8, "ff", 1, 1)
         put(self.npc+0x130, "Q", arena+0x1b00)  # empty attack map
         put(base+0x21a05f0, "Q", registry)
         put(registry+0x14, "I", 1)
@@ -93,6 +114,9 @@ class Actions(Notify):
                       for a in [self.stub+1, *(base+r for r in (
                           0x4a6e70, 0x17e640, 0x6e2250, 0x10b9f0, 0x553580,
                           0x78db80, 0x554260, 0x6f329f, 0x689d30, 0x689de5))]]
+        if feedback:
+            for r in (0x6b62e0, 0xbcedb0):
+                self.hooks.append(u.hook_add(UC_HOOK_CODE, self.observe, begin=base+r, end=base+r))
 
     def ptr(self, index):
         return 0 if index < 0 else self.nodes+256*index
@@ -102,6 +126,16 @@ class Actions(Notify):
         r = at-base
         rcx = u.reg_read(x.UC_X86_REG_RCX)
         result = 0
+        if r == 0x6b62e0:
+            assert rcx == self.actor+0xe0 and self.queued is None
+            count, = self.get(self.high+0x410, "I")
+            self.queued = self.get(self.queue, f"{count}i")
+            self.sample = self.get(self.words[0]-32, "6i")
+            assert self.sample == self.get(self.words[1]-32, "6i")
+            return
+        if r == 0xbcedb0:
+            assert self.queued is not None and not self.get(self.high+0x410, "I")[0]
+            return
         if at == self.stub+1:
             assert u.reg_read(x.UC_X86_REG_RDX) == base+0x191e780
             assert bytes(u.mem_read(rcx, 7)).lower() != b"pa_kill"
@@ -123,7 +157,7 @@ class Actions(Notify):
         if r in (0x6f329f, 0x689d30, 0x689de5):
             cooling = []
             for j in range(self.get(self.frame+144, "I")[0]):
-                ptr = self.get(self.frame+160+j*8, "Q")[0]
+                ptr = self.get(self.frame+192+j*8, "Q")[0]
                 idle, duration = self.get(ptr, "Qf")
                 cooling.append(((idle-self.nodes)//256, duration))
             self.calls[-1].update(success=bool(u.reg_read(x.UC_X86_REG_RAX) & 255),
@@ -157,12 +191,12 @@ class Actions(Notify):
         u.reg_write(x.UC_X86_REG_RAX, result)
         u.reg_write(x.UC_X86_REG_RIP, self.stub)
 
-    def send(self, step):
+    def prepare(self, step, integrated=False):
         k = step+self.seed
         self.calls = []
+        self.append = self.queued = None
         put = self.native.movement.put
         available = k % 7 != 2
-        put(self.middle+0x1a8, "Q", self.manager if available else 0)
         female = k % 2 == 1
         projects = None if k % 23 == 8 else [0, 2 if k % 13 == 3 else 1]
         put(self.npc+0x38, "B", female)
@@ -175,18 +209,26 @@ class Actions(Notify):
         if self.seed >= 12:
             life = knock = 0
             flag31 = False
-        put(self.actor+0xc8, "II", life << 21 | knock << 25, flag4 << 4)
-        put(self.actor+0xe8, "I", flag31 << 31)
+        if integrated:
+            state, = self.get(self.actor+0xc8, "I")
+            life, knock = state >> 21 & 15, state >> 25 & 7
+            flag4 = flag31 = False
+            available = True  # callback only runs with a manager
+        else:
+            put(self.middle+0x1a8, "Q", self.manager if available else 0)
+            put(self.actor+0xc8, "II", life << 21 | knock << 25, flag4 << 4)
+            put(self.actor+0xe8, "I", flag31 << 31)
         self.failed = [i for i in range(len(self.layout["nodes"])) if (k+3*i) % 8 == 3]
         disabled = [i for i in range(len(self.layout["nodes"])) if (k+5*i) % 9 == 0]
         cooling = [i for i in range(len(self.layout["nodes"])) if (k+7*i) % 11 == 2]
         for i in range(len(self.layout["nodes"])):
             put(self.ptr(i)+16, "I", 32 if i in disabled else 0)
         put(self.actor+0x68, "Q", self.frame+128)
-        put(self.frame+128, "I4xQI", 16, self.frame+160, len(cooling))
+        put(self.frame+128, "I4xQI", 8, self.frame+192, len(cooling))
+        put(self.frame+168, "B", 16)  # 2F0EB0: yaw already marked dirty
         for j, index in enumerate(cooling):
             entry = self.frame+256+16*j
-            put(self.frame+160+8*j, "Q", entry)
+            put(self.frame+192+8*j, "Q", entry)
             put(entry, "Qf", self.ptr(index), 1.5)
         missing = []
         for j, action in enumerate(self.ids[2:], 2):
@@ -195,6 +237,14 @@ class Actions(Notify):
             put(self.defaults+32+8*action, "Q", self.forms+64*j if nonnull else 0)
             if not (valid and nonnull):
                 missing.append(action)
+        return dict(available=available, air=None, append=None, missing=missing, disabled=disabled,
+                    female=female, projects=projects, life=life, knock=knock, flag4=flag4, flag31=flag31,
+                    failed=self.failed, cooling=cooling, calls=self.calls)
+
+    def send(self, step):
+        data = self.prepare(step)
+        k = step+self.seed
+        put = self.native.movement.put
         # Construct 57/58 via the real controller caller. Other frames
         # enqueue numeric channel actions and invoke the Actor +E0 sink.
         air = (57, 58, None, None, None)[k % 5]
@@ -216,10 +266,7 @@ class Actions(Notify):
                 self.native.call(0x6b62e0, self.actor+0xe0, limit=500000)
         assert self.get(self.high+0x410, "I")[0] == 0
         assert self.get(self.actor+0x28, "I")[0] == 10 and self.get(self.manager+8, "I")[0] == 17
-        return dict(available=available, air=air, queued=queued, missing=missing, disabled=disabled,
-                    female=female, projects=projects, life=life, knock=knock, flag4=flag4, flag31=flag31,
-                    append=self.append, velocity=velocity,
-                    failed=self.failed, cooling=cooling, calls=self.calls)
+        return data | dict(air=air, queued=queued, append=self.append, velocity=velocity)
 
     def close(self):
         for hook in self.hooks:
@@ -229,7 +276,7 @@ class Actions(Notify):
             self.native.u.mem_write(address, value)
 
 
-def action_graphs(native):
+def layouts():
     names = ["JumpFall", "JumpLand", "Move", "Unused", "Missing"]
     for seed in range(24):
         nodes = [dict(name=name, children=children) for name, children in
@@ -247,4 +294,9 @@ def action_graphs(native):
                       shared=False, mute=seed % 4 == 2, jobs=bool(seed & 2),
                       notify=dict(seed=seed, names=names, layouts=layouts),
                       actions=dict(roots=roots, nodes=nodes, words=words, slots=slots))
+        yield config
+
+
+def action_graphs(native):
+    for config in layouts():
         yield dict(**config, rows=list(schedule(native, 900, .03125, .35, False, False, config)))

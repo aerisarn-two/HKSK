@@ -17,7 +17,10 @@ public readonly record struct AnimationDelivery(int Recipient, string Name, stri
 public sealed record ManagerFrame(MachineFrame?[] Updates, AnimationDelivery[] Deliveries,
     GraphPublication[] Publications);
 
-public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs);
+public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
+{
+    public NpcActionResult[] ActionResults { get; init; } = [];
+}
 
 /// <summary>BC0680 with independent direct-clip machines, full bone counts,
 /// and synchronous completion of all generation work.</summary>
@@ -73,14 +76,37 @@ public sealed class GraphManager
     /// call returns null without sampling channels or advancing cadence.</summary>
     public ActorGraphFrame? StepActor(bool enabled, bool hasManager, ActorChannels channels,
         ActorChannelInput input, int selected, GraphInput[] inputs,
-        IReadOnlySet<string>? suppressed = null, Action? afterChannels = null)
+        IReadOnlySet<string>? suppressed = null, Action? afterChannels = null) =>
+        StepActorCore(enabled, hasManager, channels, input, selected, inputs, suppressed, _ => afterChannels?.Invoke());
+
+    /// <summary>Actor +E0 callback at BC07B1. Copy the channel words, then
+    /// drain the live action queue before computing any clip deadlines.
+    /// Skipped calls retain the queue and do not sample the channels.</summary>
+    public ActorGraphFrame? StepNpc(bool enabled, ActionActor actor, NpcActions actions, ActorChannels channels,
+        ActorChannelInput input, int selected, GraphInput[] inputs,
+        IReadOnlySet<string>? suppressed = null, Action<NpcActionResult>? delivered = null)
+    {
+        if (actor.Manager != null && actor.Manager != this)
+            throw new ArgumentException("Expected this actor's graph manager.", nameof(actor));
+        NpcActionResult[] results = [];
+        var frame = StepActorCore(enabled, actor.Manager != null, channels, input, selected, inputs, suppressed, sample =>
+        {
+            actions.Enqueue(sample.Actions);
+            results = actions.Drain(actor, delivered);
+        });
+        return frame == null ? null : frame with { ActionResults = results };
+    }
+
+    private ActorGraphFrame? StepActorCore(bool enabled, bool hasManager, ActorChannels channels,
+        ActorChannelInput input, int selected, GraphInput[] inputs,
+        IReadOnlySet<string>? suppressed, Action<ChannelFrame> afterChannels)
     {
         if (inputs.Length != graphs.Length ||
             inputs.Any(i => i.Frame.Force != inputs[0].Frame.Force || i.Frame.Delta != inputs[0].Frame.Delta))
             throw new ArgumentException("Expected a common actor update delta and force flag.");
         if ((!enabled && !inputs[0].Frame.Force) || !hasManager) return null;
         var sample = channels.Sample(input, suppressed);
-        return new(sample, StepWithChannels(selected, sample.Channels, afterChannels, inputs));
+        return new(sample, StepWithChannels(selected, sample.Channels, () => afterChannels(sample), inputs));
     }
 
     /// <summary>A selected index outside the array collects no animation

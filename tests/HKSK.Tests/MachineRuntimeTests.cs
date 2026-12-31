@@ -52,6 +52,36 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ActorCallbackDrainsOldAndNewActionsAfterCopyBeforeTheFirstClipUpdate()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("Speed", 0f));
+        MachinePlayer player = new(Machine(new Edge { m_eventId = 1, m_toStateId = 1 }), words,
+            _ => new("clip", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }), int.Parse);
+        GraphManager manager = new(new GraphBinding(player, ["Stop", "Start"]));
+        ActionActor actor = new(manager, "root", null, false);
+        NpcActions actions = new(new Dictionary<string, IReadOnlyList<ActionIdle?>>
+        {
+            ["root"] = [new("Start"), new("Stop")]
+        }, id => id-97, _ => words.Real(0) == 12);
+        actions.Enqueue([98]);
+        ActorChannels channels = new(registered: ["Speed"]);
+        ActorGraphFrame? Run(bool enabled) => manager.StepNpc(enabled, actor, actions, channels,
+            new(new(default, 12, default), 0, .03125f), 0, [new(new(.03125f, null, 0))]);
+        Assert.Null(Run(false));
+        Assert.Equal([98], actions.Pending);
+        var frame = Run(true)!;
+        Assert.Equal([98, 97], frame.ActionResults.Select(r => r.Id));
+        Assert.True(frame.ActionResults[1].Success);
+        Assert.Equal([20, 30, 21, 90], frame.Graphs.Updates[0]!.After.Select(e => e.EventId));
+        Assert.Empty(actions.Pending);
+    }
+
+    [Fact]
     public void RejectedChannelActionsWriteSyncButOnlyConsumedIdlesExcludeLaterRequests()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

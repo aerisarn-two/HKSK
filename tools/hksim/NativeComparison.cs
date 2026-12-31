@@ -4002,9 +4002,38 @@ internal static class NativeComparison
             row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
     }
 
-    private static void CheckActions(JsonElement layout, JsonElement frame, GraphManager manager, Variables[] words,
-        Action<JsonElement> pending, Action<string, double, double, double> check)
+    private static Variables[] ActionWords(JsonElement actions, params string[] prefix) =>
+        actions.GetProperty("slots").EnumerateArray().Select(layout => Variables.Of(
+            prefix.Select(name => (name, 0f)).Concat(actions.GetProperty("words").EnumerateArray().Select((name, j) =>
+                (layout.EnumerateArray().Any(v => v.GetInt32() == j) ? name.GetString()! : $"Unused{j}",
+                    BitConverter.Int32BitsToSingle(-77)))).ToArray())).ToArray();
+
+    private static string[] EventNames(JsonElement test, int i, int count)
     {
+        var names = Enumerable.Range(0, count).Select(j => $"G{i}_{j}").ToArray();
+        if (test.TryGetProperty("notify", out var notify))
+            foreach (var e in notify.GetProperty("layouts")[i].EnumerateObject())
+                names[e.Value.GetInt32()] = e.Name;
+        return names;
+    }
+
+    private static void CheckPending(GraphBinding[] bindings, JsonElement source, int index)
+    {
+        for (int i = 0; i < bindings.Length; i++)
+        {
+            var player = bindings[i].Player;
+            if (player.Runtime.Current.m_stateId != source.GetProperty("states")[i].GetInt32() ||
+                !player.PendingEvents.Select(e => e.EventId).SequenceEqual(
+                    source.GetProperty("pending")[i].Deserialize<int[]>()!))
+                throw new InvalidDataException($"Immediate state or queue {index}:{i}: {source}.");
+        }
+    }
+
+    private static void CheckActions(JsonElement layout, JsonElement frame, GraphManager manager, Variables[] words,
+        Action<JsonElement> pending, Action<string, double, double, double> check,
+        Action<NpcActions, ActionActor, Action<NpcActionResult>>? run = null)
+    {
+        int offset = words[0].Count - 5;
         int[] Indices(string field) => frame.GetProperty(field).Deserialize<int[]>()!;
         bool Flag(string field) => frame.GetProperty(field).GetBoolean();
         var source = layout.GetProperty("nodes");
@@ -4029,7 +4058,7 @@ internal static class NativeComparison
         NpcActions actions = new(tables, id => missing.Contains(id) ? null : id < 97 ? id-57 : id-95, node =>
         {
             int i = Array.IndexOf(nodes, node);
-            tested.Add([i, .. Enumerable.Range(0, 5).Select(words[0].Word)]);
+            tested.Add([i, .. Enumerable.Range(offset, 5).Select(words[0].Word)]);
             return !failed.Contains(i);
         });
         foreach (int i in Indices("cooling")) actions.Delays.Add(new(nodes[i], 1.5f));
@@ -4055,12 +4084,13 @@ internal static class NativeComparison
                     write[1].GetInt32())) throw new InvalidDataException($"Action setter {call}.");
             for (int i = 0; i < words.Length; i++)
                 for (int j = 0; j < 5; j++)
-                    check("6E2250 graph words", words[i].Word(j), call.GetProperty("words")[i][j].GetInt32(), 0);
+                    check("6E2250 graph words", words[i].Word(offset+j), call.GetProperty("words")[i][j].GetInt32(), 0);
             pending(call);
             if (count == 1 && frame.GetProperty("append").ValueKind == JsonValueKind.Number)
                 actions.Enqueue([frame.GetProperty("append").GetInt32()]);
         }
-        if (frame.GetProperty("air").ValueKind == JsonValueKind.Number)
+        if (run != null) run(actions, actor, Compare);
+        else if (frame.GetProperty("air").ValueKind == JsonValueKind.Number)
         {
             var air = (ActorAirAction)frame.GetProperty("air").GetInt32();
             float? z = air == ActorAirAction.Land ? frame.GetProperty("velocity").GetSingle()*69.991249f : null;
@@ -4080,32 +4110,11 @@ internal static class NativeComparison
         int index = 0;
         foreach (var test in cases.EnumerateArray())
         {
-            Variables[]? words = null;
-            if (test.TryGetProperty("actions", out var actions))
-                words = actions.GetProperty("slots").EnumerateArray().Select(layout => Variables.Of(
-                    actions.GetProperty("words").EnumerateArray().Select((name, j) =>
-                        (layout.EnumerateArray().Any(v => v.GetInt32() == j) ? name.GetString()! : $"Unused{j}",
-                            BitConverter.Int32BitsToSingle(-77))).ToArray())).ToArray();
+            var words = test.TryGetProperty("actions", out var actions) ? ActionWords(actions) : null;
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
-            {
-                var names = Enumerable.Range(0, limit.GetInt32()).Select(j => $"G{i}_{j}").ToArray();
-                if (test.TryGetProperty("notify", out var notify))
-                    foreach (var e in notify.GetProperty("layouts")[i].EnumerateObject())
-                        names[e.Value.GetInt32()] = e.Name;
-                return new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), names);
-            }).ToArray();
+                new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))).ToArray();
             GraphManager manager = new(bindings);
-            void Pending(JsonElement source)
-            {
-                for (int i = 0; i < bindings.Length; i++)
-                {
-                    var player = bindings[i].Player;
-                    if (player.Runtime.Current.m_stateId != source.GetProperty("states")[i].GetInt32() ||
-                        !player.PendingEvents.Select(e => e.EventId).SequenceEqual(
-                            source.GetProperty("pending")[i].Deserialize<int[]>()!))
-                        throw new InvalidDataException($"Immediate state or queue {index}:{i}: {source}.");
-                }
-            }
+            void Pending(JsonElement source) => CheckPending(bindings, source, index);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
                 if (words != null) CheckActions(actions, row.GetProperty("action"), manager, words, Pending, check);
@@ -4433,6 +4442,9 @@ internal static class NativeComparison
     private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
     {
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
+        string[] prefix = [.. names, "bIsSynced", "bSpeedSynced"];
+        GraphBinding[] bindings = [];
+        JsonElement actions = default;
         GraphManager manager = null!;
         ActorChannels channels = null!;
         ActorGraphWords getter = null!;
@@ -4454,11 +4466,13 @@ internal static class NativeComparison
             float scale = f.GetProperty("scale").GetInt32() * .01f;
             if (row.GetProperty("start").GetBoolean())
             {
-                words = Enumerable.Range(0, 2).Select(_ => Variables.Of(names.Concat(["bIsSynced", "bSpeedSynced"])
-                    .Select(n => (n, 0f)).ToArray())).ToArray();
+                words = row.TryGetProperty("actions", out actions) ? ActionWords(actions, prefix) :
+                    Enumerable.Range(0, 2).Select(_ => Variables.Of(prefix.Select(n => (n, 0f)).ToArray())).ToArray();
                 attached = words[row.GetProperty("attached").GetInt32()].Space;
                 getter = new(attached, f.GetProperty("capacity").GetInt32());
-                manager = new(words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v), [])).ToArray());
+                bindings = words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v),
+                    EventNames(row, i, 100))).ToArray();
+                manager = new(bindings);
                 channels = new(scale, registered: names);
             }
             else if (angles != last.Angles || tilt != last.Tilt || previous != last.Process || motion != last.Next)
@@ -4470,9 +4484,32 @@ internal static class NativeComparison
             float dt = row.GetProperty("dt").GetSingle();
             attached.Set("bIsSynced", Flag("active") ? 1 : 0);
             attached.Set("bSpeedSynced", Flag("speedSync") ? 1 : 0);
-            var result = manager.StepActor(Flag("enabled"), Flag("available"), channels,
-                new(previous, 0, dt, Freeze: Flag("frozen")), row.GetProperty("selected").GetInt32(),
-                [ManagerInput(row, 0, force), ManagerInput(row, 1, force)]);
+            ActorChannelInput input = new(previous, 0, dt, Freeze: Flag("frozen"));
+            int source = row.GetProperty("selected").GetInt32();
+            GraphInput[] inputs = [ManagerInput(row, 0, force), ManagerInput(row, 1, force)];
+            ActorGraphFrame? result = null;
+            if (row.TryGetProperty("action", out var action))
+            {
+                CheckActions(actions, action, manager, words, call => CheckPending(bindings, call, index), check,
+                    (queue, actor, compare) =>
+                    {
+                        actor = actor with { State = npc, Manager = Flag("available") ? manager : null };
+                        result = manager.StepNpc(Flag("enabled"), actor, queue, channels, input, source, inputs, delivered: compare);
+                    });
+                if (result != null)
+                {
+                    CheckPending(bindings, row, index);
+                    var batches = result.Graphs.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
+                    var expectedBatches = row.GetProperty("passes");
+                    var sent = row.GetProperty("sent").EnumerateArray()
+                        .Select(e => new AnimationDelivery(e[0].GetInt32(), e[1].GetString()!, e[2].GetString()!));
+                    if (!result.Graphs.Deliveries.SequenceEqual(sent) || batches.Length != expectedBatches.GetArrayLength() ||
+                        batches.Where((b, j) => !b.Select(e => e.EventId).SequenceEqual(expectedBatches[j].Deserialize<int[]>()!)).Any())
+                        throw new InvalidDataException($"NPC feedback deliveries at {index}.");
+                    check("BC07B1 action feedback", result.ActionResults.Length, action.GetProperty("calls").GetArrayLength(), 0);
+                }
+            }
+            else result = manager.StepActor(Flag("enabled"), Flag("available"), channels, input, source, inputs);
             var updates = result?.Graphs.Publications.Where(g => g.Update.HasValue).Select(g => g.Update!.Value) ?? [];
             if ((result != null) != Flag("ran") || !updates.SequenceEqual(Read("updates")) ||
                 !(result?.Channels.Actions ?? []).SequenceEqual(f.GetProperty("actions").Deserialize<int[]>()!))
@@ -6273,6 +6310,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("managedActors"), Check);
         SyncedCases(data.GetProperty("embeddedActors"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
+        FeedbackCases(data.GetProperty("actionFeedback"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
         ChannelBindingCases(data.GetProperty("channelBindings"), Check);
@@ -6655,7 +6693,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 643 : 621) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 644 : 622) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

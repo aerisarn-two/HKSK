@@ -73,6 +73,7 @@ class Native:
                                             ("Actor", 0x191bec0, 18, 0x6b61c0),
                                             ("Actor", 0x191c018, 6, 0x6b5500),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
+                                            ("Actor", 0x191b548, 0x79, 0x6b6300),
                                             ("Actor", 0x191b548, 0x99, 0x6879a0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
@@ -462,6 +463,7 @@ class Native:
                            (0x3b8ef3, 0x3be360), (0x3be379, 0x3afeb0), (0x3b8f2a, 0x3bb040),
                            (0x3bb060, 0xce25f0), (0x6e1cf1, 0x687c20), (0x6e1d52, 0x6e2250),
                            (0x6e2380, 0x700c80), (0x700cb6, 0x44ab10), (0x44ab14, 0x44b0a0),
+                           (0x6e1dd0, 0x2f60c0), (0x6e1ddb, 0x5503f0),
                            (0x3b90ff, 0x3b78d0), (0x3b7907, 0x4a6e70), (0x3b79de, 0x3b78d0),
                            (0x6dfce4, 0x6e2250), (0x6dfdae, 0x6e2250), (0x6e22ed, 0x10b9f0),
                            (0x6e291b, 0x553580), (0x55358e, 0x5554f0), (0x5555a8, 0xbd31d0),
@@ -535,7 +537,7 @@ class Native:
                        (0x3b7000, 0x3bc000), (0x24a000, 0x24b000), (0x4a6000, 0x4a8000),
                        (0x3be000, 0x3bf000), (0x44a000, 0x44c000),
                        (0x6df000, 0x6e3000), (0x66f000, 0x670000), (0x7d7000, 0x7d8000),
-                       (0x54f000, 0x550000), (0x21a0000, 0x21a1000), (0x3243000, 0x3244000),
+                       (0x54f000, 0x551000), (0x21a0000, 0x21a1000), (0x3243000, 0x3244000),
                        (0x10b000, 0x10c000), (0x700000, 0x701000), (0x191e000, 0x191f000),
                        (0x1803000, 0x1804000),
                        (0x6b5000, 0x6b6000), (0x6f3000, 0x6f4000), (0x6ca000, 0x6cb000),
@@ -880,6 +882,7 @@ def collect(native, args, output):
     result["managedActors"] = list(synced(native, managed=True))
     result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
     result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))
+    result["actionFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True))
     result["selection"] = list(synced(native, selection=True))
     from native_channels import channels
     result["channels"] = list(channels(native))

@@ -1789,6 +1789,17 @@ when the graph ran, then feed the selected `Output.Process` to the next
 the native zero-agent registry and externally set synchronization flags.
 This tests that particular call order; outer frame scheduling is separate.
 
+Use `GraphManager.StepNpc` for the Actor post-channel callback. The
+`6B63F0` fragment of Actor slot `+3C8` stores `Actor+E0` at frame `+20`.
+`BC07B1` invokes it after both projects have their new words and **before**
+`BC0805` schedules either graph. Supply an `ActionActor` referencing
+this manager (null manager on lookup failure), and keep `NpcActions`
+across calls. A skipped graph call retains pending actions. On a real
+call the queue drains even if a wrapper reuses its output. `ActionResults`
+reports service calls in order, while `Channels.Actions` reports only
+new entries. `StepActor` remains available for an isolated channel pass
+or a supplied callback.
+
 For callers sampling directly, pass `frame.Channels` to
 `GraphManager.StepWithChannels` on **every manager call**.
 `BCF570` copies the raw 32-bit words by name into each project's exposed
@@ -2698,6 +2709,7 @@ when `/tmp` is a RAM filesystem.
 | `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,144 ordered actions. 13,440 graph words, 463 mover speed inputs and 23,520 actor components exact. |
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
+| `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

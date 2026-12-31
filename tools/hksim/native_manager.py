@@ -10,7 +10,8 @@ from native_tracks import transform
 def run(native, arena, frame, dt, config, passes, steps, events, updates):
     u, base, put = native.u, native.base, native.movement.put
     scratch = arena+0x10000
-    u.mem_map(scratch, 0x40000)
+    scratch_size = 0x48000 if "feedback" in config and "actions" in config else 0x40000
+    u.mem_map(scratch, scratch_size)
     manager, array, storage, stub = (scratch+i for i in (0x30000, 0x30100, 0x30200, 0x30600))
     wrappers = (arena, scratch)
     shift = scratch+0x10000-0x131000
@@ -121,15 +122,15 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
     probe = feedback = notify = actions = None
     try:
-        if "actions" in config:
-            from native_actions import Actions
-            actions = notify = Actions(native, scratch+0x38000, manager, wrappers, shift, config)
-        elif "notify" in config:
-            from native_notify import Notify
-            notify = Notify(native, scratch+0x38000, manager, wrappers, shift, config["notify"])
         if "feedback" in config:
             from native_feedback import Feedback
             feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
+        if "actions" in config:
+            from native_actions import Actions
+            actions = notify = Actions(native, scratch+scratch_size-0x8000, manager, wrappers, shift, config, feedback)
+        elif "notify" in config:
+            from native_notify import Notify
+            notify = Notify(native, scratch+0x38000, manager, wrappers, shift, config["notify"])
         if "channels" in config:
             from native_channels import ChannelProbe
             probe = ChannelProbe(native, scratch+0x38000, manager, wrappers, frame, config["channels"])
@@ -164,10 +165,17 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if notify:
                 # Direct ACC300 dispatch also intersects the AF2940 hook.
                 passes.append([])
-                extra["action" if actions else "calls"] = notify.send(step)
-                passes.clear()
+                if feedback:
+                    extra["action"] = actions.prepare(step, integrated=True)
+                else:
+                    extra["action" if actions else "calls"] = notify.send(step)
+                    passes.clear()
             if feedback:
-                extra["feedback"] = feedback.run(step)
+                extra["feedback"] = feedback.run(step, actions)
+                if actions:
+                    passes.pop(0)
+                    assert (actions.queued is not None) == extra["feedback"]["ran"]
+                    extra["action"]["queued"] = actions.queued or ()
                 if not extra["feedback"]["ran"]:
                     assert not (trace or events or updates or jobs_seen or sent)
                     yield dict(**extra, selected=selected, mask=mask, muted=muted, inputs=inputs,
@@ -203,7 +211,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             u.hook_del(hook)
         for at, data in saved:
             u.mem_write(at, data)
-        u.mem_unmap(scratch, 0x40000)
+        u.mem_unmap(scratch, scratch_size)
 
 
 def managers(native):

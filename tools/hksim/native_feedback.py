@@ -79,7 +79,7 @@ class Feedback:
         else:
             self.trace.append(at-self.native.base)
 
-    def run(self, step):
+    def run(self, step, actions=None):
         k = step+self.seed
         put = self.native.movement.put
         enabled, force, available = k % 5 != 2, k % 7 in (1, 2), k % 9 != 4
@@ -88,12 +88,13 @@ class Feedback:
         put(self.frame+0x2a, "B", force)
         put(self.middle+0x1a8, "Q", self.manager if available else 0)
         put(self.high+0x46d, "B", frozen)
-        put(self.high+0x410, "I", 0)  # observe new entries only
+        if not actions:
+            put(self.high+0x410, "I", 0)  # isolated sampler
         put(self.words[self.seed % 2]+24, "ii", sync, speed_sync)
         self.command = ((.24, -.1, -2.6, 0, .35, -.15, -.4), (-.7, .33, .85, 5, -.8, .2, .001),
                         (.125, 0, 0, 47.8, 0, 0, .02), (0, 0, 2.71, 3, -.25, -.1, .2))[k % 4]
         self.trace, self.observed = [], []
-        self.native.call(0x553fc0, self.actor+0x38, self.frame, limit=600000)
+        self.native.call(0x553fc0, self.actor+0x38, self.frame, limit=1200000)
         ran = bool(self.native.u.reg_read(x.UC_X86_REG_RAX) & 255)
         gate = ([] if force else [0x6b1160]) + ([0x6b60b0] if force or enabled else []) + (
             [0xbc0680] if ran else [])
@@ -103,9 +104,11 @@ class Feedback:
         assert self.get(self.manager+8, "I")[0] == 17
         values = self.get(self.words[0], "6i")
         assert values == self.get(self.words[1], "6i")
+        if actions and ran:
+            assert actions.sample == values
         return dict(enabled=enabled, force=force, available=available, ran=ran, frozen=frozen, capacity=self.capacity,
                     speedSync=speed_sync, active=sync, scale=self.scale, command=self.command, values=values,
-                    actions=self.get(self.actions, f"{self.get(self.high+0x410, 'I')[0]}i"),
+                    actions=(actions.queued or ()) if actions else self.get(self.actions, f"{self.get(self.high+0x410, 'I')[0]}i"),
                     observed=self.observed)
 
     def close(self):
