@@ -20,6 +20,7 @@ public sealed class FootIk
     private const float Radians = MathF.PI / 180;
     private readonly Skeleton rig;
     private readonly hkbFootIkModifier node;
+    private readonly FootAxes? axes;
     private readonly FootPlant[] plants;
     private readonly int[][] chains;
     private readonly Quaternion[] previous;
@@ -30,10 +31,11 @@ public sealed class FootIk
     private Vector3 errorTranslation;
     private float lastFraction;
 
-    public FootIk(Skeleton rig, hkbFootIkModifier node)
+    public FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes = null)
     {
         this.rig = rig;
         this.node = node;
+        this.axes = axes;
         errorTranslation = Xyz(node.m_errorOutTranslation);
         int n = node.m_legs.Count;
         if (n < 1 || rig.Bones.Where((b, i) =>
@@ -78,7 +80,8 @@ public sealed class FootIk
 
     /// <summary>Apply to a private local pose. Delta is the last update's mapped step.</summary>
     public FootFrame Generate(Span<BoneTransform> local, BoneTransform world, float delta,
-        float offset, ReadOnlySpan<float> ankleLimits, Func<FootRay, FootRayHit?> cast, FootControlTrack? track = null)
+        float offset, ReadOnlySpan<float> ankleLimits, Func<FootRay, FootRayHit?> cast, FootControlTrack? track = null,
+        FootProbeScratch? scratch = null)
     {
         if (world.Scale != Vector3.One || local.Length != rig.Count || ankleLimits.Length != plants.Length)
             throw new NotSupportedException("Expected rigid world, dense pose and one angle limit per foot.");
@@ -107,8 +110,6 @@ public sealed class FootIk
         float error = (1 - bias) * last.Max(l => l.VerticalError) + bias * last.Min(l => l.VerticalError);
         var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
         float alignment = Gain(g.m_alignWorldFromModelGain);
-        if (alignment > 0 && plants.Length > 2 && node.m_alignMode != 0)
-            throw new NotSupportedException($"Unsupported alignment mode on {node.m_name}.");
         float feedback = Gain(g.m_worldFromModelFeedbackGain);
         if (feedback > 0)
         {
@@ -119,7 +120,7 @@ public sealed class FootIk
         var correction = Quaternion.Identity;
         if (alignment > 0 && plants.Length > 2 && sampled)
         {
-            correction = FootAlignment.Correction(world.Rotation, up, supports, alignment);
+            correction = FootAlignment.Correction(world, up, supports, alignment, node, axes, cast, scratch);
             if (correction != Quaternion.Identity)
                 world = world with { Rotation = Multiply(correction, world.Rotation) };
             if (node.m_useCharacterUpVector) up = Rotate(Vector3.UnitZ, world.Rotation);

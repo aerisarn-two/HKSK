@@ -157,7 +157,7 @@ internal sealed class StateModifiers
                     if (context?.CastFootRay is not { } cast || rig == null || !context.Cloned)
                         throw new NotSupportedException($"Expected a foot ray callback and cloned graph on {node.m_name}.");
                     NeedsWorld = true;
-                    var operation = new FootRuntime(foot, rig, words, Binding);
+                    var operation = new FootRuntime(foot, rig, words, Binding, context.FootAxes);
                     actions += (pass, delta, suppressed, publish) =>
                     {
                         if (pass == ModifierPass.Activate) operation.Activate();
@@ -167,7 +167,7 @@ internal sealed class StateModifiers
                         {
                             var pose = childPose!.ToArray();
                             Modify(pose);
-                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld, cast);
+                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld, cast, context.FootScratch);
                             // Cache the entire ordered prefix. Snapshots must never cast again.
                             solvedPose = pose;
                             twists.Clear();

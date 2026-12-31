@@ -210,6 +210,9 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   contains the world points saved for the next alignment. The next update raises an
   ungrounded event for each planted leg reporting a miss. Skipping
   generation retains this feedback. A snapshot never casts new rays.
+  Narrow alignment reads the saved character forward and right axes
+  (`footAxes` in C#). It assumes fresh lateral probe slots in the CLI;
+  pass `footScratch` in C# to model temporary allocator reuse.
   Bind `verticalOffset`, `errorOut`, `legs:N/maxAnkleAngleDegrees`,
   `legs:N/verticalError`, `legs:N/hitSomething` and `legs:N/isPlantedMS`.
   The machine has no external control track; a modifier requiring
@@ -712,6 +715,7 @@ also require Python `lz4`. No game code is shipped.
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
 | `B0B150`–`B0B235` | 6,144 exact update queues, including 2,476 ungrounded requests from the previous generation. |
 | `B0DB30` → `B0EC40`, `BF73A0` | 5,376 exact support points, 6,144 feedback translations and alignment rotations, including 1,177 non-identity plane corrections. Includes collinear controls and zero-delta steps. |
+| `B0DE50` → `B0F310`, `B0E604` | 160 additional narrow schedules: 2,560 generations, 8,960 stored points, 16,128 rays (2,688 lateral), 29,440 local transforms exact. Includes both model-axis conventions, 89 singular line fits, partial angles, one or both probes missing, and fresh vs reused scratch. |
 | `--stock` dragon `FootIKModifier` and `FootIKModifier_TakeOff` | 32 additional generations, 96 rays and leg results, 2,688 exact local transforms. Uses the 84-bone saved rig, reference poses and changed joint rotations and scales. Exercises the intermediate arm bones with stored modifier settings, without resolving the dragon's graph bindings. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 

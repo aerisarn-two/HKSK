@@ -180,6 +180,8 @@ class Native:
                            (0xb0c055, 0xb0d600), (0xb0d781, 0x3fa250), (0xb0da03, 0xaa46d0),
                            (0xb0bf0a, 0xb0db30), (0xb0dbab, 0xb0de50), (0xb0eae2, 0xb0ec40),
                            (0xb0ee11, 0xbf8230), (0xb0effc, 0xbf73a0), (0xb0ee49, 0xb0f570),
+                           (0xb0e130, 0xb0f310), (0xb0e2b6, 0x3fa250), (0xb0e714, 0x3fa250),
+                           (0xb0e5c9, 0xad7f70), (0xb0ddd6, 0xaa46d0), (0xb0ddf4, 0xaa2410),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
@@ -273,6 +275,7 @@ class Native:
             if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
                 raise ValueError(hex(site))
         self.stack = STACK
+        self.tls = TLS
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),

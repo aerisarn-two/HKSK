@@ -103,7 +103,7 @@ public sealed class MachinePlayer
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
         RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
-        Func<FootRay, FootRayHit?>? castFootRay = null)
+        Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
@@ -113,7 +113,7 @@ public sealed class MachinePlayer
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
             ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
-            { CastFootRay = castFootRay };
+            { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);

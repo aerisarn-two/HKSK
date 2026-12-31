@@ -2390,7 +2390,7 @@ internal static class NativeComparison
                 }
             };
             var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
-            if (spec.GetArrayLength() > 7)
+            if (spec.GetArrayLength() == 11)
             {
                 parents = spec[7].Deserialize<int[]>()!;
                 node.m_useCharacterUpVector = true;
@@ -2420,7 +2420,19 @@ internal static class NativeComparison
                 });
             var rig = new Skeleton { Name = "foot", Bones = [.. parents
                 .Select((p, i) => new Bone(i.ToString(), p, Read(spec[3][i])))] };
-            var ik = new FootIk(rig, node);
+            FootAxes? axes = null;
+            FootProbeScratch? scratch = null;
+            if (spec.GetArrayLength() == 8)
+            {
+                var line = spec[7];
+                node.m_alignMode = 1;
+                node.m_forwardAlignFraction = line[0].GetSingle();
+                node.m_sidewaysAlignFraction = line[1].GetSingle();
+                node.m_sidewaysSampleWidth = line[2].GetSingle();
+                axes = new(V(line[3]), V(line[4]));
+                if (line[5].GetBoolean()) scratch = new();
+            }
+            var ik = new FootIk(rig, node, axes);
             foreach (var row in spec[4].EnumerateArray())
             {
                 int calls = 0;
@@ -2439,7 +2451,7 @@ internal static class NativeComparison
                 check("B0B0A0 ungrounded", events.Length, row[11].GetArrayLength(), 0);
                 var result = ik.Generate(pose, Read(row[0]), row[8].GetSingle(), row[2].GetSingle(),
                     row[9].Deserialize<float[]>()!, Cast, row[10].ValueKind == JsonValueKind.Null ? null :
-                        new FootControlTrack(spec[6].Deserialize<float[]>()!, row[10].GetSingle()));
+                        new FootControlTrack(spec[6].Deserialize<float[]>()!, row[10].GetSingle()), scratch);
                 if (calls != row[4].GetArrayLength() || result.World != Read(row[7][0]) || result.Error != row[5].GetSingle())
                     throw new InvalidDataException($"Foot feedback: {result} vs {row}.");
                 check("B0B670 foot feedback", result.Error, row[5].GetSingle(), 0);

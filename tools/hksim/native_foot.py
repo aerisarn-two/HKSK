@@ -293,8 +293,11 @@ def modifiers(native, archive=None):
         cursor = read(STUB+32, "Q")[0]
         if archive:
             yield from dragon(native, archive, caster, read, calls, hits)
-        for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
-                (1, 2, 3, 4), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
+        plane = itertools.product((1, 2, 3, 4), (False, True), (1, .35), (1/60, 1/30, .1),
+                                  (0, .45), (False, True), (False, True), (None,))
+        narrow = itertools.product((3, 4), (False, True), (1, .35), (1/30,), (.45,), (False, True),
+                                   (False, True), ((1, 1, 0), (.35, .7, 0), (1, 1, 5), (0, 0, 2), (.62, .31, 4)))
+        for count, lock, gain, dt, feedback, rotated, tracked, line in itertools.chain(plane, narrow):
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
             if rotated:
@@ -323,6 +326,8 @@ def modifiers(native, archive=None):
             put(CHARACTER+0x70, "Q", caster)
             put(CHARACTER+0x140, "Q", node+2304)
             put(node+2304+48, "4f", 0, 0, 1, 0)
+            forward, right = ((0, 1, 0), (1, 0, 0)) if count == 3 else ((1, 0, 0), (0, -1, 0))
+            put(node+2304+64, "8f", *forward, 0, *right, 0)
             put(node, "Q", native.base+0x19e0558)
             hip = gain if count == 4 else 0
             align = feedback if count >= 3 else 0
@@ -330,7 +335,7 @@ def modifiers(native, archive=None):
             control = [.4, .25, .6, .9, .8, .35, .15, .65, align*.8, hip*.7, 30, .62]
             put(node+0x50, "12fQii3f", *gains, legs, count, count, 16, 12, 0)
             put(node+0xc4, "I", 34)
-            put(node+0xd0, "fBBB", 1, tracked, lock, not lock)
+            put(node+0xc8, "3f4B", *(line or (0, 0, 1)), tracked, lock, not lock, int(line is not None))
             for j in range(count):
                 leg = legs+j*160
                 put(leg+48, "4f", 0, 0, 0, 1)
@@ -364,6 +369,14 @@ def modifiers(native, archive=None):
                     put(p+208+length, "12f", *control)
                 hits[:] = [None if (i+j) % 4 == 2 else (.25+(j%2)*.4, (0, .6, .8)) for j in range(count)]
                 hits[:] = [h for hit in hits for h in (hit, None)]
+                if line and line[2] and i and i != 12:
+                    hits[:0] = [None if i & (1 << j) else (f, (0, 0, 1))
+                                for j, f in enumerate((.24, .68))]
+                    # The 3/4-point fit reserves 128 bytes before the two
+                    # lateral validity bytes. B0E60B leaves them alone on misses.
+                    # Compare fresh allocations and reuse within one schedule.
+                    if not tracked or i == 1:
+                        put(read(native.tls+24, "Q")[0]+128, "BB", 0, 0)
                 calls.clear()
                 step = dt if i < 12 else (0, .04, .0167, .001)[i-12]
                 limits = [65 if i < 12 else (0, 10.1, 180, 45)[(i+j) % 4] for j in range(count)]
@@ -380,5 +393,8 @@ def modifiers(native, archive=None):
                              step, limits, fraction, events, read(node+160, "3f"), read(node+176, "4f"),
                              [read(read(node+216, "Q")[0]+j*32, "3f") for j in range(count)]
                              if read(node+237, "B")[0] else []])
-            yield [count, lock, gains, reference, rows, tracked, control]
+            spec = [count, lock, gains, reference, rows, tracked, control]
+            if line:
+                spec.append([*line, forward, right, tracked])
+            yield spec
         put(STUB+32, "Q", cursor)

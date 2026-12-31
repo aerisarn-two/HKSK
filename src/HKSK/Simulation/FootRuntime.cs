@@ -13,6 +13,7 @@ internal sealed class FootRuntime
 {
     private readonly hkbFootIkModifier node;
     private readonly Skeleton rig;
+    private readonly FootAxes? axes;
     private readonly Variables words;
     private readonly int offset, error;
     private readonly (int Limit, int Error, int Hit, int Planted)[] bindings;
@@ -20,12 +21,14 @@ internal sealed class FootRuntime
     private readonly FootResult[] legs;
     private float delta, aggregate;
 
-    public FootRuntime(hkbFootIkModifier node, Skeleton rig, Variables words, Func<string, VariableType, int> bind)
+    public FootRuntime(hkbFootIkModifier node, Skeleton rig, Variables words, Func<string, VariableType, int> bind,
+        FootAxes? axes)
     {
         this.node = node;
         this.rig = rig;
         this.words = words;
-        operation = new(rig, node);
+        this.axes = axes;
+        operation = new(rig, node, axes);
         legs = new FootResult[node.m_legs.Count];
         const VariableType real = VariableType.VARIABLE_TYPE_REAL, flag = VariableType.VARIABLE_TYPE_BOOL;
         offset = bind("verticalOffset", real);
@@ -47,7 +50,7 @@ internal sealed class FootRuntime
         Array.Clear(legs);
     }
 
-    public void Deactivate() => operation = new(rig, node);
+    public void Deactivate() => operation = new(rig, node, axes);
 
     public void Update(float step, bool suppressed, Queue<int> events)
     {
@@ -56,7 +59,8 @@ internal sealed class FootRuntime
         foreach (int id in operation.UngroundedEvents()) events.Enqueue(id);
     }
 
-    public FootSample Generate(BoneTransform[] pose, BoneTransform world, Func<FootRay, FootRayHit?> cast)
+    public FootSample Generate(BoneTransform[] pose, BoneTransform world, Func<FootRay, FootRayHit?> cast,
+        FootProbeScratch? scratch)
     {
         float shift = offset < 0 ? 0 : words.Real(offset);
         float[] limits = new float[legs.Length];
@@ -68,7 +72,7 @@ internal sealed class FootRuntime
             var hit = cast(ray);
             queries.Add(new(ray, hit));
             return hit;
-        });
+        }, scratch: scratch);
         aggregate = result.Error;
         result.Legs.CopyTo(legs, 0);
         return new(node.m_name, delta, shift, limits, queries.ToArray(), result);

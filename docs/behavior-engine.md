@@ -548,8 +548,8 @@ up. It converts the correction axis to each hip's local space and scales
 the angle by the time-adjusted hip gain. The probes follow the corrected
 ankles, but planted state and ankle tilt still use the authored pose.
 The path requires independent leg chains, positive local bone scales,
-a rigid world transform, Z-up character and scene axes, no original
-ankle override and plane mode for world alignment. Unlike `FootLeg.Solve`,
+a rigid world transform, Z-up character and scene axes and no original
+ankle override. Unlike `FootLeg.Solve`,
 the modifier handles helper bones between the three joints. After the
 knee bends, it rebuilds the lower chain to obtain the hip's aim point.
 After the hip turns it rebuilds both segments before localizing the
@@ -571,6 +571,22 @@ The pivot selection at `BF7779` compares a magnitude with a lane index.
 Singular fits fall back to the rotated model up. `B0DCAB` leaves the
 world orientation alone if each component differs by at most 0.1.
 Otherwise the time-adjusted angle drives a world-space premultiplication.
+
+Narrow mode (`alignMode == 1`) projects the supports off the rotated
+model right axis. `B0F310` fits height along the projected forward axis
+and falls back to the rotated model forward for a zero determinant.
+The forward and sideways fractions scale angles independently. Nonzero
+sample width adds two filtered probes, right then left, along **scene**
+up, before the leg probes. A single valid side uses the world origin
+for its counterpart. With neither valid, the modifier uses model right
+in world space. A nearly parallel pair falls back to rotated model up.
+
+`B0E60B` skips the position and validity stores on misses. The temporary
+slots are not initialized by the routine, and can contain earlier hits
+when the thread allocator reuses memory. Default replay uses empty
+slots. Supply `FootProbeScratch` to reproduce specific initial contents
+or reuse the same storage across calls. This is allocator state, not
+leg history. The native fixtures test fresh flags and reuse separately.
 
 #### Ragdoll control tracks
 

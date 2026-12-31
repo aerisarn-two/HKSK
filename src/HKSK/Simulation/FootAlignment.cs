@@ -1,10 +1,28 @@
 using System.Numerics;
+using HKFBX.Model;
+using HKX2;
 using static HKSK.Simulation.FootPlacement;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
-/// <summary>AE 59747–59749. Fit the previous generation's support plane.</summary>
+/// <summary>Character-space axes used by narrow quadruped alignment.</summary>
+public readonly record struct FootAxes(Vector3 Forward, Vector3 Right)
+{
+    public static FootAxes FromCharacter(hkbCharacterData data) =>
+        new(new(data.m_modelForwardMS.X, data.m_modelForwardMS.Y, data.m_modelForwardMS.Z),
+            new(data.m_modelRightMS.X, data.m_modelRightMS.Y, data.m_modelRightMS.Z));
+}
+
+/// <summary>Optional scratch slots for the two lateral probes. A null slot is initially invalid.
+/// Pass the same object again only to model reuse of the same native temporary storage.</summary>
+public sealed class FootProbeScratch
+{
+    public Vector3? Right { get; set; }
+    public Vector3? Left { get; set; }
+}
+
+/// <summary>AE 59747–59750. Fit the previous generation's support points.</summary>
 internal static class FootAlignment
 {
     private static Vector3 Unit(Vector3 v)
@@ -13,20 +31,90 @@ internal static class FootAlignment
         return d == 0 ? default : v * ReciprocalRoot(d);
     }
 
-    internal static Quaternion Correction(Quaternion world, Vector3 up, ReadOnlySpan<Vector3> points, float gain)
+    internal static Quaternion Correction(BoneTransform world, Vector3 up, ReadOnlySpan<Vector3> points, float gain,
+        hkbFootIkModifier node, FootAxes? axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch)
     {
-        var current = Rotate(Vector3.UnitZ, world);
-        var target = Plane(points, up) ?? current;
+        var current = Rotate(Vector3.UnitZ, world.Rotation);
+        var target = node.m_alignMode == 1
+            ? Narrow(world, up, points, node, axes ?? throw new NotSupportedException(
+                $"Narrow foot alignment needs model forward and right axes on {node.m_name}."), cast, scratch)
+            : Plane(points, up) ?? current;
         var from = Unit(current);
         var diff = Vector3.Abs(target - from);
         if (diff.X <= .1f && diff.Y <= .1f && diff.Z <= .1f) return Quaternion.Identity;
+        return PartialRotation(from, target, gain);
+    }
+
+    private static Quaternion PartialRotation(Vector3 from, Vector3 target, float gain)
+    {
         var q = FootPlant.Align(from, target);
         float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(q.W), 1));
-        if (angle <= 0) return Quaternion.Identity;
+        if (angle <= 0 || angle * gain <= 0) return Quaternion.Identity;
         var axis = Unit(new(q.X, q.Y, q.Z));
         if (q.W < 0) axis = -axis;
         float half = angle * gain * .5f;
         return new(axis * (float)Math.Sin(half), (float)Math.Cos(half));
+    }
+
+    private static Vector3 Tilt(Vector3 from, Vector3 to, float fraction)
+    {
+        if (fraction >= 1) return to;
+        var q = PartialRotation(from, to, fraction);
+        return q == Quaternion.Identity ? from : Unit(Rotate(from, q));
+    }
+
+    private static Vector3 Narrow(BoneTransform world, Vector3 up, ReadOnlySpan<Vector3> points,
+        hkbFootIkModifier node, FootAxes axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch)
+    {
+        var right = Unit(Rotate(axes.Right, world.Rotation));
+        var fitted = Line(points, right, Unit(Cross(up, right)), up) ?? Rotate(axes.Forward, world.Rotation);
+        // ACAEA0 supplies scene up, even when the fit used character up.
+        var flat = Cross(Vector3.UnitZ, right);
+        if (Dot(flat, flat) < 1.1920929e-7f) return default;
+        flat = Unit(flat);
+        var forward = Tilt(flat, fitted, node.m_forwardAlignFraction);
+        var side = Cross(flat, Vector3.UnitZ);
+        if (node.m_sidewaysSampleWidth != 0)
+        {
+            Vector3? Probe(Vector3 center)
+            {
+                var ray = new FootRay(center + Vector3.UnitZ * node.m_raycastDistanceUp,
+                    center - Vector3.UnitZ * node.m_raycastDistanceDown, node.m_collisionFilterInfo);
+                return cast(ray) is { } hit ? ray.From + (ray.To - ray.From) * hit.Fraction : null;
+            }
+            var offset = side * node.m_sidewaysSampleWidth;
+            // B0E60B skips both stores on a miss, including the validity byte.
+            var a = Probe(world.Translation + offset) ?? scratch?.Right;
+            var b = Probe(world.Translation - offset) ?? scratch?.Left;
+            if (scratch != null) (scratch.Right, scratch.Left) = (a, b);
+            side = a == null && b == null ? right : Tilt(side,
+                Unit((a ?? world.Translation) - (b ?? world.Translation)), node.m_sidewaysAlignFraction);
+        }
+        return Unit(Math.Abs(Math.Abs(Dot(side, forward)) - 1) < .001f
+            ? Rotate(Vector3.UnitZ, world.Rotation) : Cross(side, forward));
+    }
+
+    // B0F310 fits heights after projecting away the rotated model right.
+    // Evaluate the fitted line at 0 and 1 before subtracting the intercept.
+    private static Vector3? Line(ReadOnlySpan<Vector3> points, Vector3 right, Vector3 forward, Vector3 up)
+    {
+        float sx = 0, sy = 0, sxy = 0, sxx = 0;
+        foreach (var point in points)
+        {
+            var p = point - right * Dot(right, point);
+            float x = Dot(p, forward), y = Dot(p, up);
+            sx += x;
+            sy += y;
+            sxy += y * x;
+            sxx += x * x;
+        }
+        float det = points.Length * sxx - sx * sx;
+        if (det == 0) return null;
+        float inv = 1 / det;
+        float intercept = -(inv * sx) * sxy + inv * sxx * sy;
+        float slope = -(inv * sx) * sy + inv * points.Length * sxy;
+        var dir = Unit(up * (slope + intercept) + forward - up * intercept);
+        return Dot(dir, forward) < 0 ? -dir : dir;
     }
 
     private static Vector3? Plane(ReadOnlySpan<Vector3> points, Vector3 up)

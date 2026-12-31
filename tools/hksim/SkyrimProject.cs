@@ -140,7 +140,7 @@ internal sealed class SkyrimProject
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
-            castFootRay: castFootRay), variables);
+            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data)), variables);
     }
 
     public Fade Effect(string name)
