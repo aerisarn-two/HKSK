@@ -83,6 +83,9 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
     Func<FootRay, FootRayHit?>? World)
 {
     public FootRigidContacts? Rigid { get; init; }
+    /// <summary>Optional shared state. Every foot ray rewrites layer 43
+    /// and its reciprocal bits, even when no target is available.</summary>
+    public SkyrimCollisionFilter? CollisionFilter { get; init; }
 
     /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise
     /// supply Get3D, or null for a missing handle. This lookup runs per ray.</summary>
@@ -101,6 +104,7 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
 public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
 {
     public const ulong LayerMask = 0x10002200e;
+    private SkyrimCollisionFilter? privateFilter;
     public bool AnyHit { get; internal set; }
     public FootRay? LastQuery { get; private set; }
     public bool UsedPhantom { get; private set; }
@@ -113,6 +117,8 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         // 54B1E0 discards the modifier filter. 54B280 refreshes the
         // controller group and race on every call, even on a DB cache hit.
         uint filter = (scene.ControllerFilter & 0xffff0000) | 43;
+        var collision = scene.CollisionFilter ?? (privateFilter ??= new());
+        collision.SetLayer(43, LayerMask);
         var segment = new FootRay(ray.From * CharacterJump.ToHavok, ray.To * CharacterJump.ToHavok, filter);
         bool local = (scene.RaceFlags & (1 << 17)) == 0;
         UsedPhantom = local && scene.Phantom != null;
@@ -123,13 +129,13 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         {
             // 1096BD0 iterates backwards, keeping the first tie.
             for (int i = scene.Phantom!.Count - 1; i >= 0; i--)
-                Consider(segment, scene.Phantom[i], ref result);
+                Consider(collision, segment, scene.Phantom[i], ref result);
         }
         else if (UsedRigid)
         {
             // 1054410 visits the temporary agent list in forward order.
             foreach (var contact in scene.Rigid!.Ordered)
-                if (contact.Shape != null) Consider(segment, contact.Shape, ref result);
+                if (contact.Shape != null) Consider(collision, segment, contact.Shape, ref result);
         }
         else result = scene.World?.Invoke(segment);
         // 54B11E tests the closest hit, not each candidate. There is no
@@ -140,18 +146,9 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         return new(hit.Fraction, square == 0 ? default : hit.Normal * ReciprocalRoot(square));
     }
 
-    // 107C870 specialized to a layer-43 ray (no subpart or ragdoll bits).
-    private static bool Accept(uint filter, uint other)
+    private static void Consider(SkyrimCollisionFilter collision, FootRay ray, FootRayShape shape, ref FootRayHit? best)
     {
-        if ((other & 0x4000) != 0) return false;
-        uint group = filter >> 16, target = other >> 16;
-        if (group == 0 || target == 0) return true;
-        return group != target && (LayerMask & (1UL << (int)(other & 63))) != 0;
-    }
-
-    private static void Consider(FootRay ray, FootRayShape shape, ref FootRayHit? best)
-    {
-        if (!Accept(ray.Filter!.Value, shape.Filter)) return;
+        if (!collision.Allows(ray.Filter!.Value, shape.Filter)) return;
         var frame = shape.Transform;
         ProxyStep.CheckFrame(frame);
         var inverse = Matrix4x4.Transpose(frame);

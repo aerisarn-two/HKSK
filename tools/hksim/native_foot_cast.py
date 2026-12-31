@@ -197,6 +197,74 @@ def provider(native, characters=(CHARACTER,), physical=None):
         yield prepare, trace, cached, read
 
 
+def collision_filters(native):
+    """Run the actual bhkCollisionFilter initializer, setters and both
+    unkeyed dispatches. A failed handle lookup still writes CUSTOMPICK1."""
+    import random
+    rng = random.Random(0x107c870)
+    put = native.movement.put
+    with provider(native) as (prepare, trace, cached, read):
+        group = read(native.base+0x21a3e00, "Q")[0]
+        a, b, result = group+0x500, group+0x580, group+0x600
+        native.call(0x107cbd0, group, limit=120000)
+
+        def batch(op, queries):
+            rows = []
+            for source, target in queries:
+                put(a+0x24, "I4xI", source, source)
+                put(b+0x2c, "I", target)
+                if len(rows) % 2:
+                    native.call(0x107c570, group+0x10, result, a, b)
+                else:
+                    native.call(0x107c6f0, group+0x28, result, a, b)
+                rows.append([source, target, read(result, "B")[0]])
+            return dict(op=op, layers=read(group+0x1d0, "47Q"), queries=rows)
+
+        yield batch([], ((0x10000 | i, 0x20000 | j) for i in range(47) for j in range(47)))
+        # Include every part combination on BIPED, DEADBIP and BIPED NO CC,
+        # even pairs initially disabled by the layer table.
+        for i in (8, 32, 33):
+            for j in (8, 32, 33):
+                native.call(0x107cae0, group, i, j, 1)
+                yield batch(["pair", i, j, 1], ((0x90000 | x << 8 | i, 0x90000 | y << 8 | j)
+                                                 for x in range(32) for y in range(32)))
+        for k in range(96):
+            layer = (30, 43, 44, rng.randrange(47))[k//4 % 4]
+            mask = (0, 0xffffffffffffffff, rng.getrandbits(64))[k//4 % 3]
+            if k%4 == 0:
+                native.call(0x107cb70, group, layer, mask)
+                op = ["layer", layer, mask]
+            elif k%4 == 1:
+                other = rng.randrange(47)
+                native.call(0x107cae0, group, layer, other, k//4 % 2)
+                op = ["pair", layer, other, k//4 % 2]
+            elif k%4 == 2:
+                put(group+0x3d0, "Q", mask)
+                op = ["controller", mask]
+            else:
+                spec = scene(k)
+                spec.update(source="missing", root=None)
+                prepare(spec)
+                put(native.stack+40, "QQ", result+16, result+32)
+                native.call(0x54af00, cached, result, result+48, result+64)
+                assert not trace and not read(result, "B")[0]
+                op = ["foot"]
+            queries = []
+            for n in range(160):
+                x, y = rng.randrange(32), rng.randrange(32)
+                other = rng.choice((30, 1, 8, 32, 33, 43, 44, rng.randrange(47)))
+                if n%5 == 0:
+                    x = 31
+                if n%5 == 1:
+                    y = (x+1) % 32
+                group_a, group_b = ((1, 2), (1, 1), (0, 3), (2, 0), (1, 1), (1, 2))[n%6]
+                flags = rng.choice((0, 0x8000, 0x4000, 0xa080))
+                left = group_a << 16 | flags | x << 8 | layer
+                right = group_b << 16 | rng.choice((flags, 0x8000, 0)) | y << 8 | other
+                queries.extend(((left, right), (right, left)))
+            yield batch(op, queries)
+
+
 def scene(k):
     basis = [(1, 0, 0, 0, 1, 0, 0, 0, 1), (.6, .8, 0, -.8, .6, 0, 0, 0, 1),
              (1, 0, 0, 0, .8, .6, 0, -.6, .8)]

@@ -1927,6 +1927,17 @@ never a local cast. A valid controller bypasses `get3D` entirely.
 * `CachedRaycastData` discards the modifier filter (`54B1E0`), converts
   the segment to Havok units and combines the controller's upper 16 bits
   with layer 43. `107CB70` sets the mask to `0x10002200E`.
+* Share a [`SkyrimCollisionFilter`](../../src/HKSK/Simulation/SkyrimCollisionFilter.cs)
+  through `FootRayScene.CollisionFilter` when replaying multiple queries
+  against the same world. `SetPair` writes both directions. `SetLayer`
+  replaces the row and its reciprocal bits across all 47 named layers.
+  Even a foot ray with a missing actor rewrites `CUSTOMPICK1` (43).
+  `Allows(source, target)` takes **ordered** filter words: only a source
+  on `CUSTOMPICK2` (44) bypasses bit 14. For nonzero groups, preserve
+  part bits 8–12 and bit 15. Equal groups can interact through the biped
+  part table or the two-bit-15 distance rule. For special layer-30
+  controllers set `ControllerMask` from `+3D0` (initially zero).
+  The caller supplies subsequent global changes and serial query order.
 * Actor `+1F8` race bit 17 selects the world callback. Otherwise use
   the type-2 phantom or the type-1 rigid body when available. Supply
   `null` for an unavailable target and an empty collection for a target
@@ -3172,6 +3183,7 @@ when `/tmp` is a RAM filesystem.
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
 | `B37200`, `1096DF3`, `1054529`, `C038BA` → `AA36F0` | [Box intersections](native_foot_cast.py): 4,096 local segments, 2,085 hits including 255 at zero. [Live box scenes](native_manager.py): 1,920 publications, 1,028 solves, 4,248 phantom and 4,742 rigid traversals, 34,980 shape calls. Includes 492 rigid casts exceeding the 20-entry inline buffer (21, 40 or 41 contacts). Both generation routes agree; all 15,865 published locals exact. |
+| `107CBD0`, `107CAE0`, `107CB70`, `107C570` / `107C6F0` → `107C870` | [Collision filter](native_foot_cast.py): 106 snapshots, 4,982 exact 64-bit rows, 42,145 pair decisions (15,066 accepted). Includes all 47 × 47 initial layer pairs, all 9,216 biped part combinations with the respective layer pairs enabled, and 24 missing-handle foot casts. Reversing the inputs changed 567 decisions in the mutation sweep. |
 | `54B280` → `675310`, `722110`, `1052030` | [Reference fallback](native_foot_cast.py): 720 probes, including 120 missing handles, 120 non-Actors and 360 missing process, middle or controller pointers. Matched 273 fallback world calls, filter groups, target selection and hit history. Handle resolution and scene object accessors supplied. |
 | `54A6E0`, `54A2A0`–`54AC90`, `54BF10`, `54C6F0` | [Foot registry](native_foot_cast.py): 599 operations on 72 character keys and two handles, 261 graph reads, 144 refreshes and 56,550 exact slot records. In 95 snapshots a later matching hit did not preserve Z. Heap, handles, graph getters and manager access supplied. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |

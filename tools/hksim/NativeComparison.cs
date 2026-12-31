@@ -7678,6 +7678,7 @@ internal static class NativeComparison
         FootCastCases(data.GetProperty("rigidFootCast"), Check);
         FootCastCases(data.GetProperty("fallbackFootCast"), Check);
         BoxRayCases(data.GetProperty("boxRays"), Check);
+        CollisionFilterCases(data.GetProperty("collisionFilters"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7706,7 +7707,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 687 : 665) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 689 : 667) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7872,6 +7873,34 @@ internal static class NativeComparison
                 check("54AC90 caster slots", registry[i].Handle ?? 0, target.Handle ?? 0, 0);
             }
             step++;
+        }
+    }
+
+    private static void CollisionFilterCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var filter = new SkyrimCollisionFilter();
+        var caster = new SkyrimFootCaster(() => FootRayScene.FromReference(null, null) with { CollisionFilter = filter });
+        foreach (var row in cases.EnumerateArray())
+        {
+            var op = row.GetProperty("op");
+            if (op.GetArrayLength() > 0)
+                switch (op[0].GetString())
+                {
+                    case "pair": filter.SetPair(op[1].GetInt32(), op[2].GetInt32(), op[3].GetInt32() != 0); break;
+                    case "layer": filter.SetLayer(op[1].GetInt32(), op[2].GetUInt64()); break;
+                    case "controller": filter.ControllerMask = op[1].GetUInt64(); break;
+                    case "foot":
+                        if (caster.Cast(default) != null) throw new InvalidDataException("Unexpected hit.");
+                        break;
+                    default: throw new InvalidDataException($"Filter operation {op}.");
+                }
+            var layers = row.GetProperty("layers").Deserialize<ulong[]>()!;
+            if (filter.Layers.Length != layers.Length) throw new InvalidDataException($"Layer count after {op}.");
+            for (int i = 0; i < layers.Length; i++)
+                check("107CB70 collision masks", filter.Layers[i] == layers[i] ? 1 : 0, 1, 0);
+            foreach (var q in row.GetProperty("queries").EnumerateArray())
+                check("107C870 collision filter", filter.Allows(q[0].GetUInt32(), q[1].GetUInt32()) ? 1 : 0,
+                    q[2].GetInt32(), 0);
         }
     }
 
