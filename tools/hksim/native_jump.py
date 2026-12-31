@@ -218,6 +218,91 @@ def flight(native):
         u.mem_unmap(0x1801000, 4096)
 
 
+def ground_steps(native):
+    """Run 10C82D0 and any immediate InAir handoff with a supplied world cast."""
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    u.mem_map(0x1801000, 4096)
+    hooks = []
+    setting = base+0x20d2570
+    saved = bytes(u.mem_read(setting, 1))
+    try:
+        controller, data, air, stub = controller_scene(native)
+        table, world, state = controller+0x400, controller+0x600, controller+0xa60
+        native.call(0x10c7c80, air)
+        native.call(0x10c82a0, state)
+        put(table+0x40, "Q", stub+1)
+        put(table+0x198, "Q", stub+2)
+        u.mem_write(stub+1, b"\xc3\xc3")
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def scene(u, address, size, _):
+            rcx, rdx = u.reg_read(x.UC_X86_REG_RCX), u.reg_read(x.UC_X86_REG_RDX)
+            if address == stub+1:
+                assert rcx == controller
+                put(rdx, "I", 0x1234)
+            else:
+                assert rcx == world and read(rdx+36, "I") == (0x1234,)
+                casts.append([read(rdx, "3f"), read(rdx+16, "3f")])
+                if hit is not None:
+                    put(rdx+0x80, "Q", world)
+                    put(rdx+0x38, "f", hit)
+        hooks.append(u.hook_add(UC_HOOK_CODE, scene, begin=stub+1, end=stub+2))
+        def run(support=True, requested=False, can_jump=False, anchor=None, enabled=True,
+                normal=(0, 0, 1), flags=0, mod=(1, -3, 5), carry=0, surface=(0, 0, 0),
+                velocity=(1.125, -2.25, 3.75), forward=(.6, .8, .25), acrobatics=0):
+            position, gravity, dt = (0, -2, 1.75), (.125, 0, -9.81), 1/30
+            initial = (-2, 1, .5)
+            casts.clear()
+            put(setting, "B", enabled)
+            put(data+32, "4f", *gravity, 0)
+            put(data+64, "4f", *position, 0)
+            put(controller+0x70, "4f", *forward, 0)
+            put(controller+0x88, "f", dt)
+            put(controller+0x90, "4f", *velocity, 0)
+            put(controller+0xa0, "4f", *initial, 0)
+            put(controller+0xb0, "4f", *mod, 0)
+            put(controller+0xe0, "4f", *(anchor or (0, 0, 0)), 0)
+            put(controller+0x110, "4f", *normal, 0)
+            put(controller+0x1c0, "4f", *surface, 0)
+            put(controller+0x200, "i", 0)
+            mask = flags | (0x100 if support else 0) | (0x400 if can_jump else 0)
+            put(controller+0x218, "Iif", mask, 1 if requested else 11, carry)
+            put(controller+0x230, "f", acrobatics)
+            put(controller+0x240, "fff", 99, 0, .875)
+            put(controller+0x300, "f", .6)
+            put(controller+0x31e, "B", anchor is not None)
+            native.call(0x10c82d0, state, controller)
+            assert len(casts) <= 1
+            result, = read(controller+0x218, "I")
+            assert result & ~16 == mask & ~16
+            return dict(position=position, gravity=gravity, dt=dt, support=support, requested=requested,
+                        canJump=can_jump, anchor=anchor, enabled=enabled, hit=hit, normal=normal,
+                        flags=flags, velocityMod=mod, initial=initial, carry=carry, surface=surface,
+                        velocity=velocity, forward=forward, acrobatics=acrobatics, casts=casts.copy(),
+                        state=read(controller+0x200, "i")[0], pending=read(controller+0x21c, "i")[0],
+                        allow=bool(result & 16), recovery=bool(read(controller+0x31e, "B")[0]),
+                        output=read(controller+0x90, "3f"), retained=read(controller+0xa0, "3f"),
+                        fall=read(controller+0x240, "ff"))
+        casts = []
+        for hit, enabled, support, anchor, request, acrobatics in itertools.product(
+                (None, .5, .6, .75), (False, True), (False, True),
+                (None, (.9144, -2, 1.75), (.9144001, -2, 1.75), (0, -1.5, 2.25)),
+                ((False, False), (True, False), (True, True)), (0, .75)):
+            yield run(support, *request, anchor, enabled, acrobatics=acrobatics)
+        hit = None
+        for normal, flags, mod, carry, surface, velocity in itertools.product(
+                ((0, 0, 1), (0, .6, .8), (-.8, 0, .6), (0, 1, 0)),
+                (0, 0x800, 0x1000), ((1, -3, 5), (500, -1200, -50)),
+                (0, .5), ((0, 0, 0), (1.25, -.5, .75)), ((1, 2, -3), (2, -1, 5))):
+            yield run(normal=normal, flags=flags, mod=mod, carry=carry, surface=surface, velocity=velocity)
+    finally:
+        u.mem_write(setting, saved)
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_unmap(0x1801000, 4096)
+
+
 def vectors(native):
     u, base, put = native.u, native.base, native.movement.put
     actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800

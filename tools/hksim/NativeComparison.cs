@@ -3817,6 +3817,50 @@ internal static class NativeComparison
         }
     }
 
+    private static void GroundCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            bool Flag(string key) => test.GetProperty(key).GetBoolean();
+            Vector3 Vec(string key) => V(test.GetProperty(key));
+            int flags = test.GetProperty("flags").GetInt32();
+            var movement = new CharacterMovement(Vec("forward"), Vec("velocityMod"), Vec("surface"),
+                (flags & 0x800) != 0, (flags & 0x1000) != 0);
+            var anchor = test.GetProperty("anchor");
+            var ground = new GroundInput(Vec("position"), Vec("velocity"), Vec("normal"), Flag("support"),
+                Flag("canJump"), .6f, 99, Vec("initial"), test.GetProperty("carry").GetSingle(),
+                anchor.ValueKind == JsonValueKind.Null ? null : V(anchor));
+            var casts = test.GetProperty("casts");
+            int count = 0;
+            float? Cast(Vector3 from, Vector3 to)
+            {
+                if (count >= casts.GetArrayLength() || V(casts[count][0]) != from || V(casts[count][1]) != to)
+                    throw new InvalidDataException($"Unsupported cast: {test}, managed {from} -> {to}");
+                count++;
+                return test.GetProperty("hit").Deserialize<float?>();
+            }
+            var result = movement.StepGround(ground, Vec("gravity"), test.GetProperty("dt").GetSingle(),
+                Flag("requested"), Cast, Flag("enabled"), gravityFactor: .875f,
+                acrobatics: test.GetProperty("acrobatics").GetSingle());
+            var transition = (test.GetProperty("state").GetInt32(), test.GetProperty("pending").GetInt32()) switch
+            {
+                (0, 11) => GroundTransition.Grounded,
+                (0, 1) => GroundTransition.JumpPending,
+                (1, 11) => GroundTransition.Jumping,
+                (2, 11) => GroundTransition.Falling,
+                _ => throw new InvalidDataException("Unexpected OnGround transition.")
+            };
+            var fall = test.GetProperty("fall");
+            var expected = new GroundResult(transition, new(Vec("output"), fall[0].GetSingle(), fall[1].GetSingle()),
+                Vec("retained"), Flag("recovery") ? ground.RecoveryPosition : null, Flag("allow"));
+            if (count != casts.GetArrayLength() || result != expected)
+                throw new InvalidDataException($"OnGround update: {test}, managed {result}");
+            check(ground.Supported ? "10C82D0 supported movement" : "10C8320 unsupported movement",
+                Vector3.Distance(result.Motion.Velocity, expected.Motion.Velocity), 0, 0);
+        }
+    }
+
     public static int Run()
     {
         using var doc = JsonDocument.Parse(Console.OpenStandardInput());
@@ -3831,6 +3875,7 @@ internal static class NativeComparison
             stats[name] = (count + 1, Math.Max(error, peak));
         }
         LookCases(data.GetProperty("look"), Check);
+        GroundCases(data.GetProperty("ground"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -4896,7 +4941,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 540 : 518) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 542 : 520) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -27,6 +27,40 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void UnsupportedGroundCastsOnlyAfterTheRecoveryAnchorExpires()
+    {
+        var gravity = new Vector3(.125f, 0, -9.81f);
+        var position = new Vector3(0, -2, 1.75f);
+        var movement = new CharacterMovement(new(.6f, .8f, .25f), new(1, -3, 5), Vector3.Zero);
+        var ground = new GroundInput(position, new(1.125f, -2.25f, 3.75f), Vector3.UnitZ, false, false, .6f,
+            RecoveryPosition: position with { X = .9144f });
+        int casts = 0;
+        GroundResult Step(GroundInput input, float? hit = null, bool jump = false) =>
+            movement.StepGround(input, gravity, 1f/30, jump, (from, to) =>
+            {
+                casts++;
+                Assert.Equal(position, from);
+                Assert.Equal(position - Vector3.UnitZ, to);
+                return hit;
+            }, gravityFactor: .875f);
+        Assert.Equal(ground.RecoveryPosition, Step(ground).RecoveryPosition);
+        var expired = Step(ground with { RecoveryPosition = position with { X = MathF.BitIncrement(.9144f) } });
+        Assert.Null(expired.RecoveryPosition);
+        Assert.Equal(GroundTransition.Grounded, expired.Transition);
+        Assert.Equal(GroundTransition.JumpPending, Step(ground, jump: true).Transition);
+        ground = ground with { RecoveryPosition = null };
+        Assert.Equal(GroundTransition.Jumping, Step(ground with { CanJump = true }, jump: true).Transition);
+        Assert.Equal(0, casts);
+        Assert.False(Step(ground, .6f).AllowJumpNoContact);
+        Assert.True(Step(ground, .5f).AllowJumpNoContact);
+        var miss = Step(ground);
+        Assert.Equal(3, casts);
+        Assert.Equal(GroundTransition.Falling, miss.Transition);
+        Assert.Equal(new Vector3(1.1299219f, -2.25f, -.38626876f), miss.Motion.Velocity);
+        Assert.Equal(1f/30, miss.Motion.FallTime);
+    }
+
+    [Fact]
     public void GroundContactWinsOverAnotherJumpAndLongFallRecoveryUsesStrictThresholds()
     {
         var start = new JumpAirState(new(2, 1, -3), .1f, 1);
