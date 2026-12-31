@@ -1817,6 +1817,28 @@ Otherwise `AD2300` receives the **input character frame** on interpolation
 The transform event still uses the saved publication world. The live
 manager comparison uses three tracks: `AD234C` returns before solving.
 
+`SceneFootDriver` takes the character's `hkbFootIkDriverInfo` and skeleton.
+Keep one instance per character. Call `Step` once with the dispatch record,
+a private copy of the published locals, the final temporary track 11 and
+the world ray caster. Use those locals for scene writes; never edit the
+prediction buffer. `Feedback` is the leg array for subsequent control
+writers. The separate [driver comparison](native_scene_foot.py) runs
+`AD2300` both directly and via `AFEE20` with a sparse character table.
+
+* Missing track 11 preserves history. A present track with zero fraction
+  calls `AD42A0` → `AD41C0`. A steady positive partial fraction casts;
+  a falling fraction fades without casting. `AF0820` scales even unit
+  gains by frame seconds × 30 and clamps them.
+* `AD2B63` uses the previous solve's weighted vertical error. `AD3F75`
+  computes the next one after all leg writes. `AD325A` only replaces the
+  solved ankle rotation with its filtered value if at least one of the
+  filtered quaternion's XYZ components differs from the previous value
+  by more than 0.75. `AD7100` takes the shortest angle for the limit.
+* These rules differ from `hkbFootIkModifier`. This driver comparison
+  covers full dense Z-up poses at unit world scale, independent legs,
+  vertical offset, hip gain and supplied ray hits. Scene alignment, partial
+  poses and the live manager generating track 11 are outside this run.
+
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
 the **absolute** character frame. Graph finalization normalizes track 0's
@@ -2966,6 +2988,7 @@ when `/tmp` is a RAM filesystem.
 | `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |
 | `BCF207`, `BCF20F`, `BCC9D1` | [Partial manager LOD](native_manager.py): two four-bone machines, 1,280 publications, 656 updates, 500 buffered counts different from the request and 436 shortened publications. All 3,120 buffered transforms and 5,120 persistent local slots exact, including 2,344 published transforms. Both generation routes identical. |
 | `BCF2FF`, `BCCAB6`, `BCCC1F`, `BCCD0C` | [Scene foot dispatch](native_scene_foot.py): 1,280 publications, 1,096 timing writes, 184 driver calls, 1,096 resets and 265 solver releases. 80 driver frames differed from the published world. Synchronous and job routes identical. |
+| `AFEE20` → `AD2300`, `AD42B0`, `A9DDF0`, `AD6C00` | [Scene foot solve](native_scene_foot.py): 96 schedules, 1,536 frames including 48 missing tracks and 96 zero fractions. Direct and batched calls identical. All 5,600 rays, 3,584 leg records, 1,536 weighted errors and 12,288 local transforms exact. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

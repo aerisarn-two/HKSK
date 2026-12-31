@@ -7257,6 +7257,7 @@ internal static class NativeComparison
         }
         FootTargets(data.GetProperty("footTargets").EnumerateArray(), Check);
         FootModifiers(data.GetProperty("footModifiers"), Check);
+        FootDriverCases(data.GetProperty("footDriver"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
@@ -7283,7 +7284,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 660 : 638) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 662 : 640) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7377,6 +7378,75 @@ internal static class NativeComparison
 
     private static FootControlTrack? FootTrack(JsonElement row) => row.ValueKind == JsonValueKind.Null ? null :
         new(row[1].Deserialize<float[]>()!, row[0].GetSingle());
+
+    private static void FootDriverCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var spec in cases.EnumerateArray())
+        {
+            int count = spec.GetProperty("count").GetInt32();
+            var gains = spec.GetProperty("gains").Deserialize<float[]>()!;
+            var rig = new Skeleton { Name = "scene", Bones = spec.GetProperty("reference").EnumerateArray()
+                .Select((v, i) => new Bone(i.ToString(), i%3 == 1 ? 0 : i-1, Read(v))).ToArray() };
+            bool locked = spec.GetProperty("lock").GetBoolean();
+            hkbFootIkDriverInfo info = new()
+            {
+                m_legs = [], m_lockFeetWhenPlanted = locked, m_useCharacterUpVector = !locked,
+                m_verticalOffset = spec.GetProperty("offset").GetSingle(),
+                m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34
+            };
+            for (int j = 0; j < count; j++)
+                info.m_legs.Add(new()
+                {
+                    m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
+                    m_footEndLS = new(0, 1, -4, 0), m_kneeAxisLS = new(1, 0, 0, 0),
+                    m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
+                    m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179,
+                    m_maxAnkleAngleDegrees = spec.GetProperty("limit").GetSingle()
+                });
+            SceneFootDriver driver = new(rig, info);
+            foreach (var row in spec.GetProperty("rows").EnumerateArray())
+            {
+                int calls = 0;
+                var rays = row.GetProperty("calls");
+                FootRayHit? Cast(FootRay ray)
+                {
+                    static Vector3 V(JsonElement v) => new(v.Deserialize<float[]>()!);
+                    var args = rays[calls];
+                    if (ray.Filter != args[2].GetUInt32() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                        throw new InvalidDataException($"Driver ray {index}:{calls}: {ray} vs {args}.");
+                    var hit = row.GetProperty("hits")[calls++];
+                    return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
+                }
+                var pose = row.GetProperty("local").EnumerateArray().Select(Read).ToArray();
+                var output = row.GetProperty("pose");
+                var world = Read(row.GetProperty("world"));
+                var fraction = row.GetProperty("fraction");
+                FootControlTrack? track = fraction.ValueKind == JsonValueKind.Null ? null : new(gains, fraction.GetSingle());
+                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast);
+                if ((result != null) != (track is { Fraction: > 0 }) ||
+                    (result?.World ?? world) != Read(output[0]) || calls != rays.GetArrayLength() ||
+                    driver.Error != row.GetProperty("error").GetSingle())
+                    throw new InvalidDataException($"Driver cycle {index}: {result} vs {row}.");
+                check("AD3F75 driver feedback", driver.Error, row.GetProperty("error").GetSingle(), 0);
+                for (int j = 0; j < count; j++)
+                {
+                    var leg = row.GetProperty("legs")[j];
+                    if (driver.Feedback.Span[j] != new LegFeedback(default, leg[0].GetSingle(),
+                            leg[1].GetInt32() != 0, leg[2].GetInt32() != 0))
+                        throw new InvalidDataException($"Driver leg {index}:{j}: {driver.Feedback.Span[j]} vs {leg}.");
+                }
+                for (int j = 0; j < pose.Length; j++)
+                {
+                    var expected = Read(output[j+2]);
+                    if (pose[j] != expected)
+                        throw new InvalidDataException($"Driver pose {index}:{j}: {pose[j]} vs {expected}.");
+                    check("AD2300 driver locals", (pose[j].Rotation - expected.Rotation).Length(), 0, 0);
+                }
+                index++;
+            }
+        }
+    }
 
     private static void FootModifiers(JsonElement cases, Action<string, double, double, double> check)
     {

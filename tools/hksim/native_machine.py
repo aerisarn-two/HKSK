@@ -63,7 +63,7 @@ def allocator(native):
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
             twist = length == 144 and origin == 0xb196ca
             look = length == 224 and origin == 0xbba08a
-            foot = (length, origin) in ((240, 0xb0d567), (176, 0xb0a6e4))
+            foot = (length, origin) in ((240, 0xb0d567), (240, 0xad44da), (176, 0xb0a6e4))
             # 59575: matching utility, temporary clip clone and dense
             # generator output from 58472 via the AA3A10 header.
             matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272),

@@ -1,4 +1,6 @@
-"""Observe Skyrim's wrapper-level foot driver on real three-track outputs."""
+"""Skyrim's wrapper-level foot driver scheduling and track 11 solves."""
+from contextlib import contextmanager
+import itertools
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
@@ -72,3 +74,114 @@ class SceneFeet:
         for hook in self.hooks:
             self.native.u.hook_del(hook)
         self.native.u.mem_write(self.setting, self.saved)
+
+
+@contextmanager
+def solver_storage(native, read):
+    from native_machine import STUB, HEAP
+    put = native.movement.put
+    cursor = read(STUB+32, "Q")[0]
+    free = read(native.tls+0x90, "Q")[0]
+    # A9EF70 destroys the solver and returns its storage to the TLS
+    # allocator. Verify each release and reclaim the arena per schedule.
+    address = STUB+8
+
+    def release(u, at, size, _):
+        if read(u.reg_read(x.UC_X86_REG_RSP), "Q")[0] == native.base+0xa9efc6:
+            assert HEAP <= u.reg_read(x.UC_X86_REG_RDX) < read(STUB+32, "Q")[0]
+            assert u.reg_read(x.UC_X86_REG_R8D) == 240
+
+    hook = native.u.hook_add(UC_HOOK_CODE, release, begin=address, end=address)
+    try:
+        put(native.tls+0x90, "Q", STUB+8)
+        yield
+    finally:
+        native.u.hook_del(hook)
+        put(STUB+32, "Q", cursor)
+        put(native.tls+0x90, "Q", free)
+
+
+def solves(native, batch=False):
+    """AD2300 on dense poses with an explicit track 11 and an external ray caster."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
+    from native_machine import STUB, HEAP
+    from native_foot import scene
+    u, put = native.u, native.movement.put
+    with scene(native) as (_, _, caster, read, calls, hits), solver_storage(native, read):
+        driver, info, legs, data, parents = (0x13b000+i for i in (0, 512, 768, 1536, 2048))
+        rig = CHARACTER+0x140
+        table = driver+0x900
+        for variant, count, lock, rotated, feedback, limit in itertools.product(
+                (0, 1), (1, 2, 4), (False, True), (False, True), (0, .45), (65, 180)):
+            reference = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
+                                     ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
+            size = len(reference)
+            if variant:
+                for j in range(count):
+                    reference[3+j*3][4:8] = (0, 0, .6, .8)
+            t = Tracks(native, reference)
+            put(table, "Qii", table+16, 1, 2)
+            put(table+16, "q8xQQq", -1, CHARACTER, table+80, -1)
+            put(table+80, "QQ", OUTPUT, CONTEXT)
+            put(STUB+32, "Q", HEAP+0x8000)
+            put(rig+24, "Qii", parents, size, size)
+            put(rig+48, "i", size)
+            put(parents, f"{size}h", -1, *(p for j in range(count) for p in (0, 3*j+1, 3*j+2)))
+            put(CHARACTER+0x40, "Q", driver)
+            put(CHARACTER+0x60, "Q", data+256)
+            put(data+272, "4f", 0, 0, 1, 0)
+            put(CHARACTER+0x70, "Q", caster)
+            put(CHARACTER+0x140, "Q", data)
+            put(data+48, "4f", 0, 0, 1, 0)
+            put(data+0x88, "Q", info)
+            put(driver+0x10, "Qii", driver+0x80, 0, count)
+            offset = 1.125 if variant else 0
+            put(info+0x10, "Qii4fI", legs, count, count, 16, 12, 0, offset, 34)
+            put(info+0x40, "BB", lock, not lock)
+            for j in range(count):
+                put(legs+96*j+16, "8f7f3h", 1, 0, 0, 0, 0, 1, -4, 0, 10, 16, 60, -10,
+                    179, 0, limit, 1+j*3, 2+j*3, 3+j*3)
+            rows = []
+            gains = [.4, .25, .6, .9, .8, .35, feedback, .65, 0, 0, 30, .62]
+            fractions = (1, 1, .2, .2, .8, 1, 1, 1, 1, .5, .2, .25, 1, 1, 1, 1)
+            if variant:
+                gains = [1, .6, .2, 1, .4, .45, feedback, .25, 0, .55, 0, .25]
+                fractions = (1, 1, None, 1, 0, 1, 1.2, 1.2, .6, .6, 1, 0, .2, .2, .6, 1)
+            for i, fraction in enumerate(fractions):
+                world = [i*.5, -1, .25, *IDENTITY[3:]]
+                local = [b.copy() for b in reference]
+                if rotated:
+                    world[4:8] = (.2, .4, .4, .8) if i >= 8 else (0, 0, .6, .8)
+                    local[0][4:8] = (0, 0, .6, .8)
+                for j in range(count):
+                    if i in (5, 6, 10):
+                        local[3+j*3][2] = 0
+                    if rotated:
+                        local[1+j*3][4:8] = (.2, .4, .4, .8)
+                        local[2+j*3][4:8] = (0, -.6, 0, .8)
+                        local[3+j*3][4:8] = (-.6, 0, 0, .8) if i % 2 else (0, .6, 0, .8)
+                t.output(OUTPUT, [world, IDENTITY, *local])
+                p = OUTPUT+16
+                length = 96+size*48+16
+                u.mem_write(p+208, bytes(u.mem_read(p+64, length)))
+                u.mem_write(p+64, bytes(144))
+                put(p, "II", 208+length+48, 3 if fraction is None else 12)
+                for j in range(3):
+                    put(p+20+j*16, "h", 208+j*48)
+                put(p+192, "hhhhfBB", 1, 1, 208+length, 48, fraction or 0, 0, 0)
+                put(p+208+length, "12f", *gains)
+                hits[:] = [None if (i+j) % 4 == 2 else (.25+(j%2)*.4, (0, .6, .8)) for j in range(count)]
+                hits[:] = [h for hit in hits for h in (hit, None)]
+                calls.clear()
+                dt = (1/60, 1/30, .04, .0167)[i//4]
+                native.call(0xad4280, driver, xmm1=dt)
+                if batch:
+                    native.call(0xafee20, 0, table, limit=200000)
+                else:
+                    native.call(0xad2300, driver, CONTEXT, OUTPUT, limit=200000)
+                assert read(driver+0x18, "I")[0] == count
+                rows.append(dict(world=world, local=local, dt=dt, fraction=fraction, hits=hits.copy(),
+                                 calls=calls.copy(), error=read(driver+0x40, "f")[0],
+                                 legs=[read(driver+0x80+48*j+40, "fBB") for j in range(count)],
+                                 pose=[read(p+208+48*j, "12f") for j in range(size+2)]))
+            yield dict(count=count, lock=lock, limit=limit, offset=offset, reference=reference, gains=gains, rows=rows)

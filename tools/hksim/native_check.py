@@ -473,6 +473,10 @@ class Native:
                            (0xbcf2ff, 0xad4280), (0xbccab6, 0xad2300), (0xbccac4, 0xad41c0),
                            (0xbccc0a, 0xaeca70), (0xbccc1f, 0xad2300), (0xbccc9a, 0xad41c0),
                            (0xbccd0c, 0xad41c0),
+                           (0xad23f5, 0xaf9710), (0xad2449, 0xad7f70), (0xad24d5, 0xaf0820),
+                           (0xad2711, 0xad42b0), (0xad44e7, 0xa9dd40), (0xad2e88, 0xa9ddf0),
+                           (0xad2d34, 0xad4560), (0xad3243, 0xaa4ee0), (0xad3f75, 0xad6c00),
+                           (0xad40be, 0xad42a0),
                            (0xbcce2e, 0xbf1d70), (0xbccb3c, 0xbd9090),
                            (0xbe047a, 0xadd7d0), (0xbe0493, 0xace3b0), (0xbe04c3, 0xae9710),
                            (0xbceee4, 0xbcc2c0), (0xbcf043, 0xbe03d0), (0xbcf207, 0xbcc2c0),
@@ -664,7 +668,7 @@ class Native:
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
-                       (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
+                       (0xafe000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x19db000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
                        (0x19c2000, 0x19c5000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
                        (0x19cf000, 0x19d1000), (0x19d3000, 0x19d4000), (0xcd000, 0xce000),
@@ -687,7 +691,7 @@ class Native:
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19ca000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c7000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
-                       (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c2000),
+                       (0xaf0000, 0xafa000), (0xad2000, 0xad4000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
                        (0x541000, 0x542000), (0x548000, 0x54b000), (0x2fb000, 0x2fc000),
@@ -1037,6 +1041,9 @@ def collect(native, args, output):
     import native_look
     result["look"] = list(native_look.vectors(native, args.stock))
     result["footModifiers"] = list(native_foot.modifiers(native, args.stock))
+    from native_scene_foot import solves
+    result["footDriver"] = list(solves(native))
+    assert result["footDriver"] == list(solves(native, batch=True))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:

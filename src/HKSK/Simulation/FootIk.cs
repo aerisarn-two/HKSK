@@ -30,9 +30,15 @@ public sealed class FootIk
     private bool sampled;
     private Vector3 errorTranslation;
     private float lastFraction;
+    private float driverError;
+    private readonly bool scene;
 
     public FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes = null)
+        : this(rig, node, axes, false) { }
+
+    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, bool scene)
     {
+        this.scene = scene;
         this.rig = rig;
         this.node = node;
         this.axes = axes;
@@ -109,22 +115,26 @@ public sealed class FootIk
                 m_onOffGain = v[0], m_groundAscendingGain = v[1], m_groundDescendingGain = v[2],
                 m_footPlantedGain = v[3], m_footRaisedGain = v[4], m_footUnlockGain = v[5],
                 m_worldFromModelFeedbackGain = v[6], m_errorUpDownBias = v[7],
-                m_alignWorldFromModelGain = v[8], m_hipOrientationGain = v[9], m_ankleOrientationGain = v[11]
+                m_alignWorldFromModelGain = v[8], m_hipOrientationGain = v[9], m_maxKneeAngleDifference = v[10],
+                m_ankleOrientationGain = v[11]
             };
         }
-        bool enabled = fraction == 1 || fraction > lastFraction;
+        // AD25AC also probes a steady positive partial fraction.
+        bool enabled = scene ? fraction > 0 && fraction >= lastFraction : fraction == 1 || fraction > lastFraction;
         lastFraction = fraction;
-        float Gain(float v) => v == 1 ? 1 : Math.Clamp(v * delta * 30, 0, 1);
+        float Gain(float v) => !scene && v == 1 ? 1 : Math.Clamp(v * delta * 30, 0, 1);
         var gains = new FootGains(Gain(g.m_onOffGain), Gain(g.m_groundAscendingGain), Gain(g.m_groundDescendingGain),
             Gain(g.m_footPlantedGain), Gain(g.m_footRaisedGain), Gain(g.m_footUnlockGain));
         float bias = g.m_errorUpDownBias;
-        float error = (1 - bias) * last.Max(l => l.VerticalError) + bias * last.Min(l => l.VerticalError);
+        float Error() => (1 - bias) * last.Max(l => l.VerticalError) + bias * last.Min(l => l.VerticalError);
+        float error = Error();
         var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
         float alignment = Gain(g.m_alignWorldFromModelGain);
         float feedback = Gain(g.m_worldFromModelFeedbackGain);
         if (feedback > 0)
         {
-            errorTranslation = up * (error * feedback);
+            // AD2B63 consumes the previous solve's already weighted error.
+            errorTranslation = up * (scene ? driverError : error * feedback);
             world = world with { Translation = world.Translation + errorTranslation };
         }
         local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
@@ -175,7 +185,7 @@ public sealed class FootIk
                 // intermediate link before computing the end point used by 57009.
                 var bent = leg.Bend(target, Xyz(l.m_kneeAxisLS),
                     (float)Math.Cos(l.m_maxKneeAngleDegrees * Radians), (float)Math.Cos(l.m_minKneeAngleDegrees * Radians),
-                    0);
+                    scene ? g.m_maxKneeAngleDifference : 0);
                 model[k] = model[k] with { Rotation = bent };
                 foreach (int p in chains[i]) if (p > k) model[p] = Compose(p, local[p]);
                 local[k] = Relative(model[rig.Bones[k].ParentIndex], model[k]);
@@ -194,11 +204,19 @@ public sealed class FootIk
                 sampled = true;
             }
             var q = local[a].Rotation;
-            if (initialized) q = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
-            previous[i] = Limit(q, rig.Bones[a].ReferencePose.Rotation, ankleLimits[i]);
+            if (initialized)
+            {
+                var filtered = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
+                var diff = filtered - previous[i];
+                // AD325A compares XYZ only and skips the write on small differences.
+                if (!scene || Math.Abs(diff.X) > .75f || Math.Abs(diff.Y) > .75f || Math.Abs(diff.Z) > .75f)
+                    q = filtered;
+            }
+            previous[i] = Limit(q, rig.Bones[a].ReferencePose.Rotation, ankleLimits[i], scene);
             local[a] = local[a] with { Rotation = previous[i] };
         }
         initialized = true;
+        if (scene) error = driverError = Error() * feedback;
         return new(world, error, last.ToArray())
         {
             ErrorTranslation = errorTranslation, GroundRotation = correction,
@@ -237,11 +255,12 @@ public sealed class FootIk
         return MotionClip.Unit(a * ((float)Math.Sin(angle-part)*inv) + b * ((float)Math.Sin(part)*inv*sign));
     }
 
-    private static Quaternion Limit(Quaternion q, Quaternion reference, float degrees)
+    private static Quaternion Limit(Quaternion q, Quaternion reference, float degrees, bool scene)
     {
         float w = Dot4(q, reference);
         float angle = degrees * Radians;
-        if (2 * (float)Math.Acos(Math.Clamp(w, -1, 1)) <= angle) return q;
+        // AD7100 uses the shortest angle even with a negative quaternion dot.
+        if (2 * (float)Math.Acos(Math.Clamp(scene ? Math.Abs(w) : w, -1, 1)) <= angle) return q;
         var x = new Vector3(q.X, q.Y, q.Z);
         var y = new Vector3(reference.X, reference.Y, reference.Z);
         var axis = Cross(x, y) + x * reference.W - y * q.W;
