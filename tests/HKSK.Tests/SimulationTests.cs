@@ -27,6 +27,41 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ControllerYawExpiresAfterItsLastPartialIntervalAndCancelsOnMovement()
+    {
+        var modifier = new ControllerYaw(1.25f, .02f);
+        var frame = new ControllerFrame(.05f, new(.05f, 0, 0), 0);
+        Assert.Equal(0, (frame with { Delta = .0001f }).Plan(ref modifier).Count);
+        Assert.Equal(new ControllerYaw(1.25f, .02f), modifier);
+        var plan = frame.Plan(ref modifier);
+        Assert.Equal(.02f * 1.25f, plan.AdjustedYaw);
+        Assert.Equal(new ControllerYaw(1.2f, .02f - .05f), modifier);
+        Assert.Equal(0, frame.Plan(ref modifier).AdjustedYaw);
+        Assert.Equal(0, modifier.Rate);
+        modifier = new(1, 1);
+        Assert.Equal(0, (frame with { Displacement = new(.051f, 0, 0) }).Plan(ref modifier).AdjustedYaw);
+        Assert.Equal(default, modifier);
+    }
+
+    [Fact]
+    public void PhantomUsesPriorTiltWithoutRotatingItsTranslationOrTheMovementForward()
+    {
+        var plan = new ControllerFrame(.03f, default, MathF.PI * .5f).Plan();
+        var position = new Vector3(1, 2, 3);
+        var frame = Matrix4x4.CreateTranslation(position);
+        ControllerTilt tilt = new(.5f, 0, 1);
+        Assert.False(ControllerRotation.Apply(ref frame, plan.Rotation, tilt, RotationFlags.None));
+        Assert.Equal(Matrix4x4.CreateTranslation(position), frame);
+        Assert.True(ControllerRotation.Apply(ref frame, plan.Rotation, tilt, RotationFlags.Quadruped));
+        Assert.Equal(0, frame.M23);
+        Assert.True(ControllerRotation.Apply(ref frame, plan.Rotation, tilt, RotationFlags.CanPitch));
+        Assert.Equal(position, frame.Translation);
+        Assert.InRange(frame.M23, -.48f, -.47f);
+        Assert.Equal(0, plan.Forward.Z);
+        Assert.InRange(plan.Forward.X, -1.00001f, -.99999f);
+    }
+
+    [Fact]
     public void QuadrupedCombinesOrderedContactHeightsAndProbesOnlyTheMissingEnd()
     {
         var geometry = new ControllerGeometry(.25f, 1.5f, .375f);

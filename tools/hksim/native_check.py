@@ -46,6 +46,8 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 7, 0x1098b60),
                                             ("bhkCharProxyController", 0x1a89578, 2, 0x1098920),
                                             ("bhkCharProxyController", 0x1a89578, 4, 0x1098a30),
+                                            ("bhkCharProxyController", 0x1a89578, 5, 0x1098a80),
+                                            ("bhkCharProxyController", 0x1a89578, 19, 0x10991e0),
                                             ("bhkCharProxyController", 0x1a89578, 8, 0x1098b80),
                                             ("bhkCharProxyController", 0x1a89578, 15, 0x10987c0),
                                             ("bhkCharProxyController", 0x1a89578, 16, 0x1098710),
@@ -225,6 +227,9 @@ class Native:
                            (0x10658c3, 0xb97880), (0x10658cd, 0xb98550),
                            (0x106516b, 0x10667c0), (0x1065476, 0x10660b0), (0x1065496, 0xaa46d0),
                            (0x106561a, 0x1066290), (0x106576c, 0xb97880),
+                           (0x1066331, 0xaa3f40), (0x106636e, 0xaa3fe0), (0x106637d, 0xaab1a0),
+                           (0x10663b2, 0xaa3fe0), (0x10663c1, 0xaab1a0), (0x1098ae4, 0xb65e30),
+                           (0xaa3fee, 0xaa46d0), (0xaa3ffb, 0xaa3f40), (0xaab1b4, 0xaaae50),
                            (0xb9d767, 0xc2cf30), (0xb9efff, 0xc2cf30), (0xc2d256, 0xc2d310),
                            (0xc2d76c, 0xc2d7a0), (0xc2d74e, 0xc2da90), (0xc2d6a7, 0xc2de50),
                            (0xc2d705, 0xc2e130), (0xc2d35e, 0xc2e170),
@@ -437,6 +442,7 @@ class Native:
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
                        (0x199000, 0x19b000), (0x6c0000, 0x6c1000), (0x6b2000, 0x6b3000),
                        (0x191b000, 0x191d000), (0x1929000, 0x192b000), (0x747000, 0x748000),
+                       (0x1921000, 0x1922000),
                        (0x76b000, 0x76c000), (0x2eb000, 0x2ec000), (0x7dd000, 0x7de000),
                        (0x2f0000, 0x2f1000), (0x2e7000, 0x2e8000), (0x2f5000, 0x2f7000),
                        (0x672000, 0x673000), (0x728000, 0x729000), (0x6bd000, 0x6be000),
@@ -736,6 +742,8 @@ def collect(native, args, output):
     result["rotating"] = list(native_proxy.rotating(native))
     result["stairs"] = list(native_proxy.stairs(native))
     result["quadruped"] = list(native_proxy.quadruped(native))
+    result["rotation"] = list(native_proxy.rotation(native))
+    result["yawFrames"] = list(native_jump.controller_frames(native, adjusted=True))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

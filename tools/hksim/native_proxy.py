@@ -728,6 +728,75 @@ def integration(native, multiple=False, rotating=False, quad=False):
         u.mem_unmap(arena, 0x6000)
 
 
+def rotation(native):
+    """Controller yaw adjustment, rotation gate, tilt composition and real phantom store."""
+    from native_jump import movement_settings
+    from native_movement import bits
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1800000
+    u.mem_map(arena, 0x3000)
+    hooks = []
+    u.ctl_remove_cache(base+0x1065400, base+0x1065700)
+    try:
+        controller, wrapper, table, phantom, frame = (arena+i for i in (0x100, 0x800, 0x900, 0x1000, 0x1800))
+        put(controller, "Q", base+0x1a89578)
+        put(controller+0x590, "Q", wrapper)
+        put(wrapper, "Q8xQ", table, phantom)
+        put(table+0x140, "Q", arena)
+        u.mem_write(arena, b"\x31\xc0\xc3")
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def record(u, address, size, _):
+            if address == base+0x1066290:
+                rotations.append(read(u.reg_read(x.UC_X86_REG_RDX), "4f"))
+            else:
+                assert u.reg_read(x.UC_X86_REG_RCX) == phantom
+                writes.append(True)
+        for at in (base+0x1066290, base+0xb65e30):
+            hooks.append(u.hook_add(UC_HOOK_CODE, record, begin=at, end=at))
+        rng = random.Random(78292)
+        for i in range(1536):
+            rotations, writes = [], []
+            flags = sum(1 << bit for k, bit in enumerate((0, 17, 25, 26, 30)) if i & (1 << k))
+            if i % 3:
+                flags |= 0x100800
+            pitch, roll = (rng.choice((0, -.5, rng.uniform(-.82, .82))) for _ in range(2))
+            yaw = rng.choice((0, math.pi, -1.25, rng.uniform(-6, 6)))
+            rate, time = rng.uniform(-3, 3), rng.choice((-.5, 0, .01, .05, .125))
+            dt = rng.choice((.01, .05, .075))
+            put(controller+0x218, "I", flags)
+            put(controller+0x224, "ff", rate, time)
+            put(controller+0x24c, "ff", pitch, roll)
+            put(phantom+0xf0, "16f", 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, .125, -1.25, 3, 0)
+            direct = i >= 1024
+            if direct:
+                q = [rng.uniform(-2, 2) for _ in range(4)]
+                put(frame, "4f", *q)
+                native.call(0x1066290, controller, frame)
+            else:
+                put(frame, "8f", dt, 0, 0, yaw, 0, 0, 0, 1)
+                u.reg_write(x.UC_X86_REG_RSP, native.stack-0x208)
+                u.reg_write(x.UC_X86_REG_RBP, native.stack-0x108)
+                u.reg_write(x.UC_X86_REG_RSI, controller)
+                u.reg_write(x.UC_X86_REG_RDI, 0)
+                u.reg_write(x.UC_X86_REG_R12, 0)
+                u.reg_write(x.UC_X86_REG_R13, controller+0x1e0)
+                u.reg_write(x.UC_X86_REG_R14, frame)
+                u.reg_write(x.UC_X86_REG_XMM12, bits(1))
+                u.emu_start(base+0x1065468, base+0x106561f, count=5000)
+                assert u.reg_read(x.UC_X86_REG_RIP) == base+0x106561f
+            assert len(rotations) == 1 and len(writes) <= 1
+            yield dict(flags=flags, pitch=pitch, roll=roll, yaw=yaw, rate=rate, time=time, dt=dt, direct=direct,
+                       input=rotations[0], wrote=bool(writes), result=read(phantom+0xf0, "16f"),
+                       adjusted=None if direct else read(frame+12, "f")[0], state=read(controller+0x224, "ff"))
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.ctl_remove_cache(base+0x1065400, base+0x1065700)
+        u.mem_unmap(arena, 0x3000)
+
+
 def finish(native):
     """Dispatch a proxy move-finish event to a registered Actor or PlayerCharacter."""
     from native_movement import bits

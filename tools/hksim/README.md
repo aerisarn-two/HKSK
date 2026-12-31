@@ -1029,7 +1029,7 @@ and observes the request at the integration boundary.
 takes the **controller input** displacement in game units and yaw in
 radians. The agent's `MovementRequest` is upstream of actor policy;
 substituting it directly has not been verified. This path assumes a
-valid world, zero carried velocity, no rotation modifier and ordinary
+valid world, zero carried velocity and ordinary
 simulated ground, jumping or air states.
 
 1. `Count` is zero at or below 0.0001 s. No integration occurs and an
@@ -1055,6 +1055,30 @@ The [native fixture](native_jump.py) runs `1064D20` from entry to return
 with supplied contact and integration callbacks. It observes 80 frames
 that accept a ground jump on the first substep and launch on the second.
 It measures the inputs to integration, not the resulting displacement.
+
+### Controller yaw and phantom rotation
+
+Use `Plan(ref modifier)` to carry a `ControllerYaw` across frames.
+Skipped frames preserve both words. A displacement component above
+0.05 in magnitude clears both before rotation, even on quick frames.
+Otherwise `10660B0` adds the old rate times the lesser of remaining
+time and frame interval, subtracts 0.05 from the rate and consumes the
+whole interval. The timer may go negative. Its next inactive call
+clears the rate. The fixed path uses the input interval here, before
+selecting the 0.016 s integration clock.
+
+On an executed frame call `ControllerRotation.Apply(ref phantom,
+plan.Rotation, previousTilt, flags)` once before integration. The
+quadruped and shape-Z flags enable the yaw store. `CanPitch` and
+`CanRoll` also enable it and independently compose the saved angles
+around local negative X then negative Y. `NoSim` enables both axes.
+With none of these flags the old transform survives. Translation is
+preserved. The controller's `Forward` still uses the yaw quaternion
+alone. Update tilt **after** integration for the next frame.
+
+The fixture executes the proxy setter down to `B65E30` with no attached
+world. This verifies phantom orientation, not the actor skeleton or
+world broadphase update.
 
 ### Proxy collision solver
 
@@ -2108,6 +2132,7 @@ when `/tmp` is a RAM filesystem.
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
 | `10976A0`, `1067D50`, `1068740`, `10542B0`, `3227B0` | [Stair material and quadruped support](native_proxy.py): 1,320 support checks, 3,714 supplied contacts, 2,124 step probes, 561 early material passes, 767 box rays and 27 accepted blocked rays. Exact 1,814 material lookups, 2,953 support visits, 2,269 orientation notifications and 5,280 height slots. |
 | `1098C90`, `1065ED0`, `10CA084`, `1065947` | [Integrated quadruped tilt](native_proxy.py): 512 three-frame sequences, 3,919 phantom casts, 1,961 listener passes, 1,511 step probes, 1,098 box rays and 3,896 ground rays. Exact anchors, 1,609 notifications, materials, movement and 1,536 pitch/roll updates. In 13 frames the last pass discarded all earlier contact heights. |
+| `106531F`, `10660B0`, `1066290`, `1098A80`, `B65E30` | [Yaw and rotation](native_proxy.py): 1,024 adjusted yaw calls, 512 direct quaternion inputs, 1,488 exact phantom stores and 48 skips. [Full controller frames](native_jump.py) with modifiers: 1,424 frames, 216 skipped, 784 cancellations, 424 active adjustments and 1,440 exact integration inputs. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

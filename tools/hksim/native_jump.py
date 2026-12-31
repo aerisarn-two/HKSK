@@ -401,7 +401,7 @@ def support_steps(native):
         u.mem_unmap(0x1801000, 4096)
 
 
-def controller_frames(native):
+def controller_frames(native, adjusted=False):
     """Full 1064D20, using external velocity samples at each integration boundary."""
     movement_settings(native)
     u, base, put = native.u, native.base, native.movement.put
@@ -471,13 +471,17 @@ def controller_frames(native):
             put(controller+0x110, "4f", 0, 0, 0 if empty else 1, 0)
             put(controller+0x200, "i", 0)
             put(controller+0x218, "Ii", flags | 0x100 | (0x400 if request == 2 else 0), 11)
+            if adjusted:
+                put(controller+0x224, "ff", -.75 if request else 1.25, .02 if cancel or request == 1 else .125)
+                initial = read(0x224, "ff")
             put(controller+0x240, "fff", 150, 0, 1)
             if request:
                 native.call(0x10645e0, controller, xmm1=64)
             native.call(0x1064d20, controller, frame)
             assert finish == ([len(steps)] if steps else [])
+            modifier = dict(modifier=initial, remaining=read(0x224, "ff")) if adjusted else {}
             yield dict(dt=dt, move=move, flags=flags, yaw=yaw, request=request, steps=steps.copy(),
-                       fixed=fixed, force=force, empty=empty, cancel=cancel,
+                       **modifier, fixed=fixed, force=force, empty=empty, cancel=cancel,
                        checks=checks.copy(), pending=read(0x21c, "i")[0],
                        applied=struct.unpack("<8f", u.mem_read(frame, 32)))
     finally:

@@ -3817,6 +3817,36 @@ internal static class NativeComparison
         }
     }
 
+    private static void RotationCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            float F(string key) => test.GetProperty(key).GetSingle();
+            var input = test.GetProperty("input");
+            Quaternion rotation = new(input[0].GetSingle(), input[1].GetSingle(), input[2].GetSingle(), input[3].GetSingle());
+            if (!test.GetProperty("direct").GetBoolean())
+            {
+                var modifier = new ControllerYaw(F("rate"), F("time"));
+                var plan = new ControllerFrame(F("dt"), default, F("yaw")).Plan(ref modifier);
+                var state = test.GetProperty("state");
+                if (modifier != new ControllerYaw(state[0].GetSingle(), state[1].GetSingle()) ||
+                    plan.AdjustedYaw != F("adjusted") || plan.Rotation != rotation)
+                    throw new InvalidDataException($"Yaw adjustment: {test}, managed {modifier}, {plan}");
+                check("10660B0 yaw adjustment", plan.AdjustedYaw, F("adjusted"), 0);
+            }
+            Matrix4x4 frame = new(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, .125f, -1.25f, 3, 1);
+            bool wrote = ControllerRotation.Apply(ref frame, rotation, new(F("pitch"), F("roll"), 0),
+                (RotationFlags)test.GetProperty("flags").GetInt32());
+            var m = test.GetProperty("result");
+            float A(int i) => m[i].GetSingle();
+            if (wrote != test.GetProperty("wrote").GetBoolean() ||
+                frame != new Matrix4x4(A(0), A(1), A(2), 0, A(4), A(5), A(6), 0,
+                    A(8), A(9), A(10), 0, A(12), A(13), A(14), 1))
+                throw new InvalidDataException($"Phantom rotation: {test}, managed {frame}");
+            check("1066290 phantom rotation", frame.M11, A(0), 0);
+        }
+    }
+
     private static void FinishCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -4296,16 +4326,24 @@ internal static class NativeComparison
             var input = new ControllerFrame(test.GetProperty("dt").GetSingle(), V(test.GetProperty("move")),
                 test.GetProperty("yaw").GetSingle(), (flags & 4) != 0, (flags & 0x100000) != 0, (flags & 0x800) != 0,
                 Flag("force"), Flag("fixed"));
-            var plan = input.Plan();
+            bool adjusted = test.TryGetProperty("modifier", out var initial);
+            ControllerYaw modifier = adjusted ? new(initial[0].GetSingle(), initial[1].GetSingle()) : default;
+            var plan = input.Plan(ref modifier);
+            if (adjusted)
+            {
+                var next = test.GetProperty("remaining");
+                if (modifier != new ControllerYaw(next[0].GetSingle(), next[1].GetSingle()))
+                    throw new InvalidDataException($"Frame yaw modifier: {test}, managed {modifier}");
+            }
             var applied = test.GetProperty("applied");
             var steps = test.GetProperty("steps");
             var checks = test.GetProperty("checks").EnumerateArray().Select(i => i.GetInt32()).ToArray();
             var request = CharacterJump.FromMovementMessage(64, action != 0, false);
             if (plan.Count != steps.GetArrayLength() || plan.FrameDelta != applied[0].GetSingle() ||
-                plan.Displacement != V(applied, 4) || input.Yaw != applied[3].GetSingle() ||
+                plan.Displacement != V(applied, 4) || (plan.Count == 0 ? input.Yaw : plan.AdjustedYaw) != applied[3].GetSingle() ||
                 (plan.Count == 0 && request.HasValue ? 1 : 11) != test.GetProperty("pending").GetInt32())
                 throw new InvalidDataException($"Controller plan: {test}, managed {plan}");
-            check("10653B7 controller frames", plan.Count, steps.GetArrayLength(), 0);
+            check(adjusted ? "1065476 yaw frames" : "10653B7 controller frames", plan.Count, steps.GetArrayLength(), 0);
             var state = new ControllerState(ControllerMode.Grounded, new(Vector3.Zero, 150, 0));
             var contact = new ControllerContact(SurfaceSupport.Supported, false, false, Vector3.UnitZ, .6f, action == 2);
             var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, Vector3.Zero, input.ChaseBip);
@@ -4328,7 +4366,8 @@ internal static class NativeComparison
                     (int)state.Mode != row.GetProperty("state").GetInt32() || mask != row.GetProperty("flags").GetInt32() ||
                     (result.JumpPendingAtIntegration ? 1 : 11) != row.GetProperty("pending").GetInt32() || state.Motion != expected)
                     throw new InvalidDataException($"Controller frame step {i}: {test}, managed {plan}, {result}");
-                check("106591C controller integration inputs", Vector3.Distance(state.Motion.Velocity, expected.Velocity), 0, 0);
+                check(adjusted ? "106591C yaw integration inputs" : "106591C controller integration inputs",
+                    Vector3.Distance(state.Motion.Velocity, expected.Velocity), 0, 0);
             }
         }
     }
@@ -4437,6 +4476,8 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("rotating"), Check);
         ManifoldCases(data.GetProperty("stairs"), Check);
         CornerCases(data.GetProperty("quadruped"), Check);
+        RotationCases(data.GetProperty("rotation"), Check);
+        ControllerFrames(data.GetProperty("yawFrames"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5503,7 +5544,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 575 : 553) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 579 : 557) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

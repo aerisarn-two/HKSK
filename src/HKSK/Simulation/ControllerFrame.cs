@@ -3,13 +3,19 @@ using System.Numerics;
 namespace HKSK.Simulation;
 
 /// <summary>Input to 1064D20 in game units and radians, after actor policy.
-/// Ordinary simulated ground, jump and air modes, without rotation modifiers
-/// or carried velocity. This is not a raw AnimationData sample.</summary>
+/// Ordinary simulated ground, jump and air modes, without carried
+/// velocity. This is not a raw AnimationData sample.</summary>
 public readonly record struct ControllerFrame(float Delta, Vector3 Displacement, float Yaw,
     bool TryStep = false, bool QuickSim = false, bool ChaseBip = false,
     bool ForceSupport = false, bool FixedBodyStep = false)
 {
     public ControllerPlan Plan()
+    {
+        ControllerYaw modifier = default;
+        return Plan(ref modifier);
+    }
+
+    public ControllerPlan Plan(ref ControllerYaw modifier)
     {
         if (!float.IsFinite(Delta) || Delta < 0 || !float.IsFinite(Displacement.LengthSquared()) ||
             !float.IsFinite(Yaw)) throw new InvalidDataException("Invalid controller frame.");
@@ -17,6 +23,8 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
 
         var absolute = Vector3.Abs(Displacement);
         bool still = Math.Max(absolute.X, Math.Max(absolute.Y, absolute.Z)) <= .05f;
+        // 106531F clears both words before adjusting the yaw, even on a quick step.
+        if (!still) modifier = default;
         // 10653B7 caps the count at two. TryStep bypasses the small-motion
         // shortcut, not the separate near-zero test at 10653DF.
         bool quick = QuickSim || !TryStep && RagdollMapper.Dot(Displacement, Displacement) < 10;
@@ -26,10 +34,11 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
         float dt = FixedBodyStep ? .016f : delta;
         var mod = (ChaseBip ? move : move with { Z = 0 }) * (1 / dt) * CharacterJump.ToHavok;
         // AA46D0 rotates the controller's -Y forward vector by negative yaw.
-        float half = -Yaw * .5f;
-        var rotation = new Quaternion(0, 0, (float)Math.Sin(half), (float)Math.Cos(half));
+        (float yaw, modifier) = modifier.Apply(Yaw, delta);
+        var rotation = ControllerRotation.Yaw(yaw);
         var forward = RagdollMapper.Rotate(-Vector3.UnitY, rotation);
-        return new(split ? 2 : 1, delta, move, dt, forward, mod, still, ForceSupport, FixedBodyStep);
+        return new(split ? 2 : 1, delta, move, dt, forward, mod, still, ForceSupport, FixedBodyStep)
+            { AdjustedYaw = yaw, Rotation = rotation };
     }
 }
 
@@ -38,6 +47,9 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
 public readonly record struct ControllerPlan(int Count, float FrameDelta, Vector3 Displacement,
     float StepDelta, Vector3 Forward, Vector3 VelocityMod, bool Still, bool ForceSupport, bool FixedBodyStep)
 {
+    public float AdjustedYaw { get; init; }
+    public Quaternion Rotation { get; init; }
+
     public bool RefreshSupport(ControllerMode mode, Vector3 velocity, Vector3 previousNormal)
     {
         if (Count == 0) return false;
