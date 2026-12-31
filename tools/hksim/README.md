@@ -1798,6 +1798,24 @@ when the graph ran, then feed the selected `Output.Process` to the next
 the native zero-agent registry and externally set synchronization flags.
 This tests that particular call order; outer frame scheduling is separate.
 
+For an NPC participating in both `Main prepare render` groups use
+`NpcJobState.Step` and carry `Next` to the next frame. Movement reads
+the preceding publication. Animation samples the resulting process in
+the **same** frame; its transform subscribers then replace stored motion
+for the next movement job. A pending tilt is consumed even when the
+subsequent animation call is skipped. `Movement.Output` ends at Actor
+slot `+640`; it does not include physical integration.
+
+`60EF30` compiles the table at `20B4D90`. `60D720` is a marker, not a
+wait function: the builder inserts signal and wait records. The native
+serial worker dispatched movement before animation; a second worker
+starting at the first wait made no progress with one or two outstanding
+jobs. The [job fixture](native_jobs.py) observes the outer callbacks
+and runs the two actor workers separately with an enabled, positive-delta
+row, an ordinary timer, empty mover queues and no motion-driven control
+interface. Handle resolution and scene work around `2FDEB0` are supplied.
+This does not simulate concurrent workers or establish eligibility.
+
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
 default-object keyword query and extra-data lookup). Pass `Enabled` to
@@ -2793,6 +2811,7 @@ when `/tmp` is a RAM filesystem.
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
 | `2FDEB0` → `553FC0` → `BC0680`, then `67C380` | [Prepared NPC feedback](native_feedback.py): 1,120 frames, 836 passes, 672 prediction reads, 830 action calls, 1,527 updates (731 jobs), 587 movement callbacks, 92 stores and 78 messages. 36 frames shortened at least one requested prefix. Exact published locals, world frames, tag samples, process data and displacement; includes 14 passes with tag writes and no generation. |
+| `60EF30`, `EBC170`, `789320`/`789380` → `67BAC0`, then `7898E0` | [Movement before animation](native_jobs.py): 1,120 frames, 263 pending tilts, 836 graph passes, 901 action calls, 1,555 updates (752 jobs), 596 movement callbacks, 105 stores, 90 messages and 838 transform deliveries. Exact channel words, flags, process, poses and controller input. Compared to graph-first replay, channel words differed in 729 frames, update timing in 188 and displacement in 280. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

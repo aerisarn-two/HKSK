@@ -112,8 +112,10 @@ public readonly record struct SyncedMotion(Vector3 Translation, Vector3 Rotation
             float length = MathF.Sqrt(RagdollMapper.Dot(move, move));
             if (length <= 1e-6f) length = 0;
             var n = length == 0 ? default : move * (1 / length);
-            float heading = -(float)Math.Atan2(n.X, n.Y);
-            float pitch = -(float)Math.Atan2(n.Z, MathF.Sqrt(n.X*n.X + n.Y*n.Y));
+            // 120E51D/120E5C6 subtract from the forward basis. Unary
+            // negation would write -0 to the next graph's Pitch word.
+            float heading = 0f - (float)Math.Atan2(n.X, n.Y);
+            float pitch = 0f - (float)Math.Atan2(n.Z, MathF.Sqrt(n.X*n.X + n.Y*n.Y));
             process = new(new(pitch, 0, heading), length * inverse,
                 new(change.X * inverse, process.AngularRate.Y, change.Z * inverse));
         }

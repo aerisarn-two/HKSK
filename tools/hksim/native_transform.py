@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False):
+           prepared=False, scheduled=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -176,7 +176,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                             config.update(actions=layout["actions"], notify=layout["notify"])
                             if prepared:
                                 profile = profiles[i//9 % len(profiles)]
-                                config.update(profile, prepared=True, jobs=True)
+                                config.update(profile, prepared=True, jobs=True, scheduled=scheduled)
                 schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
@@ -197,7 +197,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                 no_sim = (step % 8 in (1, 2, 5)) != (i//63 % 2 == 1)
                 blocked = step % 8 == 4 or (step == 0 and i % 2 == 0)
                 veto = (i+step) % 7 == 0
-                put(controller+0x218, "I", int(no_sim) << 17)
+                pending = flags() & 64 if scheduled else 0
+                put(controller+0x218, "I", (int(no_sim) << 17) | pending)
                 put(process+0x137, "B", blocked)
                 put(controller+0x31d, "B", veto)
                 put(controller+0x314, "I", 1)
@@ -262,6 +263,13 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                     put(event+0x24, "4f", *xyz, 1)
                     native.call(0x6b1ab0, actor+0xd0, event)
                     events.append(dict(transform=floats(event, 12), stored=floats(high+0x418, 6), flags=flags()))
+                if scheduled:
+                    yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
+                               veto=veto, state=state, before=before, previous=previous, pendingTilt=bool(pending),
+                               stored=floats(high+0x418, 6), flags=flags(), final=floats(actor+0x48, 3),
+                               finalTilt=floats(controller+0x24c, 2), displacement=row["feedback"]["update"]["displacement"],
+                               process=(*floats(middle+0xb0, 6), floats(middle+0x2a8, 1)[0]))
+                    continue
                 queries.clear()
                 u.reg_write(x.UC_X86_REG_RSP, native.stack)
                 u.reg_write(x.UC_X86_REG_RCX, actor)

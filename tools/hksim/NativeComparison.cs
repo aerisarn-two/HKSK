@@ -4601,7 +4601,8 @@ internal static class NativeComparison
             var p = Read("previous");
             MovementCommand previous = new(new(p), p[6], new(p[3], p[4], p[5]));
             var a = Read("before");
-            SyncedMotion motion = new(new(a), new(a[3], a[4], a[5]));
+            bool scheduled = row.TryGetProperty("pendingTilt", out var pendingTilt);
+            SyncedMotion motion = new(new(a), new(a[3], a[4], a[5]), scheduled && pendingTilt.GetBoolean());
             float scale = f.GetProperty("scale").GetInt32() * .01f;
             if (row.GetProperty("start").GetBoolean())
             {
@@ -4630,6 +4631,17 @@ internal static class NativeComparison
             int source = row.GetProperty("selected").GetInt32();
             GraphInput[] inputs = [ManagerInput(row, 0, force), ManagerInput(row, 1, force)];
             ActorGraphFrame? result = null;
+            List<float> observed = [];
+            MovementCommand Mover(float speed)
+            {
+                observed.Add(speed);
+                var c = f.GetProperty("command").Deserialize<float[]>()!;
+                return new(new(c), c[3], new(c[4], c[5], c[6]));
+            }
+            NpcJobFrame? job = null;
+            int mask = row.GetProperty("sources").GetInt32();
+            bool[] sources = [(mask & 1) != 0, (mask & 2) != 0];
+            bool veto = row.GetProperty("veto").GetBoolean();
             if (row.TryGetProperty("action", out var action))
             {
                 void Tags(JsonElement expected)
@@ -4661,7 +4673,12 @@ internal static class NativeComparison
                         ActorUpdateInput policy = new(u.GetProperty("flags").GetUInt32(), false, 0, false,
                             true, u.GetProperty("distant").GetBoolean(), false, null, false, false,
                             u.GetProperty("jobs").GetBoolean(), u.GetProperty("predict").GetBoolean());
-                        var (update, frame) = manager.StepNpc(policy, actor, queue, channels, input, source, inputs, delivered: compare);
+                        if (scheduled)
+                            job = new NpcJobState(angles, tilt, previous, motion).Step(dt, scale, getter, Mover,
+                                manager, actor, policy, queue, channels, input, source, inputs, sources, noSim,
+                                blocked, veto, delivered: compare);
+                        var (update, frame) = job?.Animation ??
+                            manager.StepNpc(policy, actor, queue, channels, input, source, inputs, delivered: compare);
                         result = frame;
                         int[] actual = [update.BoneLimit, update.Force ? 1 : 0, update.AllowPrediction ? 1 : 0,
                             update.UseDistance ? 1 : 0, update.Jobs ? 1 : 0, update.WrapperFlag ? 1 : 0];
@@ -4709,24 +4726,19 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Actor gate, updates or actions at {index}.");
             foreach (var v in words)
                 for (int j = 0; j < names.Length; j++)
+                {
+                    if (v.Word(j) != f.GetProperty("values")[j].GetInt32())
+                        throw new InvalidDataException($"Feedback {index} {names[j]}: {v.Real(j)} vs {f}.");
                     check("553FC0 feedback words", v.Word(j), f.GetProperty("values")[j].GetInt32(), 0);
-            if (result != null)
-            {
-                int mask = row.GetProperty("sources").GetInt32();
-                motion = motion.Receive(result.Graphs, [(mask & 1) != 0, (mask & 2) != 0], angles, npc, noSim, blocked);
-            }
-            List<float> observed = [];
-            MovementCommand Mover(float speed)
-            {
-                observed.Add(speed);
-                var c = f.GetProperty("command").Deserialize<float[]>()!;
-                return new(new(c), c[3], new(c[4], c[5], c[6]));
-            }
-            var selected = NpcMovement.Step(dt, angles, tilt, previous, motion, getter, Flag("available"), scale,
-                Mover, npc, blocked, row.GetProperty("veto").GetBoolean());
-            last = selected.Output;
+                }
+            if (!scheduled && result != null)
+                motion = motion.Receive(result.Graphs, sources, angles, npc, noSim, blocked);
+            var selected = job?.Movement ?? NpcMovement.Step(dt, angles, tilt, previous, motion, getter,
+                Flag("available"), scale, Mover, npc, blocked, veto);
+            last = job is { } jobs ? selected.Output with { Next = jobs.Next.Motion } : selected.Output;
             var expected = f.GetProperty("observed").Deserialize<float[]>()!;
-            int flags = (noSim ? 1 << 17 : 0) | (selected.SetControllerBit12 ? 4096 : 0);
+            int flags = (noSim ? 1 << 17 : 0) | (selected.SetControllerBit12 ? 4096 : 0) | (last.Next.TiltPending ? 64 : 0);
+            if (scheduled) check("60EF30 movement before animation", flags, row.GetProperty("flags").GetInt32(), 0);
             if (!observed.SequenceEqual(expected) || row.GetProperty("flags").GetInt32() != flags)
                 throw new InvalidDataException($"Feedback mover or flags at {index}.");
             if (observed.Count != 0) check("67C631 feedback mover", observed[0], expected[0], 0);
@@ -6505,6 +6517,7 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
+        FeedbackCases(data.GetProperty("scheduledFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -6892,7 +6905,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 649 : 627) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 650 : 628) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

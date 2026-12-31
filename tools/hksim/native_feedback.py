@@ -15,6 +15,7 @@ class Feedback:
         self.middle, high, strings = config["feedback"]
         self.high = high
         self.prepared = config.get("prepared", False)
+        self.jobs = None
         u, base, put = native.u, native.base, native.movement.put
         self.stub, cache, self.actions = arena+0x1000, arena+0x1100, arena+0x1200
         install_mover(native, self.actor, arena+0x1400, arena+0x1800, arena+0x1b00, self.stub)
@@ -73,6 +74,9 @@ class Feedback:
             put(base+0x32432cc, "fI", .06666667, 0)
             for r in (0x671bf0, 0x65c480, 0x553fc0, 0x2fdf4b, 0xbd3350):
                 self.hooks.append(u.hook_add(UC_HOOK_CODE, self.update, begin=base+r, end=base+r))
+            if config.get("scheduled"):
+                from native_jobs import ActorJobs
+                self.jobs = ActorJobs(self, arena+0x3400)
 
     def get(self, at, fmt="Q"):
         return struct.unpack("<"+fmt, self.native.u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -99,7 +103,10 @@ class Feedback:
         elif r == 0x2fdf4b:
             self.ran = bool(u.reg_read(x.UC_X86_REG_RAX) & 255)
         elif r == 0xbd3350:
-            if "result" not in self.data:
+            # The movement worker may also use BD3350 on a full actor
+            # cache. Count only the three selected-wrapper prediction sites.
+            caller = self.get(u.reg_read(x.UC_X86_REG_RSP))[0]-self.native.base
+            if caller in (0x6b14a1, 0x6b14c1, 0x6b14e1):
                 self.data["reads"] += 1
         else:
             u.reg_write(x.UC_X86_REG_RAX, self.viewer if r == 0x65c480 else 0)
@@ -125,7 +132,10 @@ class Feedback:
         self.data = dict(flags=flags, distant=distant, jobs=jobs, predict=predict, disable=disable, reads=0,
                          height=height, race=race)
         self.ran = None
-        self.native.call(0x2fdeb0, self.actor, xmm1=.03125, limit=1200000)
+        if self.jobs:
+            self.data["displacement"] = self.jobs.run(k)
+        else:
+            self.native.call(0x2fdeb0, self.actor, xmm1=.03125, limit=1200000)
         assert self.ran is not None
         return bool(self.data["result"][1]), self.ran
 
@@ -165,6 +175,8 @@ class Feedback:
                     observed=self.observed, **({"update": self.data} if self.prepared else {}))
 
     def close(self):
+        if self.jobs:
+            self.jobs.close()
         if self.prepared:
             for at, data in self.settings:
                 self.native.u.mem_write(at, data)
