@@ -304,8 +304,22 @@ public sealed class MachineRuntime
         TimeInState = 0;
         foreach (var c in local[target.m_stateId]) c.Reset();
         foreach (var c in wild) c.Reset();
-        foreach (var e in target.m_enterNotifyEvents?.m_events ?? [])
-            notifications.Notify(e);
+        NotifyEntry(notifications.Queue);
+        // AF8107 looks up the new state's descriptor after AF7FEA has
+        // exited the old chain. AF8154 re-enters a still-active child
+        // without resetting its state, intervals, time or playing effects.
+        if (cascade && Nested != null &&
+            ReferenceEquals(ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target))), Nested.machine))
+            for (var child = Nested; child != null; child = child.Nested)
+                child.NotifyEntry(notifications.Queue);
+    }
+
+    private void NotifyEntry(Queue<GraphEvent> output)
+    {
+        if (entered) return;
+        var events = new GraphEvents(output, notifications.Scope);
+        foreach (var e in Current.m_enterNotifyEvents?.m_events ?? [])
+            events.Notify(e);
         Tag(true);
         entered = true;
     }

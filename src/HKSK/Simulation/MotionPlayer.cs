@@ -356,6 +356,7 @@ public sealed class MotionPlayer
         pose.IsEmpty ? Rig.Bones.Select(b => b.ReferencePose).ToArray() : pose.ToArray();
 
     private ModifierTracks generated;
+    internal ModifierTracks GeneratedTracks => generated;
     internal ModifierTracks GenerateModifiers(ReadOnlySpan<BoneTransform> characterPose = default)
     {
         // ACF9EF visits surviving wrappers in active-record order, even
@@ -443,7 +444,7 @@ public sealed class MotionPlayer
         {
             foreach (var child in layers[i].Machines)
             {
-                if (suppressed[i]) break;
+                if (suppressed[i > 0 && layers[i].Tree?.TookMachine == true ? i-1 : i]) break;
                 int local = child.Events.Local(global);
                 changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant);
                 ChildDispatch? delivery = local < 0 ? descendant : child.Dispatch(local) with { Child = descendant };
@@ -812,6 +813,8 @@ public sealed class MotionPlayer
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
+        if (tree.TookMachine && fade is { Timing: not Timing.Independent })
+            throw new NotSupportedException("A shared machine requires an independent stance transition.");
         if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
             tree.Machines.Any(m => m.Player.ActiveLeaves.Any(IsActive)))
             throw new NotSupportedException("Expected disjoint machines on the same rig.");
@@ -902,7 +905,8 @@ public sealed class MotionPlayer
         }
         if (initial.Tree is { } tree)
         {
-            foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
+            if (!tree.TookMachine)
+                foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
             foreach (var (clip, seconds) in tree.InitialMachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null)
                 foreach (int i in tree.Current.Active)
@@ -1258,9 +1262,18 @@ public sealed class MotionPlayer
                 var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
                 float childStep = layer.Tree?.MachineStep(j) ?? step;
+                bool childMuted = suppressed[i];
+                if (i > 0 && layer.Tree?.TookMachine == true)
+                {
+                    // AF175D prefers the synchronized wrapper edge. When
+                    // both paths wrap the machine the older one wins.
+                    var source = layers[i-1].Tree!;
+                    if (source.WrappedMachine) childStep = source.MachineStep(0);
+                    childMuted = suppressed[i-1];
+                }
                 // AF1732: the old blender is the last parent even though
                 // the new one owns the single update record and its delta.
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire,
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, childMuted, retiringBranch || i < retire,
                     updates, CueRaised, deferRetirement: layer.Tree != null,
                     overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1]);
                 events.AddRange(pose.Crossings);

@@ -317,8 +317,14 @@ public sealed class MachinePlayer
     }
 
     private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry,
-        MotionPlayer? owner = null) =>
-        BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
+        MotionPlayer? owner = null)
+    {
+        // AF10B0 visits the retained first arm before the second clip.
+        // Commit simultaneous child transitions in that same order.
+        if (owner is { PendingChildren: true, ActiveTransitions: 0, DestinationTree: { } old } &&
+            BlenderPlayer.TransfersMachine(old, group))
+            owner.RebuildChildren(player);
+        return BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
                 var modifiers = CreateModifiers(wrapper, rig);
@@ -326,6 +332,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null);
+    }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {

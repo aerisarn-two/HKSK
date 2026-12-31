@@ -176,6 +176,17 @@ public sealed partial class BlenderPlayer
     {
         public NestedMachine? Live { get; private set; }
         public bool Borrowed { get; private set; }
+        public bool Transferred { get; private set; }
+
+        public void TakeOver(BlenderPlayer old)
+        {
+            if (entry != null || old.Machine is not { } target || !ReferenceEquals(saved, target.Saved))
+                throw new NotSupportedException($"Expected an unforced transfer of {Name}.");
+            Live = target;
+            Transferred = true;
+            old.arms[0].Borrowed = true;
+            old.Machines = [];
+        }
         public void BorrowTurnTarget(NestedMachine owner)
         {
             if (owner.Player.DestinationMachine is not { } target || !ReferenceEquals(saved, target.Saved)) return;
@@ -313,6 +324,8 @@ public sealed partial class BlenderPlayer
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
+    internal bool TookMachine => arms is [{ Transferred: true }];
+    internal bool WrappedMachine => arms is [{ Wrapper: not null }];
     internal List<(MotionClip Clip, float Seconds)> InitialMachineSeeks { get; } = [];
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
     private readonly HashSet<hkbModifier> exclusive = new(ReferenceEqualityComparer.Instance);
@@ -453,6 +466,11 @@ public sealed partial class BlenderPlayer
 
     internal static bool IsTree(hkbGenerator? node) =>
         node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator;
+
+    internal static bool TransfersMachine(BlenderPlayer old, hkbGenerator next) =>
+        !ReferenceEquals(old.SavedRoot, next) && ActiveGenerators.IndependentPair(next) &&
+        ActiveGenerators.IndependentPair(old.SavedRoot) && old.Machines is [var live] &&
+        ReferenceEquals(live.Saved, ActiveGenerators.NestedTarget(next));
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
@@ -602,6 +620,9 @@ public sealed partial class BlenderPlayer
             throw new NotSupportedException($"Expected a compass on {root.m_name}.");
         var top = (Branch)Visit(cyclic?.m_pBlenderGenerator ?? root, null, -1);
         if (cyclic != null) top = CyclicBlend.Wrap(cyclic, variables, top, --group);
+        if (owner is { ActiveTransitions: 0, DestinationTree: { } old } &&
+            machines is [var arm] && TransfersMachine(old, root))
+            arm.TakeOver(old);
         return new(top, modifiers, machines.ToArray(), owner) { SavedRoot = root };
     }
 
@@ -949,7 +970,7 @@ public sealed partial class BlenderPlayer
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
         {
-            if (live.Borrowed && arms[0].Live!.Player.DestinationMachine != live.Live)
+            if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.Live!.Player.RetainArm();
             if (PublishesMachineClock) live.Sync = live.Live!.Player.PublishedClock;
@@ -1292,7 +1313,7 @@ public sealed partial class BlenderPlayer
         {
             if (Parallel && Machines.Length == 0)
                 Machines = arms[1].Borrowed ? [arms[0].Live!] : [arms[0].Live!, arms[1].Live!];
-            else if (!Parallel && FirstLiveArm.Live != Machines.FirstOrDefault())
+            else if (!Parallel && !FirstLiveArm.Borrowed && FirstLiveArm.Live != Machines.FirstOrDefault())
                 Machines = FirstLiveArm.Live is { } live ? [live] : [];
             if (Machines.Length == 2 && Machines[0].Player.ActiveLeaves.Intersect(Machines[1].Player.ActiveLeaves).Any())
                 throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
@@ -1318,11 +1339,13 @@ public sealed partial class BlenderPlayer
     internal ModifierTracks Recompose(bool generateModifiers = false, bool controlsChanged = false,
         ReadOnlySpan<BoneTransform> characterPose = default)
     {
-        if (!controlsChanged && Machines.Length == 0 && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
+        if (!controlsChanged && Machines.Length == 0 && arms is not [{ Borrowed: true }] &&
+            !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
             return default;
         if (generateModifiers)
             foreach (var arm in arms)
                 if (!arm.Borrowed) arm.Controls = arm.Live?.Player.GenerateModifiers(characterPose) ?? default;
+                else if (!Parallel) arm.Controls = arm.Live!.Player.GeneratedTracks;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);

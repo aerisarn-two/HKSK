@@ -407,6 +407,22 @@ including the returns on rows 38, 124, 219, 318 and 409. `clocks` can
 show both weighted pose paths; `machine.controls` counts live controls.
 The eight `HitFrame` deliveries are animation events.
 
+Two distinct independent pairs can also keep the **first machine arm**
+alive while the second clip changes or stays shared. A direct arm can
+gain or lose a fixed-enabled latch. When both arms have wrappers the
+older wrapper drives the child delta; otherwise the sole wrapper wins,
+or the new blender for two direct arms. The last path sets suppression.
+The child may change state on the same event as its parent. This requires
+an unforced transfer with no previous parent fade still running.
+
+[spider-stances.json](cases/spider-stances.json) starts at `DefaultBehavior`.
+NonCombat, MeleeCombat and Spit use one `IdleLocomotionBehavior` through
+six stance changes. `Forward_Walk` updates once per row from 18 through
+204, including five changes while moving. The shared `IsAttackReady`
+latch turns on at 4 and 100 and off at 79 and 175. The outer
+`RootBehavior` also has a `combatStanceStart` edge back to its own state
+with a nested target; this case isolates the three blenders below it.
+
 A state can also use a bone switch with two machine arms. Both receive
 independent time steps even if the mask selects no bones. The override
 is the nested target, while the default supplies world and movement
@@ -1591,6 +1607,7 @@ when `/tmp` is a RAM filesystem.
 | `AE843B`, `AE9230`, `65237` | [Returning direct clips](native_machine.py): 192 schedules, 4,992 steps, 10,300 updates, 10,032 controls and 2,196 pose echoes exact. Two- and three-state cycles, capacities two and three, all four re-entry modes and three event masks. Peak visitor weight error 1.20e−7. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `AF1732`, `AF175D`, `C41730` | [Shared second clip under sibling machines](native_nested.py): 168 schedules, 6,552 steps, 14,208 clocks and visitor entries, 14,712 clip updates, 14,278 deliveries. One native generation per live control. All 792 two-parent records name the destination blender as delta parent; the source suppresses 264. Peak pose X error 4.77e−7. |
+| `AF7FEA`, `AF8154`, `AF175D` | [Transferred machine arms](native_nested.py): 448 schedules, 18,816 steps, 41,696 clocks and visitor entries, 43,456 clip updates, 39,376 deliveries, 9,344 latch writes. Checked the delta parent on 1,920 two-parent records. Peak pose X error 2.39e−7. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
@@ -1949,6 +1966,13 @@ resolves the target ID, stores the index at `AF7339` and consumes it at
 child's current **ID** to the source guard. Fades call `AF9570` at
 `AF7FEA` between parent exit and entry. Cuts defer the child exit until
 deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
+If both states reach the same live machine, `ACE720` can store the same
+descriptor index for both while retaining the first parent state on the
+descriptor itself. `AF8107` looks up the destination chain; `AF8154`
+calls `AF9520` on each still-active machine. After the parent's entry
+notifications this reissues the child's current entry and sets bit 0
+at `AF954D`. Neither the child's clock nor its active effects reset.
+The cut path skips both traversals.
 In 9,950 updates the child's mapped step differed from the parent's step.
 
 `ACE0D4` and `ACE10A` resolve machine and child to the same clock during
