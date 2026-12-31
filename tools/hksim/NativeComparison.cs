@@ -7717,6 +7717,7 @@ internal static class NativeComparison
         CollisionFilterCases(data.GetProperty("collisionFilters"), Check);
         TiltRayCases(data.GetProperty("tiltRays"), Check);
         PhantomContactCases(data.GetProperty("phantomContacts"), Check);
+        SweepCases(data.GetProperty("sweeps"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7745,7 +7746,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 694 : 672) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 697 : 675) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7911,6 +7912,51 @@ internal static class NativeComparison
                 check("54AC90 caster slots", registry[i].Handle ?? 0, target.Handle ?? 0, 0);
             }
             step++;
+        }
+    }
+
+    private static void SweepCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        static SweepBounds Box(JsonElement v) => new(V(v), V(v, 3));
+        foreach (var row in cases.EnumerateArray())
+        {
+            var g = row.GetProperty("grid");
+            AxisSweep<object> sweep = new(Box(row.GetProperty("bounds")), new(V(g[0]), V(g[1]), V(g[2])));
+            Dictionary<int, object> handles = [];
+            foreach (var op in row.GetProperty("ops").EnumerateArray())
+            {
+                var ids = op[1].Deserialize<int[]>()!;
+                List<SweepPair<object>> added = [], removed = [];
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    if (op[0].GetString() == "add") handles.Add(ids[i], new());
+                    var h = handles[ids[i]];
+                    switch (op[0].GetString())
+                    {
+                        case "add": added.AddRange(sweep.Add(h, Box(op[2][i])).Select(t => new SweepPair<object>(h, t))); break;
+                        case "remove": removed.AddRange(sweep.Remove(h).Select(t => new SweepPair<object>(h, t))); break;
+                        case "move": sweep.Move(h, Box(op[2][i]), added, removed); break;
+                        case "query": added.AddRange(sweep.Query(h).Select(t => new SweepPair<object>(h, t))); break;
+                        default: throw new InvalidDataException($"Unknown sweep operation {op}.");
+                    }
+                    if (op[3].GetArrayLength() > 0)
+                        for (int k = 0; k < 6; k++)
+                            check("C08250/C0A2F0 sweep endpoints", sweep.Endpoints(h)[k], op[3][i][k].GetInt32(), 0);
+                }
+                void Pairs(List<SweepPair<object>> actual, JsonElement expected)
+                {
+                    check("C11660/C0A2F0 sweep pairs", actual.Count, expected.GetArrayLength(), 0);
+                    for (int i = 0; i < actual.Count; i++)
+                        check("C11660/C0A2F0 sweep pairs", actual[i].Moving == handles[expected[i][0].GetInt32()] &&
+                            actual[i].Other == handles[expected[i][1].GetInt32()] ? 1 : 0, 1, 0);
+                }
+                Pairs(added, op[4]);
+                Pairs(removed, op[5]);
+                check("C09300 sweep slots", sweep.Count, op[6].GetArrayLength(), 0);
+                for (int i = 0; i < sweep.Count; i++)
+                    check("C09300 sweep slots", sweep[i] == handles[op[6][i].GetInt32()] ? 1 : 0, 1, 0);
+            }
         }
     }
 
