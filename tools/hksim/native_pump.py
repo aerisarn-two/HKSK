@@ -15,7 +15,12 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
         arena+i for i in (0, 0x300, 0x400, 0x500, 0x600, 0x800, 0x900, 0xa00, 0xf00))
     first, second, temp, tls = (arena+i for i in (0x1000, 0x2000, 0x3000, 0x6000))
     gs = u.reg_read(x.UC_X86_REG_GS_BASE)
-    u.mem_map(base+0x369a000, 4096)
+    # The stock AnimationData packer already owns this settings page.
+    page = base+0x369a000
+    own_page = not any(lo <= page <= hi for lo, hi, _ in u.mem_regions())
+    if own_page:
+        u.mem_map(page, 4096)
+    assert u.mem_read(page+0x278, 4) == bytes(4)
     u.reg_write(x.UC_X86_REG_GS_BASE, tls)
     put(tls+0x58, "Q", tls+0x100)
     put(tls+0x100, "Q", tls+0x200)
@@ -109,7 +114,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
         for hook in hooks:
             u.hook_del(hook)
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
-        u.mem_unmap(base+0x369a000, 4096)
+        if own_page:
+            u.mem_unmap(page, 4096)
         u.mem_unmap(arena, 0x9000)
 
 
