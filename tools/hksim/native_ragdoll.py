@@ -110,12 +110,23 @@ def decode(read, base, count):
     return [track(i) for i in range(4, 10)], fractions
 
 
-def transition(native, count, source, dest, weight, capture=False):
+def transition(native, count, source, dest, weight, capture=False, masks=None):
     t = Tracks(native, [[8, *IDENTITY[1:]]]*3)
     put = t.put
     def read(address, fmt):
         return struct.unpack("<"+fmt, t.u.mem_read(address, struct.calcsize("<"+fmt)))
     assert len(source) == len(dest) <= 8192
+    if masks:
+        def masked(data, bits):
+            data = bytearray(data)
+            start, = struct.unpack_from("<h", data, 0x34)
+            struct.pack_into("<I", data, start+144, bits)
+            return bytes(data)
+        source, dest = masked(source, masks[0]), masked(dest, masks[1])
+        # Distinguish the skeleton reference, scene memory and both clips.
+        put(CHARACTER+0x178, "QII", 0x13e000, 3, 3)
+        for i in range(3):
+            put(0x13e000+48*i, "12f", -1-i, *IDENTITY[1:])
     for i, data in enumerate((dest, source)):
         address = OUTPUT+0x100+0x2100*i
         put(INPUTS+8*i, "Q", address)
@@ -141,7 +152,19 @@ def transition(native, count, source, dest, weight, capture=False):
     if capture:
         # A first replacement reads the live character pose. 59969
         # saves the *next update's* value for subsequent generations.
-        assert replaced and weight == .25 and read(base+start, "f") == (6,)
+        assert replaced and weight == .25
+        rows = []
+        def publish(expected):
+            if not masks:
+                assert read(base+start, "f") == (expected,)
+                return
+            # B29D02 copies exactly 48*n bytes; the original validity survives.
+            assert read(previous+start+144, "I") == (masks[0],)
+            assert read(base+start+144, "I")[0] & 7 == (masks[0] | masks[1]) & 7
+            put(0x13d000+72, "QQ", CONTEXT, OUTPUT)
+            native.call(0xacdd80, 0, 0x13d000)
+            rows.append([read(base+start+48*i, "12f") for i in range(3)])
+        publish(6)
         t.graph([NODE])
         put(CHARACTER+0x170, "I", 3)
         put(NODE+0x70, "QII", 0x13f000, 0, 3)
@@ -152,8 +175,9 @@ def transition(native, count, source, dest, weight, capture=False):
             t.u.mem_write(previous, source)
             native.offset(0)
             native.call(0xb1b9c0, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
-            assert read(previous+start, "f") == (12,) and read(base+start, "f") == (expected,)
-        return
+            assert read(previous+start, "f") == (12,)
+            publish(expected)
+        return rows
     return bytes(t.u.mem_read(base, len(source))), dict(weight=weight, tracks=tracks, fractions=fractions,
                                                        replaced=replaced)
 
@@ -277,6 +301,9 @@ def transitions(native):
                   [a[0], b[0]], [a[2], b[2]], [b[1] | dict(mode=[0, 0, 0, 3])]]
         raw = [sample(native, count, g or [a[0] | dict(enable=False)], raw=True) for g in groups]
         transition(native, count, raw[2], raw[1], .25, capture=True)
+        for masks in product((1, 2, 3, 4, 5, 6, 15), repeat=2):
+            rows = transition(native, count, raw[2], raw[1], .25, capture=True, masks=masks)
+            yield dict(count=count, modifiers=[a[1], a[0]], masks=masks, published=rows)
         for i, j in product(range(len(groups)), repeat=2):
             layers = []
             data = raw[i]

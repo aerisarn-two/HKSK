@@ -1152,7 +1152,8 @@ public sealed class MotionPlayer
             var l = layers[i];
             if (l.SourcePose != null)
             {
-                if (valid?.Contains(false) == true) throw new NotSupportedException("Drive replacement requires a complete source pose.");
+                // B29D02 replaces 48 bytes per bone, not the following
+                // validity words. Only source-owned bones can contribute.
                 l.SourcePose.CopyTo(local, 0);
             }
             var pose = (l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();

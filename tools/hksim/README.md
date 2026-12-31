@@ -1111,8 +1111,13 @@ The synthetic checks cover 384 blends and 1,152 effect layers on 4, 33
 and 46 bones. Six runs combine the original Riekling `lip_dst`, `lip_th`
 (bone 75 only) and `mt_bleedout_end` splines with flag 8 clear. All 6,708
 validity decisions and published local transforms match Skyrim exactly.
-Use native clocks for sparse fades. Drive source replacement still
-requires a complete normal input.
+Use native clocks for sparse fades. During powered-to-rigid handoff,
+`B29D02` copies 48 bytes per bone from character memory, leaving the
+source validity bits intact. A source-only bone takes the scene value,
+a destination-only bone takes the clip value, and an unclaimed bone
+gets the skeleton reference at publication. The 49 nonempty mask pairs
+on three animation bones, at three ragdoll capacities, matched all 1,323
+published transforms across initial replacement, capture and reuse.
 
 On sparse normal inputs, a nonempty twist chain (`B2982F`), a valid
 Bethesda look-at with body bones (`BBF4E6`) and foot placement (`B0D2EA`)

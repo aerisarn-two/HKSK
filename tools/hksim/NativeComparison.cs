@@ -2482,7 +2482,58 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             int n = test.GetProperty("count").GetInt32();
-            if (test.TryGetProperty("blends", out var blends))
+            if (test.TryGetProperty("masks", out var masks))
+            {
+                var rig = new Skeleton { Name = "handoff", Bones = Enumerable.Range(0, 3).Select(i =>
+                    new Bone(i.ToString(), i - 1, BoneTransform.Identity with { Translation = new(-1-i, 0, 0) })).ToArray() };
+                var sm = new hkbStateMachine
+                {
+                    m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                    m_states = Modifiers(test).Select((m, i) => new hkbStateMachineStateInfo
+                    {
+                        m_enable = true, m_stateId = i,
+                        m_generator = new hkbModifierGenerator { m_modifier = m,
+                            m_generator = new hkbClipGenerator { m_name = i.ToString() } }
+                    }).ToArray()
+                };
+                sm.m_states[0].m_transitions = new() { m_transitions = [new()
+                {
+                    m_eventId = 1, m_toStateId = 1,
+                    m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 }
+                }] };
+                MotionClip Resolve(hkbClipGenerator g)
+                {
+                    int bits = masks[int.Parse(g.m_name)].GetInt32();
+                    var map = Enumerable.Range(0, 3).Where(i => (bits & (1 << i)) != 0).Select(i => (short)i).ToArray();
+                    return new(g.m_name, rig, new()
+                    {
+                        Duration = 1, TrackCount = map.Length, FrameCount = 1, FrameDuration = 1, TrackToBone = map,
+                        Transforms = Enumerable.Repeat(BoneTransform.Identity, map.Length).ToArray()
+                    });
+                }
+                var player = new MachinePlayer(sm, Variables.Empty, Resolve, int.Parse, ragdollBoneCount: n);
+                int step = 0;
+                foreach (var row in test.GetProperty("published").EnumerateArray())
+                {
+                    var memory = Enumerable.Repeat(BoneTransform.Identity with { Translation = new(8, 0, 0) }, 3).ToArray();
+                    memory[0] = memory[0] with { Translation = new(8 + step*4, 0, 0) };
+                    var frame = player.Step(.25f, step == 0 ? [1] : [], characterPose: memory);
+                    if (frame.FinalDrives?.ReplacedSourcePose != true)
+                        throw new InvalidDataException("Expected powered-to-rigid pose replacement.");
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var expected = Read(row[i]);
+                        if (frame.Pose.Local[i] != expected)
+                            throw new InvalidDataException($"Handoff {masks} step {step}/{i}: {frame.Pose.Local[i]} vs {expected}");
+                        check("59952 sparse handoff", frame.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                    }
+                    step++;
+                }
+            }
+            else if (test.TryGetProperty("blends", out var blends))
             {
                 ModifierTracks Child(JsonElement child) => new(RagdollControls.Generate(n, Modifiers(child)),
                     FootTrack(child.GetProperty("foot")));
@@ -3559,7 +3610,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 384 : 362) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 385 : 363) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
