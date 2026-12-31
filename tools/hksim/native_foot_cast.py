@@ -68,7 +68,7 @@ def provider(native, characters=(CHARACTER,)):
                 assert read(rcx, "I")[0] == 42
                 put(actor+0x28, "I", 2)
                 put(rdx, "Q", actor)
-            elif r == 0x1096df3:
+            elif r in (0x1096df3, 0x1054529):
                 index = (rcx-objects)//256
                 ray = u.reg_read(x.UC_X86_REG_R8)
                 hit = current["shapes"][index][2]
@@ -85,11 +85,11 @@ def provider(native, characters=(CHARACTER,)):
                     put(rdx+48+80, "Q", actor)
             else:
                 assert rcx == phantom
-                trace.append((-2, read(rdx, "3f4x3f8xI")))
+                trace.append((-2 if r == 0x1096bd0 else -3, read(rdx, "3f4x3f8xI")))
                 return
             u.reg_write(x.UC_X86_REG_RIP, at+size)
 
-        for r in (0x54b2ad, 0x1096df3, 0x54b0dd, 0x1096bd0):
+        for r in (0x54b2ad, 0x1096df3, 0x54b0dd, 0x1096bd0, 0x10542d0, 0x1054529):
             at = base+r
             hook = u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at)
             stack.callback(u.hook_del, hook)
@@ -103,11 +103,27 @@ def provider(native, characters=(CHARACTER,)):
             put(phantom+0x48, "B", 2 if spec["proxy"] else 0)
             put(phantom+0x4c, "I", spec["filter"])
             put(phantom+0x1a0, "QI", arena+0x2800, len(spec["shapes"]))
+            if "motion" in spec:
+                # The rigid controller's +350 points at a character object
+                # whose +20 is the hkpRigidBody. Its collidable starts at +20.
+                body = phantom
+                put(controller, "Q", base+0x1a89bf0)
+                put(controller+0x340, "Q8xQ", tables+0x180, proxy)
+                put(proxy+0x20, "Q", body)
+                put(body+0x40, "b7xB", -32, 1)
+                put(body+0x160, "B", spec["motion"])
+                put(body+0x90, "QI", arena+0x2800, len(spec["shapes"]))
             for j, (mask, transform, _) in enumerate(spec["shapes"]):
                 shape = objects+256*j
                 put(arena+0x2808+16*j, "Q", shape+32)
+                if "motion" in spec:
+                    agent = arena+0x2a00+64*j
+                    put(arena+0x2800+16*j, "Q", agent)
+                    pair = (body+32, shape+32)
+                    put(agent+24, "QQ", *(pair if j%2 else pair[::-1]))
+                    put(shape+32+0x24, "I", spec["keys"][j])
                 put(shape, "Q", tables)
-                put(shape+32, "Q8xQ", shape, shape+128)
+                put(shape+32, "Q8xQ", 0 if spec.get("missing") == j else shape, shape+128)
                 put(shape+32+0x2c, "I", mask)
                 put(shape+128, "16f", *(v for i in range(4) for v in (*transform[3*i:3*i+3], 0)))
 
@@ -130,13 +146,25 @@ def scene(k):
                 proxy=k%13 != 5, filter=source << 16 | 0x40ab, shapes=shapes, worldHit=hits[k%7])
 
 
-def casts(native):
+def rigid_scene(k):
+    spec = scene(k)
+    count = k%16 if k//16 % 2 else 5
+    spec.update(proxy=False, motion=(1, 4, 5)[k % 3], missing=k//3 % 17,
+                keys=[(k*7+3*j)%4 + (0x80000000 if j%5 == 2 else 0) for j in range(count)])
+    spec["shapes"] = (spec["shapes"]*3)[:count]
+    if k%4 == 1:
+        # Equal fractions with different normals expose the traversal order.
+        spec["shapes"] = [(1, t, (.375, (j+1, 0, 1))) for j, (_, t, _) in enumerate(spec["shapes"])]
+    return spec
+
+
+def casts(native, cases=scene):
     u, put = native.u, native.movement.put
     with provider(native) as (prepare, trace, cached, read):
         db = read(native.base+0x325bb88, "Q")[0]
         ptr = db+0x2900
         for k in range(720):
-            spec = scene(k)
+            spec = cases(k)
             prepare(spec)
             native.call(0x54ac90, db, CHARACTER)
             assert u.reg_read(x.UC_X86_REG_RAX) == cached

@@ -1890,7 +1890,7 @@ array for subsequent writers. The [driver comparison](native_scene_foot.py) runs
   Z-up poses, positive uniform world scale, independent legs, vertical
   offset, hip gain and supplied ray hits.
 
-For a registered NPC proxy, use `new SkyrimFootCaster(resolve).Cast`
+For a registered NPC controller, use `new SkyrimFootCaster(resolve).Cast`
 as the ray callback. `resolve` supplies a `FootRayScene` per ray. Skyrim
 installs `BGSFootIkRaycastInterfaceDB` at `54A7F6`; a cached character
 lookup (`54AC90`) still refreshes the actor, race and controller at
@@ -1900,20 +1900,28 @@ lookup (`54AC90`) still refreshes the actor, race and controller at
   the segment to Havok units and combines the controller's upper 16 bits
   with layer 43. `107CB70` sets the mask to `0x10002200E`.
 * Actor `+1F8` race bit 17 selects the world callback. Otherwise use
-  the type-2 phantom when available. Supply `null` for an unavailable
-  phantom and an empty collection for a phantom with no candidates.
-  A phantom miss does not retry the world.
+  the type-2 phantom or the type-1 rigid body when available. Supply
+  `null` for an unavailable target and an empty collection for a target
+  with no candidates. Neither local route retries the world on a miss.
 * Supply candidates in native sorted order. `1096BD0` walks backwards,
   filters each pair at `107C870`, casts in shape space, keeps the first
   equal fraction and rotates the closest normal back. Bit 14 vetoes a
   candidate even with group zero. Otherwise a zero group on either side
   bypasses the mask. Nonzero groups must differ and the layer must be
   1, 2, 3, 13, 17 or 32.
+* For a rigid controller set `FootRayScene.Rigid` to a `FootRigidContacts`
+  snapshot in linked-agent order. Supply the opposite collidable's unsigned
+  `+24` key and its shape (possibly null). `10542D0` reads the contacts in
+  forward order. For fixed bodies only (motion type 5), `C03870` first
+  sorts a copy using `C03A10`. Its swaps of equal keys can affect the
+  winning normal. Keep shapeless entries until after sorting. Replace
+  the snapshot when the underlying agents or their order change.
 * `54B11E` rejects a nonpositive world Z normal **after** reduction.
   An upward surface farther away cannot rescue that ray. `AnyHit`
   stays set across misses until `ClearHits()`. The fixture supplies
   handle resolution, an existing database entry, sorted candidate lists,
-  local shape hits and world hits. It excludes rigid-body controllers.
+  local shape hits and world hits. The rigid-body test supplies linked
+  contacts rather than discovering them in a physics world.
 
 `SceneFootDriver.ResolveCaster` tries the registered caster, the character's
 `+70` and then the world's `+148`. This is a lookup order, not a series
@@ -3107,6 +3115,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0680` → `B0A8D0`, `BCCD60` / `AECA70` → `AD2300` → `B27910` | [Live scene IK](native_manager.py): 24 paired schedules, 1,920 publications, 1,295 updates, 1,112 writer calls, 1,194 driver inputs, 1,005 solves (234 on reuse), 2,010 rays and 70 ungrounded events. Synchronous and job routes identical; 6,219 buffered and 5,711 published locals exact. |
 | `BC0680` → `AD2300` → `54AC90` → `54AF00` | [Live quadruped IK](native_scene_foot.py): 1,920 publications, 1,028 solves (462 shortened), 4,918 phantom traversals, 14,266 local shape queries, 3,758 world queries and 610 ungrounded events. All support points, normals, writer feedback, 17,685 buffered and 15,865 published locals exact. Synchronous and job routes identical. |
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
+| `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |

@@ -61,6 +61,9 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 8, 0x1098b80),
                                             ("bhkCharProxyController", 0x1a89578, 15, 0x10987c0),
                                             ("bhkCharProxyController", 0x1a89578, 16, 0x1098710),
+                                            ("bhkCharRigidBodyController", 0x1a89bf0, 8, 0x109b270),
+                                            ("bhkCharRigidBodyController", 0x1a89bf0, 15, 0x109aad0),
+                                            ("bhkCharRigidBodyController", 0x1a89bf0, 16, 0x109aa00),
                                             ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191c0d0, 1, 0x6b1ab0),
@@ -314,6 +317,8 @@ class Native:
                            (0x1096cf8, 0x107c870), (0x1096e86, 0xaa7180),
                            (0x54ad64, 0xce25f0), (0x54af42, 0x54b280), (0x54af67, 0x107cb70),
                            (0x54b03b, 0x1096bd0), (0x54b0ad, 0x10542d0), (0x54b2ad, 0x17ebe0),
+                           (0x109b2a2, 0xb98910), (0x109b2dc, 0xb98910), (0x10543ec, 0xc03870),
+                           (0xc0394f, 0xc03a10), (0x105443f, 0x107c870), (0x105458d, 0xaa7180),
                            (0x54b2f8, 0x675310), (0x1098b9c, 0xb9ddf0), (0xad565d, 0xad7f70),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
@@ -661,6 +666,7 @@ class Native:
                        (0x685000, 0x686000), (0x38c000, 0x38d000), (0x679000, 0x67a000),
                        (0x69b000, 0x69c000), (0xcc9000, 0xccc000),
                        (0x1096000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
+                       (0x109a000, 0x109c000), (0xc03000, 0xc04000),
                        (0x21a3000, 0x21a4000),
                        (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
@@ -1073,8 +1079,9 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
-    from native_foot_cast import casts
+    from native_foot_cast import casts, rigid_scene
     result["footCast"] = list(casts(native))
+    result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["footRoutes"] = list(solves(native, routes=True))
     assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))

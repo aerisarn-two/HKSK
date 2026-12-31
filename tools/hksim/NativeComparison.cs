@@ -7607,6 +7607,7 @@ internal static class NativeComparison
         FootDriverCases(data.GetProperty("footAlignment"), Check);
         FootDriverCases(data.GetProperty("footScale"), Check);
         FootCastCases(data.GetProperty("footCast"), Check);
+        FootCastCases(data.GetProperty("rigidFootCast"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
@@ -7634,7 +7635,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 681 : 659) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 682 : 660) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7743,10 +7744,20 @@ internal static class NativeComparison
                     return Hit(s[2]);
                 });
         }).ToArray();
+        FootRigidContacts? rigid = null;
+        if (row.TryGetProperty("motion", out var motion))
+        {
+            var keys = row.GetProperty("keys");
+            int missing = row.GetProperty("missing").GetInt32();
+            rigid = new(bodies.Select((body, j) => new FootRayContact(keys[j].GetUInt32(), j == missing ? null : body)),
+                motion.GetInt32() == 5);
+        }
         return new(row.GetProperty("race").Deserialize<uint?>() ?? 0, row.GetProperty("filter").GetUInt32(),
             row.GetProperty("proxy").GetBoolean() ? bodies : null,
-            row.GetProperty("world").GetBoolean() ? _ => Hit(row.GetProperty("worldHit")) : null);
+            row.GetProperty("world").GetBoolean() ? _ => Hit(row.GetProperty("worldHit")) : null) { Rigid = rigid };
     }
+
+    private static int QueryTarget(SkyrimFootCaster caster) => caster.UsedPhantom ? -2 : caster.UsedRigid ? -3 : -1;
 
     private static void FootCastCases(JsonElement cases, Action<string, double, double, double> check)
     {
@@ -7763,13 +7774,14 @@ internal static class NativeComparison
                 var expected = new FootRay(V(call[1]), V(call[1], 3), call[1][6].GetUInt32());
                 if (target != call[0].GetInt32() || ray != expected)
                     throw new InvalidDataException($"Foot cast {index}:{n} {target} {ray} vs {call}.");
-                check("1096BD0 foot candidates", target, call[0].GetInt32(), 0);
+                check(caster.UsedRigid ? "10542D0 rigid contacts" : "1096BD0 foot candidates",
+                    target, call[0].GetInt32(), 0);
             }
             int visits = 0;
             scene = RayScene(row, (id, segment) => Visit(++visits, id, segment));
             var ray = row.GetProperty("ray");
             var hit = caster.Cast(new(V(ray), V(ray, 3), row.GetProperty("mask").Deserialize<uint?>()));
-            if (caster.LastQuery is { } query) Visit(0, caster.UsedPhantom ? -2 : -1, query);
+            if (caster.LastQuery is { } query) Visit(0, QueryTarget(caster), query);
             var result = row.GetProperty("hit");
             FootRayHit? expected = result.ValueKind == JsonValueKind.Null ? null : new(result[0].GetSingle(), V(result, 1));
             if (hit != expected || visits + (caster.LastQuery.HasValue ? 1 : 0) != trace.GetArrayLength())
@@ -7784,7 +7796,7 @@ internal static class NativeComparison
         int next = visits.Count;
         var hit = caster.Cast(ray);
         if (caster.LastQuery is { } query)
-            visits.Insert(next, (caster.UsedPhantom ? -2 : -1, query));
+            visits.Insert(next, (QueryTarget(caster), query));
         return hit;
     }
 

@@ -3,24 +3,67 @@ using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
-/// <summary>One sorted phantom candidate. The shape receives a local
+/// <summary>One collision candidate. The shape receives a local
 /// Havok-space segment and returns a shape-local normal.</summary>
 public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay, FootRayHit?> Cast);
 
-/// <summary>Loaded NPC proxy data resolved for each ray. Null Phantom means
+/// <summary>One collision agent's opposite collidable. Keep shapeless entries
+/// in the input: Skyrim skips them only after ordering the contacts.</summary>
+public readonly record struct FootRayContact(uint SortKey, FootRayShape? Shape);
+
+/// <summary>Snapshot of a rigid controller's linked contacts in agent order.
+/// SortKey is the unsigned word at the other collidable's +24.</summary>
+public sealed class FootRigidContacts
+{
+    internal readonly FootRayContact[] Ordered;
+
+    public FootRigidContacts(IEnumerable<FootRayContact> contacts, bool fixedBody)
+    {
+        Ordered = contacts.ToArray();
+        if (fixedBody && Ordered.Length > 1) Sort(0, Ordered.Length-1);
+    }
+
+    // C03870 copies the array. Only motion type 5 calls C03A10. Its
+    // equal-key swaps determine which equal-distance normal survives.
+    private void Sort(int first, int last)
+    {
+        while (first < last)
+        {
+            int i = first, j = last;
+            uint pivot = Ordered[first + (last-first)/2].SortKey;
+            do
+            {
+                while (Ordered[i].SortKey < pivot) i++;
+                while (Ordered[j].SortKey > pivot) j--;
+                if (i > j) break;
+                (Ordered[i], Ordered[j]) = (Ordered[j], Ordered[i]);
+                i++;
+                j--;
+            } while (i <= j);
+            if (first < j) Sort(first, j);
+            first = i;
+        }
+    }
+}
+
+/// <summary>Loaded NPC data resolved for each ray. Null Phantom means
 /// no suitable type-2 phantom. An empty phantom is still a valid cast target.
 /// The world query receives Havok coordinates and Skyrim's layer-43 filter.</summary>
 public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOnlyList<FootRayShape>? Phantom,
-    Func<FootRay, FootRayHit?>? World);
+    Func<FootRay, FootRayHit?>? World)
+{
+    public FootRigidContacts? Rigid { get; init; }
+}
 
-/// <summary>54AC90 / 54AF00: a registered CachedRaycastData for an NPC proxy.
-/// Pass Cast to SceneFootBinding. Supply already sorted broadphase candidates.</summary>
+/// <summary>54AC90 / 54AF00: a registered CachedRaycastData for an NPC.
+/// Pass Cast to SceneFootBinding. Supply sorted phantom candidates or rigid contacts.</summary>
 public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
 {
     public const ulong LayerMask = 0x10002200e;
     public bool AnyHit { get; private set; }
     public FootRay? LastQuery { get; private set; }
     public bool UsedPhantom { get; private set; }
+    public bool UsedRigid { get; private set; }
     public void ClearHits() => AnyHit = false;
 
     public FootRayHit? Cast(FootRay ray)
@@ -30,9 +73,24 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         // controller group and race on every call, even on a DB cache hit.
         uint filter = (scene.ControllerFilter & 0xffff0000) | 43;
         var segment = new FootRay(ray.From * CharacterJump.ToHavok, ray.To * CharacterJump.ToHavok, filter);
-        UsedPhantom = (scene.RaceFlags & (1 << 17)) == 0 && scene.Phantom != null;
-        LastQuery = UsedPhantom || scene.World != null ? segment : null;
-        var result = UsedPhantom ? CastPhantom(segment, scene.Phantom!) : scene.World?.Invoke(segment);
+        bool local = (scene.RaceFlags & (1 << 17)) == 0;
+        UsedPhantom = local && scene.Phantom != null;
+        UsedRigid = local && !UsedPhantom && scene.Rigid != null;
+        LastQuery = UsedPhantom || UsedRigid || scene.World != null ? segment : null;
+        FootRayHit? result = null;
+        if (UsedPhantom)
+        {
+            // 1096BD0 iterates backwards, keeping the first tie.
+            for (int i = scene.Phantom!.Count - 1; i >= 0; i--)
+                Consider(segment, scene.Phantom[i], ref result);
+        }
+        else if (UsedRigid)
+        {
+            // 1054410 visits the temporary agent list in forward order.
+            foreach (var contact in scene.Rigid!.Ordered)
+                if (contact.Shape != null) Consider(segment, contact.Shape, ref result);
+        }
+        else result = scene.World?.Invoke(segment);
         // 54B11E tests the closest hit, not each candidate. There is no
         // second pass for an upward-facing surface behind a rejected one.
         if (result is not { } hit || !(hit.Normal.Z > 0)) return null;
@@ -50,22 +108,15 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         return group != target && (LayerMask & (1UL << (int)(other & 63))) != 0;
     }
 
-    private static FootRayHit? CastPhantom(FootRay ray, IReadOnlyList<FootRayShape> shapes)
+    private static void Consider(FootRay ray, FootRayShape shape, ref FootRayHit? best)
     {
-        FootRayHit? best = null;
-        // 1096BD0 iterates backwards, keeping the first tie.
-        for (int i = shapes.Count - 1; i >= 0; i--)
-        {
-            var shape = shapes[i];
-            if (!Accept(ray.Filter!.Value, shape.Filter)) continue;
-            var frame = shape.Transform;
-            ProxyStep.CheckFrame(frame);
-            var inverse = Matrix4x4.Transpose(frame);
-            Vector3 Local(Vector3 p) => MovementArbiter.Rotate(p - frame.Translation, inverse);
-            if (shape.Cast(new(Local(ray.From), Local(ray.To), ray.Filter)) is not { } hit ||
-                best is { } prior && hit.Fraction >= prior.Fraction) continue;
-            best = new(hit.Fraction, MovementArbiter.Rotate(hit.Normal, frame));
-        }
-        return best;
+        if (!Accept(ray.Filter!.Value, shape.Filter)) return;
+        var frame = shape.Transform;
+        ProxyStep.CheckFrame(frame);
+        var inverse = Matrix4x4.Transpose(frame);
+        Vector3 Local(Vector3 p) => MovementArbiter.Rotate(p - frame.Translation, inverse);
+        if (shape.Cast(new(Local(ray.From), Local(ray.To), ray.Filter)) is not { } hit ||
+            best is { } prior && hit.Fraction >= prior.Fraction) return;
+        best = new(hit.Fraction, MovementArbiter.Rotate(hit.Normal, frame));
     }
 }
