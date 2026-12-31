@@ -207,3 +207,85 @@ def targets(native, cases=None):
         finally:
             u.hook_del(hook)
             u.mem_unmap(local, 4096)
+
+
+def modifiers(native):
+    """Run the actual modifier's activate, update and modify slots over dense local poses."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
+    from native_machine import STUB, HEAP
+    with scene(native) as (_, _, caster, read, calls, hits):
+        cursor = read(STUB+32, "Q")[0]
+        for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
+                (1, 2), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
+            local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
+                                  ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
+            if rotated:
+                local[0] = [*IDENTITY[:4], 0, 0, .6, .8, *IDENTITY[8:]]
+                for j in range(count):
+                    local[1+j*3][4:8] = [.2, .4, .4, .8]
+                    local[2+j*3][4:8] = [0, -.6, 0, .8]
+                    local[3+j*3][4:8] = [0, .6, 0, .8]
+            reference = [b.copy() for b in local]
+            size = len(local)
+            t = Tracks(native, local)
+            put = t.put
+            put(STUB+32, "Q", HEAP+0x8000)
+            node, rig = 0x13b000, CHARACTER+0x140
+            legs = node+512
+            put(rig+24, "Qii", node+1536, size, size)
+            put(node+1536, f"{size}h", *[-1, 0, 1, 2, 0, 4, 5][:size])
+            put(rig+48, "i", size)
+            put(CHARACTER+0x60, "Q", node+2048)
+            put(node+2064, "4f", 0, 0, 1, 0)
+            put(CHARACTER+0x70, "Q", caster)
+            put(CHARACTER+0x140, "Q", node+2304)
+            put(node+2304+48, "4f", 0, 0, 1, 0)
+            put(node, "Q", native.base+0x19e0558)
+            gains = [gain, .75, .3, 1, .5, .15, feedback, .25, 0, 0, 12, gain]
+            control = [.4, .25, .6, .9, .8, .35, .15, .65, 0, 0, 30, .62]
+            put(node+0x50, "12fQii3f", *gains, legs, count, count, 16, 12, 0)
+            put(node+0xc4, "I", 34)
+            put(node+0xd0, "fBBB", 1, tracked, lock, not lock)
+            for j in range(count):
+                leg = legs+j*160
+                put(leg+48, "4f", 0, 0, 0, 1)
+                put(leg+64, "8fi", 1, 0, 0, 0, 0, 1, -4, 0, -1)
+                put(leg+112, "8f3h", 10, 16, 60, -10, 179, 0, 0, 65, 1+j*3, 2+j*3, 3+j*3)
+            native.call(0xb0aee0, node, CONTEXT)
+            rows = []
+            for i, offset in enumerate((0, 0, 2, 1, 0, -1, 0, .5, 0, 0, 0, 0, .031, -.64, 0, 0)):
+                world = [i*.5, -1, .25, *IDENTITY[3:]]
+                if rotated:
+                    world[4:8] = (.2, .4, .4, .8) if i >= 8 else (0, 0, .6, .8)
+                for j in range(count):
+                    local[3+j*3][2] = -7 + (7 if i in (5, 6, 10) else 0)
+                    if rotated:
+                        local[3+j*3][4:8] = [-.6, 0, 0, .8] if i % 2 else [0, .6, 0, .8]
+                t.output(OUTPUT, [world, IDENTITY, *local])
+                # Move tracks 0–2 beyond the extended header before inserting track 11.
+                fraction = (None, .2, .2, .6, .4, 1, 1, 0)[i % 8]
+                p = OUTPUT + 16
+                if fraction is not None:
+                    length = 96 + size*48 + 16
+                    native.u.mem_write(p+208, bytes(native.u.mem_read(p+64, length)))
+                    native.u.mem_write(p+64, bytes(144))
+                    put(p, "II", 208+length+48, 12)
+                    for j in range(3):
+                        put(p+20+j*16, "h", 208+j*48)
+                    put(p+192, "hhhhfBB", 1, 1, 208+length, 48, fraction, 0, 0)
+                    put(p+208+length, "12f", *control)
+                hits[:] = [None if (i+j) % 4 == 2 else (.25+j*.4, (0, .6, .8)) for j in range(count)]
+                hits[:] = [h for hit in hits for h in (hit, None)]
+                calls.clear()
+                step = dt if i < 12 else (0, .04, .0167, .001)[i-12]
+                limits = [65 if i < 12 else (0, 10.1, 180, 45)[(i+j) % 4] for j in range(count)]
+                native.call(0xb0b0a0, node, CONTEXT, xmm2=step)
+                put(node+0xc0, "f", offset)
+                for j, limit in enumerate(limits):
+                    put(legs+140+j*160, "f", limit)
+                native.call(0xb0b670, node, CONTEXT, OUTPUT)
+                rows.append([world, [list(b) for b in local], offset, hits.copy(), calls.copy(),
+                             read(node+156, "f")[0], [read(legs+136+j*160, "f10xBB") for j in range(count)],
+                             [read(p+read(p+20,"h")[0]+48*j, "12f") for j in range(size+2)], step, limits, fraction])
+            yield [count, lock, gains, reference, rows, tracked, control]
+        put(STUB+32, "Q", cursor)

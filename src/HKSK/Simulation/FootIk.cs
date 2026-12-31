@@ -1,0 +1,165 @@
+using System.Numerics;
+using HKFBX.Model;
+using HKX2;
+using static HKSK.Simulation.RagdollMapper;
+using static HKSK.Simulation.FootPlacement;
+
+namespace HKSK.Simulation;
+
+public readonly record struct FootResult(float VerticalError, bool Hit, bool Planted);
+public sealed record FootFrame(BoneTransform World, float Error, FootResult[] Legs);
+
+/// <summary>One activation of a dense, Z-up hkbFootIkModifier with independent legs.</summary>
+public sealed class FootIk
+{
+    private const float Radians = MathF.PI / 180;
+    private readonly Skeleton rig;
+    private readonly hkbFootIkModifier node;
+    private readonly FootPlant[] plants;
+    private readonly Quaternion[] previous;
+    private readonly float[] errors;
+    private bool initialized;
+    private float lastFraction;
+
+    public FootIk(Skeleton rig, hkbFootIkModifier node)
+    {
+        this.rig = rig;
+        this.node = node;
+        int n = node.m_legs.Count;
+        if (n is < 1 or > 2 || node.m_gains.m_hipOrientationGain != 0 ||
+            node.m_gains.m_alignWorldFromModelGain != 0 || rig.Bones.Where((b, i) =>
+                b.ParentIndex >= i || b.ParentIndex < -1).Any())
+            throw new NotSupportedException($"Expected one or two direct legs and fixed upright gains on {node.m_name}.");
+        var used = new HashSet<int>();
+        plants = new FootPlant[n];
+        previous = new Quaternion[n];
+        errors = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            var l = node.m_legs[i];
+            int h = l.m_hipIndex, k = l.m_kneeIndex, a = l.m_ankleIndex;
+            if (h < 0 || k <= h || a <= k || a >= rig.Count || l.m_isOriginalAnkleTransformMSSet ||
+                rig.Bones[a].ParentIndex != k || rig.Bones[k].ParentIndex != h ||
+                !used.Add(h) || !used.Add(k) || !used.Add(a))
+                throw new NotSupportedException($"Invalid or shared leg {i} on {node.m_name}.");
+            plants[i] = new(new(Xyz(l.m_footEndLS), Vector3.UnitZ, Vector3.UnitZ, node.m_originalGroundHeightMS,
+                l.m_footPlantedAnkleHeightMS, l.m_footRaisedAnkleHeightMS, l.m_maxAnkleHeightMS,
+                l.m_minAnkleHeightMS, node.m_raycastDistanceUp, node.m_raycastDistanceDown, node.m_lockFeetWhenPlanted));
+        }
+        foreach (var l in node.m_legs)
+            for (int p = rig.Bones[l.m_hipIndex].ParentIndex; p >= 0; p = rig.Bones[p].ParentIndex)
+                if (used.Contains(p)) throw new NotSupportedException("Expected independent foot chains.");
+    }
+
+    private static Vector3 Xyz(Vector4 v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>Apply to a private local pose. Delta is the last update's mapped step.</summary>
+    public FootFrame Generate(Span<BoneTransform> local, BoneTransform world, float delta,
+        float offset, ReadOnlySpan<float> ankleLimits, Func<FootRay, FootRayHit?> cast, FootControlTrack? track = null)
+    {
+        if (world.Scale != Vector3.One || local.Length != rig.Count || ankleLimits.Length != plants.Length)
+            throw new NotSupportedException("Expected rigid world, dense pose and one angle limit per foot.");
+        var g = node.m_gains;
+        // B0BA19: a partial track only enables the probes while its fraction rises.
+        float fraction = node.m_useTrackData ? 0 : 1;
+        if (node.m_useTrackData && track is { Fraction: > 0 })
+        {
+            var v = track.Gains;
+            if (v.Length != 12 || v[8] != 0 || v[9] != 0)
+                throw new NotSupportedException("Expected twelve gains without world alignment or hip orientation.");
+            fraction = track.Fraction;
+            g = new()
+            {
+                m_onOffGain = v[0], m_groundAscendingGain = v[1], m_groundDescendingGain = v[2],
+                m_footPlantedGain = v[3], m_footRaisedGain = v[4], m_footUnlockGain = v[5],
+                m_worldFromModelFeedbackGain = v[6], m_errorUpDownBias = v[7], m_ankleOrientationGain = v[11]
+            };
+        }
+        bool enabled = fraction == 1 || fraction > lastFraction;
+        lastFraction = fraction;
+        float Gain(float v) => v == 1 ? 1 : Math.Clamp(v * delta * 30, 0, 1);
+        var gains = new FootGains(Gain(g.m_onOffGain), Gain(g.m_groundAscendingGain), Gain(g.m_groundDescendingGain),
+            Gain(g.m_footPlantedGain), Gain(g.m_footRaisedGain), Gain(g.m_footUnlockGain));
+        float bias = g.m_errorUpDownBias;
+        float error = (1 - bias) * errors.Max() + bias * errors.Min();
+        var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
+        world = world with { Translation = world.Translation + up * (error * Gain(g.m_worldFromModelFeedbackGain)) };
+        local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
+        var model = new BoneTransform[local.Length];
+        for (int i = 0; i < model.Length; i++)
+        {
+            int parent = rig.Bones[i].ParentIndex;
+            var b = local[i];
+            if (b.Scale != Vector3.One) throw new NotSupportedException("Expected a unit-scale skeleton.");
+            model[i] = parent < 0 ? b : new(model[parent].Translation + Rotate(b.Translation, model[parent].Rotation),
+                Multiply(model[parent].Rotation, b.Rotation), Vector3.One);
+        }
+        var results = new FootResult[plants.Length];
+        for (int i = 0; i < plants.Length; i++)
+        {
+            var l = node.m_legs[i];
+            int h = l.m_hipIndex, k = l.m_kneeIndex, a = l.m_ankleIndex;
+            var leg = new FootLeg(model[h], model[k], model[a]);
+            plants[i].Offset(offset);
+            FootTarget target;
+            try
+            {
+                target = plants[i].Step(world, model[a], model[a], gains, enabled, node.m_collisionFilterInfo, cast, up);
+            }
+            finally { plants[i].Offset(-offset); }
+            errors[i] = target.Hit ? target.VerticalError + offset : 0;
+            results[i] = new(errors[i], target.Hit, model[a].Translation.Z < l.m_footPlantedAnkleHeightMS);
+            if (target.Position.HasValue)
+            {
+                var solved = leg.Solve(target, local[a].Translation, Xyz(l.m_kneeAxisLS),
+                    (float)Math.Cos(l.m_maxKneeAngleDegrees * Radians), (float)Math.Cos(l.m_minKneeAngleDegrees * Radians),
+                    out local[k]);
+                int parent = rig.Bones[h].ParentIndex;
+                local[h] = parent < 0 ? solved.Hip : Relative(model[parent], solved.Hip);
+                local[a] = Relative(solved.Knee, solved.Ankle);
+            }
+            var q = local[a].Rotation;
+            if (initialized) q = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
+            previous[i] = Limit(q, rig.Bones[a].ReferencePose.Rotation, ankleLimits[i]);
+            local[a] = local[a] with { Rotation = previous[i] };
+        }
+        initialized = true;
+        return new(world, error, results);
+    }
+
+    private static BoneTransform Relative(BoneTransform parent, BoneTransform child)
+    {
+        var q = Quaternion.Conjugate(parent.Rotation);
+        return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q), Multiply(q, child.Rotation), Vector3.One);
+    }
+
+    private static float Dot4(Quaternion a, Quaternion b) =>
+        (a.X*b.X + a.Z*b.Z) + (a.Y*b.Y + a.W*b.W);
+
+    private static Quaternion Slerp(Quaternion a, Quaternion b, float t)
+    {
+        float dot = Dot4(a, b);
+        float sign = dot < 0 ? -1 : 1;
+        dot = Math.Abs(dot);
+        if (dot >= .999f) return MotionClip.Unit(a * (1-t) + b * (sign*t));
+        float angle = (float)Math.Acos(dot), part = angle*t;
+        float inv = 1 / MathF.Sqrt(1 - dot*dot);
+        return MotionClip.Unit(a * ((float)Math.Sin(angle-part)*inv) + b * ((float)Math.Sin(part)*inv*sign));
+    }
+
+    private static Quaternion Limit(Quaternion q, Quaternion reference, float degrees)
+    {
+        float w = Dot4(q, reference);
+        float angle = degrees * Radians;
+        if (2 * (float)Math.Acos(Math.Clamp(w, -1, 1)) <= angle) return q;
+        var x = new Vector3(q.X, q.Y, q.Z);
+        var y = new Vector3(reference.X, reference.Y, reference.Z);
+        var axis = Cross(x, y) + x * reference.W - y * q.W;
+        float square = Dot(axis, axis);
+        if (MathF.Sqrt(square) <= 1.1920929e-7f) return q;
+        axis *= ReciprocalRoot(square);
+        if (w < 0) axis = -axis;
+        var limit = new Quaternion(axis * (float)Math.Sin(angle*.5f), (float)Math.Cos(angle*.5f));
+        return Multiply(reference, limit);
+    }
+}

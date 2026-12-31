@@ -684,6 +684,7 @@ also require Python `lz4`. No game code is shipped.
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
+| `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `AF0820`, `AA4EE0` | 192 modifier schedules, 3,072 world and aggregate feedback samples, 4,608 leg results, 6,912 rays and 16,896 local transforms exact. Includes tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 
 Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,

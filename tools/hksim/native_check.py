@@ -78,6 +78,7 @@ class Native:
             ("hkbTwistModifier", 0x19e21d8, 0xb194d0, 0xad21e0, 0xb195a0),
             ("hkbKeyframeBonesModifier", 0x19e1648, 0xb16150, 0xad21e0, 0xad20e0),
             ("hkbGetUpModifier", 0x19e0830, 0xb0fe50, 0xb0fe70, 0xad20e0),
+            ("hkbFootIkModifier", 0x19e0558, 0xb0aee0, 0xb0b0a0, 0xb0b2b0),
             ("BSRagdollContactListenerModifier", 0x1a03038, 0xbb1fa0, 0xbb2370, 0xbb1fc0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
         ):
@@ -175,6 +176,7 @@ class Native:
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
                            (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
                            (0xb0d574, 0xa9dd40), (0xa9e219, 0xaa0a10), (0xa9e2f4, 0x3fa250),
+                           (0xb0ba72, 0xb0d360), (0xb0c563, 0xaa4ee0), (0xb0b9ed, 0xaf0820),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
@@ -271,7 +273,7 @@ class Native:
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),
-                       (0x3fa000, 0x3fb000), (0x185f000, 0x1860000),
+                       (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
@@ -283,7 +285,7 @@ class Native:
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
-                       (0xb07000, 0xb0b000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xb07000, 0xb0e000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0xae2000, 0xae6000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
@@ -314,7 +316,7 @@ class Native:
                        (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
-                       (0xaa6000, 0xaa8000), (0xad7000, 0xad9000), (0xadc000, 0xadd000),
+                       (0xaa6000, 0xaa8000), (0xad6000, 0xad9000), (0xadc000, 0xadd000),
                        (0xbf1000, 0xbf5000), (0x183d000, 0x183e000), (0xbec000, 0xbee000),
                        (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
                        (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
@@ -500,6 +502,7 @@ if __name__ == "__main__":
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
+    result["footModifiers"] = list(native_foot.modifiers(native))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)
         with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:

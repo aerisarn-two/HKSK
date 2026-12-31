@@ -2339,6 +2339,7 @@ internal static class NativeComparison
             }
         }
         FootTargets(data.GetProperty("footTargets").EnumerateArray(), Check);
+        FootModifiers(data.GetProperty("footModifiers"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -2364,8 +2365,77 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 266 : 256) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 270 : 260) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static void FootModifiers(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        foreach (var spec in cases.EnumerateArray())
+        {
+            int count = spec[0].GetInt32();
+            var g = spec[2].Deserialize<float[]>()!;
+            var node = new hkbFootIkModifier
+            {
+                m_legs = [], m_lockFeetWhenPlanted = spec[1].GetBoolean(), m_useCharacterUpVector = !spec[1].GetBoolean(),
+                m_useTrackData = spec[5].GetBoolean(),
+                m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34,
+                m_gains = new()
+                {
+                    m_onOffGain = g[0], m_groundAscendingGain = g[1], m_groundDescendingGain = g[2],
+                    m_footPlantedGain = g[3], m_footRaisedGain = g[4], m_footUnlockGain = g[5],
+                    m_worldFromModelFeedbackGain = g[6], m_errorUpDownBias = g[7], m_maxKneeAngleDifference = g[10],
+                    m_ankleOrientationGain = g[11]
+                }
+            };
+            for (int j = 0; j < count; j++)
+                node.m_legs.Add(new()
+                {
+                    m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
+                    m_footEndLS = new(0, 1, -4, 0), m_kneeAxisLS = new(1, 0, 0, 0),
+                    m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
+                    m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179
+                });
+            int[] parents = [-1, 0, 1, 2, 0, 4, 5];
+            var rig = new Skeleton { Name = "foot", Bones = [.. parents.Take(count*3+1)
+                .Select((p, i) => new Bone(i.ToString(), p, Read(spec[3][i])))] };
+            var ik = new FootIk(rig, node);
+            foreach (var row in spec[4].EnumerateArray())
+            {
+                int calls = 0;
+                FootRayHit? Cast(FootRay ray)
+                {
+                    var args = row[4][calls];
+                    if (ray.Filter != args[2].GetUInt32() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                        throw new InvalidDataException($"Modifier query {calls}: {ray} vs {args}.");
+                    var hit = row[3][calls++];
+                    return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
+                }
+                var pose = row[1].EnumerateArray().Select(Read).ToArray();
+                var result = ik.Generate(pose, Read(row[0]), row[8].GetSingle(), row[2].GetSingle(),
+                    row[9].Deserialize<float[]>()!, Cast, row[10].ValueKind == JsonValueKind.Null ? null :
+                        new FootControlTrack(spec[6].Deserialize<float[]>()!, row[10].GetSingle()));
+                if (calls != row[4].GetArrayLength() || result.World != Read(row[7][0]) || result.Error != row[5].GetSingle())
+                    throw new InvalidDataException($"Foot feedback: {result} vs {row}.");
+                check("B0B670 foot feedback", result.Error, row[5].GetSingle(), 0);
+                for (int j = 0; j < count; j++)
+                {
+                    var leg = row[6][j];
+                    if (result.Legs[j] != new FootResult(leg[0].GetSingle(), leg[1].GetInt32() != 0, leg[2].GetInt32() != 0))
+                        throw new InvalidDataException($"Leg feedback {result.Legs[j]} vs {leg}.");
+                    check("B0B670 leg feedback", result.Legs[j].VerticalError, leg[0].GetSingle(), 0);
+                }
+                for (int j = 0; j < pose.Length; j++)
+                {
+                    var expected = Read(row[7][2+j]);
+                    check("B0B670 local position", Vector3.Distance(pose[j].Translation, expected.Translation), 0, 0);
+                    check("B0B670 local rotation", (pose[j].Rotation - expected.Rotation).Length(), 0, 0);
+                    if (pose[j] != expected)
+                        throw new InvalidDataException($"Foot pose {j} {pose[j]} vs {expected} for {row}.");
+                }
+            }
+        }
     }
 
     public static int FootBank()

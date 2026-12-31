@@ -524,6 +524,26 @@ target using 57009's weighted dot product. The routine reconstructs the
 knee through the new hip and applies the ankle override last. A capped
 or partially weighted solve can leave the ankle short of the target.
 
+`FootIk` owns the plants and previous local ankle rotations for one
+activation of `hkbFootIkModifier`. `Generate` modifies a private, dense
+local pose and returns the private world track and leg feedback. Supply
+the last mapped update delta, the bound vertical offset, one ankle limit
+in degrees per leg and a world-space ray callback. The offset moves the
+root before sampling the ankles. The world feedback uses the **previous**
+generation's leg errors, mixing maximum and minimum by `errorUpDownBias`.
+The returned leg errors, hits and planted bits are current.
+
+At `B0B842` track 11 overrides the gains only if requested and its
+fraction is positive. Full weight enables the probes; a partial weight
+enables them only while increasing. A missing required track gives zero
+weight. `AF0820` clamps `gain * delta * 30` to [0,1], except that the
+caller preserves exact unit gains even at zero delta. Unlike direct
+57005 calls, `B0C063`–`B0C101` leave the knee change cap at the solver
+input default. The ankle limit is relative to the reference local pose,
+after interpolation from the previous result. This path requires one or
+two independent direct legs, unit scale, Z-up character and scene axes,
+no original ankle override, and zero hip and world alignment gains.
+
 #### Ragdoll control tracks
 
 `RagdollControls.Generate` runs an ordered list on fresh tracks. In machine

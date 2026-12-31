@@ -32,6 +32,7 @@ def allocator(native):
             origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
             twist = length == 144 and origin == 0xb196ca
+            foot = length == 240 and origin == 0xb0d567
             # 59575: matching utility, temporary clip clone and dense
             # generator output from 58472 via the AA3A10 header.
             matching = (origin, length) in ((0xb0446c, 48), (0xae87aa, 272),
@@ -39,7 +40,7 @@ def allocator(native):
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
             pointer_map = length == 2048 and origin == 0xaa6d81
-            if pointer_map or listener or matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if pointer_map or listener or matching or twist or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

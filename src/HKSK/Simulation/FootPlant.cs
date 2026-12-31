@@ -19,6 +19,14 @@ public readonly record struct FootTarget(Vector3? Position, Quaternion Rotation,
 /// <summary>Persistent AE 56977 placement state for one leg. Step once per generation.</summary>
 public sealed class FootPlant(FootSetup setup)
 {
+    private float groundHeight = setup.Ground, minimum = setup.Minimum, maximum = setup.Maximum;
+    internal void Offset(float delta)
+    {
+        groundHeight += delta;
+        minimum += delta;
+        maximum += delta;
+    }
+
     private float weight;
     private Vector3 normal = setup.WorldUp;
     public float PreviousHeight { get; private set; }
@@ -36,7 +44,11 @@ public sealed class FootPlant(FootSetup setup)
     /// <param name="filter">Optional collision filter.</param>
     /// <param name="cast">External world-space scene query.</param>
     public FootTarget Step(BoneTransform world, BoneTransform animated, BoneTransform current,
-        FootGains gains, bool enabled, uint? filter, Func<FootRay, FootRayHit?> cast)
+        FootGains gains, bool enabled, uint? filter, Func<FootRay, FootRayHit?> cast) =>
+        Step(world, animated, current, gains, enabled, filter, cast, setup.WorldUp);
+
+    internal FootTarget Step(BoneTransform world, BoneTransform animated, BoneTransform current,
+        FootGains gains, bool enabled, uint? filter, Func<FootRay, FootRayHit?> cast, Vector3 up)
     {
         if (world.Scale != Vector3.One)
             throw new NotSupportedException("Foot placement requires a rigid world transform.");
@@ -44,7 +56,6 @@ public sealed class FootPlant(FootSetup setup)
         var translation = -Rotate(world.Translation, inverse);
         Vector3 Model(Vector3 v) => Rotate(v, inverse) + translation;
         Vector3 World(Vector3 v) => Rotate(v, world.Rotation) + world.Translation;
-        var up = setup.WorldUp;
         var localUp = Rotate(up, inverse);
         var ankle = current.Translation;
         var point = World(ankle);
@@ -77,7 +88,7 @@ public sealed class FootPlant(FootSetup setup)
                 EndAnchor = World(ankle + toe);
             }
             ground = Dot(up, contact.Position);
-            error = ground - (Dot(up, world.Translation) + setup.Ground);
+            error = ground - (Dot(up, world.Translation) + groundHeight);
             var flat = contact.Position - up * ground;
             float planted = Math.Clamp(1 - (height - setup.Planted) / (setup.Raised - setup.Planted), 0, 1);
             float gain = (1 - planted) * gains.Raised + planted * gains.Planted;
@@ -94,11 +105,11 @@ public sealed class FootPlant(FootSetup setup)
                 flat += UnlockOffset;
                 UnlockOffset *= 1 - gains.Unlock;
             }
-            target = Model(flat + up * ground) + localUp * (height - setup.Ground);
+            target = Model(flat + up * ground) + localUp * (height - groundHeight);
             float z = Dot(setup.ModelUp, target);
-            if (z > setup.Maximum) target += setup.ModelUp * (setup.Maximum - z);
+            if (z > maximum) target += setup.ModelUp * (maximum - z);
             // A9EB58 rejects a low target but preserves the lock, unlike a ray miss.
-            if (z < setup.Minimum)
+            if (z < minimum)
             {
                 hit = false;
                 error = 0;

@@ -11,8 +11,13 @@ public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, Bon
     /// <summary>AE 57005 position solve followed by the AE 56977 ankle override.
     /// Use the saved local ankle translation, not a difference of model positions.</summary>
     public FootLeg Solve(FootTarget target, Vector3 ankleLocal, Vector3 kneeAxis,
-        float minCosine, float maxCosine, float maxDegrees = 0)
+        float minCosine, float maxCosine, float maxDegrees = 0) =>
+        Solve(target, ankleLocal, kneeAxis, minCosine, maxCosine, out _, maxDegrees);
+
+    internal FootLeg Solve(FootTarget target, Vector3 ankleLocal, Vector3 kneeAxis,
+        float minCosine, float maxCosine, out BoneTransform localKnee, float maxDegrees = 0)
     {
+        localKnee = default;
         if (target.Position is not { } goal) return this;
         if (Hip.Scale != Vector3.One || Knee.Scale != Vector3.One || Ankle.Scale != Vector3.One)
             throw new NotSupportedException("Expected a unit-scale leg.");
@@ -51,7 +56,8 @@ public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, Bon
         // 56999 then rebuilds both model transforms through the new hip.
         var inverse = Quaternion.Conjugate(Hip.Rotation);
         var kneeLocal = Rotate(Knee.Translation, inverse) - Rotate(Hip.Translation, inverse);
-        var knee = Multiply(hip, Multiply(inverse, bent));
+        localKnee = new(kneeLocal, Multiply(inverse, bent), Vector3.One);
+        var knee = Multiply(hip, localKnee.Rotation);
         var center = Hip.Translation + Rotate(kneeLocal, hip);
         return new(Hip with { Rotation = hip }, Knee with { Translation = center, Rotation = knee },
             Ankle with { Translation = center + Rotate(ankleLocal, knee), Rotation = target.Rotation });
