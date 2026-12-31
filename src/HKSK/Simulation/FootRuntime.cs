@@ -39,8 +39,6 @@ internal sealed class FootRuntime
         bindings = new (int, int, int, int)[legs.Length];
         for (int i = 0; i < legs.Length; i++)
         {
-            if (node.m_legs[i].m_ungroundedEvent is { m_payload: not null } or { m_id: < -1 })
-                throw new NotSupportedException($"Invalid ungrounded event on {node.m_name}.");
             string path = $"legs:{i}/";
             bindings[i] = (bind(path+"maxAnkleAngleDegrees", real), bind(path+"verticalError", real),
                 bind(path+"hitSomething", flag), bind(path+"isPlantedMS", flag));
@@ -59,7 +57,7 @@ internal sealed class FootRuntime
     {
         delta = step;
         if (suppressed) return;
-        foreach (int id in operation.UngroundedEvents()) events.Enqueue(id);
+        foreach (var signal in operation.UngroundedSignals()) events.Enqueue(signal.EventId, signal.Payload);
     }
 
     public FootSample Generate(BoneTransform[] pose, BoneTransform world, Func<FootRay, FootRayHit?> cast,

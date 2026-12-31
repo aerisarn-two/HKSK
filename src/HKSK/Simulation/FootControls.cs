@@ -74,7 +74,7 @@ public static class FootControls
 internal sealed class FootControlRuntime
 {
     private readonly LegFeedback[] legs;
-    private readonly int[] signals;
+    private readonly GraphEvent[] signals;
     private readonly float[] gains;
     private readonly int[] indices;
     internal const string Prefix = "controlData/gains/";
@@ -89,10 +89,8 @@ internal sealed class FootControlRuntime
         // B0A6B0 retains an unbound original. The bound clone constructor at
         // B0A580 copies the gains but iterates its own initially empty leg array.
         var rows = cloned && node.m_variableBindingSet != null ? [] : node.m_legs;
-        if (rows.Any(l => l.m_ungroundedEvent is { m_payload: not null } or { m_id: < -1 }))
-            throw new NotSupportedException($"Invalid foot control event on {node.m_name}.");
         legs = rows.Select(l => new LegFeedback(l.m_groundPosition, l.m_verticalError, l.m_hitSomething, l.m_isPlantedMS)).ToArray();
-        signals = rows.Select(l => l.m_ungroundedEvent?.m_id ?? -1).ToArray();
+        signals = rows.Select(l => FootIk.LegEvent(l.m_ungroundedEvent, node.m_name)).ToArray();
         var g = node.m_controlData.m_gains;
         gains = [g.m_onOffGain, g.m_groundAscendingGain, g.m_groundDescendingGain, g.m_footPlantedGain,
             g.m_footRaisedGain, g.m_footUnlockGain, g.m_worldFromModelFeedbackGain, g.m_errorUpDownBias,
@@ -118,7 +116,8 @@ internal sealed class FootControlRuntime
     public void Raise(GraphEvents events)
     {
         for (int i = 0; i < legs.Length; i++)
-            if (signals[i] >= 0 && legs[i] is { Planted: true, Hit: false }) events.Enqueue(signals[i]);
+            if (signals[i].EventId >= 0 && legs[i] is { Planted: true, Hit: false })
+                events.Enqueue(signals[i].EventId, signals[i].Payload);
     }
 
     public FootControlSample Generate(string wrapper, string name, Variables words)

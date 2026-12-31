@@ -447,19 +447,22 @@ class NotificationProbe:
         self.install_slots(slots)
 
     def install_slots(self, slots):
+        self.write_slots(slots)
+        at = self.native.base+0xaf2940
+        self.hook = self.native.u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at)
+
+    def write_slots(self, slots, storage=NOTIFY+1024):
         u, put = self.native.u, self.native.movement.put
         for i, (slot, (event, text)) in enumerate(zip(slots, self.payloads, strict=True)):
             ptr = 0
             if text is not None:
-                ptr = NOTIFY+1024+64*i
+                ptr = storage+64*i
                 put(ptr, "Q8xQ", self.native.base+0x19dd3d8, ptr+24)
                 raw = text.encode("ascii")+b"\0"
                 assert len(raw) <= 40
                 u.mem_write(ptr+24, raw)
                 self.values[ptr] = text
             put(slot, "i4xQ", event, ptr)
-        at = self.native.base+0xaf2940
-        self.hook = u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at)
 
     def read(self, record):
         key, = struct.unpack("<Q", self.native.u.mem_read(record+8, 8))

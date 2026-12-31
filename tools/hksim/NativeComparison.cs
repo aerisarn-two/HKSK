@@ -4439,6 +4439,16 @@ internal static class NativeComparison
         m_alignWorldFromModelGain = g[8], m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
     };
 
+    private static hkbEventProperty LegSignal(int first, int leg) => new()
+    {
+        m_id = first + leg%2,
+        m_payload = leg == 3 ? null : new hkbStringEventPayload { m_data = leg switch
+            { 0 => "front", 1 => "", 2 => "rear", _ => throw new InvalidDataException() } }
+    };
+
+    private static IEnumerable<GraphEvent> LegSignals(JsonElement row) =>
+        row.EnumerateArray().Select(e => new GraphEvent(e[0].GetInt32(), e[1].GetString()));
+
     private static void FootWriters(JsonElement cases, JsonElement transitions, Action<string, double, double, double> check)
     {
         static hkbVariableInfo Real() => new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_REAL };
@@ -4448,7 +4458,7 @@ internal static class NativeComparison
             {
                 m_enable = true, m_controlData = new() { m_gains = Gains(spec[2].Deserialize<float[]>()!) },
                 m_legs = Enumerable.Range(0, spec[1].GetInt32()).Select(i =>
-                    new hkbFootIkControlsModifierLeg { m_ungroundedEvent = new() { m_id = 30+i } }).ToArray()
+                    new hkbFootIkControlsModifierLeg { m_ungroundedEvent = LegSignal(30, i) }).ToArray()
             };
             if (spec[0].GetBoolean())
             {
@@ -4486,8 +4496,8 @@ internal static class NativeComparison
                 var sample = step.FootWriters.Single();
                 if (step.FinalFootTrack != sample.Track || sample.Track.Fraction != 1)
                     throw new InvalidDataException("Missing foot control track.");
-                check("B0A750 foot requests", step.After.Select(e => e.EventId).SequenceEqual(
-                    row[2].Deserialize<int[]>()!) ? 1 : 0, 1, 0);
+                check("B0A750 foot requests", step.After.Select(e => new GraphEvent(e.EventId, e.Payload))
+                    .SequenceEqual(LegSignals(row[2])) ? 1 : 0, 1, 0);
                 check("B27910 feedback array", sample.Legs.SequenceEqual(row[4].EnumerateArray().Select(Leg)) ? 1 : 0, 1, 0);
                 for (int i = 0; i < 12; i++) check("B27890 gains", sample.Track.Gains[i], row[3][i].GetSingle(), 0);
             }
@@ -4548,7 +4558,7 @@ internal static class NativeComparison
                 {
                     m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
                     m_footEndLS = new(0, 1, -4, 0), m_kneeAxisLS = new(1, 0, 0, 0),
-                    m_ungroundedEvent = new() { m_id = 71+j },
+                    m_ungroundedEvent = LegSignal(71, j),
                     m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
                     m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179
                 });
@@ -4581,9 +4591,9 @@ internal static class NativeComparison
                 var pose = row[1].EnumerateArray().Select(Read).ToArray();
                 bool partial = row.GetArrayLength() > 15;
                 if (partial) Complete(pose, spec[3], row[15]);
-                var events = ik.UngroundedEvents().ToArray();
-                if (!events.SequenceEqual(row[11].Deserialize<int[]>()!))
-                    throw new InvalidDataException($"Foot update events {string.Join(',', events)} vs {row[11]}.");
+                var events = ik.UngroundedSignals().ToArray();
+                if (!events.SequenceEqual(LegSignals(row[11])))
+                    throw new InvalidDataException($"Foot update events {JsonSerializer.Serialize(events)} vs {row[11]}.");
                 check("B0B0A0 ungrounded", events.Length, row[11].GetArrayLength(), 0);
                 var result = ik.Generate(pose, Read(row[0]), row[8].GetSingle(), row[2].GetSingle(),
                     row[9].Deserialize<float[]>()!, Cast, row[10].ValueKind == JsonValueKind.Null ? null :

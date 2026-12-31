@@ -2084,7 +2084,8 @@ public sealed class MachineRuntimeTests
                     m_hipIndex = 1, m_kneeIndex = 2, m_ankleIndex = 3, m_kneeAxisLS = Vector4.UnitX,
                     m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
                     m_minAnkleHeightMS = -10, m_maxAnkleHeightMS = 60,
-                    m_maxKneeAngleDegrees = 179, m_maxAnkleAngleDegrees = 60, m_ungroundedEvent = new() { m_id = 71 }
+                    m_maxKneeAngleDegrees = 179, m_maxAnkleAngleDegrees = 60,
+                    m_ungroundedEvent = new() { m_id = 71, m_payload = new hkbStringEventPayload { m_data = "paw" } }
                 }],
                 m_variableBindingSet = new()
                 {
@@ -2126,9 +2127,10 @@ public sealed class MachineRuntimeTests
         Assert.Equal(9f, Assert.Single(miss.Feet).Result.World.Translation.Z);
         Assert.Equal(privateArm ? 0f : 9f, miss.Pose.WorldFromIdentity!.Value.Translation.Z);
         Assert.Equal(0f, words.Real(2));
-        Assert.Equal(71, Assert.Single(player.Step(.1f, [], generateModifiers: false).After).EventId);
+        var skipped = Assert.Single(player.Step(.1f, [], generateModifiers: false).After);
+        Assert.Equal((71, "paw"), (skipped.EventId, skipped.Payload));
         Assert.Equal(2, rays);
-        Assert.Equal(71, Assert.Single(player.Step(.1f, []).After).EventId);
+        Assert.Equal(skipped, Assert.Single(player.Step(.1f, []).After));
         Assert.True(Assert.Single(first.Feet).Result.Legs[0].Hit);
     }
 

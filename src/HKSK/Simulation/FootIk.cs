@@ -24,6 +24,7 @@ public sealed class FootIk
     private readonly int[][] chains;
     private readonly Quaternion[] previous;
     private readonly FootResult[] last;
+    private readonly GraphEvent[] signals;
     private readonly Vector3[] supports;
     private bool initialized;
     private bool sampled;
@@ -45,6 +46,7 @@ public sealed class FootIk
         chains = new int[n][];
         previous = new Quaternion[n];
         last = new FootResult[n];
+        signals = node.m_legs.Select(l => LegEvent(l.m_ungroundedEvent, node.m_name)).ToArray();
         supports = new Vector3[n];
         for (int i = 0; i < n; i++)
         {
@@ -69,12 +71,22 @@ public sealed class FootIk
 
     private static Vector3 Xyz(Vector4 v) => new(v.X, v.Y, v.Z);
 
-    /// <summary>B0B150 reads the previous generation on every update, in leg order.</summary>
-    public IEnumerable<int> UngroundedEvents()
+    internal static GraphEvent LegEvent(hkbEventProperty? signal, string name)
+    {
+        if (signal == null) return new(-1);
+        if (signal.m_id < -1) throw new NotSupportedException($"Invalid ungrounded event on {name}.");
+        return new(signal.m_id, GraphEvents.Payload(signal));
+    }
+
+    public IEnumerable<int> UngroundedEvents() => UngroundedSignals().Select(e => e.EventId);
+
+    /// <summary>B0B150 reads the previous generation on every update, in leg order.
+    /// Event IDs are local to the owning graph; different legs can share an ID.</summary>
+    public IEnumerable<GraphEvent> UngroundedSignals()
     {
         for (int i = 0; i < last.Length; i++)
-            if (last[i] is { Planted: true, Hit: false } && node.m_legs[i].m_ungroundedEvent?.m_id is int id && id >= 0)
-                yield return id;
+            if (last[i] is { Planted: true, Hit: false } && signals[i].EventId >= 0)
+                yield return signals[i];
     }
 
     /// <summary>Apply to a private local pose. Delta is the last update's mapped step.</summary>

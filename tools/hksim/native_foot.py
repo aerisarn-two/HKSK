@@ -285,6 +285,23 @@ def dragon(native, archive, caster, read, calls, hits):
         yield [count, bool(lock), settings, reference, rows, False, [], parents, distances, mask, fields]
 
 
+def leg_events(native, legs, count, writer):
+    """Keep distinct properties per leg, even when two legs send the same ID."""
+    from native_machine import NotificationProbe, QUEUE
+    labels = ("front", "", "rear", None)
+    event, stride, offset = (30, 48, 16) if writer else (71, 160, 96)
+    props = [(event+j%2, labels[j]) for j in range(count)]
+    probe = NotificationProbe(native, props)
+    probe.write_slots([legs+j*stride+offset for j in range(count)], storage=0x13f000)
+
+    def read():
+        length, = struct.unpack("<i", native.u.mem_read(QUEUE+20, 4))
+        assert 0 <= length <= count
+        return [(struct.unpack("<i", native.u.mem_read(at, 4))[0], probe.read(at))
+                for at in range(QUEUE+64, QUEUE+64+24*length, 24)]
+    return read
+
+
 def writers(native):
     """Clone, activate, update and generate a track-11 writer with changing driver feedback."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT, NODE, INPUTS
@@ -303,8 +320,7 @@ def writers(native):
         put(source+66, "B5xB", 2, 1)
         gains = [(j+1)*.063 for j in range(12)]
         put(source+80, "12fQii", *gains, legs, count, count)
-        for j in range(count):
-            put(legs+48*j+16, "i", 30+j)
+        read_events = leg_events(native, legs, count, True)
         if bound:
             put(source+16, "Q", 0x139400)
         native.call(0xb0a6a0, source, CONTEXT)
@@ -327,8 +343,9 @@ def writers(native):
             install(native, graph, dict(local=["ankle"], localTypes=[4],
                     character=[["other", "ankle"], [0, 0x3f200000], [4, 4]]))
         rows = []
-        for i, size in enumerate((2, 4, 1, 0, -1, 5, 2, -1)):
-            feedback = [[i, j, -j, 1, i*.25+j, int(j%2 == 1), int(i%2 == 0)] for j in range(size)]
+        for i, size in enumerate((2, 4, 1, 0, -1, 5, 2, -1, 4, -1)):
+            # Finish with simultaneous misses and then lose the driver.
+            feedback = [[i, j, -j, 1, i*.25+j, int(i != 8 and j%2 == 1), int(i%2 == 0)] for j in range(size)]
             put(CHARACTER+64, "Q", driver if size >= 0 else 0)
             put(driver+16, "Qii", driver+64, max(size, 0), 5)
             for j, leg in enumerate(feedback):
@@ -340,7 +357,7 @@ def writers(native):
                 native.call(0xb0a710, node, CONTEXT)
             put(QUEUE+12, "3i", 0, 0, 0)
             native.call(0xb0a750, node, CONTEXT, xmm2=1/30)
-            events = [read(QUEUE+64+24*j, "i")[0] for j in range(read(QUEUE+20, "i")[0])]
+            events = read_events()
             p = OUTPUT+16
             put(OUTPUT, "Q", p)
             put(p, "II", 512, 12)
@@ -459,8 +476,9 @@ def modifiers(native, archive=None):
             for j in range(count):
                 leg = legs+j*160
                 put(leg+48, "4f", 0, 0, 0, 1)
-                put(leg+64, "8fi", 1, 0, 0, 0, 0, 1, -4, 0, 71+j)
+                put(leg+64, "8f", 1, 0, 0, 0, 0, 1, -4, 0)
                 put(leg+112, "8f3h", 10, 16, 60, -10, 179, 0, 0, 65, 1+j*3, 2+j*3, 3+j*3)
+            read_events = leg_events(native, legs, count, False)
             native.call(0xb0aee0, node, CONTEXT)
             rows = []
             for i, offset in enumerate((0, 0, 2, 1, 0, -1, 0, .5, 0, 0, 0, 0, .031, -.64, 0, 0)):
@@ -507,7 +525,7 @@ def modifiers(native, archive=None):
                 limits = [65 if i < 12 else (0, 10.1, 180, 45)[(i+j) % 4] for j in range(count)]
                 put(QUEUE+12, "3i", 0, 0, 0)
                 native.call(0xb0b0a0, node, CONTEXT, xmm2=step)
-                events = [read(QUEUE+64+24*j, "i")[0] for j in range(read(QUEUE+20, "i")[0])]
+                events = read_events()
                 put(node+0xc0, "f", offset)
                 for j, limit in enumerate(limits):
                     put(legs+140+j*160, "f", limit)

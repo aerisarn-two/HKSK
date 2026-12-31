@@ -156,7 +156,7 @@ Each trace row shows the state **after** both dispatch passes. Inspect
 `pending` alongside the clip crossings. `activated` and `deactivated`
 include even the clips that entered and left within a single frame.
 State notifications, authored clip triggers, timers, rising edges, counters,
-modifier exits, ragdoll contacts and look-at limit events retain
+modifier exits, ragdoll contacts, ungrounded legs and look-at limit events retain
 `hkbStringEventPayload` through both passes. `payload` on a crossing or
 delivery distinguishes no payload (`null`) from an empty string (`""`).
 `pendingEvents` preserves the FIFO records for the next step; `queued`
@@ -1503,10 +1503,10 @@ when `/tmp` is a RAM filesystem.
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
-| `B0B150`–`B0B235` | 6,144 exact update queues, including 2,476 ungrounded requests from the previous generation. |
+| `B0B150`–`B0B235` | 6,144 exact base update queues, including 2,476 ungrounded requests from the previous generation. Across the synthetic schedules `B0B21A` emitted 4,066 exact ID/payload pairs; 550 queues repeated an ID. `FootIk.UngroundedSignals()` preserves the individual leg strings in array order. |
 | `B0DB30` → `B0EC40`, `BF73A0` | 5,376 exact support points, 6,144 feedback translations and alignment rotations, including 1,177 non-identity plane corrections. Includes collinear controls and zero-delta steps. |
 | `B0DE50` → `B0F310`, `B0E604` | 160 additional narrow schedules: 2,560 generations, 8,960 stored points, 16,128 rays (2,688 lateral), 29,440 local transforms exact. Includes both model-axis conventions, 89 singular line fits, partial angles, one or both probes missing, and fresh vs reused scratch. |
-| `B0A6A0`, `B0A710`, `B0A750`, `B0A8D0` → `B27890`, `B27910` | Six bound and unbound schedules: 48 update queues, 48 feedback arrays and 576 gains exact. Includes driver loss, zero rows, changed graph words and a remapped REAL character property. |
+| `B0A6A0`, `B0A710`, `B0A750`, `B0A8D0` → `B27890`, `B27910` | Six bound and unbound schedules: 60 update queues, 20 ID/payload pairs, 60 feedback arrays and 720 gains exact. Includes simultaneous misses, driver loss, zero rows, changed graph words and a remapped REAL character property. |
 | `B1B9C0` → `B03D40` | Track 11 through 112 three-effect chains, each followed by separate wrapper outputs. 336 fractions and 3,852 gain values exact, including partial, absent and full tracks. |
 | `--stock` dragon `FootIKModifier` and `FootIKModifier_TakeOff` | 32 additional generations, 96 rays and leg results, 2,688 exact local transforms. Uses the 84-bone saved rig, reference poses and changed joint rotations and scales. Exercises the intermediate arm bones with stored modifier settings, without resolving the dragon's graph bindings. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
