@@ -43,6 +43,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public DampingWrite[] DampingWrites { get; init; } = [];
     public VectorDampingWrite[] VectorDampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
+    public TurnSample[] Turns { get; init; } = [];
     public LookSample[] Looks { get; init; } = [];
     public FootSample[] Feet { get; init; } = [];
     public FootControlSample[] FootWriters { get; init; } = [];
@@ -127,7 +128,7 @@ public sealed class MachinePlayer
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
         RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
         Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null,
-        BehaviorLinks? links = null)
+        BehaviorLinks? links = null, System.Numerics.Vector3? modelUp = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -144,7 +145,8 @@ public sealed class MachinePlayer
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
             ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
-            { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch };
+            { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch,
+                ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         // AD09B6 registers one winner per event per child. A tie keeps
@@ -438,6 +440,7 @@ public sealed class MachinePlayer
         modifierContext.DampingWrites.Clear();
         modifierContext.VectorDampingWrites.Clear();
         modifierContext.Twists.Clear();
+        modifierContext.Turns.Clear();
         modifierContext.Looks.Clear();
         modifierContext.Feet.Clear();
         modifierContext.FootWriters.Clear();
@@ -478,7 +481,7 @@ public sealed class MachinePlayer
         int beforeGenerate = modifierContext.DampingWrites.Count;
         int vectorsBeforeGenerate = modifierContext.VectorDampingWrites.Count;
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
-        if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
+        if (modifierContext.Twists.Count != 0 || modifierContext.Turns.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
@@ -495,6 +498,7 @@ public sealed class MachinePlayer
             VectorDampingWrites = modifierContext.VectorDampingWrites.ToArray(),
             VectorDampingWritesBeforeGenerate = vectorsBeforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
+            Turns = modifierContext.Turns.ToArray(),
             Looks = modifierContext.Looks.ToArray(),
             Feet = modifierContext.Feet.ToArray(),
             FootWriters = modifierContext.FootWriters.ToArray(), FinalFootTrack = tracks.Foot,

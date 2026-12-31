@@ -404,6 +404,7 @@ try
                         }),
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
+                        turns = (step?.Turns ?? []).Select(t => new { t.Modifier, t.Radians, world = Transform(t.World) }),
                         looks = (step?.Looks ?? []).Select(l => new
                         {
                             l.Modifier, l.Delta, l.Tracking, l.Valid, l.Outside, l.Raised,

@@ -78,6 +78,7 @@ class Native:
             ("BSSpeedSamplerModifier", 0x1a04d08, 0xad20d0, 0xbbba20, 0xad20e0),
             ("hkbDampingModifier", 0x19df728, 0xb07130, 0xad21e0, 0xad20e0),
             ("hkbTwistModifier", 0x19e21d8, 0xb194d0, 0xad21e0, 0xb195a0),
+            ("hkbRotateCharacterModifier", 0x19e1aa8, 0xb172a0, 0xb172b0, 0xad20e0),
             ("hkbKeyframeBonesModifier", 0x19e1648, 0xb16150, 0xad21e0, 0xad20e0),
             ("hkbGetUpModifier", 0x19e0830, 0xb0fe50, 0xb0fe70, 0xad20e0),
             ("hkbFootIkModifier", 0x19e0558, 0xb0aee0, 0xb0b0a0, 0xb0b2b0),
@@ -106,6 +107,7 @@ class Native:
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
                                       (0x19e03e8, 12, 0xb0a6a0),
                                       (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
+                                      (0x19e1aa8, 12, 0xb172e0), (0x19e1aa8, 23, 0xb17330),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
                                       (0x1a04088, 6, 0xbb70c0), (0x1a04088, 12, 0xbb71f0),
                                       (0x1a04280, 12, 0xbb7690), (0x1a04380, 12, 0xbb7cd0)):
@@ -173,6 +175,7 @@ class Native:
                            (0xae8355, 0xaea1b0), (0xae83aa, 0xaea3c0), (0xaea235, 0xaea5c0),
                            (0xae841b, 0xae9b60), (0xae8485, 0xae9d30), (0xae9bcd, 0xae9f10),
                            (0xc5139b, 0xaa46d0), (0xaa46f3, 0x15a98ee), (0xaa4705, 0x15a98e8),
+                           (0xb173a3, 0xb29250), (0xb29496, 0xaa46d0),
                            (0xbc1801, 0xbcfbc0), (0xbcfbe2, 0xbdfcb0), (0xbdfcf1, 0xc43270),
                            (0xc43411, 0xc436b0), (0xc4393b, 0xb236f0), (0xc439fc, 0xc436b0),
                            (0xc438ee, 0xadd660), (0xc43e20, 0xadda60), (0xc43f33, 0xc436b0),
@@ -357,7 +360,7 @@ class Native:
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
                        (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19ca000, 0x19cd000),
-                       (0x19c5000, 0x19c6000), (0x19c8000, 0x19c9000), (0x19ce000, 0x19cf000),
+                       (0x19c5000, 0x19c6000), (0x19c7000, 0x19c9000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad3000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
@@ -663,6 +666,9 @@ def collect(native, args, output):
     import native_twist
     result["twists"] = list(native_twist.vectors(native, args.stock))
     result["machineTwists"] = list(native_twist.machines(native))
+    import native_turn
+    result["turns"] = list(native_turn.vectors(native))
+    result["machineTurns"] = list(native_turn.machines(native))
     result["machineLook"] = list(native_look.machines(native))
     from native_matching import vectors as matching
     result["matching"] = list(matching(native, args.stock))

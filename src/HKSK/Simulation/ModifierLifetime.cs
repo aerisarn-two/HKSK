@@ -17,6 +17,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<DampingWrite> DampingWrites { get; } = [];
     public List<VectorDampingWrite> VectorDampingWrites { get; } = [];
     public List<TwistSample> Twists { get; } = [];
+    public System.Numerics.Vector3 ModelUp { get; init; }
+    public List<TurnSample> Turns { get; } = [];
     public List<LookSample> Looks { get; } = [];
     public Func<FootRay, FootRayHit?>? CastFootRay { get; init; }
     public FootAxes? FootAxes { get; init; }

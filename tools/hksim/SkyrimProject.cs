@@ -148,10 +148,12 @@ internal sealed class SkyrimProject
                 }
             }
         }
+        var upAxis = project.Character!.Data.m_modelUpMS;
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
-            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links), variables);
+            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links,
+            modelUp: new(upAxis.X, upAxis.Y, upAxis.Z)), variables);
     }
 
     public Fade Effect(string name)

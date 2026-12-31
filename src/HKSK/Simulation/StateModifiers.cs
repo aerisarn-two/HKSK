@@ -291,6 +291,29 @@ internal sealed class StateModifiers
                     };
                     break;
                 }
+                case hkbRotateCharacterModifier turn when context != null &&
+                    !context.SkipGenerate(node) && !context.SkipUpdate(node):
+                {
+                    NeedsWorld = true;
+                    int speed = Binding("degreesPerSecond", VariableType.VARIABLE_TYPE_REAL);
+                    int multiplier = Binding("speedMultiplier", VariableType.VARIABLE_TYPE_REAL);
+                    var a = turn.m_axisOfRotation;
+                    var axis = new Vector3(a.X, a.Y, a.Z);
+                    var operation = new CharacterTurn();
+                    actions += (pass, delta, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) operation.Activate();
+                        if (pass == ModifierPass.Update)
+                            operation.Update(delta, speed < 0 ? turn.m_degreesPerSecond : words.Real(speed),
+                                multiplier < 0 ? turn.m_speedMultiplier : words.Real(multiplier));
+                        if (pass != ModifierPass.Generate) return;
+                        float pending = operation.Pending;
+                        var world = operation.Generate(BoneTransform.Identity, GeneratedWorld ?? childWorld, axis, context.ModelUp);
+                        GeneratedWorld = world;
+                        context.Turns.Add(new(node.m_name, pending, world));
+                    };
+                    break;
+                }
                 case hkbGetUpModifier getUp:
                 {
                     if (context?.Ragdoll is not { } input || context.SkipGenerate(node) || context.SkipUpdate(node) ||
@@ -645,7 +668,7 @@ internal sealed class StateModifiers
             }
             if (bindings.Count != 0 || gainProperties.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.Concat(gainProperties.Keys).First()}.");
-            bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbKeyframeBonesModifier
+            bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbRotateCharacterModifier or hkbKeyframeBonesModifier
                 or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier
                 or hkbFootIkControlsModifier or BSLookAtModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)

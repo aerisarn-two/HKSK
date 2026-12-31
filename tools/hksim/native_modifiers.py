@@ -18,6 +18,8 @@ def member_roles(native, pe):
                (0x20c1910, "currentStateId", 0x80, 7, 1),
                (0x20c19d8, "isActive", 0x88, 1, 1),
                (0x20c14c8, "twistAngle", 0x60, 11, 0),
+               (0x19c73c0, "degreesPerSecond", 0x50, 11, 0),
+               (0x19c73e8, "speedMultiplier", 0x54, 11, 0),
                (0x19fc2f0, "state", 0x50, 7, 0), (0x19fc318, "direction", 0x54, 11, 0),
                (0x19fc340, "goalSpeed", 0x58, 11, 0), (0x19fc368, "speedOut", 0x5c, 11, 1),
                (0x19c8bc0, "enable", 0x48, 1, 0),

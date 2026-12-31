@@ -732,6 +732,16 @@ previous = error
 falling `enable` can emit a `Deactivate` write **inside** that job, with
 no filter evaluation. Counting only `Generate` writes misses that case.
 
+**Character turns act on the world track.** `B172A0` clears the angle at
+`+70`. `B172B0` accumulates degrees per second converted to radians,
+multiplied by the current speed multiplier and the mapped update step.
+`B17330` passes the character frame and model up to `B29250`. If all three
+axis components have absolute value at most `.001`, the latter selects
+model up. Otherwise `AA46D0` uses the saved axis directly. The turn rotates
+the child's relative offset about the character frame and normalizes the
+resulting rotation. `B29699` clears the angle only after generation. A
+skipped job therefore leaves pending rotation for the next job.
+
 **Twist is local to the generated branch.** `Twist` resolves the chain
 from the skeleton's parent indices, not a contiguous range. AE 64132
 walks from the end towards the start, stopping at bone zero even if the

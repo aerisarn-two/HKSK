@@ -291,8 +291,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         # all keys, world weights and graph-local REAL bindings.
         slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
         children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
-    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "look")):
-        if "look" in modifiers:
+    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "look", "turn")):
+        if "turn" in modifiers:
+            from native_turn import TurnProbe as ScalarProbe
+        elif "look" in modifiers:
             from native_look import LookProbe as ScalarProbe
         elif "speed" in modifiers:
             from native_speed import SpeedProbe as ScalarProbe
