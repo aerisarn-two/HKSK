@@ -164,8 +164,8 @@ public sealed class MachinePlayer
         Runtime.Nested = player.DestinationMachine?.Runtime;
     }
 
-    // Two state trees may name a common dormant arm. A simultaneous
-    // handoff needs one shared control, not a second clock at the start.
+    // Sibling trees reconcile shared controls before notifying the graph.
+    // Reject a second owner outside that effect stack.
     private void Enter(MotionClip clip)
     {
         if (updating.Contains(clip) || !live.Add(clip))

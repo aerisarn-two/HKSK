@@ -47,8 +47,62 @@ public sealed class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
+        public bool Independent, Suppressed;
+        public Leaf? Alias;
+
+        public void Inherit(Leaf owner)
+        {
+            if (!Independent || !owner.Independent)
+                throw new NotSupportedException($"Shared clip requires independent blender paths: {Name}.");
+            Clock = owner.Clock;
+            Rate = owner.Rate;
+            Start = owner.Start;
+            Fraction = owner.Fraction;
+            Delta = owner.Delta;
+            Speed = owner.Speed;
+            Sync = owner.Sync;
+        }
+
         public override void Copy(List<BlenderOperation> order) =>
             Fraction = bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
+    }
+
+    // AF14A9 reuses an existing record, AF151C counts another parent.
+    // The first path owns the update and visitor entry. Both paths still
+    // consume the generated pose, each through its own mask and wrappers.
+    internal sealed class SharedLeaves
+    {
+        private readonly Dictionary<MotionClip, Leaf> previous = [];
+        private readonly Dictionary<MotionClip, Leaf> next = [];
+
+        public void Remember(BlenderPlayer tree)
+        {
+            foreach (var leaf in tree.active.OfType<Leaf>())
+                previous.TryAdd(leaf.Clip, leaf);
+        }
+
+        public bool Include(BlenderPlayer tree)
+        {
+            bool inherited = false;
+            foreach (var leaf in tree.active.OfType<Leaf>())
+            {
+                leaf.Alias = null;
+                if (!next.TryAdd(leaf.Clip, leaf)) leaf.Alias = next[leaf.Clip];
+                var owner = leaf.Alias ?? previous.GetValueOrDefault(leaf.Clip);
+                if (owner == null || owner == leaf) continue;
+                leaf.Inherit(owner);
+                inherited = true;
+            }
+            return inherited;
+        }
+
+        public void Publish(Action<MotionClip, bool>? activation)
+        {
+            foreach (var clip in next.Keys)
+                if (!previous.ContainsKey(clip)) activation?.Invoke(clip, true);
+            foreach (var clip in previous.Keys)
+                if (!next.ContainsKey(clip)) activation?.Invoke(clip, false);
+        }
     }
 
     // The descriptor is persistent; AF10B0 creates a live machine only
@@ -179,8 +233,10 @@ public sealed class BlenderPlayer
     internal IEnumerable<MotionClip> ActiveClips => (Machine?.Player.ActiveLeaves ?? [])
         .Concat(active.OfType<Leaf>().Select(c => c.Clip));
     internal IEnumerable<(string Clip, float Local)> ActiveClocks =>
-        (Machine?.Player.ActiveClocks ?? []).Concat(active.OfType<Leaf>().Select(c => (c.Name, c.Clock.Local)));
+        (Machine?.Player.ActiveClocks ?? []).Concat(active.OfType<Leaf>().Where(c => c.Alias == null)
+            .Select(c => (c.Name, c.Clock.Local)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
+    internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
 
     public BlenderPlayer(BlenderChild[] children, int flags = 0, float parameter = 0,
@@ -318,12 +374,14 @@ public sealed class BlenderPlayer
         createModifiers = modifiers;
         arm = machineArm;
         List<int> indices = [];
-        IEnumerable<Leaf> Validate(Branch b, bool needsSync = false)
+        IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
+            independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
+            foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
             var list = b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
-                Validate(group, needsSync || b.Synchronized) : [(Leaf)c]).ToArray();
+                Validate(group, needsSync || b.Synchronized, independent) : [(Leaf)c]).ToArray();
             if (b.Synchronized)
                 for (int i = 0; i < list.Length; i++)
                     for (int j = 0; j < i; j++)
@@ -427,6 +485,7 @@ public sealed class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
+                    if (c.Alias != null) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -443,7 +502,7 @@ public sealed class BlenderPlayer
         arm?.Modifiers?.MapStep(dt, Machine!.Player.PublishedClock, []) ?? dt;
 
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
-    private void MapSteps(float dt)
+    internal void MapSteps(float dt, bool suppressed)
     {
         root.Step = dt;
         for (int j = active.Count - 1; j >= 0; j--)
@@ -451,6 +510,15 @@ public sealed class BlenderPlayer
             var node = active[j];
             if (node.Modifiers != null && node is not MachineArm)
                 node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought);
+            if (node is Leaf leaf)
+            {
+                // AF1732 overwrites suppression for every parent. AF175D
+                // replaces the first delta parent only for a synchronized
+                // edge, including the edge from a modifier wrapper.
+                var record = leaf.Alias ?? leaf;
+                record.Suppressed = suppressed;
+                if (leaf.Modifiers != null) record.Step = leaf.Step;
+            }
             if (node is Branch b)
                 foreach (int i in b.Slots)
                 {
@@ -648,16 +716,16 @@ public sealed class BlenderPlayer
 
     private BlenderFrame Evaluate(float dt)
     {
-        var (order, events) = Update(dt, null, null, dt, false, null);
+        MapSteps(dt, false);
+        var (order, events) = Update(null, null, dt, false, null);
         return Finish(dt, order, events);
     }
 
-    internal (List<BlenderOperation> Order, List<Crossing> Events) Update(float dt, List<Crossing>? graphEvents,
+    internal (List<BlenderOperation> Order, List<Crossing> Events) Update(List<Crossing>? graphEvents,
         List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue)
     {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
-        MapSteps(dt);
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
@@ -665,6 +733,12 @@ public sealed class BlenderPlayer
             {
                 // The owning MotionPlayer has already advanced the child.
                 node.Modifiers?.Run(ModifierPass.Update, suppressed);
+                continue;
+            }
+            if (node is Leaf { Alias: { } primary } alias)
+            {
+                alias.Inherit(primary);
+                alias.Modifiers?.Run(ModifierPass.Update, suppressed);
                 continue;
             }
             node.Copy(order);
@@ -685,7 +759,7 @@ public sealed class BlenderPlayer
             if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
             else if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.
-            MotionPlayer.Emit(events, first, suppressed, cue);
+            MotionPlayer.Emit(events, first, c.Suppressed, cue);
             c.Modifiers?.Run(ModifierPass.Update, suppressed);
             double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
             c.Delta = c.Clip.Delta(before, after);
@@ -695,7 +769,8 @@ public sealed class BlenderPlayer
         return (order, events);
     }
 
-    internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events)
+    internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events,
+        SharedLeaves? shared = null)
     {
         List<Node> next = [];
         Rebuild(root, next, order);
@@ -709,7 +784,15 @@ public sealed class BlenderPlayer
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;
+        shared?.Include(this);
         return Current = Publish(frameTime, order, events);
+    }
+
+    internal void Join(SharedLeaves shared)
+    {
+        if (!shared.Include(this)) return;
+        RefreshSync();
+        Current = Publish(0, [.. Current.Order], [], advance: false);
     }
 
     // A child event or modifier pass changes the private pose, not the
@@ -723,16 +806,19 @@ public sealed class BlenderPlayer
         Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
     }
 
-    private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events)
+    private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events, bool advance = true)
     {
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
         var (pose, delta) = Generate(root, 1, weights, samples);
         if (pose.Valid?.Contains(false) == true)
             throw new NotSupportedException("A material replay needs a fully populated pose.");
-        trajectory = MotionClip.Matrix(delta) * trajectory;
-        LastDelta = delta;
-        time += frameTime;
+        if (advance)
+        {
+            trajectory = MotionClip.Matrix(delta) * trajectory;
+            LastDelta = delta;
+            time += frameTime;
+        }
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
         int[] Changed(BlenderAction action) => order.Where(o => o.Action == action && o.Index >= 0)

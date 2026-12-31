@@ -441,8 +441,17 @@ Generator identity applies to the **active** graph. A dormant descriptor
 in a fading tree may name a subtree also referenced by the destination.
 Validate the new leaves when membership changes, including those still
 owned by the previous update's active list. A newly active shared leaf
-after a gap gets a fresh control. Reusing an already active control
-between trees requires different scheduling and is rejected.
+after a gap gets a fresh control. Independent paths in sibling state
+trees can also share a live clip. `AF14A9` looks up the generator and
+`AF151C` increments its parent count. The first path determines update
+order and movement visitor weights. Both parents consume the pose.
+`AF1732` writes suppression on each visit; `AF177E` sets the first
+delta parent, but a synchronized edge from a wrapper replaces it at
+`AF175D`. `AD0FA4` reads that index, not the last parent at `+0x7C`.
+Consequently all paths must map their steps before the first update.
+The control survives cuts, changes of contributing parent and same-step
+handoffs. `ActiveClocks` enumerates records; `Pose.Clocks` reports
+contributions and can show the same clock through two weighted paths.
 
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset

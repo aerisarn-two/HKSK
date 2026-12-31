@@ -513,8 +513,11 @@ The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and sharing within a tree are rejected.
 Two different state trees may reference a common dormant group or clip.
-Allow it to retire completely before reactivation under the other owner.
-Simultaneous use and direct handoff during the same update are rejected.
+Independent paths in sibling state trees can share a live clip, including
+a direct handoff on the same update. A single control supplies both pose
+paths. The first path supplies the movement weights, even if they do not
+sum to one. The last parent sets cue suppression. Sharing a live
+synchronized leaf between distinct blenders is unsupported.
 Nested trees require distinct clip leaves, no master indices and synchronized
 groups below any synchronized parent. In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
@@ -767,6 +770,8 @@ also require Python `lz4`. No game code is shipped.
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
+| `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |
+| `C41730`, `B03D40` | 16 additional shared-clip schedules with private wrapper outputs, 304 generated translations exact and rotations within 5.97e−8. 576 damping evaluations, 696 feedback writes and 576 twist angles match. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |
 | `C41730`, `ACF9EF`, `B196F0` | 64 schedules with damping and twist inside blender arms. 1,024 steps including 64 skipped jobs, 960 generated translations exact and rotations within 5.97e−8. 1,600 damping evaluations, 2,472 feedback writes and 1,344 angle copies match. |
 | `B0B670` | Replayed private inputs and synthetic ray responses from the seven historical movement runs above through the saved six `Scan*IK` and two `PadLevel` modifiers. 2,918 world tracks, 5,836 leg records, 9,896 rays and 134,228 local transforms exact. This checks the individual operations, not the scene or the whole graph. |

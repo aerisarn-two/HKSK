@@ -115,7 +115,7 @@ internal sealed class NestedMachine
         else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
         {
             var group = tree(generator, create, entry);
-            if (group.ActiveClips.Any(root.IsActive))
+            if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");
             Player.Transition(group, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));
         }

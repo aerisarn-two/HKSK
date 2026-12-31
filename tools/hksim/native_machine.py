@@ -474,7 +474,32 @@ def dormant_vectors(native):
                           seconds=.25, mode=mode, sync=shapes, flags=[2 if flags == 17 else 0]*4, tree=tree)
 
 
+def shared_arm_vectors(native):
+    """AF14A9: two state trees can refer to a single live clip record."""
+    for mode, seconds, dt, rates, layout in itertools.product(
+            (1, 2, 3), (0, .3125), (.0625, 1/30), (False, True), range(6)):
+        groups = [[1, 2], [3, 2]]
+        tree = dict(groups=groups, states=[0, -1, -2, 0], blendFlags=16, stayOnEntry=True,
+                    rates=rates, initial=[0, 0] + ([1]*4 if rates else []), sharedLeaf=True)
+        frames = []
+        for i in range(25):
+            a, b = [(.5, .75), (1, 1), (i < 9, i >= 9), (i >= 9, i < 9),
+                    (.5 if i < 9 else 0, .75 if i < 9 else 0),
+                    (0 if i < 8 else .25, 0 if i < 8 else .5)][layout]
+            inputs = [float(a), float(b)] + ([1, .9, .75 if i < 8 else 1.25, 1] if rates else [])
+            frames.append(([1] if i in (1, 7) else [], dt, inputs))
+        yield graph_steps(native, [(0, 5), (.35, 25), (.52, 14), (.59, 65), (.72, 75)],
+                          frames, [0, .125, .2, .3], seconds=seconds, mode=mode, tree=tree)
+        if seconds and not rates and layout in (0, 1, 2, 3):
+            for arms in ([[0, 1]], [[1, 1]], [[0, 1], [1, 1]]):
+                spec = dict(single=True, alarm=.125, bound=False, event=60, arms=arms)
+                yield graph_steps(native, [(0, 5), (.35, 25), (.52, 14), (.59, 65), (.72, 75)],
+                                  frames, [0, .125, .2, .3], seconds=seconds, mode=mode,
+                                  tree=tree, modifiers=spec)
+
+
 def tree_machine_vectors(native):
+    yield from shared_arm_vectors(native)
     yield from dormant_vectors(native)
     layouts = [
         ([[1, 2]], [0, -1, 3, 0]),

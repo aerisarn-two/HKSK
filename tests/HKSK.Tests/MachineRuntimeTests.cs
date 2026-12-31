@@ -105,7 +105,7 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
-    public void DormantSharedDescriptorDoesNotPermitTwoLiveControls()
+    public void SharedArmAdvancesOnceAndSurvivesAHandoffWithoutRestarting()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
@@ -135,7 +135,21 @@ public sealed class MachineRuntimeTests
         words.Set(1, .5f);
         Assert.Equal(["shared"], player.Step(.1f, []).Activated);
         words.Set(0, .5f);
-        Assert.Contains("shared", Assert.Throws<NotSupportedException>(() => player.Step(.1f, [])).Message);
+        var joined = player.Step(.1f, []);
+        Assert.Empty(joined.Activated);
+        Assert.Equal(.1f, player.ActiveClocks.Single(c => c.Clip == "shared").Local);
+        var overlap = player.Step(.1f, [], 0);
+        Assert.Single(overlap.ClipUpdates, e => e.Clip == "shared");
+        Assert.Single(overlap.Entries, e => e.Clip == "shared");
+        Assert.Equal(2, overlap.Pose.Clocks.Count(c => c.Clip == "shared" && c.Local == .2f));
+        words.Set(1, 0f);
+        Assert.Empty(player.Step(.1f, []).Deactivated);
+        words.Set(0, 0f);
+        words.Set(1, .5f);
+        var transfer = player.Step(.1f, []);
+        Assert.Empty(transfer.Activated);
+        Assert.Empty(transfer.Deactivated);
+        Assert.Equal(.4f, player.ActiveClocks.Single(c => c.Clip == "shared").Local);
     }
 
     [Fact]

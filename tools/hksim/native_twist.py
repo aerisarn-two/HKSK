@@ -140,10 +140,24 @@ def arm_jobs(native):
         yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, 0], seconds=fade, tree=tree, modifiers=spec)
 
 
+def shared_jobs(native):
+    """Keep both pose paths through the same active clip, with separate wrapper outputs."""
+    for reverse, clone, stack, arms in itertools.product(
+            (False, True), (False, True), (False, True),
+            ([[0, 0], [1, 0]], [[0, 0], [0, 1], [1, 0], [1, 1]])):
+        tree = dict(groups=[[1, 2], [3, 2]], states=[0, -1, -2, 0], blendFlags=16,
+                    initial=[.25, .25], sharedLeaf=True)
+        spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
+                    reverse=reverse, twist=True, stack=stack, arms=arms)
+        frames = [([1] if i in (1, 9) else [], 1/30, [.35, .2, 1, 0]) for i in range(19)]
+        yield graph_steps(native, [], frames, [0, .2, .125, .25], seconds=.25, tree=tree, modifiers=spec)
+
+
 def machines(native):
     native.u.mem_map(JOB, 4096)
     Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
     yield from arm_jobs(native)
+    yield from shared_jobs(native)
     for fade, reverse, gated, clone, predict, stack in itertools.product(
             (0, .25), (True, False), (True, False), (True, False), (True, False), (False, True)):
         spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,

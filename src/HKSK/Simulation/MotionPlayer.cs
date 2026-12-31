@@ -326,6 +326,23 @@ public sealed class MotionPlayer
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
         l.Tree?.ActiveClips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
+    internal bool OwnsArm(MotionClip clip) => layers.Any(l => l.Tree?.Clips.Contains(clip) == true &&
+        l.Tree.ActiveClips.Contains(clip));
+
+    // Sharing is scoped to the immediate state trees of one effect stack.
+    // Capture the old records before a cut or update can remove either path.
+    private BlenderPlayer.SharedLeaves? SharedArms(BlenderPlayer? entering = null)
+    {
+        if (layers.Count == 1 && entering == null) return null;
+        var trees = layers.AsEnumerable().Reverse().Select(l => l.Tree).OfType<BlenderPlayer>().ToArray();
+        if (trees.Length + (entering == null ? 0 : 1) < 2) return null;
+        HashSet<MotionClip> seen = entering == null ? [] : [.. entering.Clips];
+        if (!trees.Any(t => t.Clips.Any(c => !seen.Add(c)))) return null;
+        BlenderPlayer.SharedLeaves shared = new();
+        foreach (var tree in trees) shared.Remember(tree);
+        return shared;
+    }
+
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
@@ -557,21 +574,23 @@ public sealed class MotionPlayer
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
-        if (tree.Rig != Rig || tree.ActiveClips.Any(IsActive))
-            throw new NotSupportedException("Expected disjoint generators on the same rig.");
+        if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
+            tree.Machine?.Player.ActiveLeaves.Any(IsActive) == true)
+            throw new NotSupportedException("Expected disjoint machines on the same rig.");
         if (tree.Machine is { } machine && layers.Any(l => ReferenceEquals(l.Machine?.Saved, machine.Saved)))
             throw new NotSupportedException("Expected distinct active child machines.");
         if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
         var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
+        var shared = SharedArms(tree);
         if (fade == null)
         {
-            Deactivate(layers.Count);
+            Deactivate(layers.Count, shared);
             layers.Clear();
         }
         else if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
-        Append(next);
+        Append(next, shared);
     }
 
     private static void ConnectTree(Layer from, Layer to)
@@ -589,7 +608,7 @@ public sealed class MotionPlayer
         to.Sync = new();
     }
 
-    private void Append(Layer next)
+    private void Append(Layer next, BlenderPlayer.SharedLeaves? shared = null)
     {
         // AF7408: retire before the new effect reads the previous stack's clock.
         if (ActiveTransitions == limit)
@@ -597,23 +616,29 @@ public sealed class MotionPlayer
             int count = 1;
             if (layers[1].TargetState is int id)
                 while (count < ActiveTransitions && layers[count + 1].TargetState == id) count++;
-            Retire(count);
+            Retire(count, shared);
         }
         RefreshDescendants();
         layers.Add(next);
-        NotifyInitial(next);
+        NotifyInitial(next, shared);
+        if (shared != null)
+        {
+            for (int i = layers.Count - 1; i >= 0; i--) layers[i].Tree?.Join(shared);
+            shared.Publish(ActivationChanged);
+        }
         // A single event can select edges at both levels. AF10B0
         // synchronizes the surviving child first, then the parent once.
         if (nativeClocks && !PendingChildren) RefreshSync([]);
     }
 
-    private void NotifyInitial(Layer initial)
+    private void NotifyInitial(Layer initial, BlenderPlayer.SharedLeaves? shared = null)
     {
         while (initial.Nested is { } machine) initial = machine.Player.layers[^1];
         if (initial.Tree is { } tree)
         {
             if (tree.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
-            foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
+            if (shared == null)
+                foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(initial.Clip, true);
@@ -635,17 +660,18 @@ public sealed class MotionPlayer
     // The parent blender has not yet read its parameter when its child
     // updates. If the arm disappears, B2A21E retires the entire old list
     // destination first, including effects that completed on this step.
-    private (int Count, float[] Steps)? armRetirement;
+    private (int Count, float[] Steps, BlenderPlayer.SharedLeaves? Shared)? armRetirement;
 
     internal void RetainArm()
     {
         if (armRetirement is not { } work) return;
         armRetirement = null;
-        Retire(work.Count);
+        Retire(work.Count, work.Shared);
+        work.Shared?.Publish(ActivationChanged);
         RefreshSync(work.Steps);
     }
 
-    private void Deactivate(int count)
+    private void Deactivate(int count, BlenderPlayer.SharedLeaves? shared = null)
     {
         for (int i = count - 1; i >= 0; i--)
         {
@@ -653,16 +679,18 @@ public sealed class MotionPlayer
             else if (layers[i].Tree is { } tree)
             {
                 tree.Deactivate();
-                foreach (int j in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(j), false);
+                if (shared == null)
+                    foreach (int j in tree.Current.Active)
+                        if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
             }
             else ActivationChanged?.Invoke(layers[i].Clip, false);
             layers[i].Modifiers?.Run(ModifierPass.Deactivate);
         }
     }
 
-    private void Retire(int count)
+    private void Retire(int count, BlenderPlayer.SharedLeaves? shared = null)
     {
-        Deactivate(count);
+        Deactivate(count, shared);
         layers.RemoveRange(0, count);
         layers[0].Sync = null;
         layers[0].Link = null;
@@ -878,12 +906,12 @@ public sealed class MotionPlayer
         Span<bool> suppressed = stackalloc bool[layers.Count];
         if (suppressAll) suppressed.Fill(true);
         else Suppression(suppressed);
-        // 59950 enumerates the destination before the source. 58329
-        // consumes that active list in order, even on the retirement step.
+        var shared = retiringBranch ? null : SharedArms();
+        // Resolve every parent before updating a shared child. AD0FA4
+        // follows the single delta parent published by the last rebuild.
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
         {
             var layer = layers[i];
-            var clock = layer.Clock!;
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
@@ -894,6 +922,16 @@ public sealed class MotionPlayer
             if (layer.Modifiers != null)
                 step = layer.Modifiers.MapStep(step, layer.Published(null), layer.SeekClocks);
             layer.SeekClocks = null;
+            clipSteps[i] = step;
+            layer.Tree?.MapSteps(step, suppressed[i]);
+        }
+        // 59950 enumerates the destination before the source. 58329
+        // consumes that active list in order, even on the retirement step.
+        for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
+        {
+            var layer = layers[i];
+            var clock = layer.Clock!;
+            float step = clipSteps[i];
             if (layer.Machine is { } child)
             {
                 child.Player.Seeked = Seeked;
@@ -913,7 +951,7 @@ public sealed class MotionPlayer
                 // AF2690 sends change notifications before AF10B0 enters a
                 // newly contributing arm. Its activation can write words
                 // read by another tree: finish all previous records first.
-                var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
+                var (order, cues) = owner.Update(events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
                 if (!retiringBranch && i >= retire) (deferred ??= []).Add((owner, order, cues));
             }
             else
@@ -944,11 +982,13 @@ public sealed class MotionPlayer
         {
             var work = deferred[i];
             var old = work.Owner.Machine;
-            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events);
+            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared);
             if (old == null && work.Owner.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
-            foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
+            if (shared == null)
+                foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
-            foreach (int j in current.Deactivated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
+            if (shared == null)
+                foreach (int j in current.Deactivated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)
@@ -990,10 +1030,11 @@ public sealed class MotionPlayer
             for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(false);
         }
         if (deferRetirement && retire > 0)
-            armRetirement = (retire, effectSteps[retire..].ToArray());
+            armRetirement = (retire, effectSteps[retire..].ToArray(), shared);
         else
         {
-            if (retire > 0) Retire(retire);
+            if (retire > 0) Retire(retire, shared);
+            shared?.Publish(ActivationChanged);
             RefreshSync(effectSteps[retire..]);
         }
         Time += dt;
