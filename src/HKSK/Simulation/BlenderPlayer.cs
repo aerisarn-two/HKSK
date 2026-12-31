@@ -327,8 +327,8 @@ public sealed class BlenderPlayer
                 c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
                 throw new NotSupportedException($"Expected unbound clip children on {node.m_name}.");
             var child = resolve(clip);
-            if (child.Clip.Start != 0 || child.Clip.Reference != null)
-                throw new NotSupportedException($"Expected a zero start and no embedded motion on {clip.m_name}.");
+            if (child.Clip.Reference != null)
+                throw new NotSupportedException($"Expected no embedded motion on {clip.m_name}.");
             child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
             return (Node)child;
         }).ToArray();

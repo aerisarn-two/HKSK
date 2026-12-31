@@ -1727,6 +1727,7 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var controls = test.GetProperty("controls");
+            var starts = test.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
             MotionClip Resolve(hkbClipGenerator clip)
             {
                 int id = int.Parse(clip.m_name);
@@ -1736,7 +1737,7 @@ internal static class NativeComparison
                 {
                     Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
                     TrackToBone = [2, 1, 0], Transforms = [.. pose.Reverse(), .. Enumerable.Repeat(BoneTransform.Identity, 3)]
-                }, loop: false, rate: controls[id][0].GetSingle(), cues: test.GetProperty("cues").EnumerateArray()
+                }, loop: false, start: starts?[id] ?? 0, rate: controls[id][0].GetSingle(), cues: test.GetProperty("cues").EnumerateArray()
                     .Select(c => new Cue((id + c[1].GetInt32()).ToString(), c[0].GetSingle())));
             }
             var selector = new hkbManualSelectorGenerator
@@ -2335,6 +2336,7 @@ internal static class NativeComparison
             var sourceRig = new Skeleton { Name = "mapper", Bones = row.GetProperty("parents").EnumerateArray()
                 .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), BoneTransform.Identity)).ToArray() };
             List<MatchPoints> points = [];
+            var starts = activation.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
             foreach (var first in activation.GetProperty("poses").EnumerateArray())
             {
                 var motion = new MotionClip("candidate", sourceRig, new()
@@ -2343,7 +2345,7 @@ internal static class NativeComparison
                     TrackToBone = Enumerable.Range(0, sourceRig.Count).Reverse().Select(i => (short)i).ToArray(),
                     Transforms = [.. first.EnumerateArray().Select(Read).Reverse(),
                         .. Enumerable.Repeat(BoneTransform.Identity, sourceRig.Count)]
-                }, loop: false);
+                }, loop: false, start: starts?[points.Count] ?? 0);
                 var mapped = mapper.Candidate(motion);
                 Mapped("59575 candidate pose", activation.GetProperty("mapped")[points.Count], mapped);
                 points.Add(MatchPoints.Read(matcher, mapped.Select(t => t.Translation).ToArray()));

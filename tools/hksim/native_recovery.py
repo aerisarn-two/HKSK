@@ -56,7 +56,8 @@ def handoff(tracks, graph, root, sm, table, state, bones, alarm, source_count, t
     return job, timer, getup
 
 
-def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None):
+def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None,
+           starts=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -210,7 +211,7 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
         for hook in hooks:
             u.hook_del(hook)
         return rows
-    return sample(native, *mapper, activation=(True, poses, bones), schedule=run)["activation"]
+    return sample(native, *mapper, activation=(True, poses, bones), schedule=run, starts=starts)["activation"]
 
 
 def vectors(native):
@@ -235,6 +236,11 @@ def vectors(native):
             triggers = [[(t, e+j) for t, e in cues] for j in range(6)]
             rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls)
             yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls)
+            if k % 2:
+                starts = [.16666670143604279, 1, .125, .375, .9375, .99]
+                rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls, starts=starts)
+                yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
+                           starts=starts)
         # A cold replacement matcher loses the playing event on the cut.
         # Both event passes, changes of slot, moving targets and varied rates.
         alarm = (.5, .125, 0)[k%3]

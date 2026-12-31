@@ -6,7 +6,8 @@ from native_machine import STUB, graph_nodes
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
 
 
-def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, chains=(), activation=None, schedule=None):
+def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, chains=(), activation=None, schedule=None,
+           starts=None):
     n, m = len(parents), len(target)
     assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
     assert len(pairs) <= 128 and len(missing) <= m and len(chains) <= 32
@@ -45,11 +46,11 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         # fixture. Keep pointer targets (indices, locks and pairs) outside
         # the character and context area.
         clone, poses, bones = activation
-        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule)
+        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts)
     return result
 
 
-def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule):
+def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts):
     """Run the entire B04330, including temporary graph creation and disposal."""
     graph, arena = 0x131000, 0x9d0000
     n, m, count = len(parents), len(target), len(poses)
@@ -88,7 +89,7 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
     put(STUB+32, "Q", native.machine_scratch)
     put(native.base+0x325a808, "Q", 0x13f0c0)
     clips = [0x13c010+0x210*i for i in range(count)]
-    graph_nodes(native, graph, [root], clips, [0]*count, False, [(1, 1, [])]*count, [], True)
+    graph_nodes(native, graph, [root], clips, starts, False, [(1, 1, [])]*count, [], True)
     if clone:
         native.call(0xaccb40, graph)
         instance = u.reg_read(x.UC_X86_REG_RAX)
@@ -137,7 +138,7 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
     keys = [struct.unpack("<4f", u.mem_read(start+32*i, 16)) for i in range(count)]
     assert struct.unpack("<Q", u.mem_read(CHARACTER+88, 8))[0] == graph
     u.mem_unmap(arena, 0x20000)
-    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys)
+    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys, starts=starts)
 
 
 def unpack(data):
@@ -187,6 +188,10 @@ def vectors(native, archive):
                 (0, 0, 1, 0, 1, .25, 0, 4, 1), (.6, 0, .8, 0, .75, .375, 0, 4, 1),
                 (0, 0, 0, 0, 1, .5, 0, 4, 1), (0, 0, 1, 0, 0, 0, 0, 4, 4)], synthetic=True))
             yield item
+            starts = [.16666670143604279, .375, .75, .99, 1]
+            varied = sample(native, *args, activation=(keep, [pose]*len(starts), [0, 4, 1]), starts=starts)
+            varied["getUp"] = []
+            yield varied
     # Non-contiguous links, branching side bones and a shared end/start.
     # Deliberately leave some end slots in the reference pose.
     for i in range(48):

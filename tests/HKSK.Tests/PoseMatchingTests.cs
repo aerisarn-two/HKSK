@@ -91,8 +91,10 @@ public sealed class PoseMatchingTests
         Assert.Equal(BoneTransform.Identity, next.Pose.WorldFromIdentity);
     }
 
-    [Fact]
-    public void CueFromPlayingClipRequestsASeekOnTheFollowingSyncPass()
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(.375f)]
+    public void CueFromPlayingClipRequestsASeekOnTheFollowingSyncPass(float start)
     {
         var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
             .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
@@ -107,7 +109,7 @@ public sealed class PoseMatchingTests
             {
                 Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
                 TrackToBone = [2, 0, 1], Transforms = [.. pose, .. pose]
-            }, loop: false, cues: [new("Ragdoll", .025f)]);
+            }, loop: false, start: start, cues: [new("Ragdoll", start + .025f)]);
         }
         var node = Node();
         Assert.Throws<NotSupportedException>(() => BlenderPlayer.FromGenerator(node, Variables.Of(), Resolve));
@@ -120,7 +122,7 @@ public sealed class PoseMatchingTests
         var reset = player.StepEvents(.0625f, [], _ => 11);
         Assert.Equal(new BlenderDelta(1, 0), Assert.Single(reset.Seeks));
         Assert.Equal(.125f, Assert.Single(reset.Elapsed));
-        Assert.Equal(0, Assert.Single(reset.Pose.Clocks).Local);
+        Assert.Equal(start, Assert.Single(reset.Pose.Clocks).Local);
         Assert.True(cue.Nodes[^1].Match!.ResetPending);
         Assert.False(reset.Nodes[^1].Match!.ResetPending);
     }
