@@ -116,6 +116,27 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void RotatingSurfacesWithCloseNormalsCanHaveDistinctContactVelocities()
+    {
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var start = new Vector3(.25f, -.5f, 1.25f);
+        var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
+        var slope = new ProxyHalfSpace(start, new(0, .1f, MathF.Sqrt(.99f)), .05f);
+        ProxyAdvance Advance(bool rotate)
+        {
+            var a = new ProxyBody(new(0, 0, 1), default, rotate ? new(0, 0, 2) : default, 4);
+            var b = new ProxyBody(new(.5f, -.25f, 1), default, rotate ? new(1, -.25f, -.5f) : default, 4);
+            return ProxyIntegration.Step(model, start, default, default, .125f, .25f,
+                q => [floor.CastSphere(q, .075f, .25f, 0, a), slope.CastSphere(q, .075f, .25f, 1, b)],
+                true, quick: true).Advances[0];
+        }
+        Assert.Equal(1, Assert.Single(Advance(false).Refreshed).SurfaceId);
+        var rotating = Advance(true);
+        Assert.Equal(2, rotating.Refreshed.Length);
+        Assert.Equal(new Vector3(1, .5f, 0), rotating.Constraints[0].Velocity);
+    }
+
+    [Fact]
     public void SimultaneousFloorAndWallImpactRetainsTheWallAcrossFrames()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

@@ -345,6 +345,10 @@ def corners(native):
     yield from integration(native, multiple=True)
 
 
+def rotating(native):
+    yield from integration(native, multiple=True, rotating=True)
+
+
 def corner_scenes():
     """Three successive frames per scene, preserving native manifold and displacement."""
     rng = random.Random(62647)
@@ -369,7 +373,7 @@ def corner_scenes():
                 i % 7 == 0, sensitivity, i % 5 != 0
 
 
-def integration(native, multiple=False):
+def integration(native, multiple=False, rotating=False):
     """1098C90 through phantom position publication. Supply plane scene queries."""
     from native_jump import movement_settings
     from native_machine import STUB
@@ -433,11 +437,19 @@ def integration(native, multiple=False):
                     approach = sum((a-b)*c for a,b,c in zip(start, end, normal))
                     separation = gap if near and gap <= .075 else None
                     fraction = gap/approach if 0 < gap <= approach else None
+                    # Sphere of radius .25, with radius already included in gap.
+                    # The closest point and the point hit during a sweep differ.
+                    start_point = sweep_point = start
+                    if rotating:
+                        start_point = tuple(a-(gap+.25)*n for a,n in zip(start, normal))
+                        if fraction is not None:
+                            sweep_point = tuple(a+(b-a)*fraction-.25*n for a,b,n in zip(start, end, normal))
                     for collector, value in ((near, separation), (u.reg_read(x.UC_X86_REG_R9), fraction)):
                         if value is not None:
                             ptr, count = read(collector+16, "Qi")
                             assert 0 <= count < 8
-                            put(ptr+count*64, "8fQi4xQi", *start, 0, *normal, value, phantom+0x20, -1,
+                            point = start_point if collector == near else sweep_point
+                            put(ptr+count*64, "8fQi4xQi", *point, 0, *normal, value, phantom+0x20, -1,
                                 body+j*0x400+0x20, -1)
                             put(collector+24, "I", count+1)
                     # Record the actual collector floats. Serializing a double
@@ -490,6 +502,7 @@ def integration(native, multiple=False):
             put(controller+0x80, "8f", 0, dt, dt, 1/dt, *velocity, 0)
             put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
             if not frame:
+                rotations = []
                 put(proxy+0x20, "QiiQiiQii", proxy+0x200, 0, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
                 put(proxy+0x70, "4f", *old, 0)
                 put(phantom+0x120, "4f", *origin, 0)
@@ -501,6 +514,13 @@ def integration(native, multiple=False):
                     put(ptr+0x310, "QHH", ptr+0x340, 0, 8)
                     put(ptr+0x160, "B", 5 if speed == ZERO else 4)
                     put(ptr+0x230, "4f", *speed, 0)
+                    if rotating:
+                        center = (.5*j, -.25*j, 1)
+                        angular = rng.choice(((0, 0, 2), (-.5, 1, 0), (1, -.25, -.5), (0, -3, 0)))
+                        rotations.append((center, angular))
+                        put(ptr+0x160, "B", 4)
+                        put(ptr+0x1c0, "4f", *center, 0)
+                        put(ptr+0x240, "4f", *angular, 0)
             for n, d, speed, layer, allow in rows:
                 nx, ny, nz, distance = struct.unpack("<4f", struct.pack("<4f", *n, d))
                 surfaces.append(((nx, ny, nz), distance, speed, layer, allow))
@@ -512,6 +532,8 @@ def integration(native, multiple=False):
             assert len(inputs) == len(outputs) == len(advances)
             if multiple:
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
+                if rotating:
+                    scene["rotations"] = rotations
             else:
                 normal, distance, speed, _, allow = surfaces[0]
                 scene = dict(normal=normal, speed=speed, allow=allow, distance=distance)

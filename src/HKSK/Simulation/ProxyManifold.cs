@@ -12,7 +12,10 @@ public readonly record struct ProxyBody(Vector3 Center, Vector3 Linear, Vector3 
 }
 
 public readonly record struct ProxyPoint(Vector3 Position, Vector3 Normal, float Distance, ProxyBody Body,
-    int Layer = 1);
+    int Layer = 1)
+{
+    public Vector3 SurfaceVelocity => Body.Linear + Cross(Body.Angular, Position - Body.Center);
+}
 
 public readonly record struct ProxySupport(ControllerContact Contact, bool TryStep, bool HasLayerTwo,
     int SupportCount, Vector3 SurfaceNormal, Vector3 SurfaceVelocity, ProxyPlane[] Constraints);
@@ -30,7 +33,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
         if (!float.IsFinite(point.Distance) || !float.IsFinite(timeTravelled) || timeTravelled < 0 ||
             !(MathF.Abs(Dot(point.Normal, point.Normal) - 1) <= .001f))
             throw new InvalidDataException("Invalid proxy contact.");
-        var velocity = body.Linear + Cross(body.Angular, point.Position - body.Center);
+        var velocity = point.SurfaceVelocity;
         float offset = (point.Distance - KeepDistance) - Dot(point.Normal, velocity) * timeTravelled;
         if (offset < -1.1920929e-7f)
         {

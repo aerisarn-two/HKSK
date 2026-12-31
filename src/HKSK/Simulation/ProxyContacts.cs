@@ -4,9 +4,10 @@ using static HKSK.Simulation.RagdollMapper;
 namespace HKSK.Simulation;
 
 /// <summary>One layer-1/2 surface in phantom collector order. A start
-/// separation and a swept fraction can both be present on the same body.</summary>
+/// separation and a swept fraction can both be present on the same body.
+/// SweptPosition defaults to Position if both points coincide.</summary>
 public readonly record struct ProxyCastHit(int SurfaceId, Vector3 Position, Vector3 Normal, ProxyBody Body,
-    ProxyHits Hits, int Layer = 1);
+    ProxyHits Hits, int Layer = 1, Vector3? SweptPosition = null);
 
 /// <summary>Persistent contact, in world space. Identity is retained for
 /// callbacks; the proxy matches contacts by geometry and velocity.</summary>
@@ -21,7 +22,7 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
     // BA18F0 and BA06A0. Use the original body velocity, not penetration recovery.
     private float Score(ProxyPoint a, ProxyPoint b)
     {
-        var dv = a.Body.Linear - b.Body.Linear;
+        var dv = a.SurfaceVelocity - b.SurfaceVelocity;
         float d = a.Distance - b.Distance;
         return Dot(dv, dv) * .1f + (sensitivity * sensitivity) * (1 - Dot(a.Normal, b.Normal)) * 10 + d*d;
     }
@@ -83,7 +84,9 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
                 float closing = -Dot(hit.Normal, displacement);
                 if (!(f is >= 0 and <= 1) || !(closing > 0))
                     throw new InvalidDataException("Expected a forward hit on the supplied surface.");
-                swept.Add((f, new(hit.SurfaceId, point with { Distance = closing * f })));
+                var impact = point with { Position = hit.SweptPosition ?? point.Position, Distance = closing * f };
+                Validate(impact);
+                swept.Add((f, new(hit.SurfaceId, impact)));
             }
         }
         if (near.Count > 4 || swept.Count > 4)
@@ -93,9 +96,9 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
 
     public static void Validate(ProxyPoint point)
     {
-        if (point.Body.MotionType is not (4 or 5) || point.Body.Angular != default || point.Layer is not (1 or 2))
-            throw new NotSupportedException("Expected a fixed or translating layer-1/2 proxy surface.");
-        if (!float.IsFinite(point.Position.LengthSquared()) || !float.IsFinite(point.Body.Linear.LengthSquared()) ||
+        if (point.Body.MotionType is not (4 or 5) || point.Layer is not (1 or 2))
+            throw new NotSupportedException("Expected a fixed or keyframed layer-1/2 proxy surface.");
+        if (!float.IsFinite(point.Position.LengthSquared()) || !float.IsFinite(point.SurfaceVelocity.LengthSquared()) ||
             !(MathF.Abs(Dot(point.Normal, point.Normal)-1) <= .001f) || !float.IsFinite(point.Distance))
             throw new InvalidDataException("Invalid proxy contact.");
     }

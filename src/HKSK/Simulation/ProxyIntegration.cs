@@ -13,7 +13,23 @@ public readonly record struct ProxyHits(float? Separation, float? Fraction);
 /// affects constraint extraction; scene geometry stays fixed during a step.</summary>
 public readonly record struct ProxyHalfSpace(Vector3 Origin, Vector3 Normal, float Distance)
 {
-    public ProxyHits Cast(ProxySweep query, float proximity)
+    public ProxyHits Cast(ProxySweep query, float proximity) => Cast(query, proximity, out _, out _);
+
+    /// <summary>Compute distinct closest and swept points. As for Cast,
+    /// Distance already includes the sphere radius.</summary>
+    public ProxyCastHit CastSphere(ProxySweep query, float proximity, float radius, int surfaceId, ProxyBody body,
+        int layer = 1)
+    {
+        if (!(radius > 0) || !float.IsFinite(radius)) throw new InvalidDataException("Invalid sphere radius.");
+        var hits = Cast(query, proximity, out double gap, out double fraction);
+        var (a, b, n) = (query.Start, query.End, Normal);
+        float Near(int i) => (float)(a[i] - (gap + radius) * n[i]);
+        float Swept(int i) => (float)(a[i] + ((double)b[i] - a[i]) * fraction - (double)radius * n[i]);
+        return new(surfaceId, new(Near(0), Near(1), Near(2)), n, body, hits, layer,
+            hits.Fraction.HasValue ? new Vector3(Swept(0), Swept(1), Swept(2)) : null);
+    }
+
+    private ProxyHits Cast(ProxySweep query, float proximity, out double gap, out double fraction)
     {
         if (!(proximity >= 0) || !float.IsFinite(proximity) || !float.IsFinite(Distance) ||
             !float.IsFinite(Origin.LengthSquared()) || !(MathF.Abs(Dot(Normal, Normal)-1) <= .001f))
@@ -22,10 +38,11 @@ public readonly record struct ProxyHalfSpace(Vector3 Origin, Vector3 Normal, flo
         var n = Normal;
         double Project(Vector3 a, Vector3 b) =>
             ((double)a.X-b.X)*n.X + ((double)a.Y-b.Y)*n.Y + ((double)a.Z-b.Z)*n.Z;
-        double gap = Distance + Project(query.Start, Origin);
+        gap = Distance + Project(query.Start, Origin);
         double closing = Project(query.Start, query.End);
+        fraction = gap > 0 && gap <= closing ? gap / closing : -1;
         return new(query.CollectStart && gap <= proximity ? (float)gap : null,
-            gap > 0 && gap <= closing ? (float)(gap / closing) : null);
+            fraction >= 0 ? (float)fraction : null);
     }
 }
 
@@ -39,17 +56,20 @@ public readonly record struct ProxyAdvance(float MinimumTime, ProxyPlane[] Const
 public readonly record struct ProxyResult(Vector3 Position, Vector3 Velocity, Vector3 PreviousDisplacement,
     float Remaining, bool Fast, ProxyAdvance[] Advances);
 
-/// <summary>1098C90, ordinary grounded proxy with fixed or translating
+/// <summary>1098C90, ordinary grounded proxy with fixed or keyframed
 /// rigid surfaces and cached material. All vectors are in Havok units.</summary>
 public static class ProxyIntegration
 {
     /// <summary>Single surface with an initially empty manifold.</summary>
     public static ProxyResult Step(ProxyManifold settings, Vector3 position, Vector3 velocity,
         Vector3 previousDisplacement, float delta, Vector3 normal, ProxyBody body,
-        Func<ProxySweep, ProxyHits> cast, bool moving, bool quick = false, Func<ProxyPoint, bool>? canStep = null) =>
-        Step(settings, position, velocity, previousDisplacement, delta, 0,
+        Func<ProxySweep, ProxyHits> cast, bool moving, bool quick = false, Func<ProxyPoint, bool>? canStep = null)
+    {
+        if (body.Angular != default) throw new NotSupportedException("Rotating bodies require contact positions.");
+        return Step(settings, position, velocity, previousDisplacement, delta, 0,
             q => [new(0, q.Start, normal, body, cast(q))], moving, quick,
             canStep == null ? null : c => canStep(c.Point));
+    }
 
     /// <summary>Supply collector-order hits and the proxy's +B0 contact angle
     /// sensitivity. Carry the last advance's Manifold into the next frame.</summary>

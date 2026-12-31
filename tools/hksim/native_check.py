@@ -726,6 +726,7 @@ def collect(native, args, output):
     result["tilt"] = list(native_proxy.tilt(native))
     result["integration"] = list(native_proxy.integration(native))
     result["corners"] = list(native_proxy.corners(native))
+    result["rotating"] = list(native_proxy.rotating(native))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

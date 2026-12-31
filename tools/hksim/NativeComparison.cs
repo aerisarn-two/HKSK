@@ -3897,6 +3897,7 @@ internal static class NativeComparison
             bool first = test.GetProperty("frame").GetInt32() == 0;
             if (first) origin = V(test.GetProperty("position"));
             var surfaces = test.GetProperty("surfaces");
+            bool rotating = test.TryGetProperty("rotations", out var rotations);
             var casts = test.GetProperty("casts");
             List<int> probes = [];
             int calls = 0;
@@ -3906,18 +3907,21 @@ internal static class NativeComparison
                 var expected = casts[calls++];
                 if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
                     throw new InvalidDataException($"Corner cast {calls}: {test}, managed {query}");
-                check("7E9810 multi-surface casts", query.End.Z, V(expected[2]).Z, 0);
+                check(rotating ? "BA18F0 rotating casts" : "7E9810 multi-surface casts", query.End.Z, V(expected[2]).Z, 0);
                 for (int j = 0; j < surfaces.GetArrayLength(); j++)
                 {
                     var row = surfaces[j];
                     var speed = V(row[2]);
                     var plane = new ProxyHalfSpace(origin, V(row[0]), row[1].GetSingle());
-                    var hits = plane.Cast(query, .075f);
+                    var hit = rotating
+                        ? plane.CastSphere(query, .075f, .25f, j,
+                            new(V(rotations[j][0]), speed, V(rotations[j][1]), 4), row[3].GetInt32())
+                        : new ProxyCastHit(j, query.Start, plane.Normal, new(default, speed, default, speed == default ? 5 : 4),
+                            plane.Cast(query, .075f), row[3].GetInt32());
                     var h = expected[3][j];
-                    if (hits != new ProxyHits(Optional(h[0]), Optional(h[1])))
-                        throw new InvalidDataException($"Corner scene {j}: {test}, managed {hits}");
-                    yield return new(j, query.Start, plane.Normal, new(default, speed, default, speed == default ? 5 : 4),
-                        hits, row[3].GetInt32());
+                    if (hit.Hits != new ProxyHits(Optional(h[0]), Optional(h[1])))
+                        throw new InvalidDataException($"Corner scene {j}: {test}, managed {hit}");
+                    yield return hit;
                 }
             }
             var result = ProxyIntegration.Step(model, first ? origin : previous.Position, V(test.GetProperty("velocity")),
@@ -3945,7 +3949,9 @@ internal static class NativeComparison
             result.Position != V(test.GetProperty("result")) || result.Velocity != V(final) ||
             result.PreviousDisplacement != V(final, 3) || result.Fast != test.GetProperty("fast").GetBoolean())
             throw new InvalidDataException($"Proxy publication: {test}, managed {result}");
-        check(multiple ? "1098C90 corner integration" : "1098C90 proxy integration", result.Position.Z, V(test.GetProperty("result")).Z, 0);
+        bool rotating = test.TryGetProperty("rotations", out _);
+        check(rotating ? "1098C90 rotating integration" : multiple ? "1098C90 corner integration" : "1098C90 proxy integration",
+            result.Position.Z, V(test.GetProperty("result")).Z, 0);
         for (int i = 0; i < result.Advances.Length; i++)
         {
             var step = result.Advances[i];
@@ -3962,7 +3968,8 @@ internal static class NativeComparison
                 (multiple ? !Same(step.Refreshed, test.GetProperty("refreshed")[i]) || !Same(step.Manifold, advance[2]) :
                     step.ContactDistance != (advance[2].ValueKind == JsonValueKind.Null ? null : advance[2].GetSingle())))
                 throw new InvalidDataException($"Proxy advance {i}: {test}, managed {step}, {string.Join("; ", step.Constraints)}");
-            check(multiple ? "B9F720 manifold refresh" : "B9E4E0 proxy advances", step.Remaining, advance[1].GetSingle(), 0);
+            check(rotating ? "B9F720 rotating refresh" : multiple ? "B9F720 manifold refresh" : "B9E4E0 proxy advances",
+                step.Remaining, advance[1].GetSingle(), 0);
             remaining = step.Remaining;
         }
     }
@@ -4267,6 +4274,7 @@ internal static class NativeComparison
         TiltCases(data.GetProperty("tilt"), Check);
         IntegrationCases(data.GetProperty("integration"), Check);
         CornerCases(data.GetProperty("corners"), Check);
+        CornerCases(data.GetProperty("rotating"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5333,7 +5341,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 563 : 541) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 566 : 544) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
