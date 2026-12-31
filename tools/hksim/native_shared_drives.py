@@ -1,0 +1,115 @@
+"""Unbound drive writers shared across AE generator outputs during fades."""
+import itertools
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import SM, STUB, graph_steps
+from native_modifiers import Probe
+from native_ragdoll import TABLES, decode
+from native_tracks import CONTEXT, IDENTITY
+
+
+JOB = 0x925000
+
+
+class DriveProbe(Probe):
+    def __init__(self, native, graph, states, spec):
+        u, put = native.u, native.movement.put
+        self.graph = graph
+        self.wrappers, self.calls = [], []
+        put(SM + 0x7c, "i", -1)
+        u.mem_write(JOB, bytes(4096))
+        nodes = {SM, *states}
+        self.writers = {}
+        for i, kind in enumerate(("key", "rigid", "powered")):
+            node = JOB + 512 + 256*i
+            self.writers[node] = kind
+            put(node, "Q", native.base+TABLES[kind])
+            put(node+40, "B", 1)
+            put(node+48, "Q", 1)
+            put(node+72, "B", 1)
+            if kind == "rigid":
+                put(node+80, "13f", *spec["writers"][kind]["values"])
+            elif kind == "powered":
+                put(node+80, "5f", *spec["writers"][kind]["values"])
+                put(node+120, "3hb", *spec["writers"][kind]["mode"])
+            else:
+                put(node+96, "Q", node+128)
+                put(node+176, "QIIhh", node+192, 2, 2, *spec["writers"][kind]["indices"])
+        for i, state in enumerate(states):
+            root = 0x134010 + i*0x400
+            group = root+128
+            nodes.update((root, group))
+            u.mem_write(root, bytes(512))
+            self.wrappers.append(root)
+            put(root, "Q", native.base+0x19de798)
+            put(root+40, "B", 1)
+            put(root+72, "QQ", group, state)
+            put(group, "Q", native.base+0x19e0e00)
+            put(group+40, "B", 1)
+            put(group+48, "Q", 1)
+            put(group+72, "B", 1)
+            children = [node for node, tag in self.writers.items() if tag in spec["sharedDrives"][i]]
+            put(group+80, "QII", group+96, len(children), len(children))
+            put(group+96, f"{len(children)}Q", *children)
+        super().__init__(native, None, [], [])
+        self.clone_nodes(graph, nodes, self.writers, 1, reuse=True)
+        put(JOB+16, "Q", JOB+128)
+        put(JOB+192, "QQQ", graph, CONTEXT, JOB+256)
+        put(native.stack+40, "3Q", 0, 21, 0)
+        native.call(0xad8310, JOB+256, 1, 3, 0)
+        self.data, = self.read(JOB+256, "Q")
+        self.fresh = bytes(u.mem_read(self.data, self.read(self.data, "I")[0]))
+        for rva in (0xae87d0, 0xb03d40, 0xb166c0, 0xb17110, 0xb16e30):
+            at = native.base + rva
+            self.hooks.append(u.hook_add(UC_HOOK_CODE, self.generate, begin=at, end=at))
+
+    def read(self, p, fmt):
+        return struct.unpack("<"+fmt, self.native.u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def generate(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        if address == self.native.base+0xae87d0:
+            # Only the dense leaf pose is a fixture.
+            base, = self.read(u.reg_read(x.UC_X86_REG_R9), "Q")
+            for i in range(3):
+                start, = self.read(base+16*(i+1)+4, "h")
+                self.native.movement.put(base+16*(i+1)+8, "f", 1)
+                self.native.movement.put(base+start, "12f", *IDENTITY)
+            self.native.movement.put(base+start+48, "I", 3)
+            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+        elif address == self.native.base+0xb03d40:
+            self.calls.append([self.wrappers.index(node), []])
+        else:
+            self.calls[-1][1].append(self.writers[node])
+
+    def snapshot(self):
+        records, count = self.read(self.read(self.graph+152, "Q")[0], "QI")
+        active = [self.read(records+144*j+88, "Q")[0] for j in range(count)]
+        self.calls = []
+        self.native.u.mem_write(self.data, self.fresh)
+        self.native.call(0xc41730, rdx=JOB, limit=500000)
+        # A writer may run on multiple outputs despite occupying just
+        # one active record and one entry in the clone map.
+        used = {name for _, names in self.calls for name in names}
+        for node, name in self.writers.items():
+            assert active.count(node) == int(name in used)
+        tracks, fractions = decode(self.read, self.data, 3)
+        return dict(calls=self.calls, tracks=tracks, fractions=fractions)
+
+
+def vectors(native):
+    native.u.mem_map(JOB, 4096)
+    for kind, fade, mode in itertools.product(TABLES, (None, 0, 2), (1, 2, 3)):
+        if fade is None and mode != 1:
+            continue
+        lists = [[tag for tag in TABLES if tag == kind or i == 1 or i == 2 and tag == "key"] for i in range(4)]
+        spec = dict(sharedDrives=lists, clone=True, writers={
+            "key": dict(kind="key", indices=[0, 2]),
+            "rigid": dict(kind="rigid", indices=None, values=[.125*(i+1) for i in range(13)]),
+            "powered": dict(kind="powered", indices=None, weights=None, mode=[0, 1, 2, 2],
+                            values=[200, .8, 1, 2, 1])})
+        frames = [([1] if i in (2, 4, 10) else [], .0625) for i in range(17)]
+        yield graph_steps(native, [], frames, [0, .125, .2, .25], seconds=0 if fade is None else .25,
+                          flags=[fade or 0]*4, mode=mode, modifiers=spec)
+    native.u.mem_unmap(JOB, 4096)

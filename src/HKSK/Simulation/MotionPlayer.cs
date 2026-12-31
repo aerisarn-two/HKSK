@@ -189,7 +189,7 @@ public sealed class MotionPlayer
         set => layers[^1].Modifiers = value;
     }
     internal bool SharesModifiers(StateModifiers group) =>
-        layers.Any(l => l.Modifiers?.Nodes.Overlaps(group.Nodes) == true ||
+        layers.Any(l => l.Modifiers?.ExclusiveNodes.Overlaps(group.ExclusiveNodes) == true ||
             l.Nested?.Player.SharesModifiers(group) == true);
 
     private void Suppression(Span<bool> suppressed)
@@ -483,7 +483,7 @@ public sealed class MotionPlayer
     {
         if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || Nested != null ||
             (nested.Player.DestinationModifiers is { } inner &&
-                (SharesModifiers(inner) || modifiers?.Nodes.Overlaps(inner.Nodes) == true)))
+                (SharesModifiers(inner) || modifiers?.ExclusiveNodes.Overlaps(inner.ExclusiveNodes) == true)))
             throw new NotSupportedException("Expected one disjoint nested machine on the same rig.");
         if (fade == null)
         {

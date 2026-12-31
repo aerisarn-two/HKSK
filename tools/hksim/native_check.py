@@ -58,6 +58,9 @@ class Native:
                                      ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
+        for table, clone in ((0x19e1648, 0xb16640), (0x19e1948, 0xb17090), (0x19e17e8, 0xb16da0)):
+            if pe.qword(base + table + 8*12) != base + clone:
+                raise ValueError(("drive clone", table))
         for slot, function in ((8, 0xb13630), (9, 0xb13650), (12, 0xb13750)):
             if pe.qword(base + 0x19e0e00 + 8 * slot) != base + function:
                 raise ValueError(("hkbModifierList", slot))
@@ -516,6 +519,8 @@ if __name__ == "__main__":
     from native_ragdoll import vectors as drives, transitions as drive_transitions
     result["drives"] = list(drives(native, args.stock))
     result["driveTransitions"] = list(drive_transitions(native))
+    import native_shared_drives
+    result["sharedDrives"] = list(native_shared_drives.vectors(native))
     from native_contacts import vectors as contacts
     result["machineContacts"] = list(contacts(native, args.stock))
     from native_interp import vectors as interpolation

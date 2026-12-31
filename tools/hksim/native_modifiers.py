@@ -151,7 +151,7 @@ class Probe:
         if self.restore:
             assert self.clones
 
-    def clone_nodes(self, graph, nodes, targets, flags):
+    def clone_nodes(self, graph, nodes, targets, flags, *, reuse=False):
         """Leave selected modifiers for AF1183 to clone. Other objects are fixture-owned."""
         u, put = self.native.u, self.native.movement.put
         # 63847 calls 58340. Transplant the two native empty clone maps
@@ -184,7 +184,10 @@ class Probe:
             source, clone = u.reg_read(x.UC_X86_REG_RSI), u.reg_read(x.UC_X86_REG_RAX)
             if source not in originals:
                 return
-            assert source != clone
+            if reuse:
+                assert source == clone and u.mem_read(source+0x42, 1)[0] == 3
+            else:
+                assert source != clone
             self.clones.add(clone)
             assert u.mem_read(source, 8) == u.mem_read(clone, 8)
             assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", flags)

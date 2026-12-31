@@ -40,7 +40,7 @@ internal sealed class StateModifiers
     public bool NeedsWorld { get; private set; }
     public BoneTransform? GeneratedWorld { get; private set; }
     public bool ChangesPose => twists.Count != 0 || inner?.ChangesPose == true;
-    public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
+    public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
         List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
@@ -56,7 +56,7 @@ internal sealed class StateModifiers
         {
             var leaves = scope.Leaves;
             var onEvent = scope.OnEvent;
-            if (!Nodes.Add(node))
+            if (!ExclusiveNodes.Add(node))
                 throw new NotSupportedException($"Expected distinct modifiers: {node.m_name}.");
             var bindings = new Dictionary<string, int>();
             bool? property = null;
@@ -524,19 +524,22 @@ internal sealed class StateModifiers
             if (driven.m_modifier == null || driven.m_activateEventId < -1 || driven.m_deactivateEventId < -1)
                 throw new NotSupportedException($"Invalid event gate: {driven.m_name}.");
             if (driven.m_variableBindingSet?.m_bindings.Count > 0) Add(driven, root);
-            else if (driven.m_enable) Nodes.Add(driven);
+            else if (driven.m_enable) ExclusiveNodes.Add(driven);
             else throw new NotSupportedException($"Disabled event gate: {driven.m_name}.");
             Add(driven.m_modifier, root);
         }
         else Add(wrapper.m_modifier, root);
-        if (root.Generators.Count != 0 && (root.Control != null || Nodes.Any(n =>
+        if (root.Generators.Count != 0 && (root.Control != null || ExclusiveNodes.Any(n =>
             n is (hkbModifierList or hkbEventDrivenModifier) && context!.SkipGenerate(n))))
             throw new NotSupportedException($"Unsupported dynamic generation container on {wrapper.m_name}.");
+        // B16660, B170B3 and B16DD3 return the original unbound node
+        // with type 3. One active record, one modify call per owning list.
+        if (context?.Cloned == true) ExclusiveNodes.RemoveWhere(RagdollControls.CanShare);
         if (inner != null)
         {
-            if (Nodes.Overlaps(inner.Nodes))
+            if (ExclusiveNodes.Overlaps(inner.ExclusiveNodes))
                 throw new NotSupportedException($"Shared modifier in wrapper chain on {wrapper.m_name}.");
-            Nodes.UnionWith(inner.Nodes);
+            ExclusiveNodes.UnionWith(inner.ExclusiveNodes);
             NeedsWorld |= inner.NeedsWorld;
         }
     }

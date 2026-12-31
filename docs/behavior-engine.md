@@ -485,6 +485,14 @@ replay `MachineFrame.Drives` keeps one result per generating wrapper.
 The innermost wrapper runs first. At `B03DE6` a separate output inherits
 the child's tracks before the next modifier runs. Overriding one bone
 does not change the trace of the earlier wrapper.
+
+The clone slots for keyframe, rigid and powered writers return the original
+pointer with node type 3 at `B16660`, `B170B3` and `B16DD3` when neither
+the node nor its auxiliary arrays have bindings. A single active record can
+therefore serve several lists. The generation job still calls the writer
+on each list's output during an interrupted fade. Replay allows sharing
+these fixed enabled drive writers in cloned graphs; keyframe target rows
+remain exclusive because activation clears their validity.
 `AD8310` → `AECA80` sizes tracks 4, 6, 8 and 9 by **ragdoll** bone count.
 Tracks 5 and 7 each have one slot even when that count is zero.
 

@@ -349,6 +349,7 @@ internal static class NativeComparison
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
             bool edges = wrapped && spec.TryGetProperty("edgeSlots", out _);
             bool contacts = wrapped && spec.TryGetProperty("contactBones", out _);
+            bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
             bool clone = wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
@@ -463,7 +464,27 @@ internal static class NativeComparison
                             new hkbVariableInfo { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }).ToArray() }
                     });
                 if (enables) variables.Set(1, spec.GetProperty("initial").GetInt32());
-                if (!nested) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                if (sharedDrives)
+                {
+                    var writers = spec.GetProperty("writers").EnumerateObject().ToDictionary(p => p.Name, p =>
+                    {
+                        var writer = DriveSample.Writer(p.Value);
+                        writer.m_enable = true;
+                        writer.m_userData = 1;
+                        return writer;
+                    });
+                    states = states.Select((node, j) => (hkbGenerator)new hkbModifierGenerator
+                        {
+                            m_generator = node, m_name = j.ToString(),
+                            m_modifier = new hkbModifierList
+                            {
+                                m_enable = true, m_userData = 1,
+                                m_modifiers = spec.GetProperty("sharedDrives")[j].EnumerateArray()
+                                    .Select(tag => writers[tag.GetString()!]).ToList()
+                            }
+                        }).ToArray();
+                }
+                else if (!nested) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
@@ -537,6 +558,7 @@ internal static class NativeComparison
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
                 cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
                     ? new SpeedProjectBlock() : speedBlock,
+                ragdollBoneCount: sharedDrives ? 3 : null,
                 ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null);
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
@@ -570,7 +592,7 @@ internal static class NativeComparison
                     variables.Set(0, frame[2][0].GetInt32());
                     variables.Set(1, frame[2][1].GetInt32());
                 }
-                else if (wrapped && !nested && !signals && !contacts) variables.Set(0, frame[2].GetInt32());
+                else if (wrapped && !nested && !signals && !contacts && !sharedDrives) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
                     generateModifiers: !damping || frame[2][3].GetSingle() == 0,
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
@@ -731,6 +753,25 @@ internal static class NativeComparison
                         check("63306 speed updates", BitConverter.SingleToInt32Bits(samples[j].Value), v[4].GetInt32(), 0);
                     }
                     if (!trees) continue;
+                }
+                if (sharedDrives)
+                {
+                    var calls = row[13].GetProperty("calls");
+                    if (result.Drives.Length != calls.GetArrayLength() || result.FinalDrives == null)
+                        throw new InvalidDataException($"Missing shared drive output at step {i}: {calls}");
+                    for (int j = 0; j < result.Drives.Length; j++)
+                    {
+                        var drive = result.Drives[j];
+                        var tags = new List<string>();
+                        if (drive.Keyframed != null) tags.Add("key");
+                        if (drive.Rigid != null) tags.Add("rigid");
+                        if (drive.Powered != null) tags.Add("powered");
+                        if (!tags.SequenceEqual(calls[j][1].Deserialize<string[]>()!))
+                            throw new InvalidDataException($"Shared writer mismatch at step {i}: {calls}");
+                        check("65198 shared outputs", int.Parse(drive.Generator), calls[j][0].GetInt32(), 0);
+                    }
+                    DriveSample.Compare(result.FinalDrives, row[13], check, shared: true);
+                    continue;
                 }
                 if (contacts)
                 {
@@ -1536,7 +1577,58 @@ internal static class NativeComparison
 
     private static void Drives(JsonElement cases, Action<string, double, double, double> check)
     {
-        static hkbModifier Modifier(JsonElement spec)
+        static IEnumerable<hkbModifier> Modifiers(JsonElement test) =>
+            test.GetProperty("modifiers").EnumerateArray().Select(s =>
+            {
+                var modifier = DriveSample.Writer(s);
+                modifier.m_enable = s.GetProperty("enable").GetBoolean();
+                return modifier;
+            });
+        foreach (var test in cases.EnumerateArray())
+        {
+            int n = test.GetProperty("count").GetInt32();
+            if (test.TryGetProperty("wrappers", out var rows))
+            {
+                var rig = new Skeleton { Name = "drives", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+                hkbGenerator child = new hkbClipGenerator { m_name = "rest" };
+                foreach (var modifier in Modifiers(test))
+                    child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
+                var sm = new hkbStateMachine
+                {
+                    m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                    m_states = [new() { m_enable = true, m_generator = child }]
+                };
+                var player = new MachinePlayer(sm, Variables.Empty, g => new(g.m_name, rig, new()
+                {
+                    Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                    Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+                }), int.Parse, ragdollBoneCount: n);
+                var step = player.Step(.1f, []);
+                if (step.Drives.Length != rows.GetArrayLength() || step.Drives[^1] != step.FinalDrives)
+                    throw new InvalidDataException("Unexpected wrapper output count or final track.");
+                for (int j = 0; j < step.Drives.Length; j++) DriveSample.Compare(step.Drives[j], rows[j], check, wrapper: true);
+            }
+            else if (test.TryGetProperty("layers", out var layers))
+            {
+                var previous = RagdollControls.Generate(n, Modifiers(test));
+                foreach (var layer in layers.EnumerateArray())
+                {
+                    var dest = RagdollControls.Generate(n, Modifiers(layer));
+                    previous = RagdollControls.Transition(previous, dest, layer.GetProperty("weight").GetSingle())!;
+                    DriveSample.Compare(previous, layer, check, transition: true);
+                }
+            }
+            else DriveSample.Compare(RagdollControls.Generate(n, Modifiers(test),
+                test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean()), test, check);
+        }
+    }
+
+    private static class DriveSample
+    {
+        public static hkbModifier Writer(JsonElement spec)
         {
             var indices = spec.GetProperty("indices").Deserialize<short[]>();
             hkbBoneIndexArray? bones = indices == null ? null : new() { m_boneIndices = indices };
@@ -1576,54 +1668,9 @@ internal static class NativeComparison
                     m_poseMatchingBone2 = m[2].GetInt16(), m_mode = m[3].GetSByte() }
             };
         }
-        static IEnumerable<hkbModifier> Modifiers(JsonElement test) =>
-            test.GetProperty("modifiers").EnumerateArray().Select(s =>
-            {
-                var modifier = Modifier(s);
-                modifier.m_enable = s.GetProperty("enable").GetBoolean();
-                return modifier;
-            });
-        foreach (var test in cases.EnumerateArray())
-        {
-            int n = test.GetProperty("count").GetInt32();
-            if (test.TryGetProperty("wrappers", out var rows))
-            {
-                var rig = new Skeleton { Name = "drives", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
-                hkbGenerator child = new hkbClipGenerator { m_name = "rest" };
-                foreach (var modifier in Modifiers(test))
-                    child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
-                var sm = new hkbStateMachine
-                {
-                    m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
-                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
-                    m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
-                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
-                    m_states = [new() { m_enable = true, m_generator = child }]
-                };
-                var player = new MachinePlayer(sm, Variables.Empty, g => new(g.m_name, rig, new()
-                {
-                    Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
-                    Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-                }), int.Parse, ragdollBoneCount: n);
-                var step = player.Step(.1f, []);
-                if (step.Drives.Length != rows.GetArrayLength() || step.Drives[^1] != step.FinalDrives)
-                    throw new InvalidDataException("Unexpected wrapper output count or final track.");
-                for (int j = 0; j < step.Drives.Length; j++) Compare(step.Drives[j], rows[j], false, true);
-            }
-            else if (test.TryGetProperty("layers", out var layers))
-            {
-                var previous = RagdollControls.Generate(n, Modifiers(test));
-                foreach (var layer in layers.EnumerateArray())
-                {
-                    var dest = RagdollControls.Generate(n, Modifiers(layer));
-                    previous = RagdollControls.Transition(previous, dest, layer.GetProperty("weight").GetSingle())!;
-                    Compare(previous, layer, true);
-                }
-            }
-            else Compare(RagdollControls.Generate(n, Modifiers(test),
-                test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean()), test, false);
-        }
-        void Compare(RagdollControls tracks, JsonElement test, bool transition, bool wrapper = false)
+
+        public static void Compare(RagdollControls tracks, JsonElement test, Action<string, double, double, double> check,
+            bool transition = false, bool wrapper = false, bool shared = false)
         {
             var expected = test.GetProperty("tracks");
             void Match(string metric, float[]? actual, JsonElement target)
@@ -1633,9 +1680,10 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{metric}: expected {target}, got {JsonSerializer.Serialize(actual)}.");
                 if (actual != null)
                     for (int i = 0; i < actual.Length; i++)
-                        check(wrapper ? "59295 wrapper fields" : transition ? "59303 drive fields" : metric, actual[i], values![i], 0);
+                        check(shared ? "65198 shared fields" : wrapper ? "59295 wrapper fields" :
+                            transition ? "59303 drive fields" : metric, actual[i], values![i], 0);
             }
-            if (transition || wrapper)
+            if (transition || wrapper || shared)
             {
                 var f = tracks.Fractions;
                 float[] fractions = [f.Rigid, f.BlendDuration, f.Powered, f.WorldFromModel, f.Keyframed, f.Targets];
@@ -1677,6 +1725,7 @@ internal static class NativeComparison
                         null, expected[2][j]);
             }
         }
+
     }
 
     public static int Run()
@@ -1724,6 +1773,7 @@ internal static class NativeComparison
         Recovery(data.GetProperty("recoveries"), Check);
         Drives(data.GetProperty("drives"), Check);
         Drives(data.GetProperty("driveTransitions"), Check);
+        Graphs(data.GetProperty("sharedDrives"), rig, Check);
         Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
@@ -2270,7 +2320,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 252 : 242) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 254 : 244) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -83,6 +83,17 @@ public sealed partial class RagdollControls
             throw new NotSupportedException($"Expected fixed, valid drive indices on {node.m_name}.");
     }
 
+    internal static bool CanShare(hkbModifier node) =>
+        node.m_enable && node.m_variableBindingSet == null && node switch
+        {
+            hkbKeyframeBonesModifier k => k.m_keyframedBonesList?.m_variableBindingSet == null &&
+                k.m_keyframeInfo.Count == 0,
+            hkbRigidBodyRagdollControlsModifier r => r.m_bones?.m_variableBindingSet == null,
+            hkbPoweredRagdollControlsModifier p => p.m_bones?.m_variableBindingSet == null &&
+                p.m_boneWeights?.m_variableBindingSet == null,
+            _ => false
+        };
+
     private void Assign<T>(T?[] track, hkbBoneIndexArray? bones, T value) where T : class
     {
         // 59287 -> 59306 replaces only slots covered by the new palette.

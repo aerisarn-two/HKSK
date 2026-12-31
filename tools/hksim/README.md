@@ -135,9 +135,9 @@ Use a timer, `BSIsActiveModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`
-or a list of these, with distinct nodes
-across active branches and zero
-destination start fraction. The replay rejects unsupported modifiers,
+or a list of these, with zero destination start fraction. Use distinct nodes
+across active branches except for fixed, enabled, unbound ragdoll drives
+and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable`.
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
@@ -486,7 +486,10 @@ restarting the chosen clip. The .5 s timer crossed its threshold at
 .53333336 s. `Reanimated` or `Getup` and `AddCharacterControllerToWorld`
 arrived on row 51, `GetUpEnd` on row 89. The two-state native fixture
 agreed on all 510 matcher snapshots (rows 4–88) and 366 final world
-transforms (28–88). This verifies event timing with supplied contacts
+transforms (28–88). Repeating with the original `PineCatRoot_MG` list
+and project SpeedData retained both `KeyframeLowerBody` and `DriveRagdollRB`
+on the incoming and outgoing branches on rows 89–94. Both fade windows
+matched native control tracks on all 72 rows. This verifies event timing with supplied contacts
 and poses; actual controller insertion and the standing subtree are outside
 the test.
 
@@ -657,6 +660,7 @@ also require Python `lz4`. No game code is shipped.
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 65198 → 59309 → 59918 | 64 schedules, 1,024 pose comparisons (peak error 6.67e−8), 1,472 exact feedback writes, 896 exact angle copies. Damping and twist in either order in lists or separate wrappers, gate changes, prediction and interrupted fades. |
 | 59309 → 59295 `AECA70` | 12 chains of two to five drive writers on distinct outputs. 39 intermediate track sets, 1,043 exact fields, including inherited sparse bone assignments and masks. |
+| `B16640`, `B17090`, `B16DA0`, 65198 | [21 shared-writer schedules](native_shared_drives.py), 357 steps, 609 active writer records, 807 calls on 519 wrapper outputs and 11,314 exact final fields. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |

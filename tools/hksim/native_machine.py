@@ -237,6 +237,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             words = None
         probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
         states = probe.wrappers
+    elif modifiers and "sharedDrives" in modifiers:
+        from native_shared_drives import DriveProbe
+        probe = DriveProbe(native, graph, states, modifiers)
+        states = probe.wrappers
     elif modifiers and "contactBones" in modifiers:
         from native_contacts import ContactProbe
         probe = ContactProbe(native, graph, states, modifiers)

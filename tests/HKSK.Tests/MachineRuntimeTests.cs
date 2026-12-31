@@ -685,6 +685,38 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SharedMaskWritesBothFadeOutputsButLiveKeyframeRowsRemainExclusive()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 } });
+        var mask = new hkbKeyframeBonesModifier
+        {
+            m_enable = true, m_keyframedBonesList = new() { m_boneIndices = [1] }
+        };
+        foreach (var state in graph.m_states)
+            state.m_generator = new hkbModifierGenerator
+            {
+                m_name = $"wrapper{state.m_stateId}", m_generator = state.m_generator,
+                m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [mask] }
+            };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer Create() => new(graph, Variables.Empty, g => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBoneCount: 2);
+        var player = Create();
+        var step = player.Step(.25f, [1]);
+        Assert.Equal(["wrapper1", "wrapper0"], step.Drives.Select(d => d.Generator));
+        Assert.NotSame(step.Drives[0].Keyframed, step.Drives[1].Keyframed);
+        Assert.Equal([0f, 1f], step.FinalDrives!.Keyframed);
+        Assert.Equal(1, step.FinalDrives.Fractions.Keyframed);
+        Assert.Equal("wrapper1", Assert.Single(player.Step(.75f, []).Drives).Generator);
+        mask.m_keyframeInfo = [new() { m_boneIndex = 1, m_isValid = true }];
+        Assert.Throws<NotSupportedException>(() => Create().Step(.25f, [1]));
+    }
+
+    [Fact]
     public void OuterDriveInheritsTheInnerPaletteWithoutChangingItsTrace()
     {
         var graph = Machine();
