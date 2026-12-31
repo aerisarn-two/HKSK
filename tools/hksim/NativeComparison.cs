@@ -4624,6 +4624,7 @@ internal static class NativeComparison
     {
         NpcBody body = default;
         uint controller = 0;
+        ReadOnlyMemory<float> flat = new float[4*17*17];
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
         string[] prefix = [.. names, "bIsSynced", "bSpeedSynced"];
         BoneTransform[] locals = [];
@@ -4743,9 +4744,13 @@ internal static class NativeComparison
                                 var height = physics.GetProperty("jump");
                                 var request = height.ValueKind == JsonValueKind.Number ?
                                     CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
+                                ExteriorTerrain? terrain = physics.TryGetProperty("land", out var land)
+                                    ? new((x, y) => x is -1 or 0 && y is -1 or 0
+                                        ? new(7, 0, new(x, y, land.GetSingle(), flat)) : null)
+                                    : null;
                                 var physical = body.Move(current, plan[0].Delta, scale, getter, Mover, actor, queue, scene,
                                     initial, dt, physics.GetProperty("force").GetBoolean(), policy.SceneFlag20, global,
-                                    veto, request, physics.GetProperty("acrobatics").GetSingle());
+                                    veto, request, physics.GetProperty("acrobatics").GetSingle(), terrain: terrain);
                                 (ordinaryMove, body, current, postFlags) = (physical.Movement, physical.Body,
                                     physical.Next, physical.Flags);
                                 controller = postFlags.Controller;
@@ -5067,6 +5072,20 @@ internal static class NativeComparison
         Match("timers", state.Yaw.Rate, state.Yaw.Time, state.TiltTime);
         Match("tilt", state.Tilt.Pitch, state.Tilt.Roll, state.Tilt.Gain);
         Match("phantom", m.M11,m.M12,m.M13, m.M21,m.M22,m.M23, m.M31,m.M32,m.M33, m.M41,m.M42,m.M43);
+        if (test.TryGetProperty("land", out _))
+        {
+            if (result.Terrain.HasValue != test.TryGetProperty("height", out var height) ||
+                (result.Terrain?.Target != null) != test.TryGetProperty("target", out _))
+                throw new InvalidDataException($"Physical terrain gate: {test}.");
+            if (result.Terrain is { } sample)
+                check("68A05F terrain feedback", sample.Height, height.GetSingle(), 0);
+            if (result.Terrain?.Target is { } target) Match("target", target.X, target.Y, target.Z);
+            Match("fall", state.Controller.Motion.FallStartZ, state.Controller.Motion.FallTime);
+            Match("measured", state.Velocity.X, state.Velocity.Y, state.Velocity.Z);
+            var old = state.PreviousDisplacement;
+            Match("old", old.X, old.Y, old.Z);
+            check("68A05F terrain feedback", state.Manifold.Count, test.GetProperty("contacts").GetInt32(), 0);
+        }
         if ((int)state.Controller.Mode != test.GetProperty("mode").GetInt32() ||
             (state.Pending.HasValue ? 1 : 11) != test.GetProperty("pending").GetInt32() ||
             test.GetProperty("events").GetArrayLength() != (result.Simulation.HasValue ? 1 : 0))
@@ -5285,6 +5304,68 @@ internal static class NativeComparison
                     throw Error($"anchor {j} {last.OrientationAnchors[j]} height {step.Heights[j]}");
             check(jumping ? "106591C jump substeps" : "106591C stride substeps",
                 result.Position.Z, V(row.GetProperty("position")).Z, 0);
+        }
+    }
+
+    private static void TerrainCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var samples = cases[0].GetProperty("samples").Deserialize<float[]>()!;
+        Matrix4x4 basis = new(.6f,.8f,0,0, -.64f,.48f,.6f,0, .48f,-.36f,.8f,0, .5f,1,2,1);
+        QuadrupedBody shape = new(QuadListener.Geometry, default, default, new(.125f, -.25f, .375f),
+            default, 1, RotationFlags.Quadruped);
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool B(string name) => row.GetProperty(name).GetBoolean();
+            Vector3 V(string name) => new(row.GetProperty(name).Deserialize<float[]>()!);
+            int cx = row.GetProperty("coord")[0].GetInt32(), cy = row.GetProperty("coord")[1].GetInt32();
+            int reads = 0;
+            TerrainCell? Cell(int x, int y)
+            {
+                reads++;
+                var cell = row.GetProperty("cell");
+                if (cell[0].GetSingle() != -2048 || x != unchecked((int)cell[1].GetUInt32()) ||
+                    y != unchecked((int)cell[2].GetUInt32())) throw new InvalidDataException($"Terrain grid: {row}");
+                if (x != cx || y != cy || !B("present")) return null;
+                return new(row.GetProperty("state").GetByte(),
+                    !B("world") ? null : B("inherited") ? 254.25f : -312.125f,
+                    B("loaded") ? new(cx, cy, 123.0625f, samples) : null, B("inside"), B("disabled"));
+            }
+            var point = V("point");
+            var query = B("interior") ? null : new ExteriorTerrain(Cell).Query(point, B("supported"), B("blocked"));
+            if (reads != (row.TryGetProperty("height", out var height) ? 1 : 0) ||
+                query.HasValue != (reads == 1) || (query?.Target != null) != row.TryGetProperty("target", out _))
+                throw new InvalidDataException($"Terrain gates: {row}");
+            if (query is { } sample)
+            {
+                check("1A53D0 terrain height", sample.Height, height.GetSingle(), 0);
+                if (sample.Triangle.HasValue != B("success"))
+                    throw new InvalidDataException($"Terrain lookup: {sample} vs {row}");
+                if (sample.Triangle is { } t)
+                {
+                    int[] indices = [t.Quadrant, t.A, t.B, t.C, t.Odd ? 1 : 0, t.Upper ? 1 : 0];
+                    if (!indices.SequenceEqual(row.GetProperty("triangle").Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Terrain triangle: {t} vs {row}");
+                }
+            }
+            QuadrupedProxy proxy = new(shape, basis, new(7, 8, 9), new(4, 5, 6), [default, default], default)
+                { Controller = new(ControllerMode.InAir, new(new(-2, 3, 5), 321, .5f)) };
+            NpcBody body = new(proxy, new(point, -500, 100));
+            NpcJobFlags flags = new(0, B("supported") ? 385u : 129u);
+            Vector3 node = new(1, 2, 3);
+            if (query?.Target is { } target)
+            {
+                if (target != V("target")) throw new InvalidDataException($"Terrain target: {target} vs {row}");
+                (body, flags) = body.Relocate(target, flags);
+                node = target;
+            }
+            var p = body.Proxy;
+            var motion = p.Controller.Motion;
+            if (body.Actor.Position != V("actor") || node != V("node") || p.Phantom.Translation != V("position") ||
+                motion.Velocity != V("output") || motion.FallStartZ != row.GetProperty("fall")[0].GetSingle() ||
+                motion.FallTime != row.GetProperty("fall")[1].GetSingle() || p.Velocity != V("velocity") ||
+                p.PreviousDisplacement != V("old") || p.Manifold.Count != row.GetProperty("contacts").GetInt32())
+                throw new InvalidDataException($"Terrain placement: {body} vs {row}");
+            check("6770A0 terrain flags", flags.Controller, row.GetProperty("flags").GetUInt32(), 0);
         }
     }
 
@@ -6008,6 +6089,7 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("quadruped"), Check);
         RotationCases(data.GetProperty("rotation"), Check);
         DistantCases(data.GetProperty("distant"), Check);
+        TerrainCases(data.GetProperty("terrain"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
@@ -6765,6 +6847,7 @@ internal static class NativeComparison
         ProcessListCases(data.GetProperty("processLists"), Check);
         FeedbackCases(data.GetProperty("ordinaryFeedback"), Check);
         FeedbackCases(data.GetProperty("physicalFeedback"), Check);
+        FeedbackCases(data.GetProperty("terrainFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -7152,7 +7235,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 655 : 633) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 658 : 636) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

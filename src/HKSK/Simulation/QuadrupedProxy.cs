@@ -37,7 +37,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
     public ControllerImpulse Impulse { get; init; }
     public Vector3 RotationCenter { get; init; }
     public uint PushCount { get; init; }
-    public ControllerState Controller { get; private init; }
+    public ControllerState Controller { get; init; }
     public CharacterJump? Pending { get; private init; }
     private QuadrupedTilt? Orientation { get; init; }
     private ControllerContact Contact { get; init; }

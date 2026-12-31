@@ -15,6 +15,9 @@ def actor_frame(native, actor, controller, synthetic=False, air_actions=None, gr
     objects, stub = 0x1820000, 0x1821000
     sp = native.stack - 0x198
     u.mem_map(objects, 0x2000)
+    # Full movement-worker runs translate through 689E0C. Discard those
+    # blocks before using this shorter stop address for isolated strides.
+    u.ctl_remove_cache(base+0x689370, base+0x68a445)
     u.mem_write(stub, b"\xc3")
     saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x31df300, 0x3275608)]
     put(actor+0x28, "I", 10)
@@ -105,6 +108,7 @@ def actor_frame(native, actor, controller, synthetic=False, air_actions=None, gr
             u.hook_del(hook)
         for at, value in saved:
             u.mem_write(at, value)
+        u.ctl_remove_cache(base+0x689370, base+0x68a445)
         u.mem_unmap(objects, 0x2000)
 
 

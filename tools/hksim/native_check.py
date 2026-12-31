@@ -81,6 +81,7 @@ class Native:
                                             ("TESNPC", 0x185ec20, 0x20, 0x146790),
                                             ("Actor", 0x191b548, 0x99, 0x6879a0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
+                                            ("Actor", 0x191b548, 0xa9, 0x6770a0),
                                             ("Actor", 0x191b548, 0x11b, 0x6b15f0),
                                             ("Actor", 0x191b548, 0x11c, 0x6b1620),
                                             ("Actor", 0x191b548, 0xaf, 0x67d370),
@@ -302,6 +303,10 @@ class Native:
                            (0x10988d0, 0xb9dda0), (0xb9ddb7, 0xb65eb0),
                            (0x689c78, 0x1064d20), (0x689cc6, 0x5535a0),
                            (0x689fef, 0x6740b0), (0x68a00c, 0x54abe0), (0x10ca8eb, 0x1096bd0),
+                           (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
+                           (0x1a54bf, 0x30dd40), (0x1a54cb, 0x2bcbf0), (0x2b04df, 0x2aeef0),
+                           (0x2b050b, 0x30de30), (0x2af0d8, 0x2ad1c0), (0x2af0f2, 0x2ad160),
+                           (0x6770cc, 0x2f0ef0), (0x67710a, 0x722110), (0x67711d, 0x6c2c50),
                            (0x1096cf8, 0x107c870), (0x1096e86, 0xaa7180),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
@@ -612,6 +617,10 @@ class Native:
                        (0x20a7000, 0x20a8000),
                        (0x6b6000, 0x6b7000), (0xbd2000, 0xbd4000),
                        (0x689000, 0x68b000), (0x552000, 0x556000), (0x806000, 0x807000),
+                       (0x677000, 0x678000), (0x1a3000, 0x1a4000), (0x1a5000, 0x1a6000),
+                       (0x227000, 0x228000), (0x2079000, 0x207a000), (0x30d000, 0x30e000),
+                       (0x2bc000, 0x2bd000), (0x2ad000, 0x2b1000), (0x1820000, 0x1821000),
+                       (0x17ff000, 0x1800000), (0x17f6000, 0x17f7000),
                        (0x11b6000, 0x11b8000), (0x11ea000, 0x11eb000), (0x11e2000, 0x11e4000),
                        (0x31ec000, 0x31ed000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
@@ -965,6 +974,7 @@ def collect(native, args, output):
                                               actions=True, prepared=True, scheduled=True, ordinary=True))
     from native_physical import physical
     result["physicalFeedback"] = list(physical(native))
+    result["terrainFeedback"] = list(physical(native, exterior=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
@@ -998,6 +1008,8 @@ def collect(native, args, output):
     result["airActions"] = list(native_actor.actions(native))
     from native_distant import distant
     result["distant"] = list(distant(native))
+    from native_terrain import terrain
+    result["terrain"] = list(terrain(native))
     result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))
     result["impulseStride"] = list(native_stride.stride(native, jumping=True, actor_call=True, impulses=True))
     result["finish"] = list(native_proxy.finish(native))

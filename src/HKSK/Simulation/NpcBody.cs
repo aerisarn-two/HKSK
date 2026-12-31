@@ -5,11 +5,16 @@ namespace HKSK.Simulation;
 /// <summary>Movement job output before 7898E0. AirAction has already been
 /// delivered, even when the subsequent animation job will be skipped.</summary>
 public readonly record struct NpcPhysicalFrame(NpcJobState Next, NpcBody Body, NpcJobFlags Flags,
-    MovementSelection? Movement, ActorFrameResult? Simulation, NpcActionResult? AirAction);
+    MovementSelection? Movement, ActorFrameResult? Simulation, NpcActionResult? AirAction)
+{
+    /// <summary>Optional post-action query. A target replaces the scene root
+    /// translation and actor position, not the preceding move-finish event.</summary>
+    public TerrainSample? Terrain { get; init; }
+}
 
 /// <summary>Ordinary 689370 route for a loaded standing quadruped in one
-/// cell. Use NpcControllerScene.Route first. No secondary terrain correction,
-/// mounted actor, flight correction, or special yaw storage.</summary>
+/// cell. Use NpcControllerScene.Route first. No mounted actor, flight
+/// correction, broadphase relocation or special yaw storage.</summary>
 public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Actor)
 {
     /// <summary>Execute the resolved movement job. Null delta retains newly
@@ -20,7 +25,7 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
         Func<float, MovementCommand> mover, ActionActor actor, NpcActions actions, ProxyScene scene,
         NpcJobFlags flags, float globalDelta, bool refresh, bool sceneFlag20, bool globalFlag,
         bool suppressTranslation = false, CharacterJump? request = null, float acrobatics = 0,
-        Func<float, float>? adjustFallDamage = null)
+        Func<float, float>? adjustFallDamage = null, ExteriorTerrain? terrain = null)
     {
         var proxy = request is { } jump ? Proxy.RequestJump(jump) : Proxy;
         if (delta is not { } dt) return new(state, this with { Proxy = proxy }, flags, null, null, null);
@@ -45,6 +50,33 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
         float yaw = frame.Plan.Count == 0 ? next.Angles.Z : actor.State.SetYaw(next.Angles.Z, frame.Plan.AdjustedYaw);
         next = next with { Angles = next.Angles with { Z = yaw }, Tilt = new(updated.Tilt.Pitch, updated.Tilt.Roll) };
         var body = new NpcBody(updated, Actor with { Position = frame.Finish?.ActorPosition ?? Actor.Position });
-        return new(next, body, flags.AfterMovement(movement, sceneFlag20, globalFlag, frame), movement, simulation, action);
+        var post = flags.AfterMovement(movement, sceneFlag20, globalFlag, frame);
+        TerrainSample? sample = null;
+        if (terrain != null)
+        {
+            var point = frame.Finish?.EventPosition ??
+                ProxyMoveFinish.Position(updated.Phantom, updated.Body.Offset) * CharacterJump.ToGame;
+            sample = terrain.Query(point, (post.Controller & 256) != 0, Actor.PreserveZ);
+            if (sample?.Target is { } target) (body, post) = body.Relocate(target, post);
+        }
+        return new(next, body, post, movement, simulation, action) { Terrain = sample };
+    }
+
+    /// <summary>6770A0 with R8B set and an attached non-broadphase proxy.
+    /// Clears the measured velocity, contact history, fall peak and impact
+    /// bit. Controller output +90 and elapsed fall time remain live.</summary>
+    public (NpcBody Body, NpcJobFlags Flags) Relocate(Vector3 target, NpcJobFlags flags)
+    {
+        if (!Actor.HasController || !Actor.HasCell || !Actor.Has3D || !float.IsFinite(target.LengthSquared()))
+            throw new InvalidDataException("Expected a loaded actor and finite relocation target.");
+        var phantom = Proxy.Phantom;
+        phantom.Translation = target * CharacterJump.ToHavok + MovementArbiter.Rotate(Proxy.Body.Offset, phantom);
+        var controller = Proxy.Controller;
+        var moved = Proxy with
+        {
+            Phantom = phantom, Velocity = default, PreviousDisplacement = default, Manifold = [],
+            Controller = controller with { Motion = controller.Motion with { FallStartZ = 0 } }
+        };
+        return (new(moved, Actor with { Position = target }), flags with { Controller = flags.Controller & ~128u });
     }
 }

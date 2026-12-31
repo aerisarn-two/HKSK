@@ -1382,6 +1382,31 @@ when the movement interval differs. The tilt update itself caps the gain.
 frames force support refresh. `ChaseBip` and the separate `1065C60`
 branch are outside this model.
 
+For exterior scenes pass `terrain` to `NpcBody.Move`. The secondary
+query at `68A011` runs **after** move finish, air actions and the yaw
+write. It skips supported actors and actors with `PreserveZ`. Supply an
+`ExteriorTerrain` resolver for signed 4,096-unit cell coordinates. Return
+null for an unresolved cell; omit the terrain object for an interior.
+The [terrain comparison](native_terrain.py) executes the native loaded
+grid lookup (`1A3A00` → `227120`) with no external world lookup.
+
+* `TerrainCell` uses states 3–7, an exterior cell, and a worldspace with
+  `+A0` bit 4 clear. Supply the worldspace default height after inheritance.
+  `TerrainLand` takes **runtime** offsets for four 17×17 quadrants and the
+  separate base height. Keep duplicated borders. `2AEEF0` tests truncated
+  integers at 2,048 and 128 units: even 128.25 selects the preceding patch.
+  `2B04B0` adds the base to each vertex before interpolating one of the
+  two alternating diagonals.
+* `68A05F` ignores the lookup success byte. The output may be an inherited
+  default or even the initial −2,048. A difference **strictly greater
+  than 30** above the controller position calls Actor `+548` (`6770A0`).
+  `Terrain.Target` is the new scene root translation. `Body` contains the
+  corrected actor and phantom; `Simulation.Proxy` retains the earlier
+  event and solve. `6C2C50` rotates the offset in the existing basis.
+  Relocation clears contacts, previous displacement, measured velocity,
+  fall peak and impact bit, preserving elapsed fall time and controller
+  output. This comparison uses a proxy outside the broadphase.
+
 Read `result.Proxy` for the physical result and `result.Request` for
 the subsequent action-service call. The action gate uses the **incoming**
 mode (jump or air) or a pending jump. If the **outgoing** mode is ground,
@@ -1904,7 +1929,9 @@ The [continuous comparison](native_physical.py) shares the NPC, proxy,
 contacts, high process and two live wrappers across 40 jobs per schedule.
 It supplies analytical collision hits, a single filtered phantom candidate,
 ray fractions, scene visibility, mover commands and IDLE inputs. It uses
-one loaded cell and disables secondary terrain correction. It does not
+one loaded actor cell and runs with and without a four-cell exterior
+landscape. Enabling correction changed 389 actor positions, 25 graph
+update sequences and 29 subsequent displacement commands. It does not
 test broadphase discovery, ragdoll simulation or arbitrary graph layouts.
 
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
@@ -2814,6 +2841,7 @@ when `/tmp` is a RAM filesystem.
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
+| `68A011` → `1A53D0` → `2B04B0`, `6770A0` → `1098800` | [Exterior height and correction](native_terrain.py): 2,048 cases, 1,781 queries, 1,071 exact triangles, 998 relocations including 203 from fallback heights. All 97 exact 30-unit boundaries skipped correction. [Continuous feedback](native_physical.py): 1,120 frames, 672 queries, 55 corrections, 981 substeps, 351 Fall and 24 Land calls, 1,434 graph updates. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
 | `1065F50`, `10652CB`, `1066020`, `1065A00` | [Timed velocity](native_stride.py): 640 offers, 436 replacements, 2,880 NPC frames, 3,186 substeps. Exact through 202 split frames with active timers, 396 expirations and 415 moving frames with zero commanded displacement. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
