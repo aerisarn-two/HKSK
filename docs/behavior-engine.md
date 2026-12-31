@@ -517,6 +517,16 @@ to both machines in descriptor order. The synchronization master and
 world weights are independent of this lookup. `parallel_arms` exercises
 master 0 with world weights 0 and 1, including simultaneous transitions,
 suppression during parent effects and `65198` generation with bone masks.
+
+`Weap_UnequipBlend` also illustrates a shared machine. Its second
+machine can reach the first through `Default_RotateModifier`. In the
+equivalent `parallel_arms(shared=True)` fixture the upper machine has
+one record, two parents (`+0x6C`) and one delta source (`+0x78`).
+With flags 1 and master 0 this source is the blender; with flags 0
+and no master it is the second path's modifier generator. The wrapper
+still updates its own angle in both cases. `65198` rotates the private
+world track, and the two masks consume the same underlying pose.
+Cutting the lower machine to a separate clip retires only that path.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

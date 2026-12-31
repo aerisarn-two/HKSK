@@ -87,6 +87,44 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SharedMachineAdvancesOnceAndKeepsPlayingWhenTheTurnPathLeaves()
+    {
+        var root = Machine();
+        var upper = Machine();
+        var lower = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });
+        lower.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = upper, m_modifier = new hkbRotateCharacterModifier
+            {
+                m_enable = true, m_axisOfRotation = Vector4.UnitZ, m_degreesPerSecond = 90, m_speedMultiplier = 1
+            }
+        };
+        root.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = 0,
+            m_children = [new() { m_generator = upper, m_weight = 1 },
+                          new() { m_generator = lower, m_weight = 1, m_worldFromModelWeight = 1 }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), clip => new(
+            ReferenceEquals(clip, upper.m_states[0].m_generator) ? "shared" : "other", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }), int.Parse);
+        var first = player.Step(.125f, [], predictionOffset: 0);
+        Assert.Equal("shared", Assert.Single(first.ClipUpdates).Clip);
+        Assert.Single(first.Entries);
+        Assert.Equal(MathF.PI / 16, Assert.Single(first.Turns).Radians);
+        Assert.True(first.Pose.WorldFromIdentity!.Value.Rotation.Z > 0);
+        var next = player.Step(.125f, [7]);
+        Assert.Empty(next.Deactivated);
+        Assert.Empty(next.Turns);
+        Assert.Equal(.25f, player.ActiveClocks.Single(c => c.Clip == "shared").Local);
+        Assert.Equal(Quaternion.Identity, next.Pose.WorldFromIdentity!.Value.Rotation);
+    }
+
+    [Fact]
     public void CueChangesStateBeforePublishingTheNextMachineOutput()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });

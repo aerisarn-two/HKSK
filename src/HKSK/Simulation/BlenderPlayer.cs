@@ -172,12 +172,12 @@ public sealed class BlenderPlayer
     // The descriptor is persistent; AF10B0 creates a live machine only
     // when the slot contributes. AF7339 can precede that by several frames.
     private sealed class MachineArm(int index, hkbStateMachine saved,
-        Func<hkbStateMachine, int?, NestedMachine> create, int? entry) : Node(index, saved.m_name)
+        NestedMachine.Factory create, int? entry) : Node(index, saved.m_name)
     {
         public NestedMachine? Live { get; private set; }
-        public void Enter()
+        public void Enter(NestedMachine? sibling = null)
         {
-            Live ??= create(saved, entry);
+            Live ??= create(saved, entry, sibling);
             entry = null;
         }
         public void Leave()
@@ -410,7 +410,7 @@ public sealed class BlenderPlayer
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
-        Func<hkbStateMachine, int?, NestedMachine>? create, int? entry,
+        NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null)
     {
@@ -717,6 +717,13 @@ public sealed class BlenderPlayer
                         ? b.Sync.ChildStep(child.Published, b.Step) : b.Step;
                 }
         }
+        // AF175D keeps the first synchronized parent. The wrapper still
+        // receives its own step, but only drives an independent first arm.
+        if (Parallel && Machines[1].Player.Borrowed)
+        {
+            float wrapped = Machines[1].Player.MapBorrowedStep(arms[1].Step);
+            if (!root.Synchronized) arms[0].Step = wrapped;
+        }
     }
 
     // ACDFE0 visits the selected subtree in reverse active-record order.
@@ -820,7 +827,8 @@ public sealed class BlenderPlayer
                 group.UpdateMatch(entering: true);
                 group.Resolve();
             }
-            else if (node is MachineArm machine) machine.Enter();
+            else if (node is MachineArm machine)
+                machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null);
             else
             {
                 var leaf = (Leaf)node;

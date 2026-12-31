@@ -175,16 +175,20 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
 /// </summary>
 public sealed class MotionPlayer
 {
-    private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null, NestedMachine? nested = null)
+    private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null, NestedMachine? nested = null,
+        bool borrowed = false)
     {
         public readonly MotionClip? Leaf = clip;
         public readonly BlenderPlayer? Tree = tree;
         public readonly NestedMachine? Nested = nested;
-        private readonly NestedMachine[] direct = nested == null ? [] : [nested];
+        // A second path may consume a sibling's pose and clock. Only the
+        // owning path enumerates, updates and retires the shared records.
+        public readonly bool Borrowed = borrowed;
+        private readonly NestedMachine[] direct = nested == null || borrowed ? [] : [nested];
         public NestedMachine[] Machines => Tree?.Machines ?? direct;
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
-        public IEnumerable<MotionClip> ActiveClips => Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
+        public IEnumerable<MotionClip> ActiveClips => Borrowed ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
         public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
             SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
@@ -261,12 +265,22 @@ public sealed class MotionPlayer
         }
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
+    internal bool Borrowed => layers[^1].Borrowed;
+    internal float MapBorrowedStep(float step)
+    {
+        var layer = layers[^1];
+        var clock = layer.Published(null);
+        var mapped = layer.Modifiers!.MapStep(clock.ChildStep(clock, step), clock, layer.SeekClocks);
+        layer.SeekClocks = null;
+        return mapped;
+    }
     internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls
     {
         get
         {
             for (int i = layers.Count - 1; i >= 0; i--)
-                if (layers[i].Nested is { } child)
+                if (layers[i].Borrowed) continue;
+                else if (layers[i].Nested is { } child)
                 {
                     foreach (var c in child.Player.ActiveControls) yield return c;
                 }
@@ -326,6 +340,7 @@ public sealed class MotionPlayer
     private BoneTransform[] CharacterPose(ReadOnlySpan<BoneTransform> pose) =>
         pose.IsEmpty ? Rig.Bones.Select(b => b.ReferencePose).ToArray() : pose.ToArray();
 
+    private ModifierTracks generated;
     internal ModifierTracks GenerateModifiers(ReadOnlySpan<BoneTransform> characterPose = default)
     {
         // ACF9EF visits surviving wrappers in active-record order, even
@@ -338,7 +353,7 @@ public sealed class MotionPlayer
                 layer.Controls = owner.Controls;
                 continue;
             }
-            layer.Controls = layer.Tree != null
+            layer.Controls = layer.Borrowed ? layer.Nested!.Player.generated : layer.Tree != null
                 ? layer.Tree.Recompose(generateModifiers: true, characterPose: characterPose)
                 : layer.Nested?.Player.GenerateModifiers(characterPose) ?? default;
             if (layer.Modifiers is not { } modifiers) continue;
@@ -361,7 +376,7 @@ public sealed class MotionPlayer
         // Generation visits destination first, but each effect consumes
         // the accumulated output of the older effects as its source.
         var result = layers[0].Controls;
-        if (layers.Count == 1) return result;
+        if (layers.Count == 1) return generated = result;
         Weights([]);
         for (int i = 1; i < layers.Count; i++)
         {
@@ -373,13 +388,13 @@ public sealed class MotionPlayer
             layer.SourcePose = layer.SavedPose ?? CharacterPose(characterPose);
             layer.CapturePose = layer.SavedPose == null;
         }
-        return result;
+        return generated = result;
     }
 
     internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Machines.Any(m => m.Player.HasSourcePose));
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
-        .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
+        .SelectMany(l => l.Borrowed ? [] : l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
 
     // The newest wrapper discovers the list first. AF1732 overwrites its
     // suppression bit on each subsequent visit, including the oldest source.
@@ -512,12 +527,12 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, initial));
     }
 
-    internal MotionPlayer(NestedMachine initial, int capacity)
+    internal MotionPlayer(NestedMachine initial, int capacity, bool borrowed = false)
     {
         Rig = initial.Player.Rig;
         limit = capacity;
         nativeClocks = true;
-        layers.Add(new(null, 0, nested: initial));
+        layers.Add(new(null, 0, nested: initial, borrowed: borrowed));
     }
 
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
@@ -559,6 +574,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var l = layers[i];
+            if (l.Borrowed) continue;
             var fade = l.Fade;
             float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
@@ -800,7 +816,11 @@ public sealed class MotionPlayer
 
     private void NotifyInitial(Layer initial, BlenderPlayer.SharedLeaves? shared = null)
     {
-        while (initial.Nested is { } machine) initial = machine.Player.layers[^1];
+        while (initial.Nested is { } machine)
+        {
+            if (initial.Borrowed) return;
+            initial = machine.Player.layers[^1];
+        }
         if (initial.Tree is { } tree)
         {
             foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
@@ -846,7 +866,10 @@ public sealed class MotionPlayer
     {
         for (int i = count - 1; i >= 0; i--)
         {
-            if (layers[i].Nested is { } child) child.Deactivate();
+            if (layers[i].Nested is { } child)
+            {
+                if (!layers[i].Borrowed) child.Deactivate();
+            }
             else if (layers[i].Tree is { } tree)
             {
                 tree.Deactivate(shared);
@@ -1108,6 +1131,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
         {
             var layer = layers[i];
+            if (layer.Borrowed) continue; // already mapped by the second arm before the shared child advanced
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
@@ -1308,6 +1332,7 @@ public sealed class MotionPlayer
                     valid = bits?.ToArray();
                 }
                 else valid = GeneratorBlend.TransitionLocals(local, valid, child, bits, (float)l.Weight);
+                if (l.Borrowed) continue;
                 if (pose != null) clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
                 else clocks.Add(new(l.Clip.Name, l.Clock!.Local, l.Share, l.Speed));
                 continue;

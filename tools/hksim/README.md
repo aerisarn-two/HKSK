@@ -219,7 +219,11 @@ each with pose weight 1 and an optional fixed bone mask. Use independent
 timing (flags 0, master −1) or synchronization (flags 1, master 0).
 Both machines update and receive eligible events in descriptor order.
 The second is the target of nested entry, source guards and cascading
-exit, even when the first is the timing master. Use disjoint descendants.
+exit, even when the first is the timing master. The two paths can have
+disjoint descendants, or the second machine can start in a state that
+wraps the first machine in a character turn. In the latter case the
+shared machine has a single clock and update. The second machine can
+cut away from this wrapper while the first continues playing.
 
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. Follow `child` for deeper levels, `sibling` for the older
@@ -529,6 +533,16 @@ opens in the second event pass of row 18 (`weaponDraw`, root 36,
 child 15). `bAttached` still reads 0 on that row. Rows 19–30 write
 0 and then 1 during each update. This checks the equip branch before
 its exit to locomotion.
+
+[unequip-to-equip.json](cases/unequip-to-equip.json) exercises the same
+stock project starting in state 12 instead. `Weap_UnequipBlend` reads
+`1HM_Unequip` once, with a private turn on the lower path. Row 4 takes
+`weapChangeTransition` with a 0.35 s duration and seeks `1HM_Equip` to
+0.17916666 s (fraction 0.125). Row 14 retires the source and its turn.
+In this isolated replay the shared attachment list retains its original
+gate membership: `weaponDraw` on row 15 reaches `weaponSheatheEDM`,
+and `bAttached` stays zero. This is a simulator trace, not an observation
+of weapon attachment in a running scene.
 
 The [historical jump case](cases/jump-events.json) runs `JumpPhysics` at
 30 Hz without external events. The clip raises `pcAir` on row 12; timers
@@ -1176,6 +1190,7 @@ when `/tmp` is a RAM filesystem.
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
 | `ACE720`, `58510`, `65198` | [Two simultaneous machine arms](native_nested.py): 112 schedules, 2,800 steps, 6,278 clocks, 9,080 deliveries, 14,784 ordered output writes, 56 forced entries and 56 seeks exact. 2,800 masked translations within 4.77e−7. |
+| `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |

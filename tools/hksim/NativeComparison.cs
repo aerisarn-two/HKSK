@@ -391,6 +391,7 @@ internal static class NativeComparison
             }
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
+            bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
@@ -826,6 +827,15 @@ internal static class NativeComparison
                         var other = Inner("sibling", 97, 64, config.GetProperty("event").GetInt32(),
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
+                        if (sharedMachine)
+                            other.m_states[0].m_generator = new hkbModifierGenerator
+                            {
+                                m_generator = child, m_modifier = new hkbRotateCharacterModifier
+                                {
+                                    m_enable = true, m_axisOfRotation = Vector4.UnitZ,
+                                    m_degreesPerSecond = 90, m_speedMultiplier = 1
+                                }
+                            };
                         var blend = (hkbBlenderGenerator)states[1];
                         blend.m_variableBindingSet = null;
                         blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
@@ -1080,6 +1090,14 @@ internal static class NativeComparison
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
                         if (parallel) check("65198 parallel pose", result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
+                        if (sharedMachine)
+                        {
+                            if (!result.Turns.Select(t => t.Radians).SequenceEqual(copies[4].Deserialize<float[]>()!))
+                                throw new InvalidDataException($"Shared turn {i}: native {copies[4]}, managed {JsonSerializer.Serialize(result.Turns)}");
+                            var q = copies[3].Deserialize<float[]>()!;
+                            var rotation = new Quaternion(q[0], q[1], q[2], q[3]);
+                            check("65198 shared machine world", (result.Pose.WorldFromIdentity!.Value.Rotation - rotation).Length(), 0, 0);
+                        }
                     }
                     var child = player.Nested;
                     bool siblings = hierarchy.TryGetProperty("sibling", out _);
@@ -4114,7 +4132,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 425 : 403) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 426 : 404) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

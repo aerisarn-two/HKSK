@@ -20,7 +20,8 @@ internal sealed class NestedMachine
 {
     private readonly hkbStateMachine machine;
     private readonly Func<State, StateClip> clip;
-    internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
+    internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null);
+    internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
         MotionPlayer? owner = null);
     private readonly TreeFactory tree;
     private readonly BehaviorLinks? links;
@@ -29,7 +30,7 @@ internal sealed class NestedMachine
     private readonly List<NestedLifetime> lifetimes;
     private readonly List<NestedUpdate> updates;
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
-    private readonly Func<hkbStateMachine, int?, NestedMachine> create;
+    private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private Edge? pending;
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
@@ -45,7 +46,7 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        List<MachineWrite> writes)
+        List<MachineWrite> writes, NestedMachine? sibling = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -53,8 +54,8 @@ internal sealed class NestedMachine
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
-        create = (child, start) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, writes);
+        create = (child, start, peer) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
+            activation, activate, [.. ancestors, machine], pendingChanges, links, writes, peer);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -70,7 +71,12 @@ internal sealed class NestedMachine
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
         Drain(false);
         var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);
-        Player = generator is hkbStateMachine nested
+        bool shared = sibling != null && ReferenceEquals(generator, sibling.Saved);
+        if (shared && Runtime.Current.m_generator is not hkbModifierGenerator
+                { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
+            throw new NotSupportedException($"Expected a turn wrapper around shared machine {generator!.m_name}.");
+        Player = shared ? new(sibling!, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
+            : generator is hkbStateMachine nested
             ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : generator is hkbBlenderGenerator or hkbManualSelectorGenerator
             ? new(tree(generator, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
@@ -108,6 +114,8 @@ internal sealed class NestedMachine
     {
         var pending = this.pending!;
         var fade = Runtime.StartedFade;
+        if (Player.Borrowed && fade != null)
+            throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
         var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);

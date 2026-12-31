@@ -165,22 +165,30 @@ class MachineWords:
 
 class ParallelJob(MachineWords):
     """Keep the original mask, machine, effect and wrapper jobs; supply only leaf poses."""
-    def __init__(self, native, graph, spec, blend, masks, tracks):
+    def __init__(self, native, graph, spec, blend, config, tracks):
         from native_damping import JOB
         from native_tracks import CONTEXT, IDENTITY
         super().__init__(native, graph, spec, True)
+        self.graph, self.blend, self.master = graph, blend, config["master"]
         put = native.movement.put
         native.u.mem_map(JOB, 4096)
         self.output = JOB+256
         tracks.output(self.output, [IDENTITY]*3)
         put(JOB+16, "Q", JOB+128)
         put(JOB+192, "QQQ", graph, CONTEXT, self.output)
-        for i, weight in enumerate(masks):
+        for i, weight in enumerate(config["masks"]):
             mask = JOB+512+128*i
             put(blend+384+128*i+56, "Q", mask)
             put(mask+48, "QIIf", mask+64, 1, 1, weight)
         at = native.base+0xae87d0
         self.pose = native.u.hook_add(UC_HOOK_CODE, self.leaf, begin=at, end=at)
+        self.turns = []
+        at = native.base+0xb29250
+        self.turn_hook = native.u.hook_add(UC_HOOK_CODE, self.turn, begin=at, end=at)
+
+    def turn(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        self.turns.append(struct.unpack("<f", u.mem_read(node+112, 4))[0])
 
     def leaf(self, u, address, size, data):
         from native_machine import STUB
@@ -196,13 +204,29 @@ class ParallelJob(MachineWords):
 
     def snapshot(self):
         from native_damping import JOB
+        self.turns.clear()
         self.native.call(0xc41730, rdx=JOB, limit=200000)
+        if self.turns:
+            # AF175D chooses a single delta parent even when two paths
+            # consume the machine. Check the actual record, not just its dt.
+            read = self.native.u.mem_read
+            def ptr(at):
+                return struct.unpack("<Q", read(at, 8))[0]
+            start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
+            records = [start+i*0x90 for i in range(count)]
+            upper, = (r for r in records if ptr(r+0x58) == CHILD)
+            assert struct.unpack("<i", read(upper+0x6c, 4))[0] == 2
+            parent, = struct.unpack("<i", read(upper+0x78, 4))
+            assert 0 <= parent < count
+            assert ptr(records[parent]+0x58) == (self.blend if self.master == 0 else 0x13b800)
         value, = struct.unpack("<f", self.native.u.mem_read(self.output+176, 4))
-        return [*super().snapshot(), value]
+        rotation = struct.unpack("<4f", self.native.u.mem_read(self.output+96, 16))
+        return [*super().snapshot(), value, rotation, self.turns.copy()]
 
     def close(self):
         from native_damping import JOB
         self.native.u.hook_del(self.pose)
+        self.native.u.hook_del(self.turn_hook)
         self.native.u.mem_unmap(JOB, 4096)
         super().close()
 
@@ -287,6 +311,18 @@ def install(native, graph, states, spec, tracks):
             put(descriptor+64, "ff", 1, 0)
             put(descriptor+128+48, "Q", GRAND)
             destination = states[5]
+            if config.get("shared"):
+                # The lower state reaches the upper machine through its own
+                # modifier. The descriptor table still has just three entries.
+                wrap = 0x13b800
+                put(GRAND+0x258, "Q", wrap)
+                put(wrap, "Q", native.base+0x19de798)
+                put(wrap+40, "B", 1)
+                put(wrap+72, "QQ", wrap+128, CHILD)
+                put(wrap+128, "Q", native.base+0x19e1aa8)
+                put(wrap+168, "B", 1)
+                put(wrap+200, "B", 1)
+                put(wrap+208, "8f", 90, 1, 0, 0, 0, 0, 1, 0)
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
         if "arm" in spec:
@@ -355,7 +391,7 @@ def install(native, graph, states, spec, tracks):
         put(0x139520+64, "h", wild["parent"])
     build_table(native, graph, deep, bool(sibling), "wild" in spec, parallel)
     if parallel:
-        modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"]["masks"], tracks)
+        modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     probe = Probe(native, modifier, deep or bool(sibling) or parallel)
@@ -664,7 +700,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def parallel_arms(native):
+def parallel_arms(native, shared=False):
     """Two active machines below the same fixed blender, with different world weights."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -678,6 +714,12 @@ def parallel_arms(native):
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2], 5: [16], 14: [4], 15: [2], 16: [16]}
+        if shared:
+            spec.update(target=-1, guard=-1)
+            spec["parallel"].update(shared=True, event=16, fade=False)
+            events = {1: [1], 5: [2], 15: [4]}
+            if simultaneous:
+                events[10] = [16]
         frames = [(events.get(i, []), dt, []) for i in range(25)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)

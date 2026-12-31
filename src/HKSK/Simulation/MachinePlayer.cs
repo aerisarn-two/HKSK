@@ -219,9 +219,9 @@ public sealed class MachinePlayer
         (entering ? activated : deactivated).Add(clip.Name);
     }
 
-    private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
+    private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null) =>
         new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, machineWrites);
+            [root], pendingChanges, links, machineWrites, sibling);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
@@ -283,7 +283,7 @@ public sealed class MachinePlayer
         return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
     }
 
-    private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
+    private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry,
         MotionPlayer? owner = null) =>
         BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>

@@ -1,0 +1,19 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "Default_Behavior",
+  "initial": "Weap_UnequipModifierGenerator",
+  "variables": {
+    "currentDefaultState": 12,
+    "iRightHandType": 1,
+    "iSyncIdleLocomotion": 0,
+    "TurnDelta": 45,
+    "blendDefault": 0.35,
+    "weapChangeStartFraction": 0.125
+  },
+  "events": { "3": ["WeapEquip"] },
+  "frames": 32,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}
