@@ -646,6 +646,18 @@ below synchronized parents. Use distinct clip leaves. In
 even though its world weight is zero. Its sibling has no frequency.
 `fMagicForceEquipBlendValue` moves the sibling between two clips; the
 retimed equip clip leaves on row 36 and starts again at zero on row 54.
+
+Two saved stagger trees exercise the clock donor through real bindings.
+Run [sabrecat-stagger.json](cases/sabrecat-stagger.json) against
+`meshes/actors/sabrecat/sabrecatproject.hkx`. The three single-play
+clips publish a non-cyclic parent. Row 77 delivers `SyncPoint`,
+`returnToDefault` twice, once from each active clip. In
+[twohand-stagger.json](cases/twohand-stagger.json) on `defaultmale.hkx`,
+only `2HM_StaggerBackLargest` loops. Starting on that child leaves the
+parent cyclic even after the child exits on row 36. Both active children
+emit `InitiateWinBegin` on row 59 and `staggerStop` on row 62. These
+isolated subtrees have no parent state machine consuming the events.
+
 In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
 are first sought to zero in slot order, then to 0.3 s in reverse order.
@@ -1006,7 +1018,7 @@ also require Python `lz4`. No game code is shipped.
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
 | `B02094`, `B0242C`–`B024A3`, `B22815` | 136 additional nested sequences with additive groups and live subtraction. 2,856 exact snapshots, 12,390 active records, 24,530 REAL copies, 11,754 update deltas, 686 seeks, 1,178 events and 7,248 playing entries. 2,286 hint/subtraction pairs, 11,424 validity decisions and 8,816 local transforms exact. |
 | `B01C79`, `B02371`, `ACE14A` | 240 nested master schedules: 3,600 exact snapshots, 17,128 active records, 37,048 REAL copies, 16,184 update deltas, 1,808 seeks, 3,242 events and 7,416 playing entries. |
-| `B01E50`, `B01DF0`, `ACDD80` | [Stock staff subtree](native_staff.py): 91 master snapshots, 218 clip clocks, 12 ordered deliveries and 9,009 published local transforms exact. Native fixture uses the saved descriptors, masks, trigger tables and three spline bindings with a resolved REAL input. Managed replay loads the original behavior. |
+| `B01E50`, `B01DF0`, `ACDD80` | [Stock blender subtrees](native_saved_blender.py): 91 snapshots each. Staff: 218 clip clocks, 12 deliveries and 9,009 published local transforms. Sabre cat stagger: 146 clocks, 15 deliveries and 5,824 transforms. Two-handed stagger: 164 clocks, 16 deliveries and 9,009 transforms. All exact. The native fixture uses the saved descriptors, masks, trigger tables and spline bindings with a resolved REAL input. Managed replay loads the original behavior. |
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |

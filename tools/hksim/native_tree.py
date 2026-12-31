@@ -11,11 +11,12 @@ from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 def blender_node(native, node, children, flags, world):
     put = native.movement.put
     n = len(children)
-    assert 1 <= n <= 3
+    assert 1 <= n <= 5
     put(node, "Q", native.base + 0x19de110)
     put(node + 0x28, "B", 1)
     put(node + 0x50, "ffhH", -1, 1, -1, flags)
-    put(node + 0x60, "QIIQIIQII", node+256, n, n, node+288, 0, n, node+320, 0, n)
+    states = node + (304 if n > 3 else 288)
+    put(node + 0x60, "QIIQIIQII", node+256, n, n, states, 0, n, states+32, 0, n)
     for j, child in enumerate(children):
         desc = node + 384 + 128*j
         put(node + 256 + j*8, "Q", desc)

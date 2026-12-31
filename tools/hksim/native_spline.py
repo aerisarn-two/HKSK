@@ -180,7 +180,7 @@ def samples(native, archive, stream):
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
-    assets = {"flight": {}, "staff": {}}
+    assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
@@ -199,6 +199,14 @@ def samples(native, archive, stream):
                         folder == "meshes/actors/character/animations" and
                         filename[:-4] in ("stf_equip", "mrh_and_mlh_forceequip", "mrh_idle")):
                     assets["staff"][filename[:-4]] = raw
+                if (name in ("meshes/actors/character/behaviors/staggerbehavior.hkx",
+                             "meshes/actors/character/character assets/skeleton.hkx") or
+                        folder == "meshes/actors/character/animations" and filename.startswith("2hm_staggerback")):
+                    assets["twohand"][filename[:-4]] = raw
+                if (name in ("meshes/actors/sabrecat/behaviors/quadrupedbehavior.hkx",
+                             "meshes/actors/sabrecat/character assets/skeleton.hkx") or
+                        folder == "meshes/actors/sabrecat/animations" and filename.startswith("staggerback")):
+                    assets["sabrecat"][filename[:-4]] = raw
                 if (folder == "meshes/actors/draugr/animations" and filename[:-4] in ("mtidle", "2hmidle", "2gsidle") or
                         folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("lip_dst", "lip_th", "mt_bleedout_end")):
                     assets[filename[:-4]] = raw
@@ -253,8 +261,9 @@ def samples(native, archive, stream):
         native_mirror.samples(native, archive, stream)
         import native_sparse
         native_sparse.riekling(native, assets, stream)
-        import native_staff
-        native_staff.samples(native, assets["staff"], stream)
+        import native_saved_blender
+        for kind in ("staff", "sabrecat", "twohand"):
+            native_saved_blender.samples(native, assets[kind], stream, kind)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         u.mem_unmap(base + 0x369a000, 4096)

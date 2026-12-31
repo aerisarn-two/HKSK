@@ -1,0 +1,18 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "staggerbehavior.hkx",
+  "subtree": true,
+  "initial": "2HM_StaggerBack_Blend",
+  "variables": { "staggerMagnitude": 1 },
+  "variableFrames": {
+    "17": { "staggerMagnitude": 0.875 },
+    "35": { "staggerMagnitude": 0.625 },
+    "53": { "staggerMagnitude": 0.375 },
+    "71": { "staggerMagnitude": 0.125 }
+  },
+  "hz": 30,
+  "frames": 90,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}
