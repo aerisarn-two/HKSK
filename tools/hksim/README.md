@@ -230,9 +230,17 @@ then `IdleLayDownDefault_Behavior` consumes index 2. `MainIdle` retires
 on row 18, leaving `Idle SitdHeadturn.HKX`. This is a routing probe;
 it deliberately bypasses the normal lie-down animation.
 
+Within an owner Skyrim registers only the highest-priority edge for each
+event, retaining the first tie (`AD0999`). On delivery it tests that
+edge's expression in the owner's graph. A false result does not try
+the runner-up. `globalCondition` is `null` when no test ran, `false`
+when the guard blocked entry and `true` when it passed. The dormant
+path at `ACFFA1` tests a non-null condition even if flag `0x100`
+disables the condition for local dispatch.
+
 Native comparisons cover one and two dormant levels along direct machine
-chains, including a reference, one winning owner, unconditional flags
-`0x500` or `0xd00`, no pending ancestor transition and a cut or fixed
+chains, including a reference, one dormant owner, flags `0x400`, `0x500`,
+`0xc00` or `0xd00`, no pending ancestor transition and a cut or fixed
 blend. An already active owner needs the local wildcard bit. Routes
 through arbitrary selector and blender arms remain outside this lookup.
 
@@ -1420,6 +1428,7 @@ when `/tmp` is a RAM filesystem.
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
 | `AD022D`, `AD0277`, `AD0362`, `AF8D6A` | [Dormant grandchildren](native_nested.py): 128 schedules, 4,424 steps, 14,157 ordered deliveries, 5,902 clocks, 6,408 clip deltas, 1,984 effect deltas, 800 lifecycle calls and 464 consumed indices exact. Includes 120 two-level global entries, active intermediate ancestors, reversed state arrays, private event IDs and second-pass clip cues. |
+| `AD0999`, `ACFF9D`, `ACFFB3` | [Conditional global entries](native_nested.py): 864 schedules, 22,464 exact steps and 50,366 ordered deliveries. The probe checks the context graph and reads the native condition result: 1,248 true and 864 false. Includes equal priorities, a lower-priority true condition, changing INT32 values, linked event IDs and two dormant levels. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

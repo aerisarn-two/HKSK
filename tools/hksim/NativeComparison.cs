@@ -436,6 +436,8 @@ internal static class NativeComparison
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             JsonElement childPayloads = default;
             bool linkedNotifications = nested && hierarchy.TryGetProperty("payloads", out childPayloads);
+            bool guardedGlobal = nested && hierarchy.TryGetProperty("wild", out var globalSpec) &&
+                globalSpec.TryGetProperty("guards", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -847,14 +849,22 @@ internal static class NativeComparison
                 if (linkedNotifications) InstallPayloads(child, childPayloads);
                 if (hierarchy.TryGetProperty("wild", out var wild))
                 {
+                    if (guardedGlobal)
+                        variables = Variables.Of(new hkbBehaviorGraph { m_data = new()
+                        {
+                            m_stringData = new() { m_variableNames = ["state"] },
+                            m_variableInfos = [new() { m_type = 3 }]
+                        }});
                     graph.m_wildcardTransitions = new() { m_transitions =
                         [new() { m_eventId = 47, m_toStateId = 2, m_flags = 0x500 }] };
                     graph.m_states[0].m_transitions!.m_transitions[0].m_priority = wild.GetProperty("parent").GetInt16();
                     child.m_wildcardTransitions = new()
                     {
-                        m_transitions = wild.GetProperty("edges").EnumerateArray().Select(e => new hkbStateMachineTransitionInfo
+                        m_transitions = wild.GetProperty("edges").EnumerateArray().Select((e, k) => new hkbStateMachineTransitionInfo
                         {
                             m_eventId = e[0].GetInt32(), m_toStateId = e[1].GetInt32(), m_priority = e[2].GetInt16(),
+                            m_condition = guardedGlobal ? new hkbExpressionCondition
+                                { m_expression = wild.GetProperty("texts")[k].GetString()! } : null,
                             m_flags = e[3].GetInt16(), m_transition = wild.GetProperty("fade").GetBoolean() ? Effect(3) : null
                         }).ToArray()
                     };
@@ -1024,16 +1034,17 @@ internal static class NativeComparison
                 if (linked != null)
                 {
                     int[] order = hierarchy.TryGetProperty("rates", out var rates) ? rates.Deserialize<int[]>()! : [];
-                    static hkbBehaviorGraph File(hkbStateMachine machine, IEnumerable<int> ids, int[] order) => new()
+                    hkbBehaviorGraph File(hkbStateMachine machine, IEnumerable<int> ids, int[] order) => new()
                     {
                         m_rootGenerator = machine, m_data = new()
                         {
                             m_stringData = new()
                             {
                                 m_eventNames = ids.Select(i => i.ToString()).ToArray(),
-                                m_variableNames = order.Select(i => $"v{i}").ToArray()
+                                m_variableNames = guardedGlobal ? ["state"] : order.Select(i => $"v{i}").ToArray()
                             },
-                            m_variableInfos = order.Select(_ => new hkbVariableInfo { m_type = 4 }).ToArray()
+                            m_variableInfos = guardedGlobal ? [new() { m_type = 3 }] :
+                                order.Select(_ => new hkbVariableInfo { m_type = 4 }).ToArray()
                         }
                     };
                     var reference = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
@@ -1129,7 +1140,7 @@ internal static class NativeComparison
                     variables.Set(0, frame[2][0].GetInt32());
                     variables.Set(1, frame[2][1].GetInt32());
                 }
-                else if (stanceCounter || wrapped && !nested && !signals && !contacts && !sharedDrives)
+                else if (guardedGlobal || stanceCounter || wrapped && !nested && !signals && !contacts && !sharedDrives)
                     variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
                     generateModifiers: look ? frame[2][4].GetSingle() == 0 : !(damping || turn) || frame[2][3].GetSingle() == 0,
@@ -1228,6 +1239,14 @@ internal static class NativeComparison
                 if (nested)
                 {
                     var observed = row[14];
+                    if (guardedGlobal)
+                    {
+                        var decisions = result.Before.Concat(result.After).Where(e => e.GlobalCondition.HasValue)
+                            .Select(e => e.GlobalCondition!.Value).ToArray();
+                        if (!decisions.SequenceEqual(observed[5].Deserialize<bool[]>()!))
+                            throw new InvalidDataException($"Global guard step {i}, {hierarchy}: native {observed[5]}, managed {JsonSerializer.Serialize(decisions)}");
+                        check("ACFFB3 global decisions", decisions.Length, observed[5].GetArrayLength(), 0);
+                    }
                     if (outputWords)
                     {
                         var copies = observed[5];
@@ -3548,6 +3567,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineOnce"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Graphs(data.GetProperty("deepGlobals"), rig, Check);
+        Graphs(data.GetProperty("guardedGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4424,7 +4444,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 474 : 452) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 475 : 453) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -368,7 +368,8 @@ try
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
-            name = project!.EventName(e.EventId), e.EventId, e.Payload, e.SkippedRoot, e.TargetState, e.Effect, e.Child, e.Global
+            name = project!.EventName(e.EventId), e.EventId, e.Payload, e.SkippedRoot, e.TargetState, e.Effect, e.Child,
+            e.Global, e.GlobalCondition
         }).ToArray();
         var measure = new Continuity(pose, plan.ContactZ);
         var track = material == null ? null : new MaterialTrack(material);

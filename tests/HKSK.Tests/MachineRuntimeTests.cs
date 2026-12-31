@@ -53,6 +53,33 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DormantGlobalTestsOnlyThePriorityWinnerEvenWhenLocalConditionsAreDisabled()
+    {
+        var root = Machine();
+        var child = Machine();
+        root.m_states[1].m_generator = child;
+        child.m_wildcardTransitions = new() { m_transitions = [
+            new() { m_eventId = 7, m_toStateId = 1, m_flags = 0x500 },
+            new() { m_eventId = 7, m_toStateId = 2, m_flags = 0x500, m_priority = 1,
+                m_condition = new hkbExpressionCondition { m_expression = "speed > 10" } }
+        ] };
+        var words = Variables.Of(("speed", 10f));
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        var blocked = player.Step(.0625f, [7]).Before[^1];
+        Assert.False(blocked.GlobalCondition);
+        Assert.Null(blocked.Global);
+        Assert.Null(player.Nested);
+        words.Set(0, 11f);
+        var accepted = player.Step(.0625f, [7, 7]).Before;
+        Assert.True(accepted[^2].GlobalCondition);
+        Assert.Null(accepted[^1].GlobalCondition);
+        Assert.Equal(2, player.Nested!.Id);
+    }
+
+    [Fact]
     public void DormantGlobalStopsAtTheFirstLiveAncestorAndConsumesEachIndexOnce()
     {
         var root = Machine();

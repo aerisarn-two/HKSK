@@ -79,6 +79,9 @@ class Probe:
 
     def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
+        if hasattr(self, "guard_word"):
+            self.decisions = []
+            self.native.movement.put(self.guard_word, "i", inputs[0])
         if self.modifier:
             self.modifier.begin()
 
@@ -127,7 +130,7 @@ class Probe:
 
     def snapshot(self):
         return [[self.state(node) for node in self.nodes[1:]], self.events, self.steps, self.lifecycle, self.indices,
-                self.modifier.snapshot() if self.modifier else None]
+                self.modifier.snapshot() if self.modifier else getattr(self, "decisions", None)]
 
     def close(self):
         if self.modifier:
@@ -445,9 +448,15 @@ def install(native, graph, states, spec, tracks):
                 at = table+32+72*k
                 native.u.mem_write(at, bytes(72))
                 put(at+48, "4i2h", event, target, -1, -1, priority, flags)
+                if j and "guards" in wild:
+                    put(at+40, "Q", native.conditions[wild["guards"][k]])
                 if j and wild["fade"]:
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
+        if "guards" in wild:
+            put(graph+0x620, "QII", graph+0x580, 1, 1)
+            put(graph+0x584, "B", 3)
+            put(graph+0x410, "Qii", graph+0x500, 1, 1)
     two = parallel and not mixed
     common = spec.get("parallel", {}).get("common", False)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
@@ -462,6 +471,14 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if "guards" in spec.get("wild", {}):
+        probe.guard_word = graph+0x500
+        def decision(u, address, size, data):
+            owner, = struct.unpack("<Q", u.mem_read(0x135108, 8))
+            assert owner == (0x941010 if "link" in spec else graph)
+            probe.decisions.append(bool(u.reg_read(x.UC_X86_REG_AL)))
+        at = native.base+0xacffb3
+        probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
     if common:
         probe.nodes.append(COMMON)
     probe.linked = "link" in spec
@@ -533,6 +550,8 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
         starts.append(.3)
     frames = [(events, dt) for events in sequence]
+    if wild and "guards" in wild:
+        frames = [(events, dt, word) for (events, dt), word in zip(frames, wild["words"], strict=True)]
     direct = None
     if rates:
         spec["rates"] = rates
@@ -669,6 +688,31 @@ def deep_globals(native):
                            cues=[(.0625, 49)] if cue and not private else None, link=ids,
                            markers=2, outer_sync=style == 3, inner_sync=style == 2,
                            wild=dict(edges=[(48, target, 0, 0x500)], parent=0, fade=style >= 2))
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
+
+
+def guarded_globals(native):
+    """AD0999 preselects one edge. ACFFA1 tests its condition at delivery."""
+    from native_expression import GUARDS
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for condition, flags, style, route, priority in itertools.product(
+                range(len(GUARDS)), (0x400, 0x500, 0xc00, 0xd00), range(3), range(4), (-1, 0, 1)):
+            ids = None
+            if route & 1:
+                ids = list(range(100))
+                ids[48], ids[49] = 49, 48
+            deep = dict(event=16, guard=-1, target=-1, fade=False) if route & 2 else None
+            symbol = 49 if ids else 48
+            wait = [[]]*4
+            sequence = [[], [symbol], *wait, [symbol], *wait, [4], *wait, [3], *wait, [symbol], *wait]
+            words = [0]*6 + [1]*15 + [2]*5
+            guards = [condition, 1]
+            yield scenario(native, -1, -1, 4, .1875 if style else 0, 1, .0625, sequence,
+                           markers=2, outer_sync=style == 2, inner_sync=style == 2,
+                           grand=deep, link=ids, wild=dict(edges=[(48, 32, 0, flags), (48, 22, priority, flags)],
+                               parent=0, fade=bool(style), guards=guards, texts=[GUARDS[i] for i in guards], words=words))
     finally:
         native.u.mem_unmap(0x940000, 0xb000)
 

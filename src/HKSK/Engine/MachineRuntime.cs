@@ -38,13 +38,22 @@ public sealed class MachineRuntime
             if (Has(Edge, FLAG_USE_INITIATE_INTERVAL)) Ready = Open(Edge.m_initiateInterval, Ready);
         }
 
-        public bool Holds(Variables variables)
-        {
-            if (condition == null) return true;
-            if (!condition.TryEvaluate(variables, out float value))
-                throw new NotSupportedException($"Unresolved condition: {condition}");
-            return Expression.IsTrue(value);
-        }
+        public bool Holds(Variables variables) => condition == null || EvaluateGuard(condition, variables);
+    }
+
+    internal static bool EvaluateGuard(Expression condition, Variables variables)
+    {
+        if (!condition.TryEvaluate(variables, out float value))
+            throw new NotSupportedException($"Unresolved condition: {condition}");
+        return Expression.IsTrue(value);
+    }
+
+    internal static Expression CompileGuard(Edge edge)
+    {
+        if (edge.m_condition is hkbExpressionCondition expr &&
+            Expression.Parse(expr.m_expression) is { } condition && condition.Effect == default)
+            return condition;
+        throw new NotSupportedException($"Unsupported condition on event {edge.m_eventId}.");
     }
 
     private sealed class Playing(Edge edge, bool returning, int source, Fade fade)
@@ -243,11 +252,7 @@ public sealed class MachineRuntime
                 throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
             Expression? condition = null;
             if (!Has(edge, FLAG_DISABLE_CONDITION) && edge.m_condition != null)
-            {
-                if (edge.m_condition is not hkbExpressionCondition expr ||
-                    (condition = Expression.Parse(expr.m_expression)) == null || condition.Effect != default)
-                    throw new NotSupportedException($"Unsupported condition on event {edge.m_eventId}.");
-            }
+                condition = CompileGuard(edge);
             return new Candidate(edge, condition);
         }).ToArray();
     }
@@ -373,7 +378,7 @@ public sealed class MachineRuntime
     internal Edge EnterGlobal(int target, int entry, Edge global)
     {
         if (active.Count != 0 || pending.Count != 0 || !states[target].m_enable ||
-            global.m_flags is not (0x500 or 0xd00) || global.m_condition != null)
+            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00))
             throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
         Candidate? Best(Candidate[] list, bool wildcard)
         {

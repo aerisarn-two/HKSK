@@ -10,6 +10,7 @@ public readonly record struct DispatchResult(int EventId, int? TargetState, stri
 {
     public string? Payload { get; init; }
     public GlobalDispatch? Global { get; init; }
+    public bool? GlobalCondition { get; init; }
     public ChildDispatch? Child { get; init; }
     public bool SkippedRoot { get; init; }
 }
@@ -108,7 +109,15 @@ public sealed class MachinePlayer
     private readonly TransitionEvents defaultEvents;
     private readonly hkbStateMachine root;
     private sealed record Descriptor(hkbStateMachine Machine, Descriptor? Parent, int ParentState);
-    private sealed record GlobalEntry(Descriptor Owner, hkbStateMachineTransitionInfo Edge);
+    private sealed record GlobalEntry(Descriptor Owner, hkbStateMachineTransitionInfo Edge)
+    {
+        private Expression? guard;
+
+        // ACFFA1 checks the saved pointer even with FLAG_DISABLE_CONDITION.
+        // Compile lazily: unreachable branches can contain unsupported guards.
+        public bool? Test(Variables words) => Edge.m_condition == null ? null :
+            MachineRuntime.EvaluateGuard(guard ??= MachineRuntime.CompileGuard(Edge), words);
+    }
     private readonly Dictionary<int, List<GlobalEntry>> globalEntries = [];
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
@@ -400,6 +409,7 @@ public sealed class MachinePlayer
             bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
             var edge = local < 0 ? null : Runtime.Dispatch(local);
             GlobalDispatch? global = null;
+            bool? globalCondition = null;
             NestedMachine.ForcedEntry? below = null;
             // ACFE04: a transition taken by a live record consumes the event
             // before the graph considers inactive owners.
@@ -414,6 +424,8 @@ public sealed class MachinePlayer
                     selected = route;
                 }
                 if (selected != null)
+                    globalCondition = selected.Test(links?.Of(selected.Owner.Machine).Words ?? variables);
+                if (selected != null && globalCondition != false)
                 {
                     // AD022D seeds the owner, AD0277 pushes an entry for
                     // each dormant parent. Only the first live ancestor blends.
@@ -434,7 +446,7 @@ public sealed class MachinePlayer
                 }
             }
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name)
-                { Child = received, SkippedRoot = local < 0, Payload = payload, Global = global };
+                { Child = received, SkippedRoot = local < 0, Payload = payload, Global = global, GlobalCondition = globalCondition };
             Apply(edge, below);
             CommitChildren();
             if (rebuild) player.RebuildModifiers(global != null || edge != null || received?.Transitioned == true);
