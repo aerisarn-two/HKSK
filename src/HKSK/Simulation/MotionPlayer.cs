@@ -143,16 +143,8 @@ public sealed class MotionPlayer
         public GraphClock[]? SeekClocks;
         public GraphClock SeekThroughWrappers(GraphClock clock)
         {
-            // ACDFE0 stores every record before multiplying by the clip
-            // rate. Reconstructing from animation time loses low bits.
-            SeekClocks = new GraphClock[1 + (Modifiers?.Depth ?? 0)];
-            SeekClocks[0] = clock;
-            for (int i = 1; i < SeekClocks.Length; i++)
-            {
-                clock = clock with { Local = clock.MapTo(clock) };
-                SeekClocks[i] = clock;
-            }
-            return clock;
+            SeekClocks = StateModifiers.Seek(clock, Modifiers?.Depth ?? 0);
+            return SeekClocks[^1];
         }
         public float Remaining;
     }
@@ -209,6 +201,7 @@ public sealed class MotionPlayer
     }
     internal bool SharesModifiers(StateModifiers group) =>
         layers.Any(l => l.Modifiers?.ExclusiveNodes.Overlaps(group.ExclusiveNodes) == true ||
+            l.Tree?.SharesModifiers(group) == true ||
             l.Machine?.Player.SharesModifiers(group) == true);
 
     private void Suppression(Span<bool> suppressed)
@@ -301,7 +294,7 @@ public sealed class MotionPlayer
                     var delivery = child.Dispatch(id) with { Child = descendant };
                     received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
                 }
-                layers[i].Tree?.Dispatch(id);
+                if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
                 if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
             }
         return changed;
@@ -313,13 +306,21 @@ public sealed class MotionPlayer
     internal void RebuildModifiers(bool transitioned)
     {
         for (int i = layers.Count - 1; i >= 0; i--) layers[i].Machine?.Player.RebuildModifiers(transitioned);
-        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(true);
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            layers[i].Tree?.RebuildModifiers(true);
+            layers[i].Modifiers?.Rebuild(true);
+        }
         if (!transitioned)
         {
             foreach (var layer in layers) layer.Tree?.RefreshSync();
             RefreshSync([]);
         }
-        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(false);
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            layers[i].Tree?.RebuildModifiers(false);
+            layers[i].Modifiers?.Rebuild(false);
+        }
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
         l.Tree?.Clips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
@@ -893,12 +894,13 @@ public sealed class MotionPlayer
             {
                 // AF2690 sends change notifications before AF10B0 enters a
                 // newly contributing arm. The old arm still updates above.
-                var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt);
+                var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
                 if (!retiringBranch && i >= retire) deferred = (owner, order, cues);
             }
             else if (layer.Tree is { } tree)
             {
-                var current = tree.Advance(step, frameTime ?? (float)dt, events, updates, retiringBranch || i < retire);
+                var current = tree.Advance(step, frameTime ?? (float)dt, events, updates, retiringBranch || i < retire,
+                    suppressed[i], CueRaised);
                 if (!retiringBranch && i >= retire)
                 {
                     foreach (int j in current.Activated) ActivationChanged?.Invoke(tree.ClipAt(j), true);
@@ -915,11 +917,7 @@ public sealed class MotionPlayer
                 clock.Advance(step, (float)layer.Rate, events);
                 layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
             }
-            for (int j = firstEvent; j < events.Count; j++)
-            {
-                if (suppressed[i]) events[j] = events[j] with { Suppressed = true };
-                if (!events[j].Suppressed) CueRaised?.Invoke(events[j]);
-            }
+            if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);
             layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
@@ -987,6 +985,15 @@ public sealed class MotionPlayer
     }
 
     public PoseFrame Snapshot() => Snapshot([]);
+
+    internal static void Emit(List<Crossing> events, int first, bool suppressed, Action<Crossing>? cue)
+    {
+        for (int j = first; j < events.Count; j++)
+        {
+            if (suppressed) events[j] = events[j] with { Suppressed = true };
+            if (!events[j].Suppressed) cue?.Invoke(events[j]);
+        }
+    }
 
     internal PoseFrame Snapshot(IReadOnlyList<Crossing> events)
     {

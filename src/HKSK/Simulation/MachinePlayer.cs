@@ -182,16 +182,22 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node, MotionPlayer owner)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var chain = new Stack<hkbModifierGenerator>();
-        ActiveGenerators.Unwrap(wrapper, chain);
-        StateModifiers? group = null;
-        do
-            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, owner.Rig, group);
-        while (chain.Count != 0);
+        var group = CreateModifiers(wrapper, owner.Rig);
         // The initial child can activate before the parent's player exists.
         if (owner.SharesModifiers(group) || (owner != player && player?.SharesModifiers(group) == true))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
+        return group;
+    }
+
+    private StateModifiers CreateModifiers(hkbModifierGenerator wrapper, Skeleton rig)
+    {
+        var chain = new Stack<hkbModifierGenerator>();
+        ActiveGenerators.Unwrap(wrapper, chain);
+        StateModifiers? group = null;
+        do
+            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, rig, group);
+        while (chain.Count != 0);
         return group;
     }
 
@@ -204,7 +210,14 @@ public sealed class MachinePlayer
     }
 
     private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry) =>
-        BlenderPlayer.FromState(group, variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry);
+        BlenderPlayer.FromState(group, variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
+            (wrapper, rig) =>
+            {
+                var modifiers = CreateModifiers(wrapper, rig);
+                if (player?.SharesModifiers(modifiers) == true)
+                    throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
+                return modifiers;
+            });
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {

@@ -41,6 +41,7 @@ internal sealed class StateModifiers
     private BoneTransform[]? solvedPose;
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }
+    public bool HasGeneration => root.Generators.Count != 0 || inner?.HasGeneration == true;
     public BoneTransform? GeneratedWorld { get; private set; }
     public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
@@ -647,6 +648,20 @@ internal sealed class StateModifiers
         updateStep = dt;
         float child = sought.IsEmpty ? published.ChildStep(published, dt) : sought[0].ChildStep(sought[1], dt);
         return inner == null ? child : inner.MapStep(child, published, sought.IsEmpty ? [] : sought[1..]);
+    }
+
+    // ACDFE0 stores every record before multiplying by the clip rate.
+    // Reconstructing from animation time loses low bits.
+    public static GraphClock[] Seek(GraphClock clock, int depth)
+    {
+        var clocks = new GraphClock[1 + depth];
+        clocks[0] = clock;
+        for (int i = 1; i < clocks.Length; i++)
+        {
+            clock = clock with { Local = clock.MapTo(clock) };
+            clocks[i] = clock;
+        }
+        return clocks;
     }
 
     public void Run(ModifierPass pass, bool suppressed = false)

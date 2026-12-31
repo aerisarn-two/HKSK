@@ -311,6 +311,8 @@ internal static class NativeComparison
                 hierarchy.GetProperty("timers").ValueKind == JsonValueKind.Object;
             if (nested) spec = hierarchy.GetProperty(innerControls ? "timers" : "wrapper");
             bool wrapped = spec.ValueKind == JsonValueKind.Object;
+            bool armModifiers = wrapped && spec.TryGetProperty("arms", out _);
+            int armOutput = armModifiers && spec.TryGetProperty("armOutput", out var output) ? output.GetInt32() : -1;
             bool damping = wrapped && spec.TryGetProperty("damping", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
@@ -332,6 +334,15 @@ internal static class NativeComparison
                         };
                 variables = Variables.Of(tree.GetProperty("initial").EnumerateArray()
                     .Select((value, j) => ($"v{j}", value.GetSingle())).ToArray());
+                if (armOutput >= 0)
+                {
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new() { m_variableInfos = Enumerable.Range(0, armOutput + 1)
+                            .Select(j => new hkbVariableInfo { m_type = (sbyte)(j == armOutput ? 0 : 4) }).ToArray() }
+                    });
+                    for (int j = 0; j < armOutput; j++) variables.Set(j, tree.GetProperty("initial")[j].GetSingle());
+                }
                 var blends = groups.Select((_, j) => selectors?[j] == true ? (hkbGenerator)new hkbManualSelectorGenerator
                 {
                     m_name = $"selector{j}",
@@ -358,6 +369,30 @@ internal static class NativeComparison
                     else
                         ((hkbBlenderGenerator)blends[j]).m_children = groups[j].Select((child, k) => new hkbBlenderGeneratorChild
                             { m_generator = Node(child), m_weight = k, m_worldFromModelWeight = k == 0 ? .7f : 1 }).ToList();
+                if (armModifiers)
+                {
+                    int slot = 0;
+                    foreach (var arm in spec.GetProperty("arms").EnumerateArray())
+                    {
+                        var descriptor = ((hkbBlenderGenerator)blends[arm[0].GetInt32()]).m_children[arm[1].GetInt32()];
+                        descriptor.m_generator = Wrap(descriptor.m_generator!, spec, slot);
+                        if (armOutput >= 0)
+                            descriptor.m_generator = new hkbModifierGenerator
+                            {
+                                m_generator = descriptor.m_generator,
+                                m_modifier = new BSIsActiveModifier
+                                {
+                                    m_enable = true, m_name = $"latch{slot}", m_bInvertActive0 = slot % 2 == 1,
+                                    m_variableBindingSet = new()
+                                    {
+                                        m_indexOfBindingToEnable = -1,
+                                        m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = armOutput }]
+                                    }
+                                }
+                            };
+                        slot++;
+                    }
+                }
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
             }
             bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
@@ -501,7 +536,7 @@ internal static class NativeComparison
                             }
                         }).ToArray();
                 }
-                else if (!nested) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                else if (!nested && !armModifiers) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
@@ -625,7 +660,7 @@ internal static class NativeComparison
                     variables.Set(4, frame[2][2].GetInt32());
                 }
                 else if (bound || trees && !scalar)
-                    for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
+                    for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
                 else if (speed || interp)
                 {
                     if (speed) variables.Set(0, frame[2][0].GetInt32());
@@ -983,11 +1018,12 @@ internal static class NativeComparison
                     if (!result.Timers.Select(t => (t.Modifier, t.Delta, t.Reset)).SequenceEqual(updatesExpected) ||
                         !result.Timers.Select(t => t.Elapsed).SequenceEqual(expected[1].Deserialize<float[]>()!) ||
                         !result.ModifierEvents.SequenceEqual(received) ||
+                        (armOutput >= 0 && variables.Word(armOutput) != expected[2].GetInt32()) ||
                         (!trees && variables.Word(0) != expected[2].GetInt32()) ||
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
+                    string metric = armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
                         spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
@@ -2425,7 +2461,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 285 : 275) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 286 : 276) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

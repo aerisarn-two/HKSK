@@ -404,6 +404,12 @@ Direct state clips and blender leaves use the same REAL binding reader.
 this update; the new start affects subsequent synchronization, not the
 live local time. Each layer owns its copied values.
 
+`hkbModifierGenerator` can also wrap a leaf or group below a blender
+descriptor. During `AD0EA0`, map the blender step to the outermost
+wrapper, then through each intervening clock. During `ACBF23`, run the
+child and its wrappers before the next arm. Buffering every cue until
+the end of the blender update puts timer alarms in the wrong FIFO slots.
+
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step

@@ -266,7 +266,16 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states = probe.wrappers
     elif modifiers:
         from native_modifiers import wrap
-        states, probe = wrap(native, graph, states, modifiers)
+        if "arms" in modifiers:
+            # Replace only the generator pointer in each descriptor, preserving
+            # all keys, world weights and graph-local REAL bindings.
+            slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
+            children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
+            wrappers, probe = wrap(native, graph, children, modifiers)
+            for ptr, wrapper in zip(slots, wrappers):
+                put(ptr, "Q", wrapper)
+        else:
+            states, probe = wrap(native, graph, states, modifiers)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or

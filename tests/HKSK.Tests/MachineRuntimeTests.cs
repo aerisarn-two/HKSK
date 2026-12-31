@@ -105,6 +105,43 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ArmAlarmFollowsItsOwnCueAndPrecedesTheNextClipEvenOnRetirement()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine();
+        var words = Variables.Of(("mix", .5f));
+        graph.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 16, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "blendParameter", m_variableIndex = 0, m_bitIndex = -1 }]
+            },
+            m_children = [
+                new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbModifierGenerator
+                {
+                    m_generator = new hkbClipGenerator { m_name = "41" },
+                    m_modifier = new hkbTimerModifier { m_enable = true, m_alarmTimeSeconds = .05f, m_alarmEvent = new() { m_id = 42 } }
+                } },
+                new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "43" } }
+            ]
+        };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: [new(g.m_name, 0)]), int.Parse);
+        words.Set(0, 1f);
+        var retired = player.Step(.1f, []);
+        Assert.Equal([41, 42, 43], retired.After.Select(e => e.EventId));
+        Assert.Equal(["41"], retired.Deactivated);
+        words.Set(0, .5f);
+        Assert.Empty(player.Step(.1f, []).Timers);
+        Assert.Equal([41, 42], player.Step(.1f, []).After.Select(e => e.EventId));
+    }
+
+    [Fact]
     public void FadingMachinesRebuildDestinationFirstAndBlendDistinctChildPoses()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

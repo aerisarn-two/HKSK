@@ -32,6 +32,10 @@ public sealed class BlenderPlayer
         public bool Active, Fresh;
         public float Step;
         public float[]? Mask;
+        public hkbModifierGenerator? Wrapper;
+        public StateModifiers? Modifiers;
+        public GraphClock[]? Sought;
+        public GraphClock Published => Sought?[0] ?? Sync;
         public abstract void Copy(List<BlenderOperation> order);
     }
 
@@ -150,6 +154,9 @@ public sealed class BlenderPlayer
 
     private readonly Branch root;
     private readonly MachineArm? arm;
+    private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
+    private readonly HashSet<hkbModifier> exclusive = new(ReferenceEqualityComparer.Instance);
+    internal bool SharesModifiers(StateModifiers group) => exclusive.Overlaps(group.ExclusiveNodes);
     private readonly Leaf[] leaves;
     private readonly Skeleton rig;
     private readonly BoneTransform[] reference;
@@ -230,7 +237,8 @@ public sealed class BlenderPlayer
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
-        Func<hkbStateMachine, int?, NestedMachine>? create, int? entry)
+        Func<hkbStateMachine, int?, NestedMachine>? create, int? entry,
+        Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null)
     {
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
@@ -240,6 +248,15 @@ public sealed class BlenderPlayer
         {
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
+            if (node is hkbModifierGenerator wrapper && modifiers != null)
+            {
+                var target = ActiveGenerators.Unwrap(wrapper);
+                var child = target is hkbClipGenerator direct
+                    ? Visit(direct, new BlenderBindings(direct, variables), 0)
+                    : Visit(target, parent, slot);
+                child.Wrapper = wrapper;
+                return child;
+            }
             if (node is hkbClipGenerator clip) return new Leaf(leaf++, resolve(clip), parent, slot);
             if (node is hkbManualSelectorGenerator selector)
             {
@@ -286,12 +303,13 @@ public sealed class BlenderPlayer
             }).ToArray();
             return branch;
         }
-        return new((Branch)Visit(root, null, -1)) { SavedRoot = root };
+        return new((Branch)Visit(root, null, -1), modifiers) { SavedRoot = root };
     }
 
-    private BlenderPlayer(Branch root)
+    private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null)
     {
         this.root = root;
+        createModifiers = modifiers;
         arm = root.Children.FirstOrDefault() as MachineArm;
         List<int> indices = [];
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false)
@@ -358,11 +376,23 @@ public sealed class BlenderPlayer
             active[i] is Branch { Matcher: not null } b ? n with { Match = b.State } : n).ToArray() };
     }
 
-    internal void Dispatch(int eventId)
+    internal bool Dispatch(int eventId, List<ModifierEvent>? trace = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(eventId);
+        bool changed = false;
         foreach (var node in active)
+        {
             if (node is Branch branch) branch.Matcher?.Dispatch(eventId);
+            if (node.Modifiers != null) changed |= node.Modifiers.Receive(eventId,
+                trace ?? throw new InvalidOperationException("Arm modifiers require machine event dispatch."));
+        }
+        return changed;
+    }
+
+    internal void RebuildModifiers(bool entering)
+    {
+        if (exclusive.Count != 0)
+            foreach (var node in active) node.Modifiers?.Rebuild(entering);
     }
 
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
@@ -406,7 +436,11 @@ public sealed class BlenderPlayer
     {
         root.Step = dt;
         for (int j = active.Count - 1; j >= 0; j--)
-            if (active[j] is Branch b)
+        {
+            var node = active[j];
+            if (node.Modifiers != null)
+                node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought);
+            if (node is Branch b)
                 foreach (int i in b.Slots)
                 {
                     var child = b.Children[i];
@@ -414,14 +448,21 @@ public sealed class BlenderPlayer
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
                     child.Step = b.Frozen ? 0 : b.Synchronized || i == b.Master
-                        ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
+                        ? b.Sync.ChildStep(child.Published, b.Step) : b.Step;
                 }
+        }
     }
 
     // ACDFE0 visits the selected subtree in reverse active-record order.
     private static void Seek(Node node, float syncTime, List<BlenderOperation> order)
     {
         node.Sync = node.Sync with { Local = syncTime };
+        if (node.Modifiers != null)
+        {
+            node.Sought = StateModifiers.Seek(node.Sync, node.Modifiers.Depth);
+            node.Sync = node.Sought[^1];
+            syncTime = node.Sync.Local;
+        }
         if (node is Leaf c)
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
@@ -435,13 +476,14 @@ public sealed class BlenderPlayer
             Seek(child, b.Sync.MapTo(child.Sync), order);
             // ACE0D4 and ACE10A resolve to the same storage for a selector.
             // Its child's phase round trip overwrites the original seek.
-            if (b.Selector != null) b.Sync = child.Sync;
+            if (b.Selector != null) b.Sync = child.Published;
         }
     }
 
     // AF10B0 activates on descent. Each blender synchronizes after its children.
-    private static void Rebuild(Node node, List<Node> next, List<BlenderOperation> order)
+    private void Rebuild(Node node, List<Node> next, List<BlenderOperation> order)
     {
+        node.Sought = null;
         node.Fresh = !node.Active;
         if (node.Fresh)
         {
@@ -494,6 +536,15 @@ public sealed class BlenderPlayer
                     }
             }
             else b.Sync = b.Master < 0 ? GraphClock.Inactive : b.Children[b.Master].Sync;
+        }
+        if (node.Fresh && node.Wrapper != null)
+        {
+            var group = createModifiers!(node.Wrapper, rig);
+            if (group.HasGeneration || SharesModifiers(group))
+                throw new NotSupportedException($"Expected disjoint update modifiers on blender arm {node.Wrapper.m_name}.");
+            exclusive.UnionWith(group.ExclusiveNodes);
+            node.Modifiers = group;
+            group.Run(ModifierPass.Activate);
         }
         next.Add(node);
     }
@@ -554,20 +605,29 @@ public sealed class BlenderPlayer
     {
         if (Machine != null) arm!.Leave();
         List<BlenderOperation> order = [];
-        foreach (var node in active) node.Copy(order);
+        foreach (var node in active) Retire(node, order);
+    }
+
+    private void Retire(Node node, List<BlenderOperation> order)
+    {
+        node.Copy(order);
+        if (node.Modifiers is not { } group) return;
+        group.Run(ModifierPass.Deactivate);
+        exclusive.ExceptWith(group.ExclusiveNodes);
+        node.Modifiers = null;
     }
 
     private BlenderFrame Evaluate(float dt) => Advance(dt, dt, null, null, false);
 
     internal BlenderFrame Advance(float dt, float frameTime, List<Crossing>? graphEvents,
-        List<ClipUpdate>? updates, bool retiring)
+        List<ClipUpdate>? updates, bool retiring, bool suppressed = false, Action<Crossing>? cue = null)
     {
-        var (order, events) = Update(dt, graphEvents, updates, frameTime);
+        var (order, events) = Update(dt, graphEvents, updates, frameTime, suppressed, cue);
         return retiring ? Current : Finish(frameTime, order, events);
     }
 
     internal (List<BlenderOperation> Order, List<Crossing> Events) Update(float dt, List<Crossing>? graphEvents,
-        List<ClipUpdate>? updates, float frameTime)
+        List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue)
     {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
@@ -582,6 +642,7 @@ public sealed class BlenderPlayer
                 order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
                 b.UpdateMatch(entering: false);
                 b.Resolve();
+                b.Modifiers?.Run(ModifierPass.Update, suppressed);
                 continue;
             }
             var c = (Leaf)node;
@@ -589,7 +650,11 @@ public sealed class BlenderPlayer
             updates?.Add(new(c.Name, c.Step));
             double before = c.Clock.Local;
             long cycles = c.Clock.Cycles;
+            int first = events.Count;
             if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
+            // The next sibling may immediately read a word written here.
+            MotionPlayer.Emit(events, first, suppressed, cue);
+            c.Modifiers?.Run(ModifierPass.Update, suppressed);
             double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
             c.Delta = c.Clip.Delta(before, after);
             c.Speed = (after - before) / frameTime;
@@ -608,7 +673,7 @@ public sealed class BlenderPlayer
             if (!node.Active)
             {
                 if (node is MachineArm machine) machine.Leave();
-                node.Copy(order); // B2A21E, in the old record order
+                Retire(node, order); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;

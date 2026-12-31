@@ -55,8 +55,9 @@ def member_roles(native, pe):
 
 
 class Probe:
-    def __init__(self, native, words, timers, gates, enabled=None, prop=None):
+    def __init__(self, native, words, timers, gates, enabled=None, prop=None, output_only=False):
         self.native, self.words, self.timers = native, words, timers
+        self.output_only = output_only
         self.updates, self.writes, self.elapsed = [], [], []
         self.gates, self.events = gates, []
         self.enabled, self.enables, self.initial = enabled, [], None
@@ -126,7 +127,7 @@ class Probe:
         self.elapsed.clear()
         self.writes.clear()
         self.events.clear()
-        if self.words and value is not None:
+        if self.words and value is not None and not self.output_only:
             if self.enabled:
                 self.native.movement.put(self.words, "II", *value)
             else:
@@ -330,6 +331,9 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 if key in ("list", "gate") or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
     timers.extend(extra_timers)
+    if "armOutput" in spec:
+        word = arm_latches(native, graph, wrappers, spec["armOutput"])
+        return wrappers, Probe(native, word, timers, gates, output_only=True)
     if not fields:
         return wrappers, Probe(native, None, timers, gates)
     prop = spec.get("property")
@@ -444,7 +448,59 @@ def branch_vectors(native):
                           sync=shapes, modifiers=spec)
 
 
+def arm_latches(native, graph, wrappers, slot):
+    """Put independent outer latches around the gated timers. All publish one BOOL."""
+    put = native.movement.put
+    arena = 0x13f300
+    put(arena+24, "II", slot+1, slot+1)
+    put(graph+0x628, "II", slot+1, slot+1)
+    put(arena+512+6*slot+4, "B", 0)
+    offset, kind, output = native.modifier_roles["bIsActive0"]
+    for i, child in enumerate(wrappers):
+        wrapper = 0x134d00 + i*256
+        latch = wrapper+128
+        native.u.mem_write(wrapper, bytes(256))
+        put(wrapper, "Q", native.base+0x19de798)
+        put(wrapper+40, "B", 1)
+        put(wrapper+72, "QQ", latch, child)
+        put(latch, "Q", native.base+0x1a04618)
+        put(latch+40, "B", 1)
+        put(latch+72, "B", 1)
+        put(latch+81, "B", i%2)
+        binding = arena+1024+256*(slot+i)
+        put(latch+16, "Q", binding)
+        put(binding+16, "QIIiB", binding+64, 1, 1, -1, output)
+        put(binding+80, "iiiibBBBB", offset+1, 0, 0, slot, -1, 0, kind, 0, output)
+        wrappers[i] = wrapper
+    return arena + 256 + slot*4
+
+
+def arm_vectors(native):
+    """Timers below blender descriptors, including branches that leave and re-enter."""
+    for nested, dt, flags, markers, mode, bound, initial in itertools.product(
+            (False, True), (.1, 1/30), (16, 17), (0, 2), (1, 2, 3), (False, True), (False, True)):
+        if flags == 16 and markers:
+            continue
+        groups = [[-2, 2], [1, 4]] if nested else [[1, 2]]
+        arms = [[0, 0], [0, 1]] + ([[1, 1]] if nested else [])
+        spec = dict(single=True, alarm=.125, bound=bound, event=60, gate=[7, 8, initial], arms=arms)
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
+                  for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))]
+        control = [0, .25, 1, .6, 0, .75, .9, 1, 0]
+        tree = dict(groups=groups, states=[0, -1, 3, 0], blendFlags=flags, initial=[.5]*len(groups))
+        frames = [({1: [1], 3: [7], 6: [8], 8: [7], 12: [8, 7], 15: [1], 16: [7]}.get(i, []), dt,
+                   [control[(i+j*3) % len(control)] for j in range(len(groups))]) for i in range(25)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3],
+                          seconds=.25, mode=mode, flags=[2 if flags == 17 else 0]*4,
+                          sync=shapes, tree=tree, modifiers=spec)
+        if not bound and initial:
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3],
+                              seconds=.25, mode=mode, flags=[2 if flags == 17 else 0]*4,
+                              sync=shapes, tree=tree, modifiers=spec | dict(armOutput=len(groups)))
+
+
 def vectors(native):
+    yield from arm_vectors(native)
     yield from wrapper_vectors(native)
     shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
               (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
