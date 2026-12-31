@@ -249,6 +249,7 @@ class Native:
                            (0xae7d00, 0xbf5ca0), (0xae818e, 0xaeb420), (0xaeb4d0, 0xaea620),
                            (0xae9f49, 0xae9710), (0xaea629, 0xae9710), (0xaea2be, 0xae9710),
                            (0xae8325, 0xaeb5c0), (0xaeb5d2, 0xaea5c0),
+                           (0xae7d76, 0xae7370), (0xae7e1c, 0xae9710), (0xae7fe3, 0xae9760),
                            (0xaeb59b, 0xaea660), (0xae8694, 0xbfd590),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
                            (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
@@ -555,6 +556,8 @@ if __name__ == "__main__":
         result["stock"] = stock(native, args.stock)
     from native_machine import vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors
     result["machines"] = list(machines(native))
+    import native_annotations
+    result["annotations"] = list(native_annotations.vectors(native))
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import

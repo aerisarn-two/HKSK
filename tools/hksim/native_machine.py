@@ -40,8 +40,9 @@ def allocator(native):
                                              (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
+            trigger_array = length == 32 and origin in (0xae7d6a, 0xae7da5)
             pointer_map = length == 2048 and origin == 0xaa6d81
-            if pointer_map or listener or matching or twist or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if trigger_array or pointer_map or listener or matching or twist or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

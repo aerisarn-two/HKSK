@@ -1666,14 +1666,18 @@ internal static class NativeComparison
         var properties = Properties.Of(files[4].First<hkbCharacterData>()!);
         var variables = Variables.Of(files[5].First<hkbBehaviorGraph>()!);
         var selector = files[5].All<hkbManualSelectorGenerator>().Single();
+        var tags = files[5].First<hkbBehaviorGraphStringData>()!.m_eventNames;
         string[] names = ["ReanimateLeft", "Wolf face offset", "ReanimateRight", "GetUpLeft", "GetUpRight"];
         MotionClip Resolve(hkbClipGenerator g)
         {
             int id = Array.IndexOf(names, g.m_name);
             var binding = files[id switch { 0 or 3 => 0, 2 or 4 => 1, 1 => 2, _ => throw new InvalidDataException() }]
                 .All<hkaAnimationBinding>().Single();
-            var cues = g.m_triggers?.m_triggers.Select(t => new Cue(t.m_event.m_id.ToString(),
-                t.m_localTime + (t.m_relativeToEndOfClip ? binding.m_animation!.m_duration : 0), t.m_acyclic));
+            var animation = binding.m_animation!;
+            var annotations = animation.m_annotationTracks.SelectMany(t => t.m_annotations)
+                .Select(a => (a.m_time, tags.IndexOf(a.m_text)));
+            var cues = ClipTriggers.Resolve(g, animation.m_duration, annotations)
+                .Select(t => new Cue(t.EventId.ToString(), t.Time, t.Acyclic));
             return MotionClip.FromSpline(g.m_name, rig, binding, false, g.m_startTime, g.m_playbackSpeed, cues: cues)
                 .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
         }
@@ -1738,7 +1742,7 @@ internal static class NativeComparison
             }
             i++;
         }
-        if ((i, candidates, controls, events) != (100, 6, 204, 7)) throw new InvalidDataException("Incomplete wolf replay.");
+        if ((i, candidates, controls, events) != (100, 6, 204, 8)) throw new InvalidDataException("Incomplete wolf replay.");
         Console.WriteLine($"Wolf selector: {candidates*mapper.TargetCount} exact mapped transforms, {controls} clocks, " +
             $"{events} events, {i*rig.Count} local transforms, peak rotation error {error:G6}.");
     }
@@ -2764,6 +2768,43 @@ internal static class NativeComparison
                 Check("32579 cache WXYZ", (sampler.Rotation(a[0]) - new Quaternion(a[5], a[6], a[7], a[4])).Length(), 0);
             }
         }
+        foreach (var row in data.GetProperty("annotations").EnumerateArray())
+        {
+            var g = new hkbClipGenerator
+            {
+                m_cropStartAmountLocalTime = row.GetProperty("head").GetSingle(),
+                m_cropEndAmountLocalTime = row.GetProperty("tail").GetSingle(),
+                m_flags = row.GetProperty("flags").GetSByte(),
+                m_triggers = new() { m_triggers = row.GetProperty("clips").EnumerateArray().Select(c =>
+                    new hkbClipTrigger { m_localTime = c[0].GetSingle(), m_event = new() { m_id = c[1].GetInt32() },
+                        m_relativeToEndOfClip = c[2].GetInt32() != 0, m_acyclic = c[3].GetInt32() != 0 }).ToArray() }
+            };
+            float duration = 1 - (g.m_cropStartAmountLocalTime + g.m_cropEndAmountLocalTime);
+            var merged = ClipTriggers.Resolve(g, 1, row.GetProperty("annotations").EnumerateArray()
+                .Select(a => (a[0].GetSingle(), a[1].GetInt32())));
+            var expected = row.GetProperty("merged").EnumerateArray().Select(t =>
+            {
+                bool once = t[3].GetInt32() != 0;
+                float local = t[0].GetSingle();
+                if (!once) local = Math.Clamp(local + (t[2].GetInt32() == 0 ? 0 : duration), 0, duration);
+                return new ClipTrigger(t[1].GetInt32(), local, once, t[4].GetInt32() != 0);
+            });
+            Check("59252 trigger order", merged.SequenceEqual(expected) ? 1 : 0, 1);
+            var clip = new MotionClip("annotations", rig, Clip("test", 1, []).Animation, row.GetProperty("loop").GetBoolean(),
+                row.GetProperty("start").GetSingle(), row.GetProperty("rate").GetSingle(),
+                cues: merged.Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
+                .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
+            var clock = new ClipClock(clip);
+            foreach (var step in row.GetProperty("steps").EnumerateArray())
+            {
+                List<Crossing> events = [];
+                clock.Advance(.125f, (float)clip.Rate, events);
+                Check("59253 annotation clock", clock.Local == step[0].GetSingle() &&
+                    clock.Finished == (step[1].GetInt32() != 0) ? 1 : 0, 1);
+                Check("59253 annotation queue", events.Select(e => e.Event).SequenceEqual(
+                    step[2].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
+            }
+        }
         foreach (var row in data.GetProperty("clocks").EnumerateArray())
         {
             var cues = row.GetProperty("cues").EnumerateArray().Select((c, i) =>
@@ -3077,7 +3118,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 327 : 317) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 330 : 320) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

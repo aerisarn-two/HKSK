@@ -27,6 +27,25 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void TrimKeepsLateAnnotationsAndFlag16OnlySkipsTheSlotEvents()
+    {
+        var saved = new hkbClipGenerator
+        {
+            m_cropStartAmountLocalTime = .125f, m_cropEndAmountLocalTime = .25f,
+            m_triggers = new() { m_triggers = [
+                new() { m_localTime = 0, m_relativeToEndOfClip = true, m_event = new() { m_id = 1 } },
+                new() { m_localTime = .125f, m_event = new() { m_id = 2 } }
+            ] }
+        };
+        (float, int)[] annotations = [(.0625f, 3), (.25f, 4), (.75f, 5), (1, 6), (.25f, 2)];
+        var merged = ClipTriggers.Resolve(saved, 1, annotations);
+        Assert.Equal([2, 4, 2, 1, 5, 6], merged.Select(t => t.EventId));
+        Assert.Equal([.125f, .125f, .125f, .625f, .625f, .625f], merged.Select(t => t.Time));
+        saved.m_flags = 16;
+        Assert.Equal([2, 1], ClipTriggers.Resolve(saved, 1, annotations).Select(t => t.EventId));
+    }
+
+    [Fact]
     public void FootSupportProjectsTheSecondPlaneWithoutClippingItToTheFirstRay()
     {
         var up = Vector3.UnitZ;

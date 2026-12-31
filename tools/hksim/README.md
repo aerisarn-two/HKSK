@@ -27,7 +27,7 @@ For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play/looping
-animations without flags or enforced duration. Trimming is supported for
+animations with flags 0 or 16 and no enforced duration. Trimming is supported for
 fixed single-play matcher controls (see below). Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
@@ -733,8 +733,16 @@ and `startTime` are relative to that interval; sampling, control clocks and
 the movement visitor use absolute asset seconds. `AE9F6E` subtracts the
 head from both trigger endpoints. The 24 cropped schedules include nonzero
 starts and tails, 1,248 snapshots, 184 seeks and 440 event deliveries.
-Use unbound single-play clips without sync markers, embedded motion or
-graph-visible animation annotations for this path.
+Use unbound single-play clips without sync markers or embedded motion for this path.
+
+`ClipTriggers.Resolve` takes annotation IDs already mapped into the graph.
+Flag 16 skips slot annotations, retaining authored triggers. On a fresh
+control, `AE7E59` subtracts the head before `AEB420` installs the trim.
+Events before the head drop out; an annotation beyond the trimmed tail
+can survive and fire at completion. `AEA660` sorts by resolved time,
+preserving duplicates and putting authored triggers first at a tie.
+Acyclic events use elapsed time in a separate pass. This models live
+delivery, not the event list written to AnimationData.
 
 `native_matching.py` runs the 1.7.104 code with a prepared candidate
 utility and synthetic rigid bodies. The 96 stock cases reuse saved settings
@@ -873,6 +881,7 @@ also require Python `lz4`. No game code is shipped.
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
+| 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [96 fresh activations](native_annotations.py), 648 merged triggers, 1,824 clock/completion and queue snapshots, 878 deliveries exact. Includes loops, trims, relative-to-end and acyclic events, duplicate IDs and flag 16. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -992,11 +1001,12 @@ The stock differential runs both wolf get-ups and the shared face clip:
 9,750 bound transforms exact, 7,500 masked/unmasked blender results with
 peak quaternion distance 1.25e−7, and 3,200 single/loop re-entry transforms
 exact with one or two pose echoes. The 100-row selector replay uses a
-fixture graph with the stock settings, trigger arrays, compressed bindings,
+fixture graph with the stock settings, trigger arrays, annotations, compressed bindings,
 mask and skeleton mapper against the saved managed subtree. All 132 mapped
-candidate transforms, 204 clocks, seven event deliveries, matcher decisions
+candidate transforms, 204 clocks, eight event deliveries, matcher decisions
 and 5,000 local translations and scales agree exactly. Peak final quaternion
-distance is 9.43e−8.
+distance is 9.43e−8. On row 15 `FootFront` follows the two authored
+events `AddCharacterControllerToWorld` and `Reanimated` at the same time.
 
 `--bank` checks all keys and one interior sample per interval. On PineCat
 `fe6d4b07…`: 125 clips, 641,194 local transforms (zero XYZ, scale and

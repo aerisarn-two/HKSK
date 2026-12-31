@@ -96,7 +96,7 @@ def face_groups(native, arena, graph, clips, groups, weights):
 
 
 def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None,
-           starts=None, groups=None, face=None, crop=None, bindings=None):
+           starts=None, groups=None, face=None, crop=None, bindings=None, annotations=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -141,6 +141,9 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
         for j in range(len(clips)):
             if bindings and j < len(bindings):
                 put(0x13e100-384+64*j+16, "Q", bindings[j])
+                if annotations:
+                    from native_annotations import install
+                    install(put, j, annotations[j])
             if j == 1 and crop:
                 put(clips[j]+88, "ff", *crop)
             if controls:

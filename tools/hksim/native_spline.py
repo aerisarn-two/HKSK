@@ -66,6 +66,24 @@ def wolf(native, assets, stream):
                        points, [.25, 0, 0]])
     left, right, offset = bindings
     start, objects, links = inspect(behavior)
+    def array(raw, base, pointers, field, stride):
+        count, = struct.unpack_from("<I", raw, base+field+8)
+        return [pointers[field]+i*stride for i in range(count)]
+    strings, = (i for i, t in objects.items() if t == "hkbBehaviorGraphStringData")
+    events = {behavior[start+links[e]:].split(b"\0", 1)[0]: j
+              for j, e in enumerate(array(behavior, start, links, strings+16, 8))}
+    def annotations(raw):
+        base, types, pointers = inspect(raw)
+        anim, = (i for i, t in types.items() if t == "hkaSplineCompressedAnimation")
+        result = []
+        for track in array(raw, base, pointers, anim+40, 24):
+            for entry in array(raw, base, pointers, track+8, 16):
+                tag = raw[base+pointers[entry+8]:].split(b"\0", 1)[0]
+                if tag in events:
+                    result.append((struct.unpack_from("<f", raw, base+entry)[0], events[tag]))
+        return result
+    tags = [annotations(raw) for raw in files]
+    assert list(map(len, tags)) == [4, 5, 0]
     cues = {}
     for i, t in objects.items():
         if t != "hkbClipGenerator":
@@ -74,13 +92,13 @@ def wolf(native, assets, stream):
         if i+80 not in links:
             cues[name] = []
             continue
-        array = links[i+80]+16
-        count, = struct.unpack_from("<I", behavior, start+array+8)
-        cues[name] = [struct.unpack_from("<f4xi12xB", behavior, start+links[array]+j*32) for j in range(count)]
+        cues[name] = [struct.unpack_from("<f4xi12xB", behavior, start+entry)
+                      for entry in array(behavior, start, links, links[i+80]+16, 32)]
     names = ("ReanimateLeft", "Wolf face offset", "ReanimateRight", "GetUpLeft", "GetUpRight", "Death")
     mapped, playback = replay(native, [mapper[1]]*6, frames, mapper, [0, 11, 10], [cues[n] for n in names],
                               groups=[[1, 1]]*4, face=weights, crop=(.16666670143604279, 0),
-                              bindings=[left, offset, right, left, right])
+                              bindings=[left, offset, right, left, right],
+                              annotations=[tags[i] for i in (0, 2, 1, 0, 1)])
     assert len(mapped) == 6 and len(playback) == len(frames)
     echoes = [Tracks(native, [IDENTITY]*50).reentry(loop, .125, 1, 1.57, modes, f32(1/30), binding=left)
               for loop in (0, 1) for modes in ([(3, .4)], [(3, .4), (3, .25)])]
