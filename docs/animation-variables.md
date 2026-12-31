@@ -224,6 +224,11 @@ on Horse, #39 on Bear, with 16 different indices in 40 creature files.
 Static reads also exist at `+6e1da8` and, via a separate global, `+54b6c0`.
 Neither the name nor the result implies a universal index or timing.
 
+On the true branch, `67C7F6` reads the high-process delta last written by
+the `BSTransformDeltaEvent` sink `6B1AB0`, bypassing ordinary NPC tweener
+arbitration. See [synchronized movement](../tools/hksim/README.md#synchronized-actor-movement)
+for the independent process gate, tilt bit and event lifetime.
+
 **Additional sites outside the fixed-string block (1.7.104, static).**
 These are examples of why a scan of 11437 alone misses dependencies.
 

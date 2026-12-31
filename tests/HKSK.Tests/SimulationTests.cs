@@ -1202,6 +1202,38 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SyncedDeltaPersistsButControllerTiltIsConsumedOnlyOnce()
+    {
+        var transform = AnimationTweener.Compose(new(Vector3.UnitX, new(.3f, -.4f, .5f), 1));
+        var motion = default(SyncedMotion).Receive(transform, default, noSim: true);
+        Assert.True(motion.TiltPending);
+        var first = motion.Step(.25f, default, default, default);
+        Assert.False(first.Next.TiltPending);
+        Assert.Equal(0, first.Angles.X);
+        Assert.Equal(motion.Rotation.X, first.Tilt.X);
+        Assert.Equal(motion.Rotation.Y, first.Tilt.Y);
+        var second = first.Next.Step(.25f, first.Angles, first.Tilt, first.Process);
+        Assert.Equal(first.Tilt, second.Tilt);
+        Assert.Equal(motion.Rotation.X, second.Angles.X);
+        Assert.Equal(first.Displacement, second.Displacement);
+        Assert.Equal(2 * first.Angles.Z, second.Angles.Z);
+    }
+
+    [Fact]
+    public void SyncedGroundEventZerosPitchAndPreservesRollAndSubthresholdTravel()
+    {
+        var transform = AnimationTweener.Compose(new(new(0, 0, 1e-6f), new(.3f, -.4f, .5f), 1));
+        SyncedMotion previous = new(Vector3.One, new(1, .2f, .1f));
+        var motion = previous.Receive(transform, default);
+        Assert.Equal(0, motion.Rotation.X);
+        Assert.Equal(.2f, motion.Rotation.Y);
+        var step = motion.Step(.25f, default, default, default);
+        Assert.Equal(0, step.Process.Speed);
+        Assert.Equal(transform.Translation, step.Displacement);
+        Assert.Equal(previous, previous.Receive(transform, default, blocked: true));
+    }
+
+    [Fact]
     public void EmptyRegistryForwardsSlowCommandsThatASilentAgentWouldDrop()
     {
         MovementCommand slow = new(default, .01f, default);

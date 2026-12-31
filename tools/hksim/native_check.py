@@ -36,6 +36,10 @@ class Native:
         if hashlib.sha256(pe.d).hexdigest() != SHA:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
+        if (pe.d[pe.va2off(base+0x225ad9):pe.va2off(base+0x225aeb)] !=
+                bytes.fromhex("48 8d 8b 78 05 00 00 48 89 4d 18 48 8d 15 9d e8 5d 01") or
+                pe.d[pe.va2off(base+0x1804388):pe.va2off(base+0x1804392)] != b"bIsSynced\0"):
+            raise ValueError("Unexpected bIsSynced string slot")
         # 224BE0 constructs the string table returned by 1544F0.
         if pe.d[pe.va2off(base+0x225971):pe.va2off(base+0x225983)] != bytes.fromhex(
                 "48 8d 8b 00 05 00 00 48 89 4d 18 48 8d 15 ed e8 5d 01"):
@@ -58,6 +62,7 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 16, 0x1098710),
                                             ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
+                                            ("Actor", 0x191c0d0, 1, 0x6b1ab0),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
@@ -410,6 +415,10 @@ class Native:
                            (0x1231a3c, 0x11d66f0), (0x1231e27, 0xedf800), (0x1231fbf, 0x3059a0),
                            (0x1232422, 0xedbdc0), (0x12325f2, 0x3059a0), (0x123276a, 0x3059a0),
                            (0x67c6f5, 0x723350), (0x67c77e, 0x120e310), (0x67ce07, 0x6740b0),
+                           (0x6b1b20, 0xedf800), (0x6b1d4a, 0x7023e0), (0x6b1d6a, 0x7024f0),
+                           (0x6b1d82, 0x702430), (0x6b1d8f, 0x702470), (0x67c572, 0x1544f0),
+                           (0x67c813, 0x7023c0), (0x67c83f, 0x7024d0), (0x67c906, 0x6c2d40),
+                           (0x67c929, 0x120e4f0), (0x67c968, 0x120e560), (0x67d0e2, 0x15a8050),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -536,6 +545,8 @@ class Native:
                        (0x673000, 0x675000), (0x6b1000, 0x6b2000), (0x6be000, 0x6bf000),
                        (0x3230000, 0x3231000), (0x741000, 0x742000),
                        (0x6ab000, 0x6ac000), (0x20ce000, 0x20cf000), (0x20d4000, 0x20d5000),
+                       (0x6b7000, 0x6b8000), (0x702000, 0x703000), (0x6c2000, 0x6c3000),
+                       (0x20a0000, 0x20a1000), (0x6a5000, 0x6a6000), (0x792000, 0x793000),
                        (0x6ad000, 0x6ae000), (0x701000, 0x702000), (0x20b8000, 0x20b9000),
                        (0x15a8000, 0x15a9000), (0x1b53000, 0x1b54000), (0x3805000, 0x3806000),
                        (0x1e5000, 0x1e6000), (0x687000, 0x688000),
@@ -755,6 +766,8 @@ def collect(native, args, output):
     from native_arbiter import registry_cases, routes
     result["arbiter"] = list(routes(native, tweener_inputs(native, result["movement"])))
     result["registry"] = list(registry_cases(native, result["movement"]))
+    from native_transform import synced
+    result["synced"] = list(synced(native))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

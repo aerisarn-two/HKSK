@@ -43,7 +43,7 @@ public sealed class MovementArbiter
     private static bool Small(Vector3 v) =>
         Math.Abs(v.X) < .0001f && Math.Abs(v.Y) < .0001f && Math.Abs(v.Z) < .0001f;
 
-    private static Vector3 Rotate(Vector3 v, Matrix4x4 m) =>
+    internal static Vector3 Rotate(Vector3 v, Matrix4x4 m) =>
         new(v.X*m.M11 + v.Y*m.M21 + v.Z*m.M31, v.X*m.M12 + v.Y*m.M22 + v.Z*m.M32,
             v.X*m.M13 + v.Y*m.M23 + v.Z*m.M33);
 
@@ -95,9 +95,7 @@ public sealed class MovementArbiter
         for (int i = 0; i < agents.Length; i++)
         {
             var transform = deltas[i];
-            if (transform.M44 != 1 || !float.IsFinite(transform.Translation.LengthSquared()) ||
-                !float.IsFinite(transform.GetDeterminant()))
-                throw new InvalidDataException("Invalid tweener transform.");
+            ProxyStep.CheckFrame(transform);
             local += Rotate(transform.Translation, Append(agents[i], Handler));
             transform.Translation = default;
             if (!transform.IsIdentity) angles += AnimationMovement.Euler(transform);
@@ -148,14 +146,7 @@ public sealed class MovementArbiter
         // 67C774 reconstructs a displacement even though the arbiter just
         // measured a velocity. 6B1580 may veto it after the speed store.
         var move = suppressTranslation ? default : Forward(selected.Direction) * (selected.Speed * dt);
-        var change = selected.AngularRate * dt;
-        float yaw = actorAngles.Z + change.Z;
-        if (!(Math.Abs(yaw) <= 10000)) throw new NotSupportedException("Large actor yaw.");
-        while (yaw < 0) yaw += MathF.Tau;
-        while (yaw > MathF.Tau) yaw -= MathF.Tau;
-        var final = new Vector3(Math.Clamp(actorAngles.X + change.X, -MathF.PI / 2, MathF.PI / 2),
-            actorAngles.Y, yaw);
-
+        var final = default(NpcMovementState).Turn(actorAngles, selected.AngularRate * dt, false);
         return new(dt, selected, final, move);
     }
 }

@@ -1561,6 +1561,34 @@ even a speed of .01 that a silent registered agent would filter out.
 Supplemental agent sampling is supplied; registration changes and other
 initialisers are outside this model.
 
+#### Synchronized actor movement
+
+When `bIsSynced` is true at `67C58D`, the actor reads a different source.
+Pass each `BSTransformDeltaEvent` to `SyncedMotion.Receive` in delivery
+order. Use the returned value on the next delivery or `Step`. Supply the
+current NPC angles, controller pitch/roll, previous process fields and
+`NpcMovementState` (the numeric sit/sleep, flight, life and knock fields
+at actor `+C8`). Keep `result.Next`, `Angles`, `Tilt` and `Process` between
+updates. The input gate `blocked` is process `+137`, independently sampled
+at each delivery and movement update.
+
+* `6B1AB0` overwrites the high-process delta rather than accumulating it.
+  Flight states 0 and 5 use inverse yaw; the other tested states use the
+  full inverse orientation. With `NoSim` clear, pitch is **zero** on the
+  yaw-only path, while the previous roll survives on both paths.
+* `NoSim` writes all angles and sets controller bit 6. `67CE22` adds X/Y
+  to controller tilt and clears the bit. Without a fresh event, a later
+  update can reuse the delta and apply X to actor pitch instead.
+* `6C2D40` normalizes a copy for process speed and direction. Lengths
+  at or below `1e-6` yield zero speed but can still move the actor.
+  A nonzero sit/sleep field rotates Y/Z by the resulting actor pitch.
+
+The [native comparison](native_transform.py) supplies event matrices,
+the BOOL query and an unmounted NPC without flight correction. It ends
+at `67D142`, before physics. This does not establish event cadence or
+simulate the `NoSim` controller. `SyncedResult.Frame` is for the ordinary
+simulated actor path only.
+
 #### Fixed blenders
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
@@ -2387,6 +2415,7 @@ when `/tmp` is a RAM filesystem.
 | `7AAB80`, `7AAE50`, `7AAC20`, `15A8050`, `EDF900` | Animation-driven tweener: 96 activations, 576 frames, 5,184 exact rotation components. 42 frames retain motion without positive resolved weight; 195 retain after the process flag has cleared. |
 | `67C65E`, `1213180`, `1231980`, `6B1580`, `689C78` | [NPC arbitration](native_arbiter.py): 576 frames, 20,736 persistent transform components, 2,304 rates, 4,032 command fields and 3,456 actor components exact. 120 positive process speeds with vetoed displacement and zero controller speed. |
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
+| `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

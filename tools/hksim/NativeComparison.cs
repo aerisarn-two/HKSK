@@ -3835,6 +3835,61 @@ internal static class NativeComparison
             index < calls.GetArrayLength() ? calls[index][1].GetInt32() : 0, 0);
     }
 
+    private static void SyncedCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        SyncedResult last = default;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            float[] Read(string name) => row.GetProperty(name).Deserialize<float[]>()!;
+            var angles = new Vector3(Read("angles"));
+            var tilt = new Vector2(Read("tilt"));
+            var p = Read("previous");
+            var process = new MovementCommand(new(p), p[6], new(p[3], p[4], p[5]));
+            var a = Read("before");
+            var motion = new SyncedMotion(new(a), new(a[3], a[4], a[5]));
+            if (!row.GetProperty("start").GetBoolean() &&
+                (angles != last.Angles || tilt != last.Tilt || process != last.Process || motion != last.Next))
+                throw new InvalidDataException($"Discontinuous synchronized NPC at {index}.");
+            int state = row.GetProperty("state").GetInt32();
+            NpcMovementState npc = new(state >> 14 & 15, state >> 18 & 7, state >> 21 & 15, state >> 25 & 7);
+            bool noSim = row.GetProperty("noSim").GetBoolean(), blocked = row.GetProperty("blocked").GetBoolean();
+            void Match(string group, JsonElement source, string field, params float[] actual)
+            {
+                var expected = source.GetProperty(field).Deserialize<float[]>()!;
+                if (!actual.SequenceEqual(expected))
+                    throw new InvalidDataException($"{index} {field}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
+                for (int j = 0; j < actual.Length; j++) check(group, actual[j], expected[j], 0);
+            }
+            void Stored(JsonElement source, SyncedMotion m)
+            {
+                int flags = (noSim ? 1 << 17 : 0) | (m.TiltPending ? 64 : 0);
+                if (flags != source.GetProperty("flags").GetInt32()) throw new InvalidDataException($"Tilt bit at {index}.");
+                var d = m.Translation;
+                var w = m.Rotation;
+                Match("6B1AB0 process deltas", source, "stored", d.X, d.Y, d.Z, w.X, w.Y, w.Z);
+            }
+            foreach (var e in row.GetProperty("events").EnumerateArray())
+            {
+                var m = e.GetProperty("transform").Deserialize<float[]>()!;
+                motion = motion.Receive(new(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0,
+                    m[2], m[5], m[8], 0, m[9], m[10], m[11], 1), angles, npc, noSim, blocked);
+                Stored(e, motion);
+            }
+            last = motion.Step(row.GetProperty("dt").GetSingle(), angles, tilt, process, npc, blocked,
+                row.GetProperty("veto").GetBoolean());
+            Stored(row, last.Next);
+            var d = last.Process.Direction;
+            var w = last.Process.AngularRate;
+            Match("67C7F6 process movement", row, "process", d.X, d.Y, d.Z, w.X, w.Y, w.Z, last.Process.Speed);
+            Match("67CE22 synced angles", row, "final", last.Angles.X, last.Angles.Y, last.Angles.Z);
+            Match("67CE22 synced angles", row, "finalTilt", last.Tilt.X, last.Tilt.Y);
+            var move = last.Displacement;
+            Match("67D142 synced displacement", row, "displacement", move.X, move.Y, move.Z);
+            index++;
+        }
+    }
+
     private static void ArbiterCases(JsonElement cases, Action<string, double, double, double> check)
     {
         MovementArbiter? arbiter = null;
@@ -5472,6 +5527,7 @@ internal static class NativeComparison
             throw new InvalidDataException("Missing routed tweener frames.");
         ArbiterCases(routes, Check);
         ArbiterCases(data.GetProperty("registry"), Check);
+        SyncedCases(data.GetProperty("synced"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -5842,7 +5898,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 597 : 575) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 601 : 579) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

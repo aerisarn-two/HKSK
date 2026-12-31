@@ -82,7 +82,7 @@ public sealed class AnimationTweener
 
     // 15A8050 packs sine and cosine as two sine lanes. 15A8D00 squares
     // the reduced argument before subtracting the final low part of pi.
-    private static (float Sin, float Cos) SinCos(float angle)
+    internal static (float Sin, float Cos) SinCos(float angle)
     {
         float a = Math.Abs(angle);
         if (a < .0001220703125f) return (angle, 1 - a * a * .5f);

@@ -25,7 +25,7 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
             MathF.Abs(Dot(z, z)-1) < .001f && MathF.Abs(Dot(x, y)) < .001f &&
             Vector3.DistanceSquared(Cross(x, y), z) < 1e-6f && float.IsFinite(m.Translation.LengthSquared())) ||
             m.M14 != 0 || m.M24 != 0 || m.M34 != 0 || m.M44 != 1)
-            throw new InvalidDataException("A rigid step-query transform is required.");
+            throw new InvalidDataException("A rigid transform is required.");
     }
 
     internal static Vector3 Raised(Matrix4x4 actor, Vector3 p, float rise)
