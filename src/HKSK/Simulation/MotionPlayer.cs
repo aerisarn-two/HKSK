@@ -249,7 +249,7 @@ public sealed class MotionPlayer
     internal ClipClock? DestinationClock => layers[^1].Clock;
     internal GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
-    internal bool HasMachines => layers.Exists(l => l.Machine != null);
+    internal bool HasMachines => layers.Exists(l => l.Machines.Length > 0 || l.Borrowed);
     internal bool IsActive(hkbStateMachine machine) =>
         layers.Exists(l => l.Machines.Any(m => ReferenceEquals(m.Saved, machine)));
     internal bool PendingChildren => layers.Exists(l => l.Machines.Any(m => m.PendingRebuild));
@@ -748,7 +748,7 @@ public sealed class MotionPlayer
         var previous = layers.FindLast(l => l.Tree?.SavedRoot != null && ReferenceEquals(l.Tree.SavedRoot, tree.SavedRoot) &&
             l.Modifiers == modifiers);
         var shared = SharedArms(tree);
-        if (fade is { Timing: Timing.Independent, StartFraction: not 0 } && (shared != null || tree.Machine != null))
+        if (fade is { Timing: Timing.Independent, StartFraction: not 0 } && (shared != null || tree.Machines.Length > 0))
             throw new NotSupportedException("Destination fraction seeks require a disjoint tree without machine arms.");
         if (previous != null)
         {
@@ -977,7 +977,7 @@ public sealed class MotionPlayer
                 if (child.PendingRebuild) child.Rebuild(this, root);
         foreach (var layer in layers)
         {
-            if (layer.Tree?.Parallel == true) layer.Tree.RefreshSync();
+            if (layer.Tree?.MachinePair == true) layer.Tree.RefreshSync();
             layer.Tree?.Recompose();
         }
         RefreshSync([]);
@@ -1209,9 +1209,10 @@ public sealed class MotionPlayer
         for (int i = 0; i < deferred?.Count; i++)
         {
             var work = deferred[i];
-            var old = work.Owner.Machine;
+            var old = work.Owner.Machines;
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared);
-            if (old == null && work.Owner.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
+            if (old != work.Owner.Machines)
+                foreach (var arm in work.Owner.Machines) NotifyInitial(arm.Player.layers[^1]);
             if (shared == null)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);

@@ -125,6 +125,45 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SelectorFinishesTheOldMachineUpdateBeforeConsumingTheOtherMachinesEntry()
+    {
+        var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });
+        var first = Machine();
+        var second = Machine();
+        first.m_name = "first";
+        second.m_name = "second";
+        root.m_states[1].m_generator = new hkbManualSelectorGenerator
+        {
+            m_generators = [first, second],
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex", m_variableIndex = 0 }]
+            }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("slot", 0f));
+        var player = new MachinePlayer(root, words, clip => new(
+            ReferenceEquals(clip, second.m_states[2].m_generator) ? "forced" : "other", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }), int.Parse);
+        Assert.Null(Assert.Single(player.Step(.125f, [7]).NestedLifetimes).EntryIndex);
+        words.Set(0, 1f);
+        var switched = player.Step(.125f, []);
+        Assert.Equal("first", Assert.Single(switched.NestedUpdates).Machine);
+        Assert.Equal(new[] { new NestedLifetime("second", true, 2), new NestedLifetime("first", false, null) },
+            switched.NestedLifetimes);
+        Assert.Equal(("forced", 0f), Assert.Single(player.ActiveClocks));
+        words.Set(0, 0f);
+        player.Step(.125f, []);
+        words.Set(0, 1f);
+        player.Step(.125f, []);
+        Assert.Equal(0, player.Nested!.Id);
+    }
+
+    [Fact]
     public void CueChangesStateBeforePublishingTheNextMachineOutput()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });

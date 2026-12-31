@@ -527,6 +527,14 @@ and no master it is the second path's modifier generator. The wrapper
 still updates its own angle in both cases. `65198` rotates the private
 world track, and the two masks consume the same underlying pose.
 Cutting the lower machine to a separate clip retires only that path.
+
+With two machines under a manual selector, `ACE720` still records the
+second descriptor for the parent state. `AF7339` can set its entry index
+while the first is playing. `AF8D6A` consumes that index when the second
+machine first enters. `B03500` runs after the old machine updates. On
+a switch, `58510` publishes the new machine's activation words before
+the old machine's deactivation words. Its new pose is visible immediately,
+but its first update belongs to the next step.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

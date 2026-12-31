@@ -171,6 +171,15 @@ class ParallelJob(MachineWords):
         super().__init__(native, graph, spec, True)
         self.graph, self.blend, self.master = graph, blend, config["master"]
         put = native.movement.put
+        if config.get("selector"):
+            # Slot 6 is an input. Keep it outside the six output hooks.
+            put(0x13f318, "II", 7, 7)
+            put(graph+0x628, "II", 7, 7)
+            put(0x13f500+6*6+4, "B", 4)
+            table = 0x13fa00
+            put(blend+16, "Q", table)
+            put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
+            put(table+80, "iiiibBBBB", 0x59, 0, 0, 6, -1, 0, 3, 4, 0)
         native.u.mem_map(JOB, 4096)
         self.output = JOB+256
         tracks.output(self.output, [IDENTITY]*3)
@@ -294,22 +303,30 @@ def install(native, graph, states, spec, tracks):
         # the machine and give that original clip to its first state.
         child = states[1]
         clip = child
-        for _ in range(spec.get("depth", 1)):
-            descriptor, = struct.unpack("<Q", native.u.mem_read(clip+256, 8))
-            clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
+        selector = spec.get("parallel", {}).get("selector")
+        if selector:
+            clip, = struct.unpack("<Q", native.u.mem_read(child+256, 8))
+        else:
+            for _ in range(spec.get("depth", 1)):
+                descriptor, = struct.unpack("<Q", native.u.mem_read(clip+256, 8))
+                clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
         put(CHILD+0x258, "Q", clip)
         arm = CHILD
         if spec["wrapper"] and "sharedDrives" not in spec["wrapper"]:
             from native_modifiers import wrap
             (arm,), modifier = wrap(native, graph, [arm], spec["wrapper"], CHILD+0xa00)
-        put(descriptor+0x30, "Q", arm)
+        if not selector:
+            put(descriptor+0x30, "Q", arm)
         if parallel:
             config = spec["parallel"]
             machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
             put(child+16, "Q", 0)
-            put(child+0x58, "h", config["master"])
-            put(descriptor+64, "ff", 1, 0)
-            put(descriptor+128+48, "Q", GRAND)
+            if selector:
+                put(child+256, "QQ", CHILD, GRAND)
+            else:
+                put(child+0x58, "h", config["master"])
+                put(descriptor+64, "ff", 1, 0)
+                put(descriptor+128+48, "Q", GRAND)
             destination = states[5]
             if config.get("shared"):
                 # The lower state reaches the upper machine through its own
@@ -698,6 +715,25 @@ def sibling_machines(native):
         yield replay([[1], *wait, [2], [16], *wait, [3]], event=2)
         yield replay([[1], [4], [16], *wait, [3]])
         yield replay([[1], *wait, [4], [3]])
+
+
+def selected_machines(native):
+    """Two mutually exclusive machine arms behind a bound selector."""
+    for initial, dt, markers, seconds, mode, fade, target in itertools.product(
+            (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
+        if not seconds and (fade or mode != 1):
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], selectors=[True], initial=[0])
+        config = dict(selector=True, master=-1, masks=[], event=16, fade=fade)
+        spec = dict(target=target, guard=-1, event=4, seconds=seconds, childFade=fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 3: [2, 16], 8: [16, 2], 14: [2, 16], 18: [4]}
+        frames = [(events.get(i, []), dt, [initial ^ (5 <= i < 12 or i >= 20)]) for i in range(28)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def parallel_arms(native, shared=False):

@@ -287,7 +287,9 @@ public sealed class BlenderPlayer
 
     private readonly Branch root;
     private readonly MachineArm[] arms;
-    internal bool Parallel => arms.Length > 1;
+    internal bool MachinePair => arms.Length == 2;
+    private bool Parallel => MachinePair && root.Selector == null;
+    private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
     internal List<(MotionClip Clip, float Seconds)> InitialMachineSeeks { get; } = [];
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
@@ -309,8 +311,8 @@ public sealed class BlenderPlayer
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
-    // ACE720 overwrites the state lookup with the last descriptor. Both
-    // children are active, but only that one receives the cascading exit.
+    // ACE720 overwrites the state lookup with the last descriptor. Only
+    // that one receives the cascading exit, and only while active.
     internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     internal IEnumerable<MotionClip> ActiveClips => Machines.SelectMany(m => m.Player.ActiveLeaves)
@@ -419,7 +421,7 @@ public sealed class BlenderPlayer
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root);
-        bool parallel = create != null && ActiveGenerators.ParallelMachines(root);
+        bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
@@ -446,7 +448,7 @@ public sealed class BlenderPlayer
                 alternatives?.Add(clip, result);
                 return result;
             }
-            if (node is hkbStateMachine machine && (parallel || ReferenceEquals(machine, targetMachine)))
+            if (node is hkbStateMachine machine && (pair || ReferenceEquals(machine, targetMachine)))
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
@@ -557,10 +559,17 @@ public sealed class BlenderPlayer
         }
         leaves = Validate(root).Distinct().ToArray();
         VariableIndices = indices.Distinct().ToArray();
-        if (Parallel)
+        if (MachinePair)
         {
-            arms[0].Enter();
-            rig = arms[0].Live!.Player.Rig;
+            // There are no direct leaves from which to infer the skeleton.
+            // Read the selector before child activation can publish words.
+            if (root.Selector != null)
+            {
+                root.Copy([]);
+                root.Resolve();
+            }
+            FirstLiveArm.Enter();
+            rig = FirstLiveArm.Live!.Player.Rig;
         }
         else rig = leaves[0].Clip.Rig;
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
@@ -671,7 +680,7 @@ public sealed class BlenderPlayer
     // immediately above the machine maps it using the child's last clock.
     internal float MachineStep(int index)
     {
-        var arm = arms[index];
+        var arm = index == 0 ? FirstLiveArm : arms[index];
         return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, []) ?? arm.Step;
     }
 
@@ -820,7 +829,7 @@ public sealed class BlenderPlayer
         node.Fresh = !node.Active;
         if (node.Fresh)
         {
-            node.Copy(order);
+            if (!(MachinePair && node == root && root.Selection != null)) node.Copy(order);
             order.Add(new(BlenderAction.Activate, node.Index));
             if (node is Branch group)
             {
@@ -843,7 +852,7 @@ public sealed class BlenderPlayer
         else if (node is MachineArm live)
         {
             live.Live!.Player.RetainArm();
-            if (Parallel) live.Sync = live.Live.Player.PublishedClock;
+            if (MachinePair) live.Sync = live.Live.Player.PublishedClock;
         }
         else if (node is Branch b)
         {
@@ -1143,8 +1152,8 @@ public sealed class BlenderPlayer
         if (arms.Length > 0)
         {
             if (Parallel && Machines.Length == 0) Machines = [arms[0].Live!, arms[1].Live!];
-            else if (!Parallel && arms[0].Live != Machines.FirstOrDefault())
-                Machines = arms[0].Live is { } live ? [live] : [];
+            else if (!Parallel && FirstLiveArm.Live != Machines.FirstOrDefault())
+                Machines = FirstLiveArm.Live is { } live ? [live] : [];
             if (Parallel && Machines[0].Player.ActiveLeaves.Intersect(Machines[1].Player.ActiveLeaves).Any())
                 throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
         }
@@ -1169,7 +1178,7 @@ public sealed class BlenderPlayer
     internal ModifierTracks Recompose(bool generateModifiers = false, bool controlsChanged = false,
         ReadOnlySpan<BoneTransform> characterPose = default)
     {
-        if (!controlsChanged && Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
+        if (!controlsChanged && Machines.Length == 0 && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
             return default;
         if (generateModifiers)
             foreach (var arm in arms)

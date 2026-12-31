@@ -392,6 +392,7 @@ internal static class NativeComparison
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
+            bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
@@ -798,11 +799,12 @@ internal static class NativeComparison
                     {
                         m_data = new()
                         {
-                            m_stringData = new() { m_variableNames = parallel ?
+                            m_stringData = new() { m_variableNames = selectedMachine ?
+                                ["active", "state", "childActive", "childState", "secondActive", "secondState", "slot"] : parallel ?
                                 ["active", "state", "childActive", "childState", "secondActive", "secondState"] :
                                 ["active", "state", "childActive", "childState", "start"] },
-                            m_variableInfos = parallel ? Enumerable.Range(0, 6).Select(k =>
-                                new hkbVariableInfo { m_type = (sbyte)(k % 2 * 3) }).ToArray() :
+                            m_variableInfos = parallel ? Enumerable.Range(0, selectedMachine ? 7 : 6).Select(k =>
+                                new hkbVariableInfo { m_type = (sbyte)(k == 6 ? 4 : k % 2 * 3) }).ToArray() :
                                 [new() { m_type = 0 }, new() { m_type = 3 }, new() { m_type = 0 },
                                 new() { m_type = 3 }, new() { m_type = 3 }]
                         }
@@ -836,14 +838,23 @@ internal static class NativeComparison
                                     m_degreesPerSecond = 90, m_speedMultiplier = 1
                                 }
                             };
-                        var blend = (hkbBlenderGenerator)states[1];
-                        blend.m_variableBindingSet = null;
-                        blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
-                        blend.m_children[0].m_weight = 1;
-                        blend.m_children[0].m_worldFromModelWeight = 0;
-                        blend.m_children[1].m_generator = other;
-                        for (int j = 0; j < 2; j++)
-                            blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
+                        if (selectedMachine)
+                        {
+                            var selector = (hkbManualSelectorGenerator)states[1];
+                            selector.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
+                            selector.m_generators = [child, other];
+                        }
+                        else
+                        {
+                            var blend = (hkbBlenderGenerator)states[1];
+                            blend.m_variableBindingSet = null;
+                            blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
+                            blend.m_children[0].m_weight = 1;
+                            blend.m_children[0].m_worldFromModelWeight = 0;
+                            blend.m_children[1].m_generator = other;
+                            for (int j = 0; j < 2; j++)
+                                blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
+                        }
                     }
                     graph.m_selfTransitionMode = child.m_selfTransitionMode = machineWords.GetProperty("mode").GetSByte();
                 }
@@ -861,7 +872,9 @@ internal static class NativeComparison
                 if (hierarchy.TryGetProperty("timers", out var timers) && timers.ValueKind == JsonValueKind.Object)
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
-                if (hierarchy.TryGetProperty("arm", out _))
+                if (selectedMachine)
+                    graph.m_states[2].m_generator = nodes[5];
+                else if (hierarchy.TryGetProperty("arm", out _))
                 {
                     var owner = (hkbBlenderGenerator)states[1];
                     if (hierarchy.TryGetProperty("depth", out var levels))
@@ -978,6 +991,7 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
+                else if (selectedMachine) variables.Set(6, frame[2][0].GetSingle());
                 else if (bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
                 else if (speed || interp)
@@ -1089,7 +1103,8 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
-                        if (parallel) check("65198 parallel pose", result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
+                        if (parallel) check(selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
+                            result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
                         if (sharedMachine)
                         {
                             if (!result.Turns.Select(t => t.Radians).SequenceEqual(copies[4].Deserialize<float[]>()!))
@@ -1100,7 +1115,7 @@ internal static class NativeComparison
                         }
                     }
                     var child = player.Nested;
-                    bool siblings = hierarchy.TryGetProperty("sibling", out _);
+                    bool siblings = selectedMachine || hierarchy.TryGetProperty("sibling", out _);
                     static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, _ => throw new InvalidDataException(name) };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
@@ -1116,7 +1131,7 @@ internal static class NativeComparison
                         r.ValueKind == JsonValueKind.Array && c.Id == r[0].GetInt32() &&
                         c.TimeInState == r[1].GetSingle() && c.PreviousId == r[2].GetInt32() &&
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
-                    var second = parallel ? child?.Sibling : siblings ? (child?.Machine == "sibling" ? child : null) : child?.Child;
+                    var second = siblings ? (child?.Machine == "sibling" ? child : null) : parallel ? child?.Sibling : child?.Child;
                     if (!Matches(siblings && second != null ? second.Sibling : child, observed[0][0]) ||
                         (observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
@@ -1128,7 +1143,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(parallel ? "58510 parallel arms" : hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
+                    check(selectedMachine ? "58510 selected machines" : parallel ? "58510 parallel arms" :
+                        hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
                         siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
@@ -4132,7 +4148,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 426 : 404) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 428 : 406) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

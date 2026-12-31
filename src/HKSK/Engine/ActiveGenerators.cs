@@ -79,12 +79,18 @@ public static class ActiveGenerators
         (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
         pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_weight == 1 && c.m_variableBindingSet == null);
 
+    internal static bool SelectsMachines(hkbGenerator? node) =>
+        node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
+        !ReferenceEquals(a, b);
+
     // AD03A0 stores one machine index per state. A second descriptor
     // writes over the first even when the first is the sync master.
     internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
     {
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
+        if (node is hkbManualSelectorGenerator selector && SelectsMachines(selector))
+            return (hkbStateMachine)selector.m_generators[1];
         HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
         while (Unwrap(node) is hkbBlenderGenerator
                { m_flags: 16, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
