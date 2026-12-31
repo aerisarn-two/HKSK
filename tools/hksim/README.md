@@ -62,8 +62,8 @@ one phase and no directed overrides. Trees may synchronize their own
 children. Use zero destination start fraction. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
-Synchronized effects require synchronized tree roots with leaf rates of magnitude at least .001
-and compatible marker order. Independent and synchronized effects can
+Synchronized effects require synchronized tree roots with leaf rates of magnitude at least .001.
+Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
 
@@ -135,8 +135,7 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Synchronization requires rate magnitudes of at least .001 and compatible
-marker order.
+Synchronization requires rate magnitudes of at least .001.
 
 The first arm of an independent parametric blender (flags 16, no master)
 can lead to a machine through more first arms and update wrappers.
@@ -513,7 +512,8 @@ one event clock and up to two fading pose echoes. Set `nativeClocks:true`
 for synchronized fades between distinct single-play, looping or ping-pong generators at fixed
 rates, without a destination start fraction. Interrupted fades may mix
 independent and synchronized effects. `Duration` removes all markers.
-`Markers` uses common IDs in compatible cyclic order. A continuous two-child
+`Markers` follows the first active child's shared IDs in order, including
+repeats. A continuous two-child
 `blend` uses the analytical path. `targetState` supplies
 the machine's integer ID for effect retirement. `fade.events` can be `Both`,
 `IgnoreFrom`, `IgnoreTo` or `Default` (project setting). Native clocks visit
@@ -669,6 +669,17 @@ only `2HM_StaggerBackLargest` loops. Starting on that child leaves the
 parent cyclic even after the child exits on row 36. Both active children
 emit `InitiateWinBegin` on row 59 and `staggerStop` on row 62. These
 isolated subtrees have no parent state machine consuming the events.
+
+Run [riekling-right.json](cases/riekling-right.json) on
+`meshes/actors/dlc02/riekling/rieklingproject.hkx`. The original four
+clips play backwards. `MT WalkR` has two coincident `SyncRight` records;
+the parent publishes three markers while walking and two while running.
+On row 87 the slow walk gets a **31.406908 s** update before the rate
+of −0.029865546 is applied. Both walk controls travel about −0.938 s
+in one 30 Hz frame and each delivers `FootLeft`, `SyncLeft`, `SyncRight`,
+`SyncRight`. The stock differential checks 91 parent clocks, 255 marker
+records, 182 control clocks, 180 mapped updates, 76 ordered events and
+7,826 published bone transforms exactly.
 
 In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
@@ -858,8 +869,8 @@ rate changes during fades. `--stock` covers all 22 negative and one
 zero-speed actor controls: 4,140 exact clocks, queues and visitor entries,
 166 deliveries. `AE8FB4` publishes both coincident `SyncRight` markers
 on the Riekling's `MT WalkR`. Both fire on update 4 at 30 Hz (134 on
-`MT WalkR slow`). Keep both on the leaf; a two-clip marker map still
-requires unique IDs.
+`MT WalkR slow`). Keep both on the leaf and in native synchronization.
+The analytical `PhaseMap` still requires unique IDs.
 
 `enforcedDuration` retimes the native control, not the underlying asset.
 For a positive override `D`, `AEA5C0` multiplies speed by `PlayDuration / D`
@@ -1603,6 +1614,17 @@ when the common marker count is unchanged. The fixture checks frequency
 and time on every row and calls `65237` with a 25 ms prediction offset.
 It compares scheduling and playing entries; the pose kernel is checked
 separately by the generator-output fixture.
+
+`B266C0` preserves the first child's multiplicity, even when another
+child contains the same ID only once. `B26A01` walks forward through
+each child's records to the next requested ID. Equal times add a full
+period; a different order can cross the seam more than once. `ADCA46`
+uses the last occurrences of two distinct IDs, but a head, tail or
+same-ID interval resolves the first occurrence. This can map a positive
+frame step to zero. [Marker-order controls](native_marker_order.py)
+cover 112 blender schedules (4,592 snapshots, 11,016 parent markers,
+7,616 updates, 336 seeks) and 56 interrupted machine schedules (2,240
+steps, 3,659 clip updates, 1,419 effect updates, 260 seeks), all exact.
 
 For nested blenders `AF10B0` activates on descent and synchronizes on
 return. When an entering group is itself sought, `ACDFE0` propagates

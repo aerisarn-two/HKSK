@@ -117,6 +117,19 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void RepeatedSharedMarkersFollowTheFirstActiveChildAndCanAddAFullPeriod()
+    {
+        var a = Clip("a", points: [new("L", .25), new("R", .75), new("R", .75)]);
+        var b = Clip("b", points: [new("L", .25), new("R", .75)]);
+        var first = new BlenderPlayer([new(a, .5f), new(b, .5f)], flags: 1).Current;
+        var second = new BlenderPlayer([new(b, .5f), new(a, .5f)], flags: 1).Current;
+        Assert.Equal(.5f, first.Frequency);
+        Assert.Equal([new SyncPoint("L", .5), new("R", 1), new("R", 2)], first.Nodes[^1].Points);
+        Assert.Equal(1, second.Frequency);
+        Assert.Equal([new SyncPoint("L", .5), new("R", 1)], second.Nodes[^1].Points);
+    }
+
+    [Fact]
     public void MixerReclassifiesAnInterruptedEffectWhenItsNormalSourceRetires()
     {
         var body = MotionPlayer.ForMixer(Clip("body", x: 10));
@@ -337,7 +350,8 @@ public sealed class SimulationTests
         var c = Clip("c", points: [new("L", .1), new("B", .4), new("R", .9)]);
         Assert.Throws<InvalidDataException>(() => new PhaseMap(1, a.Points, 1, c.Points));
         Assert.Equal(6, PhaseMap.CompatibleSubsets(a, c).Count());
-        Assert.Throws<InvalidDataException>(() => Clip("dup", points: [new("R", 0), new("R", .3)]));
+        var duplicate = Clip("dup", points: [new("R", 0), new("R", .3)]);
+        Assert.Throws<InvalidDataException>(() => new PhaseMap(1, a.Points, 1, duplicate.Points));
         Assert.Throws<InvalidDataException>(() => Clip("many", points:
             Enumerable.Range(0, 9).Select(i => new SyncPoint(i.ToString(), i / 10d)).ToArray()));
     }

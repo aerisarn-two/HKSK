@@ -194,7 +194,9 @@ public sealed class ClipClock
 
     public void Advance(float dt, float rate, List<Crossing> events, float scale = 1)
     {
-        if (!(dt > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
+        // A positive graph step can map to exactly zero between repeated
+        // markers. AE8210 still runs the prediction and completion pass.
+        if (!(dt >= 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
         bool ping = clip.PingPong != PingPongMode.Off;
         beforeSeek = null;

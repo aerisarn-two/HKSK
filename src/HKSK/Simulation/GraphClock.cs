@@ -92,8 +92,13 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     {
         var (left, right, t) = phase;
         if (left == null && right == null) return t / Frequency;
-        int a = Array.FindIndex(Points, p => p.Name == left);
-        int b = Array.FindIndex(Points, p => p.Name == right);
+        // ADC926/ADC9C4/ADC960 stop at the first hit for a head, tail
+        // or same-ID cycle. ADCA46 scans both distinct IDs to the end.
+        bool pair = left != null && right != null && left != right;
+        var points = Points;
+        int Find(string? name) => pair ? Array.FindLastIndex(points, p => p.Name == name)
+                                      : Array.FindIndex(points, p => p.Name == name);
+        int a = Find(left), b = Find(right);
         if ((left != null && a < 0) || (right != null && b < 0))
             throw new InvalidDataException("Missing shared sync point.");
         float start = a < 0 ? 0 : At(a);
@@ -118,29 +123,9 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
         float threshold = 0)
     {
         var a = children[0];
+        // B266C0 counts membership once per child but emits every matching
+        // occurrence in the first child's order, including repeated IDs.
         var shared = a.Points.Where(p => children.All(c => c.Points.Any(q => p.Name == q.Name))).ToArray();
-        if (shared.Length != 0)
-        {
-            // Validate the active intersection, not an analytical PhaseMap:
-            // a native leaf can publish an endpoint at exactly its duration.
-            foreach (var child in children)
-            {
-                int first = Array.FindIndex(child.Points, p => p.Name == shared[0].Name);
-                int next = 0;
-                for (int i = 0; i < child.Points.Length; i++)
-                {
-                    string id = child.Points[(first+i) % child.Points.Length].Name;
-                    if (next < shared.Length && id == shared[next].Name)
-                    {
-                        if (next > 0 && id == shared[next-1].Name)
-                            throw new NotSupportedException("Repeated shared synchronization marker.");
-                        next++;
-                    }
-                    else if (Array.Exists(shared, p => p.Name == id))
-                        throw new InvalidDataException("Common sync points differ in cyclic order.");
-                }
-            }
-        }
         GraphClock origin = previous is { } old && old.Points.Length == shared.Length
             ? old : a with { Points = shared };
         // B2686D–B268A4: after a zero-frequency interruption, a change in
@@ -174,37 +159,39 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
         }
         else
         {
-            float length = 0;
-            float Segment(GraphClock c, int i)
+            // B269B3 starts at the first occurrence of the last shared ID.
+            // B26A01 walks forward, wrapping as often as the order requires.
+            Span<float> segments = stackalloc float[shared.Length];
+            segments.Clear();
+            float tail = 0;
+            string last = shared[^1].Name;
+            for (int j = 0; j < children.Length; j++)
             {
-                string name = shared[i].Name, last = shared[i == 0 ? shared.Length - 1 : i - 1].Name;
-                float t = c.At(Array.FindIndex(c.Points, p => p.Name == name));
-                if (!origin.Loop && i == 0) return t; // B26A1A: from zero, not the last marker
-                float start = c.At(Array.FindIndex(c.Points, p => p.Name == last));
-                return (t > start ? t : c.Period + t) - start;
+                if (weights[j] <= 0) continue;
+                var c = children[j];
+                int cursor = Array.FindIndex(c.Points, p => p.Name == last);
+                if (!origin.Loop) tail += (c.Period - c.At(cursor)) * weights[j];
+                for (int i = 0; i < shared.Length; i++)
+                {
+                    float start = c.At(cursor);
+                    if (shared.Length > 1)
+                    {
+                        do cursor = (cursor + 1) % c.Points.Length;
+                        while (c.Points[cursor].Name != shared[i].Name);
+                    }
+                    float t = c.At(cursor);
+                    float segment = !origin.Loop && i == 0 ? t : (t > start ? t : c.Period + t) - start;
+                    segments[i] += segment * weights[j];
+                }
             }
+            float length = 0;
             for (int i = 0; i < shared.Length; i++)
             {
-                float segment = 0;
-                for (int j = 0; j < children.Length; j++)
-                    if (weights[j] > 0) segment += Segment(children[j], i) * weights[j];
-                length += segment * (1 / sum);
+                length += segments[i] * (1 / sum);
                 shared[i] = new(shared[i].Name, length);
             }
-            if (!origin.Loop)
-            {
-                // B269CC and B26B91: the tail has a separate accumulator
-                // and uses division, not multiplication by the reciprocal.
-                float tail = 0;
-                string last = shared[^1].Name;
-                for (int j = 0; j < children.Length; j++)
-                {
-                    if (weights[j] <= 0) continue;
-                    var c = children[j];
-                    tail += (c.Period - c.At(Array.FindIndex(c.Points, p => p.Name == last))) * weights[j];
-                }
-                length += tail / sum;
-            }
+            // B26B91 divides rather than multiplying by the reciprocal.
+            if (!origin.Loop) length += tail / sum;
             frequency = 1 / length;
         }
         var parent = new GraphClock(frequency, 0, origin.Loop, shared);

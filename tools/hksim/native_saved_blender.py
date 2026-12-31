@@ -1,4 +1,4 @@
-"""Stock spline subtrees: staff equip, sabre cat stagger and mixed two-handed stagger."""
+"""Stock spline subtrees: staff equip, stagger and reverse Riekling locomotion."""
 import base64
 import json
 import struct
@@ -18,6 +18,7 @@ def samples(native, assets, stream, kind):
         "staff": ("0_master", "MagicAndStaffLeftHandChangeForceEquip", 99, 3, (0, -.375, -1, -.8, 0)),
         "sabrecat": ("quadrupedbehavior", "StaggerBackBlend_SabreCat", 64, 3, (.25, .75, 1, .5, .125)),
         "twohand": ("staggerbehavior", "2HM_StaggerBack_Blend", 99, 5, (1, .875, .625, .375, .125)),
+        "right": ("rieklingbehavior", "Blend_MT_Right", 86, 4, (100, 210, 350, 240, 150)),
     }[kind]
     rig, behavior = assets["skeleton"], assets[behavior_name]
     start, objects, links = inspect(behavior)
@@ -87,10 +88,15 @@ def samples(native, assets, stream, kind):
                 assert cue+16 not in links
                 u.mem_write(array_at+64+32*j, behavior[start+cue:start+cue+32])
 
-    events, rows = [], []
+    events, updates, rows = [], [], []
     def dispatch(u, address, size, data):
         events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
+    def update(u, address, size, data):
+        index = clips.index(u.reg_read(x.UC_X86_REG_RCX))
+        delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
+        updates.append((index, delta))
     hook = u.hook_add(UC_HOOK_CODE, dispatch, begin=native.base+0xacfc70, end=native.base+0xacfc70)
+    step_hook = u.hook_add(UC_HOOK_CODE, update, begin=native.base+0xae8210, end=native.base+0xae8210)
     try:
         for step in range(91):
             value = parameters[min(step//18,4)]
@@ -125,12 +131,16 @@ def samples(native, assets, stream, kind):
                 outputs[node] = output
             assert node == root and 1 <= len(clocks) <= 3
             clock = struct.unpack("<ff5x?", u.mem_read(record+64, 14))
+            points = [struct.unpack("<if", u.mem_read(record+8*j, 8))
+                      for j in range(u.mem_read(record+76, 1)[0])]
             put(job+72, "QQ", CONTEXT, output)
             native.call(0xacdd80, 0, job)
             local = base64.b64encode(u.mem_read(output+176, 48*bones)).decode()
-            rows.append([value, clocks, clock, events.copy(), local])
+            rows.append([value, clocks, clock, events.copy(), local, points, updates.copy()])
             events.clear()
+            updates.clear()
     finally:
         u.hook_del(hook)
+        u.hook_del(step_hook)
     stream.write(json.dumps([kind, [base64.b64encode(raw).decode() for raw in files], rows],
                             allow_nan=False).encode()+b"\n")

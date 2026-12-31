@@ -1064,7 +1064,7 @@ public sealed class BlenderPlayer
             int first = events.Count;
             c.Rate = ClipClock.UpdateRate(c.Rate);
             if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
-            else if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
+            else c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.
             MotionPlayer.Emit(events, first, c.CueSuppressed, cue);
             c.Modifiers?.Run(ModifierPass.Update, node.Suppressed);

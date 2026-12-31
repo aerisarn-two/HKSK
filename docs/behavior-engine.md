@@ -434,6 +434,22 @@ is set. These synchronized mode fixtures are synthetic: the actor scan
 found 54 controlled clips (50 direct blender slots, none synchronized
 or under an explicit master) and no ping-pong clips.
 
+### Repeated synchronization markers
+
+`B264A0` counts each shared ID once per child but writes every occurrence
+from the first child at `B266DB`. `B269B3` starts each child's cursor at
+the first occurrence of the last shared ID. For multiple shared records,
+`B26A01` advances before testing each requested ID, wrapping as needed.
+`B26A35` treats equal timestamps as a whole period. This also handles
+different cyclic orders. `ADC8D0` decodes distinct left/right IDs using
+their last occurrences, and uses the first match for a single endpoint
+or identical IDs. Preserve zero mapped deltas through `AE8210`.
+
+The stock Riekling `Blend_MT_Right` publishes `SyncLeft`, `SyncRight`,
+`SyncRight` from its walking clips. Deduplicating those markers changes
+the parent period, every downstream seek and eventually event delivery.
+See [the reproducible schedule](../tools/hksim/cases/riekling-right.json).
+
 `hkbModifierGenerator` can also wrap a leaf or group below a blender
 descriptor. During `AD0EA0`, map the blender step to the outermost
 wrapper, then through each intervening clock. During `ACBF23`, run the

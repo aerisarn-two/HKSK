@@ -63,7 +63,7 @@ public sealed class PhaseMap
         foreach (var p in points)
         {
             if (leaf && p == previous) continue;
-            if (string.IsNullOrWhiteSpace(p.Name) || !names.Add(p.Name))
+            if (string.IsNullOrWhiteSpace(p.Name) || !leaf && !names.Add(p.Name))
                 throw new InvalidDataException("Missing or repeated sync name: " + p.Name);
             if (!(p.Time >= 0 && (p.Time < duration || leaf && p.Time == duration) && p.Time > (previous?.Time ?? -1)))
                 throw new InvalidDataException($"Invalid sync time {p.Time} for {p.Name} (duration {duration}).");

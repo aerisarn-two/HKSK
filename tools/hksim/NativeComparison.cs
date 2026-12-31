@@ -1501,6 +1501,8 @@ internal static class NativeComparison
                     if (!parent.Points.SequenceEqual(points))
                         throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("points")}, " +
                             $"managed {JsonSerializer.Serialize(parent.Points)}");
+                    if (parent.Points.Select(p => p.Name).Distinct().Count() < parent.Points.Count)
+                        check("60046 repeated markers", parent.Points.Count, row.GetProperty("points").GetArrayLength(), 0);
                 }
                 Deltas("updates", result.Updates);
                 Deltas("seeks", result.Seeks);
@@ -1664,6 +1666,7 @@ internal static class NativeComparison
             "staff" => ("MagicAndStaffLeftHandChangeForceEquip", 99, 218, 12),
             "sabrecat" => ("StaggerBackBlend_SabreCat", 64, 146, 15),
             "twohand" => ("2HM_StaggerBack_Blend", 99, 164, 16),
+            "right" => ("Blend_MT_Right", 86, 182, 76),
             _ => throw new InvalidDataException("Unknown saved blender.")
         };
         var files = data[1].EnumerateArray().Select(raw =>
@@ -1697,11 +1700,16 @@ internal static class NativeComparison
         int step = 0, clocks = 0, events = 0;
         foreach (var row in data[2].EnumerateArray())
         {
-            variables.Set(staff ? "fMagicForceEquipBlendValue" : "staggerMagnitude", row[0].GetSingle());
+            variables.Set(staff ? "fMagicForceEquipBlendValue" : name == "Blend_MT_Right" ? "SpeedSampled" :
+                "staggerMagnitude", row[0].GetSingle());
             player ??= BlenderPlayer.FromGenerator(root, variables, Resolve);
             var frame = step == 0 ? player.Current : player.Step(1f/30);
             if (frame.Frequency != row[2][0].GetSingle() || frame.SyncTime != row[2][1].GetSingle() ||
                 frame.Nodes[^1].Cyclic != row[2][2].GetBoolean() ||
+                !frame.Nodes[^1].Points.SequenceEqual(row[5].EnumerateArray().Select(p =>
+                    new SyncPoint(tags[p[0].GetInt32()], p[1].GetSingle()))) ||
+                !frame.Updates.SequenceEqual(row[6].EnumerateArray().Select(d =>
+                    new BlenderDelta(d[0].GetInt32(), d[1].GetSingle()))) ||
                 frame.Pose.Clocks.Length != row[1].GetArrayLength() ||
                 !frame.Pose.Crossings.Select(c => int.Parse(c.Event)).SequenceEqual(row[3].Deserialize<int[]>()!))
                 throw new InvalidDataException($"{name} membership, parent clock or events at step {step}.");
@@ -2026,7 +2034,7 @@ internal static class NativeComparison
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
-            if (row[0].GetString() is "staff" or "sabrecat" or "twohand")
+            if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right")
             {
                 saved.Add(row[0].GetString()!, SavedBlender(row));
                 continue;
@@ -2118,7 +2126,7 @@ internal static class NativeComparison
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
         return (mirrors, bindings, reflected, sparse) == (50, 240, 56425, 6708) &&
-            saved.Count == 3 && saved.Values.Sum() == 91 * (99 + 64 + 99) &&
+            saved.Count == 4 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }
@@ -3724,7 +3732,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 400 : 378) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 401 : 379) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
