@@ -409,10 +409,19 @@ public sealed class MachinePlayer
 
     private GlobalAttempt[] DispatchSiblings(List<GlobalEntry> routes)
     {
-        if (routes.Count != 2 || Runtime.ActiveCount != 0 || player.HasMachines ||
+        bool DirectOwner(GlobalEntry route)
+        {
+            var saved = MachineRuntime.Playback(states[route.Owner.ParentState]);
+            if (saved is hkbModifierGenerator { m_modifier: BSIsActiveModifier { m_enable: true } latch } wrapper &&
+                latch.m_variableBindingSet?.m_bindings.Any(b => b.m_memberPath == "enable") != true)
+                saved = wrapper.m_generator;
+            return ReferenceEquals(saved, route.Owner.Machine);
+        }
+        if (routes.Count != 2 || Runtime.ActiveCount != 0 || player.PendingChildren ||
+            player.HasMachines && player.DestinationTree != null ||
             routes.Any(r => r.Owner.Parent?.Machine != root ||
                 (r.Edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ||
-                !ReferenceEquals(MachineRuntime.Playback(states[r.Owner.ParentState]), r.Owner.Machine)))
+                !DirectOwner(r)))
             throw new NotSupportedException("Competing globals require two dormant direct siblings of an idle root.");
         var attempts = new GlobalAttempt[routes.Count];
         var layers = new List<(GlobalEntry Route, Fade? Fade)>();
@@ -430,6 +439,9 @@ public sealed class MachinePlayer
             int entry = route.Edge.m_toStateId;
             deferredEntries[owner] = entry;
             var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, words, sameDelivery: layers.Count > 0);
+            // The outgoing machine belongs to the previous state. A second
+            // transition must not cascade through it after a first cut.
+            Runtime.Nested = null;
             var fade = Runtime.StartedFade;
             if (fade == null) layers.Clear();
             else if (fade.StartFraction != 0 || fade.Live is { UsesClock: true } ||
@@ -443,10 +455,14 @@ public sealed class MachinePlayer
         EnqueueNotifications();
         if (layers.Count == 0) return attempts;
         var children = new NestedMachine[layers.Count];
+        var modifiers = new StateModifiers?[layers.Count];
         for (int i = layers.Count - 1; i >= 0; i--)
+        {
             children[i] = CreateNested(layers[i].Route.Owner.Machine, null);
+            modifiers[i] = Activate(MachineRuntime.Playback(states[layers[i].Route.Owner.ParentState]));
+        }
         for (int i = 0; i < layers.Count; i++)
-            player.Transition(children[i], layers[i].Fade, layers[i].Route.Owner.ParentState, null, deferRebuild: true);
+            player.Transition(children[i], layers[i].Fade, layers[i].Route.Owner.ParentState, modifiers[i], deferRebuild: true);
         player.FinishNestedBatch(layers.Count);
         peak = Math.Max(peak, Runtime.ActiveCount);
         return attempts;

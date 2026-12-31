@@ -1,0 +1,20 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "speedCache": "meshes/speeddatasinglefile.txt",
+  "behavior": "sprigganbehavior.hkx",
+  "machine": "CombatBehavior",
+  "initial": "CombatIdle_MG",
+  "randomState": 37,
+  "events": {
+    "3": ["Spell_Ready"],
+    "5": ["Spell_Release"],
+    "16": ["Spell_Stop"],
+    "32": ["Spell_Release"],
+    "46": ["Spell_Stop"]
+  },
+  "frames": 60,
+  "hz": 30,
+  "agent": {},
+  "trace": true,
+  "changes": []
+}

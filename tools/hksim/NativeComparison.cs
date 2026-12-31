@@ -442,6 +442,7 @@ internal static class NativeComparison
                 globalPair.TryGetProperty("other", out _);
             bool nestedTarget = nested && hierarchy.TryGetProperty("wild", out var globalTarget) &&
                 globalTarget.TryGetProperty("nestedTarget", out _);
+            bool wrappedGlobals = competing && hierarchy.GetProperty("wild").TryGetProperty("latches", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -562,7 +563,8 @@ internal static class NativeComparison
             bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
             bool driveArms = sharedDrives && trees;
             hkbModifierGenerator[] driveWrappers = [];
-            bool clone = wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
+            bool clone = wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
+                wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
             {
@@ -1082,6 +1084,30 @@ internal static class NativeComparison
                         graph.m_states[3].m_generator = nodes[3];
                     }
                     else graph.m_states[2].m_generator = other;
+                    if (wrappedGlobals)
+                    {
+                        armOutput = 4;
+                        variables = Variables.Of(new hkbBehaviorGraph
+                        {
+                            m_data = new() { m_variableInfos = Enumerable.Range(0, 5)
+                                .Select(j => new hkbVariableInfo { m_type = (sbyte)(j == 4 ? 0 : 4) }).ToArray() }
+                        });
+                        enter.m_toStateId = 3;
+                        enter.m_transition = null;
+                        graph.m_states[3].m_generator = Inner("source", 96, 80, 17, false, nodes[5], nodes[0]);
+                        var latches = Enumerable.Range(0, 3).Select(j => new BSIsActiveModifier
+                        {
+                            m_enable = true, m_bInvertActive0 = j == 1, m_name = $"latch{j}",
+                            m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                                m_bindings = [new() { m_memberPath = "bIsActive0", m_variableIndex = 4, m_bitIndex = -1 }] }
+                        }).ToArray();
+                        for (int j = 0; j < latches.Length; j++)
+                        {
+                            var state = graph.m_states[j+1];
+                            state.m_generator = new hkbModifierGenerator { m_generator = state.m_generator,
+                                m_modifier = latches[hierarchy.GetProperty("wild").GetProperty("latches")[j].GetInt32()] };
+                        }
+                    }
                     leave.m_toNestedStateId = sibling.GetProperty("target").GetInt32();
                     if (leave.m_toNestedStateId >= 0) leave.m_flags |= 8192;
                     back.m_fromNestedStateId = sibling.GetProperty("guard").GetInt32();
@@ -1257,6 +1283,14 @@ internal static class NativeComparison
                 if (nested)
                 {
                     var observed = row[14];
+                    if (wrappedGlobals)
+                    {
+                        var values = observed[5][3].Deserialize<int[]>()!;
+                        if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(values) ||
+                            variables.Word(4) != observed[5][2].GetInt32())
+                            throw new InvalidDataException($"Global latch step {i}, {hierarchy}: native {observed}, managed {JsonSerializer.Serialize(result.Writes)}");
+                        check("ACFFDC sibling latch writes", result.Writes.Length, values.Length, 0);
+                    }
                     if (competing)
                     {
                         var attempts = result.Before.Concat(result.After).SelectMany(e => e.GlobalAttempts ?? []).ToArray();
@@ -1298,7 +1332,7 @@ internal static class NativeComparison
                     }
                     var child = player.Nested;
                     bool siblings = selectedMachine || hierarchy.TryGetProperty("sibling", out _);
-                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, "common" => 3, _ => throw new InvalidDataException(name) };
+                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, "common" or "source" => 3, _ => throw new InvalidDataException(name) };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
                         for (var c = e.Child; c is { } item; c = item.Sibling)
@@ -1315,8 +1349,20 @@ internal static class NativeComparison
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
                     var second = siblings ? (child?.Machine == "sibling" ? child : null) :
                         parallel && !defaultTurn ? child?.Sibling : child?.Child;
-                    if (!Matches(siblings && second != null ? second.Sibling : child, observed[0][0]) ||
-                        (observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
+                    bool MatchSiblings()
+                    {
+                        var live = child;
+                        // State 3 is the oldest source, then 1, then 2.
+                        foreach (int level in new[] { 2, 1, 3 })
+                        {
+                            if (observed[0][level-1].ValueKind == JsonValueKind.Null) continue;
+                            if (live == null || Level(live.Machine) != level || !Matches(live, observed[0][level-1])) return false;
+                            live = live.Sibling;
+                        }
+                        return live == null;
+                    }
+                    if ((wrappedGlobals ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
+                        (!wrappedGlobals && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
@@ -3599,6 +3645,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("competingGlobals"), rig, Check);
         Graphs(data.GetProperty("boundGlobals"), rig, Check);
         Graphs(data.GetProperty("nestedTargets"), rig, Check);
+        Graphs(data.GetProperty("wrappedGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4475,7 +4522,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 478 : 456) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 479 : 457) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -140,6 +140,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CompetingSpellsPublishSharedCastingOnlyOnceAndReleaseItAfterBothRetire()
+    {
+        var root = Machine();
+        root.m_states[0].m_generator = Machine();
+        root.m_states[2].m_transitions = new() { m_transitions = [new()
+            { m_eventId = 8, m_toStateId = 0, m_transition = new hkbBlendingTransitionEffect { m_duration = .125f } }] };
+        var casting = new BSIsActiveModifier
+        {
+            m_enable = true, m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 0 }] }
+        };
+        for (int i = 1; i <= 2; i++)
+        {
+            var child = Machine();
+            child.m_wildcardTransitions = new() { m_transitions = [new()
+                { m_eventId = 7, m_toStateId = i, m_flags = 0xd00,
+                    m_transition = new hkbBlendingTransitionEffect { m_duration = .125f } }] };
+            root.m_states[i].m_generator = new hkbModifierGenerator { m_modifier = casting, m_generator = child };
+        }
+        var words = Variables.Of(new hkbBehaviorGraph
+            { m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] } });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        Assert.Equal([ModifierPass.Activate, ModifierPass.Update], player.Step(.0625f, [7]).Writes.Select(w => w.Pass));
+        Assert.Equal(ModifierPass.Update, Assert.Single(player.Step(.0625f, []).Writes).Pass);
+        player.Step(.0625f, [8]);
+        Assert.True(words.Bool(0));
+        Assert.Equal([ModifierPass.Update, ModifierPass.Deactivate], player.Step(.0625f, []).Writes.Select(w => w.Pass));
+        Assert.False(words.Bool(0));
+    }
+
+    [Fact]
     public void ParentEffectOverrideKeepsBothGlobalAndNestedDestinationIds()
     {
         var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 1,

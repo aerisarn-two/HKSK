@@ -11,7 +11,8 @@ GRAND = 0x135610
 COMMON = 0x962010
 
 
-def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False):
+def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
+                third=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -42,6 +43,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if third:
+        assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, GRAND, COMMON]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, 2, 3)
+        return
     if common:
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, COMMON, GRAND]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
@@ -466,8 +471,26 @@ def install(native, graph, states, spec, tracks):
             put(graph+0x410, "Qii", graph+0x500, 1, 1)
     two = parallel and not mixed
     common = spec.get("parallel", {}).get("common", False)
+    third = "latches" in spec.get("wild", {})
+    if third:
+        from native_modifiers import arm_latches, Probe as Outputs
+        # Enter the source through a normal cut so all three sibling
+        # machines are activated by Skyrim's own membership rebuild.
+        machine(native, COMMON, [states[5], states[0]], 96, 17, 80, False)
+        put(0x139520+32, "Q", 0)
+        put(0x139520+48, "ii", 1, 3)
+        wrappers = [CHILD, GRAND, COMMON]
+        word = arm_latches(native, graph, wrappers, 4)
+        put(word, "I", 0)
+        for i, index in enumerate(wild["latches"]):
+            put(wrappers[i]+72, "Q", wrappers[index]+128)
+            put(0x138558+128*(i+1), "Q", wrappers[i])
+        modifier = Outputs(native, word, [], [], output_only=True)
+        if wild["clone"]:
+            targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
+            modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
-                deep and spec["grand"].get("reverse", False))
+                deep and spec["grand"].get("reverse", False), third)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
@@ -487,7 +510,7 @@ def install(native, graph, states, spec, tracks):
             probe.decisions.append(bool(u.reg_read(x.UC_X86_REG_AL)))
         at = native.base+0xacffb3
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
-    if common:
+    if common or third:
         probe.nodes.append(COMMON)
     probe.linked = "link" in spec
     return probe
@@ -557,6 +580,9 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         spec["grand" if grand else "sibling"] = grand or sibling
         shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
         starts.append(.3)
+    if wild and "latches" in wild:
+        shapes.append((1.5, 1.125, [(0, .125), (1, 1.125)][:markers]))
+        starts.append(.25)
     frames = [(events, dt) for events in sequence]
     if wild and "guards" in wild:
         frames = [(events, dt, word) for (events, dt), word in zip(frames, wild["words"], strict=True)]
@@ -799,6 +825,24 @@ def nested_targets(native):
                            wild=wild, grand=grand, link=ids)
     finally:
         native.u.mem_unmap(0x940000, 0xb000)
+
+
+def wrapped_globals(native):
+    """Three state-owned machines, two receiving globals, shared latch outputs."""
+    native.u.mem_map(0x962000, 4096)
+    try:
+        for latches, fades, sync, priority, target, mode in itertools.product(
+                ([0, 1, 2], [0, 0, 2], [1, 1, 2]), range(4), (False, True), (-1, 0, 1), (22, 32), (1, 2, 3)):
+            wait = [[]]*5
+            sequence = [[], [1], [], [48], *wait, [3], *wait]
+            wild = dict(edges=[(48, target, 0, 0xd00)], parent=0, fade=bool(fades & 1),
+                        other=(48, 32, priority, 0xd00), otherFade=bool(fades & 2),
+                        fields=[80], latches=latches, clone=mode != 1)
+            yield scenario(native, -1, -1, 4, .1875, mode, .0625, sequence,
+                           markers=2, outer_sync=sync, inner_sync=sync, wild=wild,
+                           sibling=dict(event=16, guard=-1, target=-1, fade=False))
+    finally:
+        native.u.mem_unmap(0x962000, 4096)
 
 
 def global_vectors(native):
