@@ -94,6 +94,36 @@ def shared_paths(native):
                          overlays=[(False, [0, 2]), (False, [1, 3])])
 
 
+def masked_paths(native):
+    """Direct and masked paths to one clip, including coexisting parents."""
+    layouts = [
+        ([[0, -2, 0, 2], [1, 0]], [True, False]),
+        ([[-2, 1, 2], [0, 1]], [True, False]),
+        ([[-2, -3], [0, 1], [1, 2]], [True, False, False]),
+        ([[-2, 2, 1], [0, -3], [1, 0]], [True, True, False]),
+        ([[0, -2], [0, 1]], [False, False]),
+        ([[-2, 2], [0, 1, 0]], [False, False]),
+        ([[-2, -3], [0, 1], [1, 2]], [False, False, False]),
+        ([[-2, -3], [0, 1], [1, 2]], [False, True, True]),
+        ([[0, -2], [0, 1]], [False, True])]
+    patterns = [None, [1, 0, .5, .25], [.25, 1, 0, .75], [0, .5, 1, 1]]
+    for (groups, selected), dt, loop, sparse, phase in itertools.product(
+            layouts, (1/30, .125), (False, True), (False, True), range(2)):
+        kinds = [3 if flag else None for flag in selected]
+        masks = [None if selected[i] else [patterns[(i+j+phase)%4] for j in range(len(group))]
+                 for i, group in enumerate(groups)]
+        n = max(max(g) for g in groups)+1
+        specs = [(d, 1, [(0, .125), (1, d*.7)]) for d in (.5, .625, .875)[:n]]
+        def values(i):
+            seq = [0, 1, 1, 0, 2, 0, 1, 2, 1, 0, 3, 0]
+            return ([seq[(i+k*3+phase)%12] % len(g) if selected[k] else 0 for k, g in enumerate(groups)],
+                    [.75+i%3*.25, 1.25-i%2*.5, .8][:n], [.025*(i%4), .125, 0][:n])
+        bindings = [[0, 2], [1, 2, 3], [0, 1]] if sparse else [[0, 1, 2, 3]]*3
+        yield tree_steps(native, specs, groups, [0]*len(groups), values(0),
+                         [(values(i), dt) for i in range(1, 25)], kinds, loop,
+                         overlays=[(False, mapping) for mapping in bindings[:n]], masks=masks)
+
+
 def trees(native):
     yield from shared_paths(native)
     layouts = [([[0, 1, 2, 3]], [0], [True]), ([[0, 1, 0, 1]], [0], [True]),

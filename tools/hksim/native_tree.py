@@ -38,7 +38,7 @@ def selector_binding(put, arena, index, kind):
 
 
 def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False,
-               masters=None, cyclic=None, switch=None):
+               masters=None, cyclic=None, switch=None, masks=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -94,6 +94,16 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     for i, kind in enumerate(kinds):
         if kind is not None:
             selector_binding(put, 0x139000, i, kind)
+        elif masks:
+            # Keep clip and selector input copies live. Fixed blenders
+            # have no blendParameter binding and each edge owns its mask.
+            put(blends[i]+16, "Q", 0)
+            for j, weights in enumerate(masks[i]):
+                desc = blends[i]+384+128*j
+                mask = 0x13f100+128*(4*i+j)
+                put(desc+56, "Qf", mask if weights else 0, 1)
+                if weights:
+                    put(mask+48, "QII4f", mask+64, 4, 4, *weights)
 
     def control(values):
         parameters, rates, starts = values
@@ -272,8 +282,9 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
                 world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
-                masters=masters, **({"cyclic": cyclic} if cyclic else {}),
-                **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
+                 masters=masters, **({"cyclic": cyclic} if cyclic else {}),
+                 **({"masks": masks} if masks else {}),
+                 **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
 
 
 def cyclic_vectors(native):

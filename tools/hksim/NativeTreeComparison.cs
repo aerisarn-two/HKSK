@@ -50,6 +50,7 @@ internal static class NativeTreeComparison
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
             bool cyclic = test.TryGetProperty("cyclic", out var wrapper);
             bool bones = test.TryGetProperty("switch", out var masks);
+            bool masked = test.TryGetProperty("masks", out var descriptors);
             int clipBase = bones ? 0 : groups.Length;
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
@@ -126,11 +127,13 @@ internal static class NativeTreeComparison
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = masters?[i] ?? -1,
                     m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
-                    m_variableBindingSet = cyclic && i == 0 ? null : Bind(i, "blendParameter"),
+                    m_variableBindingSet = masked || cyclic && i == 0 ? null : Bind(i, "blendParameter"),
                     m_maxCyclicBlendParameter = groups[i].Length,
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
-                        m_generator = Build(child), m_weight = j, m_worldFromModelWeight = world[i][j]
+                        m_generator = Build(child), m_weight = masked ? 1 : j, m_worldFromModelWeight = world[i][j],
+                        m_boneWeights = masked && descriptors[i][j].ValueKind == JsonValueKind.Array ?
+                            new() { m_boneWeights = descriptors[i][j].Deserialize<float[]>()! } : null
                     }).ToList()
                 };
             }
@@ -164,7 +167,7 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
+                string label = masked ? "masked paths" : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector";
                 if (player.Cyclic is { } state)
                 {
@@ -190,7 +193,8 @@ internal static class NativeTreeComparison
                         return [id, node.Frequency, node.SyncTime, choice.Selected, choice.Current];
                     if (id < 0) return [id, node.Frequency, node.SyncTime, .. node.Weights];
                     int j = Array.IndexOf(result.Active, id);
-                    return [id, node.Frequency, node.SyncTime, (float)result.Pose.Clocks[j].Local,
+                    var clock = masked ? result.Pose.Clocks.First(c => c.Clip == id.ToString()) : result.Pose.Clocks[j];
+                    return [id, node.Frequency, node.SyncTime, (float)clock.Local,
                         result.Elapsed[j], result.Starts[id], result.Rates[id]];
                 }
                 Match(bones ? "58538 switch records" : cyclic ? "63140 cyclic records" : selectors == null ? "59530 tree records" : "59553 selector records", result.Nodes.SelectMany(Record),
@@ -227,7 +231,7 @@ internal static class NativeTreeComparison
                         var expected = NativeComparison.Read(output.GetProperty("tracks")[i+2]);
                         if (result.Pose.Local[i] != expected)
                             throw new InvalidDataException($"Tree {index}/{step}/{i}: {result.Pose.Local[i]} vs {expected}");
-                        check(bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                        check(masked ? "59528 masked paths" : bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
                     }
                 }
                 step++;

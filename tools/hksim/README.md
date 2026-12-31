@@ -265,6 +265,15 @@ state 10 and the referenced `WeapEquipRoot` consumes index 0 for state
 `MT_JumpFall` and `CrossBow_IdleHeld` at row 96. This tests routing
 with a supplied event, not the game's permission to equip in midair.
 
+[jump-hand-replace.json](cases/jump-hand-replace.json) interrupts the
+same jump with `WeapOutRightReplaceForceEquip`. `H2H_Equip` starts at
+row 91. The left-hand selector adds `Staff_Idle` at row 93 and retires
+it at row 96, while `H2H_Equip` advances without restarting. At row 96
+all cache entries resolve, but the jump's weight has reached zero and
+both `H2H_Staff_EquipBlend` descriptors have zero world weight. The
+pre-update movement request is unavailable for that step; row 97 uses
+the direct clip again. The replay ends before the readied graph.
+
 Two saved generators can share a cache key without sharing a clock.
 `clips[].behavior` and `cacheName` identify the file and original
 AnimationData name. The first resolved generator keeps its name in
@@ -1083,7 +1092,11 @@ preserves its clock and does not repeat activation cues. Run
 `meshes/actors/character/defaultmale.hkx` to switch between the direct
 and nested paths to `1HM_Equip` and `Stf_Equip`. The native fixture checks
 1,200 snapshots across 48 schedules, including sparse poses and changes
-of rate and start time. A blender or wrapper ends this selector-only scope.
+of rate and start time. This also works through fixed independent
+blenders with positive weights. Multiple active paths to the same clip
+share one update and one cue stream. The pose uses every descriptor's
+own mask and weight, while the movement visitor keeps the first path.
+Wrappers, subtraction and synchronized blenders end this sharing scope.
 
 For a saved tree set `subtree:true`, `initial` to the root blender, bone switch, cyclic transition or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
@@ -1580,6 +1593,7 @@ when `/tmp` is a RAM filesystem.
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
+| `AF14B1`, `B01DF0`, `C436B0` | [Masked selector and blender paths](native_selectors.py): 144 schedules, 3,600 snapshots, 14,360 active records, 6,624 clip updates, 2,460 events, 6,896 visitor entries and 13,392 exact valid local transforms. Includes sparse clips, simultaneous parents and repeated descriptors within one blender. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 682 activation times and 12,216 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |

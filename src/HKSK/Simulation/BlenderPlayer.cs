@@ -493,12 +493,15 @@ public sealed partial class BlenderPlayer
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
-            Dictionary<hkbClipGenerator, Leaf>? alternatives = null)
+            Dictionary<hkbClipGenerator, Leaf>? controls = null)
         {
-            // Only a chain of selectors makes these paths mutually exclusive.
-            // Wrappers and blender descriptors start a new ownership scope.
-            if (node is hkbClipGenerator shared && alternatives?.TryGetValue(shared, out var existing) == true)
+            // AF14B1 reuses a saved clip reached through independent
+            // descriptors. Each parent still owns its mask and weight.
+            if (node is hkbClipGenerator shared && controls?.TryGetValue(shared, out var existing) == true)
+            {
+                existing.SharedOverlay = true;
                 return existing;
+            }
             if (selectedOverlay && ReferenceEquals(node, targetMachine) && machines.Count == 1)
                 return machines[0];
             if (node == null || !seen.Add(node))
@@ -515,7 +518,7 @@ public sealed partial class BlenderPlayer
             if (node is hkbClipGenerator clip)
             {
                 var result = new Leaf(leaf++, resolve(clip), parent, slot);
-                alternatives?.Add(clip, result);
+                controls?.Add(clip, result);
                 return result;
             }
             if (node is hkbStateMachine machine && (pair || ReferenceEquals(machine, targetMachine)))
@@ -530,36 +533,36 @@ public sealed partial class BlenderPlayer
                 if (!overlay && !(node == root && pair) && (bones.m_pDefaultGenerator is not hkbClipGenerator ||
                     bones.m_ChildrenA is not { Count: > 0 } || bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator)))
                     throw new NotSupportedException($"Unsupported bone switch arms on {bones.m_name}.");
-                var controls = new BlenderBindings(bones, variables);
+                var switchBindings = new BlenderBindings(bones, variables);
                 int count = bones.m_ChildrenA.Count + 1;
                 var world = new float[count];
                 world[0] = 1;
                 var result = new Branch(--group, bones.m_name, 0, -1, 0, 0,
-                    new(0, 0, Enumerable.Repeat(1f, count).ToArray(), world), controls)
+                    new(0, 0, Enumerable.Repeat(1f, count).ToArray(), world), switchBindings)
                     { Switch = true, SkipSwitchUpdate = (bones.m_userData & 1) != 0, Children = new Node[count] };
-                result.Children[0] = Visit(bones.m_pDefaultGenerator, controls, 0);
+                result.Children[0] = Visit(bones.m_pDefaultGenerator, switchBindings, 0);
                 for (int i = 1; i < count; i++)
                 {
                     var child = bones.m_ChildrenA[i-1];
-                    result.Children[i] = Visit(child.m_pGenerator, controls, i);
+                    result.Children[i] = Visit(child.m_pGenerator, switchBindings, i);
                     result.Children[i].Mask = BoneSwitch.Mask(child, variables, properties);
                 }
                 return result;
             }
             if (node is hkbManualSelectorGenerator selector)
             {
-                var controls = new BlenderBindings(selector, variables);
+                var selection = new BlenderBindings(selector, variables);
                 var manual = new Branch(--group, selector.m_name, 0, -1, 0, 0,
-                    new(0, 0, [], Enumerable.Repeat(1f, selector.m_generators.Count).ToArray()), controls)
+                    new(0, 0, [], Enumerable.Repeat(1f, selector.m_generators.Count).ToArray()), selection)
                     { Selector = selector };
                 // B0356D compares pointers. Two slots on this selector may
                 // name the same arm without reactivating its generator.
                 Dictionary<hkbGenerator, Node> arms = new(ReferenceEqualityComparer.Instance);
-                alternatives ??= new(ReferenceEqualityComparer.Instance);
+                controls ??= new(ReferenceEqualityComparer.Instance);
                 manual.Children = selector.m_generators.Select((child, i) =>
                 {
                     if (child != null && arms.TryGetValue(child, out var arm)) return arm;
-                    var result = Visit(child, controls, i, alternatives);
+                    var result = Visit(child, selection, i, controls);
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();
@@ -607,12 +610,12 @@ public sealed partial class BlenderPlayer
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings) { Saved = b };
-            branch.Children = b.m_children.Select((c, i) =>
-            {
-                Node child = Visit(c.m_generator, bindings, i);
-                child.Mask = bindings.Masks[i];
-                return child;
-            }).ToArray();
+            if (b.m_flags == 0 && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
+                b.m_children.All(c => c.m_weight > 0 &&
+                    c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
+                controls ??= new(ReferenceEqualityComparer.Instance);
+            else controls = null;
+            branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls)).ToArray();
             return branch;
         }
         var cyclic = root as BSCyclicBlendTransitionGenerator;
@@ -1137,7 +1140,8 @@ public sealed partial class BlenderPlayer
             int i = b.Slots[j];
             var child = b.Children[i];
             var output = Generate(child, weight * b.Weights[i], weights, clocks, generateModifiers);
-            inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], child.Mask);
+            var mask = b.Bindings is { Masks.Length: > 0 } bindings ? bindings.Masks[i] : child.Mask;
+            inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], mask);
             deltas[j] = output.Delta;
             controls |= child.Controls != default;
         }

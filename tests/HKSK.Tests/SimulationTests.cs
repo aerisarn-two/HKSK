@@ -836,6 +836,31 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void RepeatedClipUsesBothDescriptorMasksButOnlyTheFirstMovementWeight()
+    {
+        var shared = new hkbClipGenerator { m_name = "shared" };
+        var root = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = shared, m_weight = 1, m_worldFromModelWeight = .25f,
+                    m_boneWeights = new() { m_boneWeights = [1] } },
+                new() { m_generator = new hkbClipGenerator { m_name = "base" }, m_weight = 1 },
+                new() { m_generator = shared, m_weight = 1, m_worldFromModelWeight = .75f,
+                    m_boneWeights = new() { m_boneWeights = [0] } }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, HKSK.Engine.Variables.Empty, g => g == shared
+            ? Clip("shared", x: 8, cues: [new("touch", .1)]) : Clip("base"));
+        var step = player.Step(.125f);
+        Assert.Equal([0, 1], step.Active);
+        Assert.Equal("touch", Assert.Single(step.Pose.Crossings).Event);
+        Assert.Equal(4, step.Pose.Local[0].Translation.X);
+        Assert.Equal([.125, .125], step.Pose.Clocks.Where(c => c.Clip == "shared").Select(c => c.Local));
+        Assert.Equal([.25f, 0f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+    }
+
+    [Fact]
     public void ManualSelectorChecksInactiveArmsAndDoesNotTreatPoseMatchingAsOrdinaryBlending()
     {
         var selector = new hkbManualSelectorGenerator

@@ -807,6 +807,7 @@ def collect(native, args, output):
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))
     result["selectorTrees"] = list(native_selectors.trees(native))
+    result["maskedPaths"] = list(native_selectors.masked_paths(native))
     result["selectorMachines"] = list(native_selectors.machines(native))
     write_groups(output, result)
     output.write(b"}")
