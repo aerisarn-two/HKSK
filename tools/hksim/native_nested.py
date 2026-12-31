@@ -1,7 +1,7 @@
 """State machine chains in one 58510 update, including the 59400 lookup table."""
 import itertools
 import struct
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as x
 from native_machine import SM, graph_steps
 
@@ -103,6 +103,44 @@ class Probe:
             self.modifier.close()
         for hook in self.hooks:
             self.native.u.hook_del(hook)
+
+
+class MachineWords:
+    """Observe actual ADBA30 copies in order, even when the value is unchanged."""
+    def __init__(self, native, graph, spec):
+        self.native = native
+        put = native.movement.put
+        self.words = 0x13f400
+        put(graph+0xd8, "Q", 0x13f300)
+        put(0x13f310, "QII", self.words, 5, 5)
+        put(self.words, "5i", 1, 0, 0, -1, 32)
+        put(graph+0x620, "QII", 0x13f500, 5, 5)
+        for i, kind in enumerate((0, 3, 0, 3, 3)):
+            put(0x13f500+6*i+4, "B", kind)
+        for j, node in enumerate((SM, CHILD)):
+            put(node+135, "B", spec["mode"])
+            fields = spec["fields"] if j else ["isActive", "currentStateId"]
+            table = 0x13f700+256*j
+            put(node+16, "Q", table)
+            put(table+16, "QIIiB", table+64, len(fields), len(fields), -1, any(f != "startStateId" for f in fields))
+            for k, field in enumerate(fields):
+                offset, kind, output = native.modifier_roles[field]
+                slot = 4 if not output else 2*j + (field == "currentStateId")
+                put(table+80+40*k, "iiiibBBBB", offset+1, 0, 0, slot, -1, 0, kind, 3 if kind == 7 else 0, output)
+        self.hook = native.u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=self.words, end=self.words+15)
+
+    def begin(self, *inputs):
+        self.writes = []
+
+    def write(self, u, access, address, size, value, data):
+        assert size == 4
+        self.writes.append(((address-self.words)//4, value))
+
+    def snapshot(self):
+        return [self.writes, struct.unpack("<4i", self.native.u.mem_read(self.words, 16))]
+
+    def close(self):
+        self.native.u.hook_del(self.hook)
 
 
 def machine(native, node, leaves, change, event, notify, fade):
@@ -229,6 +267,8 @@ def install(native, graph, states, spec):
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
     build_table(native, graph, deep, bool(sibling))
+    if "machineWords" in spec:
+        modifier = MachineWords(native, graph, spec["machineWords"])
     probe = Probe(native, modifier, deep or bool(sibling))
     probe.linked = "link" in spec
     return probe
@@ -278,12 +318,14 @@ def reference(native, graph, child, ids, rates):
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None, fraction=0, link=None, rates=None):
+             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
     if link is not None:
         spec["link"] = link
+    if machine_words:
+        spec["machineWords"] = machine_words
     shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
               for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
     flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
@@ -339,7 +381,25 @@ def linked_vectors(native):
         native.u.mem_unmap(0x940000, 0xb000)
 
 
+def output_vectors(native):
+    fields = [["isActive"], ["currentStateId"], ["isActive", "currentStateId"],
+              ["currentStateId", "isActive"], ["startStateId", "isActive"],
+              ["startStateId", "currentStateId"], ["startStateId", "isActive", "currentStateId"]]
+    for mode, layout, dt, route in itertools.product(range(3), fields, (1/30, .1), range(5)):
+        wait = [[]]*(int(.1875/dt)+2)
+        # A cue in the second pass changes currentStateId before the next
+        # update. Compare the output word separately from the machine state.
+        sequence = [[], [1], [], [2], [], [4], *wait, [3], *wait, [1, 2], *wait]
+        if route == 4:
+            sequence = [[], [1], *wait, [4], *wait]
+        yield scenario(native, -1, -1, 4, .1875 if route in (1, 2, 3) else 0, 1, dt, sequence, route in (2, 3),
+                       cues=[(.275, 2)] if route == 4 else None,
+                       outer_sync=route == 3, inner_sync=route == 3,
+                       machine_words=dict(mode=mode, fields=layout))
+
+
 def vectors(native):
+    yield from output_vectors(native)
     yield from linked_vectors(native)
     yield from fraction_vectors(native)
     yield from sibling_machines(native)

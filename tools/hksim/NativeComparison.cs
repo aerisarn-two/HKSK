@@ -369,6 +369,8 @@ internal static class NativeComparison
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             BehaviorLinks? links = null;
+            JsonElement machineWords = default;
+            bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
             test.TryGetProperty("modifiers", out var spec);
             bool innerControls = nested && hierarchy.GetProperty("wrapper").ValueKind == JsonValueKind.Null &&
                 hierarchy.GetProperty("timers").ValueKind == JsonValueKind.Object;
@@ -725,6 +727,32 @@ internal static class NativeComparison
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
                     trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                if (outputWords)
+                {
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new()
+                        {
+                            m_stringData = new() { m_variableNames = ["active", "state", "childActive", "childState", "start"] },
+                            m_variableInfos = [new() { m_type = 0 }, new() { m_type = 3 }, new() { m_type = 0 },
+                                new() { m_type = 3 }, new() { m_type = 3 }]
+                        }
+                    });
+                    variables.Set(3, -1);
+                    variables.Set(4, 32);
+                    static hkbVariableBindingSet Outputs(int first, string[] fields) => new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = fields.Select(field => new hkbVariableBindingSetBinding
+                        {
+                            m_memberPath = field, m_bitIndex = -1,
+                            m_variableIndex = field switch { "isActive" => first, "currentStateId" => first+1, _ => 4 }
+                        }).ToArray()
+                    };
+                    graph.m_variableBindingSet = Outputs(0, ["isActive", "currentStateId"]);
+                    child.m_variableBindingSet = Outputs(2, machineWords.GetProperty("fields").Deserialize<string[]>()!);
+                    graph.m_selfTransitionMode = child.m_selfTransitionMode = machineWords.GetProperty("mode").GetSByte();
+                }
                 if (hierarchy.TryGetProperty("grand", out var grand))
                 {
                     child.m_states[0].m_generator = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
@@ -957,6 +985,16 @@ internal static class NativeComparison
                 if (nested)
                 {
                     var observed = row[14];
+                    if (outputWords)
+                    {
+                        var copies = observed[5];
+                        if (!result.MachineWrites.Select(w => (variables.IndexOf(w.Variable), w.Value)).SequenceEqual(
+                                copies[0].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()))) ||
+                            !Enumerable.Range(0, 4).Select(variables.Word).SequenceEqual(copies[1].Deserialize<int[]>()!))
+                            throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
+                                $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
+                        check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
+                    }
                     var child = player.Nested;
                     bool siblings = hierarchy.TryGetProperty("sibling", out _);
                     static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, _ => throw new InvalidDataException(name) };
@@ -3938,7 +3976,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 413 : 391) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 414 : 392) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

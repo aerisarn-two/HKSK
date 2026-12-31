@@ -388,6 +388,7 @@ try
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
+                        machineWrites = step?.MachineWrites ?? machine.InitialMachineWrites,
                         modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
                         enables = step?.Enables ?? machine.InitialEnables,
                         signals = step?.Signals ?? machine.InitialSignals, edges = step?.Edges,

@@ -50,6 +50,9 @@ serialized defaults need not match runtime values.
 alone. Frame N inputs are appended in order before step N→N+1. Repeats
 are significant. `initial` checks the name of the selected state generator;
 it cannot force entry. `variables` initializes declared graph words.
+`machine.machineWrites` records the ordered `isActive` and `currentStateId`
+outputs, including activation on row zero. A clip event after the update
+can change the state one row before the new `currentStateId` is copied.
 Set `randomState` to the graph's unsigned 32-bit RNG word **before**
 activation for random starts, random transitions, counters or expressions. Zero
 is valid. `machine.randomState` shows the resulting state at each row.

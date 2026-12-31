@@ -28,6 +28,38 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void CueChangesStateBeforePublishingTheNextMachineOutput()
+    {
+        var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });
+        root.m_selfTransitionMode = 2;
+        root.m_variableBindingSet = new()
+        {
+            m_indexOfBindingToEnable = -1,
+            m_bindings = [new() { m_memberPath = "currentStateId", m_variableIndex = 0, m_bitIndex = -1 }]
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_stringData = new() { m_variableNames = ["state"] },
+                m_variableInfos = [new() { m_type = 3 }]
+            }
+        });
+        words.Set(0, -1);
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, g => new(g == root.m_states[0].m_generator ? "a" : "b", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }, cues: [new("7", .125)]), int.Parse);
+        Assert.Equal(0, Assert.Single(player.InitialMachineWrites).Value);
+        var step = player.Step(.25f, []);
+        Assert.Equal(1, player.Runtime.Current.m_stateId);
+        Assert.Equal(0, Assert.Single(step.MachineWrites).Value);
+        Assert.Equal(0, words.Word(0));
+        Assert.Equal(1, Assert.Single(player.Step(.0625f, []).MachineWrites).Value);
+        Assert.Equal(1, words.Word(0));
+    }
+
+    [Fact]
     public void LinkedChildAcceptsPrivateEventsAndSharesTheParentsRateByName()
     {
         var root = Machine();

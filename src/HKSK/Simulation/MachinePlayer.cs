@@ -24,6 +24,7 @@ public readonly record struct ChildDispatch(string Machine, int? TargetState, st
 }
 public readonly record struct ClipUpdate(string Clip, float Delta);
 public readonly record struct ClipSeek(string Clip, float SyncSeconds);
+public readonly record struct MachineWrite(string Machine, ModifierPass Pass, string Member, string Variable, int Value);
 
 /// <summary>Movement entries are collected after the first pass, before advancing the clocks.</summary>
 public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, DispatchResult[] Before,
@@ -34,6 +35,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ClipSeek[] Seeks { get; init; } = [];
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
+    public MachineWrite[] MachineWrites { get; init; } = [];
     public ModifierEvent[] ModifierEvents { get; init; } = [];
     public ModifierSignal[] Signals { get; init; } = [];
     public ModifierEdge[] Edges { get; init; } = [];
@@ -90,6 +92,7 @@ public sealed class MachinePlayer
     private readonly List<ClipSeek> seeks = [];
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
+    private readonly List<MachineWrite> machineWrites = [];
     private readonly List<ModifierEvent> modifierEvents = [];
     private readonly List<ModifierEnable> enables = [];
     private readonly ModifierContext modifierContext;
@@ -100,6 +103,7 @@ public sealed class MachinePlayer
     private readonly hkbStateMachine root;
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
+    public IReadOnlyList<MachineWrite> InitialMachineWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
     public IReadOnlyList<SpeedWrite> InitialSpeedWrites { get; }
@@ -141,7 +145,7 @@ public sealed class MachinePlayer
             { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        Runtime = new(machine, variables, graphClocks: true, allowNested: true);
+        Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites);
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
@@ -163,6 +167,7 @@ public sealed class MachinePlayer
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
+        InitialMachineWrites = machineWrites.ToArray();
         InitialEnables = enables.ToArray();
         InitialSignals = modifierContext.Signals.ToArray();
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
@@ -189,7 +194,7 @@ public sealed class MachinePlayer
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
         new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links);
+            [root], pendingChanges, links, machineWrites);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
@@ -381,6 +386,7 @@ public sealed class MachinePlayer
         seeks.Clear();
         timers.Clear();
         writes.Clear();
+        machineWrites.Clear();
         modifierEvents.Clear();
         modifierContext.Signals.Clear();
         modifierContext.Edges.Clear();
@@ -437,6 +443,7 @@ public sealed class MachinePlayer
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
+            MachineWrites = machineWrites.ToArray(),
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),

@@ -373,11 +373,22 @@ The distinction matters on Skyrim SE 1.7.104:
   It substitutes child generators and cuts, testing selection separately
   from playback, including machines with other self-transition policies.
 
+`AFFBEC` resolves the machine's `startStateId` as an input and `isActive`
+(BOOL) and `currentStateId` (INT32) as outputs. `AF133C`, `ACC04E` and
+`B2A240` publish after activation, update and deactivation respectively.
+An event can change the current state without publishing the output yet.
+The [nested probe](../tools/hksim/native_nested.py) checks 13,140 ordered
+writes over 4,410 steps in 210 schedules, including repeated values,
+reversed binding order, fades, cuts and second-pass clip events. Machine
+self modes 0–2 agree on these ordinary paths. `AF7C0F` checks the re-entry
+request set by `AF3790` before consulting the mode; reuse of a still-active
+machine generator remains outside replay.
+
 The [native fixture](../tools/hksim/native_machine.py) runs a flat machine
 with explicit child-first steps. Fixed-time gates are rejected: activation
 at `AF24E4` diagnoses them as unsupported by Bethesda. Global routing
 (dual local/global flags still allow local dispatch), nested state IDs,
-abut, listeners, payloads, nonzero machine self modes and next/previous-number
+abut, listeners, payloads, live machine re-entry and next/previous-number
 events, synchronized effects and effect bindings other than REAL `duration` are outside this
 path. It requires resolvable expression conditions without assignments or
 event statements. The native machine tests call `hkbExpressionCondition`

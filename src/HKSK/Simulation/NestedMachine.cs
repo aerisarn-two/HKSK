@@ -44,7 +44,8 @@ internal sealed class NestedMachine
         TreeFactory tree, TransitionEvents mode, Queue<int> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
-        hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links)
+        hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
+        List<MachineWrite> writes)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -53,7 +54,7 @@ internal sealed class NestedMachine
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
         create = (child, start) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links);
+            activation, activate, [.. ancestors, machine], pendingChanges, links, writes);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -61,7 +62,7 @@ internal sealed class NestedMachine
         this.lifetimes = lifetimes;
         this.updates = updates;
         this.activate = activate;
-        Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true);
+        Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true, writes: writes);
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
@@ -158,6 +159,7 @@ internal sealed class NestedMachine
         Player.DeactivateAll();
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
         Runtime.Exit(Events.Enqueue);
+        Runtime.Publish(ModifierPass.Deactivate);
         lifetimes.Add(new(machine.m_name, false, null));
     }
 }

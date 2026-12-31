@@ -58,6 +58,8 @@ public sealed class MachineRuntime
 
     private readonly hkbStateMachine machine;
     private readonly Variables variables;
+    private readonly List<(int Index, string Member)> outputs = [];
+    private readonly List<MachineWrite>? writes;
     private readonly Dictionary<int, State> states;
     private readonly Dictionary<int, Candidate[]> local;
     private readonly Candidate[] wild;
@@ -90,20 +92,31 @@ public sealed class MachineRuntime
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
 
     internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks,
-        int? entryId = null, bool allowNested = false)
+        int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null)
     {
         this.machine = machine;
         this.variables = variables;
-        if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode != 0 ||
+        this.writes = writes;
+        // AF7C0F only consults selfTransitionMode after AF3790 marks a
+        // machine for generator re-entry. Ordinary edges never set that byte.
+        if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode is < 0 or > 2 ||
             machine.m_maxSimultaneousTransitions is < 1 or > 32 ||
             machine.m_randomTransitionEventId < -1 || machine.m_transitionToNextHigherStateEventId != -1 ||
             machine.m_transitionToNextLowerStateEventId != -1)
             throw new NotSupportedException($"Unsupported machine settings: {machine.m_name}");
         foreach (var b in machine.m_variableBindingSet?.m_bindings ?? [])
-            if (b.m_memberPath != "startStateId" || b.m_bitIndex != -1 ||
+        {
+            if (b.m_bitIndex != -1 ||
                 b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
                 b.m_variableIndex < 0 || b.m_variableIndex >= variables.Count)
                 throw new NotSupportedException($"Unsupported machine binding: {b.m_memberPath}");
+            if (b.m_memberPath == "startStateId") continue;
+            var type = variables.TypeOf(b.m_variableIndex);
+            if (!(b.m_memberPath == "isActive" && type == VariableType.VARIABLE_TYPE_BOOL ||
+                  b.m_memberPath == "currentStateId" && type == VariableType.VARIABLE_TYPE_INT32))
+                throw new NotSupportedException($"Unsupported machine output: {b.m_memberPath} ({type}).");
+            outputs.Add((b.m_variableIndex, b.m_memberPath));
+        }
         int sync = machine.m_syncVariableIndex;
         if (sync < -1 || sync >= variables.Count ||
             (sync >= 0 && variables.TypeOf(sync) != VariableType.VARIABLE_TYPE_INT32))
@@ -129,6 +142,19 @@ public sealed class MachineRuntime
         PreviousId = Current.m_stateId;
         Enter(Current, false);
         Sync(Current.m_stateId);
+        Publish(ModifierPass.Activate);
+    }
+
+    // AF133C, ACC04E and B2A240 copy outputs after the lifecycle call.
+    // In particular, a second-pass event does not publish on dispatch.
+    internal void Publish(ModifierPass pass)
+    {
+        foreach (var (index, member) in outputs)
+        {
+            int value = member == "currentStateId" ? Current.m_stateId : pass == ModifierPass.Deactivate ? 0 : 1;
+            variables.Set(index, value);
+            writes?.Add(new(machine.m_name, pass, member, variables.NameOf(index), value));
+        }
     }
 
     private int RandomStart()
@@ -393,6 +419,7 @@ public sealed class MachineRuntime
         int notify = machine.m_eventToSendWhenStateOrTransitionChanges.m_id;
         if (changed && notify != -1) notifications.Enqueue(notify);
         changed = false;
+        Publish(ModifierPass.Update);
         return started;
     }
 }
