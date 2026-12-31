@@ -63,10 +63,12 @@ class LiveFeet:
         self.stack = ExitStack()
         bones = config["bones"]
         self.count = (bones-1)//3
+        self.physical = config.get("physical")
+        self.order = [0, 1] if not self.physical or not config["seed"] % 2 else [1, 0]
         if self.count == 4:
             from native_foot_cast import provider
             self.configure, self.calls, self.cached, _ = self.stack.enter_context(
-                provider(native, [w+0xc0 for w in wrappers]))
+                provider(native, [wrappers[i]+0xc0 for i in self.order], self.physical))
             self.stack.enter_context(lateral_slots(native))
             caster = 0
         else:
@@ -127,6 +129,11 @@ class LiveFeet:
         if self.count == 4:
             from native_foot_cast import scene
             self.spec = scene(step+40*seed)
+            if self.physical:
+                # The worker's sorted list contains one shape at identity.
+                mask, _, hit = self.spec["shapes"][(step+seed) % 5]
+                self.spec.update(world=True, proxy=True, race=(self.spec["race"] or 0) & 0x20000,
+                                 shapes=[(mask, (1,0,0, 0,1,0, 0,0,1, 0,0,0), hit)])
             self.configure(self.spec)
         else:
             self.hits[:] = [None if (step+j+seed)%5 in (1, 2) else (.3+j*.08, (0, .6, .8)) for j in range(4)]
@@ -158,7 +165,8 @@ class LiveFeet:
             row["calls"] = self.calls[start:end]
             if self.count == 4:
                 row["scene"] = self.spec
-                row["latched"] = self.get(self.cached+56*self.wrappers.index(w)+0x30, "B")[0]
+                slot = self.order.index(self.wrappers.index(w))
+                row["latched"] = self.get(self.cached+56*slot+0x30, "B")[0]
                 row["points"] = [self.get(w+0x4a80+48*j, "3f") for j in range(self.count)]
                 row["normals"] = [self.get(w+0x4a90+48*j, "3f") for j in range(self.count)]
                 row["translation"] = self.get(w+0x4a20, "3f")

@@ -1197,7 +1197,9 @@ the old actor position from `ActorPosition` to measure applied travel.
 * The registered actor sink requires 3D and a parent cell. Missing
   either leaves position and the pending impact bit unchanged. `PreserveZ`
   is the resolved registry flag from `54ABE0`. It retains the old actor
-  height unless the attached controller has `NoSim` set.
+  height unless the attached controller has `NoSim` set. For a live registry,
+  set `FootHit = () => registry.PreserveZ(handle)` on `MoveFinishActor`.
+  This replaces the constant flag. A missing entry supplies false.
 * Pass the pending controller bit 7 (`Hit` on a supported air transition)
   and peak Z in game units. An attached controller clears the bit after
   handling the impact, even for a flying race. The fall distance uses
@@ -1910,7 +1912,7 @@ to refresh. The next cast does. After `Remove`, resolve the caster again.
   `PreserveZ(handle)` instead uses the **first** occupied slot for the
   handle in storage order. A later hit cannot override an earlier miss.
   A null result means no match; the movement callers initialize it to false.
-  Registration, flag copies and clearing are explicit serial operations.
+  Registration and flag copies are explicit serial operations.
 
 Use `FootRayScene.FromReference(controller, get3D)` inside the resolver
 when the handle or controller can disappear. A missing handle has neither
@@ -2055,6 +2057,13 @@ Null movement delta means no `67C380` call. Timer mode 4 applies
 global seconds by `TimeScale`, even for other actors, and can call
 `2FDEB0` with zero seconds.
 
+For live foot feedback call `NpcJobPlan.Dispatch(jobs, run, registry.ClearHits)`
+once per **complete** serial plan. Use the same registry for all actors.
+Movement sees the preceding animation's hits. After the movement wait,
+`6E5280` → `54ABA0` clears the occupied slots, then `6E5170` schedules
+animation. The clear runs even if either group is empty. Clearing per actor
+or after publication would discard hits needed by another movement job.
+
 `78A2D0` scans the full list and checks actor flags, process, scene
 root, parent and attached cell. `7836E0` queues the eligible animation
 handles, then additional `7899B0` jobs for cell flag 13. The list
@@ -2111,6 +2120,19 @@ one loaded actor cell and runs with and without a four-cell exterior
 landscape. Enabling correction changed 389 actor positions, 25 graph
 update sequences and 29 subsequent displacement commands. It does not
 test broadphase discovery, ragdoll simulation or arbitrary graph layouts.
+
+`footFeedback` adds two registered 13-bone characters with four legs each,
+using the movement actor, controller, world and phantom candidate. Registry
+order alternates independently of the selected event source. `7DD894` reads
+the previous hit for the move-finish position. `68A00C` reads it again after
+air actions and yaw, before the exterior and support gates. A hit can keep
+the actor at its previous Z while the phantom and move-finish event move.
+In a native control with an empty registry only during movement (restore
+the registered database before `6E5280`), 266 actor positions, 110 phantom
+transforms, eight update sequences and four later displacement commands
+differed. Both runs made 55 terrain corrections, but 15 shifted to different
+frames. Scene visibility, intersections, initial slot allocation and the
+unrelated `7839C0` tail are supplied.
 
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
@@ -3117,6 +3139,7 @@ when `/tmp` is a RAM filesystem.
 | `6E5100` → `77C950`, `6E5170` → `7836E0` → `78A2D0` | [Process lists](native_jobs.py): 96 outer serial runs including 127/128/129 handles, duplicates and missing actors. 1,624 movement jobs, 998 movement calls, 667 animation calls (179 zero delta), 379 extra cell calls. All 11,664 ordered comparisons exact, including 70 scaled target movements. |
 | `789320` → `67BAC0` → `67BD2D`, then `7898E0` | [Ordinary NPC feedback](native_jobs.py): 1,120 frames, 966 controller commands, 154 movement skips including 115 graph passes, 1,552 graph updates, 748 action calls, 600 movement callbacks, 110 stores and 94 messages. Exact post-movement flags, channels, poses and subscriber feedback. |
 | `789320` → `689370` → `1064D20` → `6B21B0`, then `7898E0` → `2FDEB0` | [Physical NPC feedback](native_physical.py): 1,120 frames, 966 integrations, 981 substeps, 1,487 sweeps, 1,361 tilt rays (531 via the phantom), 24 impacts, 200 Fall and 28 Land calls. 63 air calls precede a skipped manager pass. 1,428 graph updates including 698 jobs. Exact casts, anchors, controller flags, actor positions, actions, poses and feedback. |
+| `7DD894`, `68A00C` → `54ABE0`, `6E5280` → `54ABA0`, `AD2300` → `54AF00` | [Physical foot feedback](native_physical.py): 1,120 frames, 1,932 height reads, 155 retained heights, 104 skipped unsupported terrain queries, 1,449 graph updates, 832 solves, 4,256 phantom and 2,876 world rays. Exact 14,964 published locals and 568 ungrounded FIFO events. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

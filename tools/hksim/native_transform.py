@@ -181,6 +181,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                                 profile = profiles[i//9 % len(profiles)]
                                 config.update(profile, prepared=True, jobs=True, scheduled=scheduled, ordinary=ordinary,
                                               physical=physical)
+                                if physical and physical.feet:
+                                    from native_scene_foot import live_config
+                                    config.update(live_config(i//9, True), feet=i//9)
                 config["interval"] = interval
                 schedule = graph_schedule(native, 900, interval, .35, False, False, config)
             put(world, "12f", *IDENTITY)
@@ -233,8 +236,12 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                             extra.update(movt=row["movt"], requested=row["requested"])
                             if row["feedback"]["ran"]:
                                 extra.update({key: row[key] for key in ("counts", "poses", "worlds")})
+                                if physical and physical.feet:
+                                    extra.update({key: row[key] for key in ("locals", "feet", "eye")})
                             if not step:
                                 extra.update(profile=profile, tags=profile["tags"])
+                                if physical and physical.feet:
+                                    extra.update({key: config[key] for key in ("writers", "bones", "rig", "narrow")})
                         if actions:
                             extra.update(action=row["action"])
                             if row["feedback"]["ran"]:

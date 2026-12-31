@@ -44,6 +44,17 @@ public readonly record struct NpcJob(uint Handle, NpcJobKind Kind, float? Delta,
 /// Duplicates are retained. The cell job only describes dispatch.</summary>
 public static class NpcJobPlan
 {
+    /// <summary>Replay one complete serial plan. 6E5280 clears the shared
+    /// foot database once between groups, even with no movement or animation
+    /// jobs. Pass registry.ClearHits when using registered scene casters.</summary>
+    public static void Dispatch(ReadOnlySpan<NpcJob> jobs, Action<NpcJob> run, Action clearFootHits)
+    {
+        int i = 0;
+        while (i < jobs.Length && jobs[i].Kind == NpcJobKind.Movement) run(jobs[i++]);
+        clearFootHits();
+        for (; i < jobs.Length; i++) run(jobs[i]);
+    }
+
     public static NpcJob[] Build(ReadOnlySpan<uint> handles, IReadOnlyDictionary<uint, NpcJobActor> actors,
         NpcJobTimer timer, bool movement = true, bool animation = true)
     {

@@ -3992,7 +3992,8 @@ internal static class NativeComparison
                         m_variableBindingSet = new()
                         {
                             m_indexOfBindingToEnable = -1,
-                            m_bindings = [new() { m_memberPath = "controlData/gains/onOffGain", m_bitIndex = -1 }]
+                            m_bindings = [new() { m_memberPath = "controlData/gains/onOffGain", m_bitIndex = -1,
+                                m_variableIndex = variables!.IndexOf("gain") }]
                         }
                     }
                 };
@@ -4180,7 +4181,14 @@ internal static class NativeComparison
                 layout.EnumerateArray().Any(v => v.GetInt32() == j) ? name.GetString()! : $"Unused{j}")).ToList();
             var words = Variables.Of(new hkbBehaviorGraph
             {
-                m_data = new() { m_stringData = new() { m_variableNames = names } }
+                m_data = new()
+                {
+                    m_stringData = new() { m_variableNames = names },
+                    m_variableInfos = names.Select(n => new hkbVariableInfo
+                    {
+                        m_type = (sbyte)(n == "gain" ? VariableType.VARIABLE_TYPE_REAL : VariableType.VARIABLE_TYPE_INT32)
+                    }).ToList()
+                }
             });
             for (int j = prefix.Length; j < names.Count; j++) words.Set(j, -77);
             return words;
@@ -4339,14 +4347,15 @@ internal static class NativeComparison
 
     private sealed class LiveFeet
     {
-        public readonly Variables Words = Variables.Of(("gain", 0));
+        public readonly Variables Words;
         private readonly SceneFootDriver driver;
-        private readonly SkyrimFootCaster? caster;
-        private FootRayScene scene = null!;
+        private SkyrimFootCaster? caster;
+        private FootRayScene scene = new(0, 0, null, null);
         private readonly List<(int, FootRay)> visits = [];
 
-        public LiveFeet(JsonElement test)
+        public LiveFeet(JsonElement test, Variables? words = null)
         {
+            Words = words ?? Variables.Of(("gain", 0));
             int bones = test.GetProperty("bones").GetInt32();
             hkbFootIkDriverInfo info = new()
             {
@@ -4365,6 +4374,14 @@ internal static class NativeComparison
             driver = new(WrapperRig(bones, test), info, new FootAxes(Vector3.UnitY, Vector3.UnitX));
         }
         public SceneFootBinding Binding => new(driver, Cast);
+        public static SkyrimFootRegistry<LiveFeet> Connect(LiveFeet[] live, int first)
+        {
+            SkyrimFootRegistry<LiveFeet> registry = new((character, _) => character.scene);
+            registry.Register(42, live);
+            // These native slots were already allocated before the first movement.
+            foreach (var i in new[] { first, 1-first }) live[i].caster = registry.Lookup(live[i]);
+            return registry;
+        }
         private JsonElement row;
         private int calls;
 
@@ -4375,7 +4392,7 @@ internal static class NativeComparison
             visits.Clear();
             if (caster != null)
                 scene = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment)));
-            Words.Set(0, row.GetProperty("gain").GetSingle());
+            Words.Set(Words.IndexOf("gain"), row.GetProperty("gain").GetSingle());
         }
 
         private FootRayHit? Cast(FootRay ray)
@@ -5004,6 +5021,16 @@ internal static class NativeComparison
     private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
     {
         NpcBody body = default;
+        LiveFeet[]? live = null;
+        SkyrimFootRegistry<LiveFeet>? registry = null;
+        BoneTransform[][] slots = [];
+        List<int> heightReads = [];
+        bool? FootHit()
+        {
+            bool? hit = registry!.PreserveZ(42);
+            heightReads.Add(hit == true ? 1 : 0);
+            return hit;
+        }
         uint controller = 0;
         ReadOnlyMemory<float> flat = new float[4*17*17];
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
@@ -5034,14 +5061,25 @@ internal static class NativeComparison
             if (row.GetProperty("start").GetBoolean())
             {
                 bool prepared = row.TryGetProperty("profile", out var profile);
+                bool feet = row.TryGetProperty("bones", out var bones);
                 locals = new BoneTransform[2];
                 words = row.TryGetProperty("actions", out actions) ?
-                    ActionWords(actions, prepared ? [.. prefix, "iState", "bDisableInterp"] : prefix) :
+                    ActionWords(actions, feet ? [.. prefix, "iState", "bDisableInterp", "gain"] :
+                        prepared ? [.. prefix, "iState", "bDisableInterp"] : prefix) :
                     Enumerable.Range(0, 2).Select(_ => Variables.Of(prefix.Select(n => (n, 0f)).ToArray())).ToArray();
-                attached = words[row.GetProperty("attached").GetInt32()].Space;
+                int first = row.GetProperty("attached").GetInt32();
+                attached = words[first].Space;
+                live = feet ? words.Select(v => new LiveFeet(row, v)).ToArray() : null;
+                registry = live == null ? null : LiveFeet.Connect(live, first);
+                if (feet) slots = words.Select(_ => new BoneTransform[bones.GetInt32()]).ToArray();
                 getter = new(attached, f.GetProperty("capacity").GetInt32());
                 bindings = words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v),
-                    EventNames(row, i, 100)) { MovementNames = prepared ? MovementNames(profile, i) : [] }).ToArray();
+                    EventNames(row, i, 100))
+                {
+                    MovementNames = prepared ? MovementNames(profile, i) : [],
+                    SceneFeet = live?[i].Binding,
+                    BoneLevels = feet ? [new(300*300, 3), new(675*675, 2, false)] : []
+                }).ToArray();
                 manager = new(bindings) { MovementTypes = prepared ? MovementTypes(profile) : null };
                 channels = new(scale, registered: names);
             }
@@ -5057,6 +5095,8 @@ internal static class NativeComparison
             ActorChannelInput input = new(previous, 0, dt, Freeze: Flag("frozen"));
             int source = row.GetProperty("selected").GetInt32();
             GraphInput[] inputs = [ManagerInput(row, 0, force), ManagerInput(row, 1, force)];
+            if (live != null && row.TryGetProperty("feet", out var drivers))
+                for (int i = 0; i < live.Length; i++) live[i].Prepare(drivers.GetProperty("drivers")[i]);
             ActorGraphFrame? result = null;
             List<float> observed = [];
             MovementCommand Mover(float speed)
@@ -5113,11 +5153,30 @@ internal static class NativeComparison
                             var current = new NpcJobState(angles, tilt, previous, motion);
                             NpcJobFlags initial = new(policy.Flags, post.GetProperty("initial").GetUInt32());
                             bool global = post.GetProperty("globalFlag").GetBoolean();
-                            if (row.TryGetProperty("physics", out var physics))
+                            void Run(NpcJob job)
                             {
+                                if (job.Kind == NpcJobKind.Animation)
+                                {
+                                    if (inputs.Any(s => s.Frame.Delta != job.Delta))
+                                        throw new InvalidDataException("Animation delta mismatch.");
+                                    (ordinaryAnimation, after) = current.Animate(scale, manager, actor,
+                                        policy with { Flags = postFlags.Actor }, queue, channels, input, source, inputs,
+                                        sources, noSim, blocked, delivered: compare);
+                                    return;
+                                }
+                                if (!row.TryGetProperty("physics", out var physics))
+                                {
+                                    if (job.Delta is { } move)
+                                        (ordinaryMove, current) = current.Move(move, scale, getter, Mover, actor, blocked, veto);
+                                    postFlags = initial.AfterMovement(ordinaryMove, policy.SceneFlag20, global);
+                                    return;
+                                }
                                 if (row.GetProperty("start").GetBoolean())
                                 {
-                                    body = new(StrideProxy(physics), new(default, -500, 100));
+                                    body = new(StrideProxy(physics), new(default, -500, 100)
+                                    {
+                                        FootHit = registry == null ? null : FootHit
+                                    });
                                     controller = physics.GetProperty("flags").GetUInt32();
                                 }
                                 if (controller != initial.Controller) throw new InvalidDataException($"Controller carry at {index}.");
@@ -5129,7 +5188,8 @@ internal static class NativeComparison
                                     ? new((x, y) => x is -1 or 0 && y is -1 or 0
                                         ? new(7, 0, new(x, y, land.GetSingle(), flat)) : null)
                                     : null;
-                                var physical = body.Move(current, plan[0].Delta, scale, getter, Mover, actor, queue, scene,
+                                heightReads.Clear();
+                                var physical = body.Move(current, job.Delta, scale, getter, Mover, actor, queue, scene,
                                     initial, dt, physics.GetProperty("force").GetBoolean(), policy.SceneFlag20, global,
                                     veto, request, physics.GetProperty("acrobatics").GetSingle(), terrain: terrain);
                                 (ordinaryMove, body, current, postFlags) = (physical.Movement, physical.Body,
@@ -5137,24 +5197,21 @@ internal static class NativeComparison
                                 controller = postFlags.Controller;
                                 verify(physical.Simulation?.Proxy);
                                 CheckPhysical(physics, physical, initial, check);
+                                if (registry != null)
+                                {
+                                    var expectedHits = physics.GetProperty("preserve").Deserialize<int[]>()!;
+                                    if (heightReads.Count != expectedHits.Length) throw new InvalidDataException("Foot lookup count.");
+                                    for (int j = 0; j < heightReads.Count; j++)
+                                        check("54ABE0 NPC foot feedback", heightReads[j], expectedHits[j], 0);
+                                }
                                 if (physical.AirAction is { } air)
                                 {
                                     compare(air);
                                     direct++;
                                 }
                             }
-                            else
-                            {
-                                if (plan[0].Delta is { } move)
-                                    (ordinaryMove, current) = current.Move(move, scale, getter, Mover, actor, blocked, veto);
-                                postFlags = initial.AfterMovement(ordinaryMove, policy.SceneFlag20, global);
-                            }
+                            NpcJobPlan.Dispatch(plan, Run, () => registry?.ClearHits());
                             check("67BD2D post movement", postFlags.Actor, post.GetProperty("flags").GetUInt32(), 0);
-                            if (inputs.Any(s => s.Frame.Delta != plan[1].Delta))
-                                throw new InvalidDataException("Animation delta mismatch.");
-                            (ordinaryAnimation, after) = current.Animate(scale, manager, actor,
-                                policy with { Flags = postFlags.Actor }, queue, channels, input, source, inputs,
-                                sources, noSim, blocked, delivered: compare);
                         }
                         else if (scheduled)
                             job = new NpcJobState(angles, tilt, previous, motion).Step(dt, scale, getter, Mover,
@@ -5182,6 +5239,13 @@ internal static class NativeComparison
                         for (int i = 0; i < words.Length; i++)
                         {
                             var output = frame.Graphs.Publications[i].Output;
+                            if (live != null)
+                            {
+                                live[i].Verify(frame.Graphs, index, i, check);
+                                output.Pose.Local.CopyTo(slots[i], 0);
+                                if (!slots[i].SequenceEqual(row.GetProperty("locals")[i].EnumerateArray().Select(NativeComparison.Read)))
+                                    throw new InvalidDataException($"NPC foot pose {index}:{i}.");
+                            }
                             check("2FDEB0 NPC feedback", output.Pose.Local.Length, row.GetProperty("counts")[i].GetInt32(), 0);
                             if (output.Pose.Local.Length != 0) locals[i] = output.Pose.Local[0];
                             if (locals[i] != NativeComparison.Read(row.GetProperty("poses")[i]) ||
@@ -7231,6 +7295,7 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("ordinaryFeedback"), Check);
         FeedbackCases(data.GetProperty("physicalFeedback"), Check);
         FeedbackCases(data.GetProperty("terrainFeedback"), Check);
+        FeedbackCases(data.GetProperty("footFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -7637,7 +7702,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 684 : 662) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 685 : 663) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

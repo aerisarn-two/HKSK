@@ -334,7 +334,7 @@ class Native:
                            (0x54a95e, 0x54b580), (0x54ab13, 0x54b940), (0x54ac33, 0x2f60c0),
                            (0x54a7e9, 0x54c6f0), (0x54ae22, 0x54c6f0), (0x54ae6f, 0x54b280),
                            (0x54ae90, 0x54bf10), (0x54bc4b, 0x54bf10), (0x54bc1f, 0x2f60c0),
-                           (0x54c7a0, 0x54c3c0), (0x6e528b, 0x54aba0),
+                           (0x54c7a0, 0x54c3c0), (0x6e528b, 0x54aba0), (0x6e529b, 0x7839c0),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
@@ -1030,6 +1030,7 @@ def collect(native, args, output):
     from native_physical import physical
     result["physicalFeedback"] = list(physical(native))
     result["terrainFeedback"] = list(physical(native, exterior=True))
+    result["footFeedback"] = list(physical(native, exterior=True, feet=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))

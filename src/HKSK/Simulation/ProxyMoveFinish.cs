@@ -6,7 +6,13 @@ namespace HKSK.Simulation;
 /// actor height are in game units. PreserveZ is the resolved 54ABE0 flag.</summary>
 public readonly record struct MoveFinishActor(Vector3 Position, float WaterLevel, float Height,
     bool Player = false, bool Flies = false, bool PreserveZ = false, bool NoSim = false,
-    bool Has3D = true, bool HasCell = true, bool HasController = true);
+    bool Has3D = true, bool HasCell = true, bool HasController = true)
+{
+    /// <summary>Optional live 54ABE0 lookup. When supplied, a missing entry
+    /// means false. Move finish and the later terrain check read independently.</summary>
+    public Func<bool?>? FootHit { get; init; }
+    internal bool KeepHeight() => FootHit == null ? PreserveZ : FootHit() == true;
+}
 
 /// <summary>Damage is the request to 6797C0, before any health update.
 /// PlayerFeedback is the requested landing sound descriptor.</summary>
@@ -38,7 +44,7 @@ public static class ProxyMoveFinish
         var position = Position(phantom, localOffset);
         var published = position * CharacterJump.ToGame;
         if (!actor.Has3D || !actor.HasCell) return new(published, actor.Position, hit, 0, null);
-        var applied = actor.PreserveZ && !(actor.HasController && actor.NoSim)
+        var applied = !(actor.HasController && actor.NoSim) && actor.KeepHeight()
             ? published with { Z = actor.Position.Z } : published;
         if (!hit || !actor.HasController) return new(published, applied, hit, 0, null);
 

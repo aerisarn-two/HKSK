@@ -9,9 +9,12 @@ public readonly record struct FootRaySlot(uint? Handle, bool Dirty, FootRayFlags
 /// <summary>Serial replay of BGSFootIkRaycastInterfaceDB. Use stable character
 /// identities, not actor handles, as keys. Supply non-null manager characters
 /// in native order. Resolve a fresh scene for each refresh and ray.</summary>
-public sealed class SkyrimFootRegistry<T>(Func<uint, FootRayScene> resolve,
+public sealed class SkyrimFootRegistry<T>(Func<T, uint, FootRayScene> resolve,
     IEqualityComparer<T>? comparer = null) where T : notnull
 {
+    public SkyrimFootRegistry(Func<uint, FootRayScene> resolve, IEqualityComparer<T>? comparer = null)
+        : this((_, handle) => resolve(handle), comparer) { }
+
     private sealed class Slot
     {
         public uint? Handle;
@@ -62,7 +65,7 @@ public sealed class SkyrimFootRegistry<T>(Func<uint, FootRayScene> resolve,
         FootRayScene Refresh()
         {
             if (slot.Caster != caster) throw new InvalidOperationException("Retired foot caster.");
-            var scene = resolve(entry.Handle);
+            var scene = resolve(character, entry.Handle);
             slot.Dirty = false;
             return scene;
         }
@@ -116,7 +119,7 @@ public sealed class SkyrimFootRegistry<T>(Func<uint, FootRayScene> resolve,
     }
 
     /// <summary>54ABE0 uses the first allocated slot for this handle, in
-    /// storage order. Feed this into MoveFinishActor.PreserveZ (default false).</summary>
+    /// storage order. Supply this lookup to MoveFinishActor.FootHit.</summary>
     public bool? PreserveZ(uint handle)
     {
         foreach (var slot in slots)

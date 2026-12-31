@@ -51,12 +51,14 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
         next = next with { Angles = next.Angles with { Z = yaw }, Tilt = new(updated.Tilt.Pitch, updated.Tilt.Roll) };
         var body = new NpcBody(updated, Actor with { Position = frame.Finish?.ActorPosition ?? Actor.Position });
         var post = flags.AfterMovement(movement, sceneFlag20, globalFlag, frame);
+        // 68A00C precedes the exterior and support gates, after air actions.
+        bool preserve = Actor.KeepHeight();
         TerrainSample? sample = null;
         if (terrain != null)
         {
             var point = frame.Finish?.EventPosition ??
                 ProxyMoveFinish.Position(updated.Phantom, updated.Body.Offset) * CharacterJump.ToGame;
-            sample = terrain.Query(point, (post.Controller & 256) != 0, Actor.PreserveZ);
+            sample = terrain.Query(point, (post.Controller & 256) != 0, preserve);
             if (sample?.Target is { } target) (body, post) = body.Relocate(target, post);
         }
         return new(next, body, post, movement, simulation, action) { Terrain = sample };

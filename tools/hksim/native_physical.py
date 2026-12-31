@@ -7,9 +7,9 @@ from native_stride import run
 from native_transform import synced
 
 
-def physical(native, exterior=False):
+def physical(native, exterior=False, feet=False):
     with proxy_scene(native, True) as scene:
-        worker = PhysicalWorker(native, scene, exterior)
+        worker = PhysicalWorker(native, scene, exterior, feet)
         try:
             with closing(with_materials(native, run(native, scene, True, None, False, worker))) as frames:
                 worker.frames = frames
@@ -20,8 +20,9 @@ def physical(native, exterior=False):
 
 
 class PhysicalWorker:
-    def __init__(self, native, scene, exterior):
+    def __init__(self, native, scene, exterior, feet):
         self.native, self.scene = native, scene
+        self.feet, self.animating = feet, False
         self.controller = scene.controller
         self.actor = 0x1840000
         base, u, put = native.base, native.u, native.movement.put
@@ -58,11 +59,29 @@ class PhysicalWorker:
         self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=base+r, end=base+r) for r in
                       (0x14e68f0, 0x689c78, 0x689c7d, 0x67d148, 0x17eed0, 0x1096cf8, 0x1096df3,
                        0x68a05f, 0x68a091)]
+        if feet:
+            for r in (0x7dd899, 0x68a011, 0x7839c0):
+                self.hooks.append(u.hook_add(UC_HOOK_CODE, self.foot_service, begin=base+r, end=base+r))
         u.ctl_remove_cache(base+0x689370, base+0x68a445)
+
+    def foot_service(self, u, at, size, _):
+        r = at-self.native.base
+        if r == 0x7839c0:  # unrelated tail of 6E5280
+            u.reg_write(x.UC_X86_REG_RIP, self.scene.stub+17)
+            return
+        frame, offset = (x.UC_X86_REG_RSP, 0x48) if r == 0x7dd899 else (x.UC_X86_REG_RBP, 0xa0)
+        self.row["preserve"].append(self.scene.read(u.reg_read(frame)+offset, "B")[0])
+
+    def before_animation(self):
+        # 20B4D90: movement wait → 6E5280 → second wait → animation.
+        self.native.call(0x6e5280)
+        self.animating = True
 
     def observe(self, u, at, size, _):
         r = at-self.native.base
         get = self.scene.read
+        if self.animating and r in (0x1096cf8, 0x1096df3):
+            return  # the foot caster executes the real layer test
         if r == 0x1096cf8:
             u.reg_write(x.UC_X86_REG_RAX, 1)
             u.reg_write(x.UC_X86_REG_RIP, at+size)
@@ -96,7 +115,10 @@ class PhysicalWorker:
             self.row["integrated"] = get(self.controller+0x218, "I")[0]
 
     def prepare(self, step):
+        self.animating = False
         self.row = next(self.frames)
+        if self.feet:
+            self.row["preserve"] = []
         self.row["phantomRays"] = 0
         assert self.row["frame"] == step
         if not step:
@@ -119,6 +141,8 @@ class PhysicalWorker:
     def snapshot(self):
         c, get = self.controller, self.scene.read
         assert bool(self.row["events"]) == ("inputs" in self.row)
+        if self.feet:
+            assert len(self.row["preserve"]) == 2*len(self.row["events"])
         self.row.update(actor=get(self.actor+0x54, "3f"), output=get(c+0x90, "3f"),
                         timers=get(c+0x224, "3f"), mode=get(c+0x200, "i")[0],
                         pending=get(c+0x21c, "i")[0], tilt=get(c+0x24c, "3f"),

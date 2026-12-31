@@ -7,7 +7,7 @@ from native_tracks import CHARACTER
 
 
 @contextmanager
-def provider(native, characters=(CHARACTER,)):
+def provider(native, characters=(CHARACTER,), physical=None):
     """Pre-register characters for the same actor. Supply handle resolution,
     world hits and shape-local hits; execute candidate filtering and reduction."""
     u, base, put = native.u, native.base, native.movement.put
@@ -33,6 +33,7 @@ def provider(native, characters=(CHARACTER,)):
         put(db+0x28, "Q", entry+64)
         put(db+0x38, "QQ", entry, cached)
         assert 1 <= len(characters) <= 2
+        put(db+0x50, "I", len(characters))
         for i, character in enumerate(characters):
             successor = entry+24 if i+1 < len(characters) else entry+64
             put(entry+24*i, "QIIQ", character, 42, i, successor)
@@ -59,14 +60,27 @@ def provider(native, characters=(CHARACTER,)):
         u.mem_write(stub+16, b"\x48\xb8"+struct.pack("<Q", arena+0x4000)+b"\xc3")
         trace = []
         current = {}
+        if physical:
+            # Use the same actor, process, controller, world and one sorted
+            # candidate as the movement worker, including its tilt probes.
+            stack.callback(put, base+0x31df418, "Q", read(base+0x31df418, "Q")[0])
+            put(base+0x31df418, "Q", db)
+            actor = physical.actor
+            phantom, world = physical.scene.phantom, physical.scene.world
+            put(phantom+0x18, "Q", read(physical.controller+0x590, "Q")[0])
+            put(physical.scene.table+0x30, "Q", stub+9)
+            candidate = read(phantom+0x1a0, "Q")[0]
+            objects = read(candidate+8, "Q")[0]
 
         def observe(u, at, size, _):
+            if physical and not physical.animating:
+                return
             r = at-base
             rcx = u.reg_read(x.UC_X86_REG_RCX)
             rdx = u.reg_read(x.UC_X86_REG_RDX)
             if r == 0x54b2ad:
                 assert read(rcx, "I")[0] in (42, 43)
-                put(actor+0x28, "I", 2)
+                put(actor+0x28, "I", read(actor+0x28, "I")[0]+1 if physical else 2)
                 put(rdx, "Q", 0 if current.get("source") == "missing" else actor)
             elif r in (0x1096df3, 0x1054529):
                 index = (rcx-objects)//256
@@ -131,6 +145,11 @@ def provider(native, characters=(CHARACTER,)):
         def prepare(spec):
             current.update(spec)
             trace.clear()
+            if physical:
+                put(read(actor+0x1f8, "Q")[0]+0x108, "I", spec["race"])
+                put(phantom+0x4c, "I", spec["filter"])
+                put(objects+0x2c, "I", spec["shapes"][0][0])
+                return
             put(actor+0x1f8, "Q", race if spec["race"] is not None else 0)
             put(race+0x108, "I", spec["race"] or 0)
             put(arena+0x4430, "Q", world if spec["world"] else 0)

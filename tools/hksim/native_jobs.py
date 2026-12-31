@@ -67,7 +67,7 @@ def actor_jobs(native, dispatch=False):
                 assert arg == 0
                 sequence.append(fn-base)
                 hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=fn, end=fn))
-        assert sequence[:4] == [0x6e50c0, 0x6e5100, "signal", "wait"]
+        assert sequence[:5] == [0x6e50c0, 0x6e5100, "signal", "wait", 0x6e5280]
         assert sequence[sequence.index(0x6e5170)-1] == "wait"
         # EBBE30 chooses EBC170 directly when worker count +CC is zero.
         native.call(0xebb1b0, handle, limit=500000 if dispatch else 50000)
@@ -176,6 +176,8 @@ class ActorJobs:
         assert get(self.feedback.high+0x1f4, "I")[0] == 0xff7fffff
         self.feedback.data["post"] = dict(initial=initial, globalFlag=global_flag,
                                           flags=get(self.actor+0x204, "I")[0])
+        if self.feedback.physical and self.feedback.physical.feet:
+            self.feedback.physical.before_animation()
         self.native.call(0x7898e0, 42, limit=1200000)
         expected = [0x67c210, 0x67c380] if self.displacement is not None else []
         assert self.trace == [0x7977b0, *expected, 0x2fdeb0]

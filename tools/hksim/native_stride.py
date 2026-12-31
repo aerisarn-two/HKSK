@@ -136,7 +136,7 @@ def run(native, scene, jumping, step, impulses, worker=None):
                 events.append(read(dst, "3f"))
             else:
                 if rva == 0x2f60c0:
-                    put(dst, "I", 123)
+                    put(dst, "I", 42 if worker and worker.feet else 123)
                     u.reg_write(x.UC_X86_REG_RAX, dst)
                 elif rva in (0x2f5860, 0x685a30):
                     u.reg_write(x.UC_X86_REG_XMM0, bits(-500 if rva == 0x2f5860 else 100))
