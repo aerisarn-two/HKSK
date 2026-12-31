@@ -95,6 +95,27 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void MoveFinishUsesTheControllerForDistanceButActorZForImmersion()
+    {
+        var actor = new MoveFinishActor(new(0, 0, 10), 80, 100, PreserveZ: true);
+        var frame = Matrix4x4.CreateTranslation(1, 0, 1);
+        var offset = new Vector3(.25f, 0, .5f);
+        var wet = ProxyMoveFinish.Publish(frame, offset, actor, true, 340);
+        Assert.True(wet.EventPosition.Z > 34);
+        Assert.Equal(10, wet.ActorPosition.Z);
+        Assert.False(wet.HitPending);
+        Assert.Equal(0, wet.Damage);
+        var dry = ProxyMoveFinish.Publish(frame, offset, actor with { WaterLevel = 79 }, true, 340, d => d);
+        Assert.InRange(dry.Damage, .31f, .33f);
+        var unloaded = ProxyMoveFinish.Publish(frame, offset, actor with { Has3D = false }, true, 340);
+        Assert.True(unloaded.HitPending);
+        Assert.Equal(actor.Position, unloaded.ActorPosition);
+        var flying = ProxyMoveFinish.Publish(frame, offset, actor with { Flies = true, WaterLevel = -10 }, true, 340);
+        Assert.False(flying.HitPending);
+        Assert.Equal(0, flying.Damage);
+    }
+
+    [Fact]
     public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

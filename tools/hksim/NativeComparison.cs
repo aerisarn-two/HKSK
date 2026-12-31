@@ -3817,6 +3817,41 @@ internal static class NativeComparison
         }
     }
 
+    private static void FinishCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            bool B(string name) => test.GetProperty(name).GetBoolean();
+            float F(string name) => test.GetProperty(name).GetSingle();
+            var frame = Matrix4x4.CreateTranslation(V(test.GetProperty("position")));
+            frame.M22 = frame.M33 = test.GetProperty("axis")[0].GetSingle();
+            frame.M23 = test.GetProperty("axis")[1].GetSingle();
+            frame.M32 = -frame.M23;
+            var actor = new MoveFinishActor(new(11, 12, 0), F("water"), 100, B("player"), B("flies"),
+                B("preserve"), B("noSim"), B("mesh"), B("cell"), B("attached"));
+            List<(string, float)> calls = [];
+            var result = ProxyMoveFinish.Publish(frame, V(test.GetProperty("offset")), actor, B("hit"), F("peak"),
+                raw =>
+                {
+                    calls.Add(("perk", raw));
+                    return test.GetProperty("override").ValueKind == JsonValueKind.Null ? raw * F("scale") : F("override");
+                });
+            if (result.Damage > 0)
+            {
+                calls.Add(("damage", result.Damage));
+                if (result.PlayerFeedback != null) calls.Add((result.PlayerFeedback, 0));
+                calls.Add(("reaction", 0));
+            }
+            if (result.EventPosition != V(test.GetProperty("event")) || result.ActorPosition != V(test.GetProperty("result")) ||
+                result.HitPending != B("pending") || !calls.SequenceEqual(test.GetProperty("effects").EnumerateArray()
+                    .Select(e => (e[0].GetString()!, e[1].GetSingle()))))
+                throw new InvalidDataException($"Move finish: {test}, managed {result}, {string.Join("; ", calls)}");
+            check("1098E20 move finish", result.EventPosition.Z, V(test.GetProperty("event")).Z, 0);
+            if (B("hit")) check("6B21B0 landing dispatch", result.HitPending ? 1 : 0, B("pending") ? 1 : 0, 0);
+        }
+    }
+
     private static void IntegrationCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -4171,6 +4206,7 @@ internal static class NativeComparison
         StepCases(data.GetProperty("steps"), Check);
         TiltCases(data.GetProperty("tilt"), Check);
         IntegrationCases(data.GetProperty("integration"), Check);
+        FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5236,7 +5272,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 558 : 536) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 560 : 538) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

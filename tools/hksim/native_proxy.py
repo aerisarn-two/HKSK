@@ -463,3 +463,135 @@ def integration(native):
         if own_tls:
             u.mem_unmap(tls, 4096)
         u.mem_unmap(arena, 0x6000)
+
+
+def finish(native):
+    """Dispatch a proxy move-finish event to a registered Actor or PlayerCharacter."""
+    from native_movement import bits
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1800000
+    gs = u.reg_read(x.UC_X86_REG_GS_BASE)
+    u.mem_map(arena, 0x6000)
+    tls = base+0x369a000
+    own_tls = not any(lo <= tls <= hi for lo, hi, _ in u.mem_regions())
+    if own_tls:
+        u.mem_map(tls, 4096)
+    hooks = []
+    saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x17c8440, 0x31df300, 0x31df418)]
+    try:
+        u.reg_write(x.UC_X86_REG_GS_BASE, arena)
+        put(arena+0x58, "QQ", arena+0x60, arena)
+        controller, proxy, phantom, actor = arena+0x1000, arena+0x2000, arena+0x2400, arena+0x3000
+        loaded, process, high, race = arena+0x4000, arena+0x4100, arena+0x4200, arena+0x4500
+        registry, table, stub = arena+0x4800, arena+0x5000, arena+0x5300
+        put(base+0x17c8440, "Q", stub)
+        u.mem_write(stub, bytes.fromhex("b8 01000000 c3"))
+        put(controller, "Q", base+0x1a89578)
+        put(controller+0x10, "Q8xI", table, 1)
+        put(table, "Q", actor+0xd8)
+        put(controller+0x330, "Q8xQ", table, proxy)
+        put(table+0x138, "Q", stub+16)
+        u.mem_write(stub+16, b"\x31\xc0\xc3")
+        put(controller+0x590, "Q", table+0x200)
+        put(table+0x210, "Q", phantom)
+        put(proxy+0x80, "Q", phantom)
+        put(phantom+0x30, "Q", phantom+0xf0)
+        put(actor+0x1a, "B", 0x3e)
+        put(actor+0x68, "Q", loaded)
+        put(loaded+0x28, "I", 16)
+        put(process+8, "Q", high)
+        put(high+0x250, "Q", controller)
+        put(actor+0x1f8, "Q", race)
+        put(base+0x31df418, "Q", registry)
+        put(registry+0x40, "Q8xI", registry+0x100, 1)
+        put(registry+0x108, "I", 123)
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def service(u, address, size, _):
+            rva = address-base
+            rcx = u.reg_read(x.UC_X86_REG_RCX)
+            rdx = u.reg_read(x.UC_X86_REG_RDX)
+            r8 = u.reg_read(x.UC_X86_REG_R8)
+            result = 0
+            if rva == 0x6b21b0:
+                assert rcx == actor+0xd8 and r8 == controller+16
+                event.append(read(rdx, "3f"))
+                return
+            if rva == 0x2f60c0:  # reference handle service
+                assert rcx == actor
+                put(rdx, "I", 123)
+                result = rdx
+            elif rva == 0x76b0b0:  # player camera mode, use loadedData
+                result = 1
+            elif rva in (0x2f5860, 0x685a30):  # water level and actor height
+                u.reg_write(x.UC_X86_REG_XMM0, bits(water if rva == 0x2f5860 else 100))
+            elif rva == 0x38cff0:
+                assert rcx == 0x3a and rdx == actor
+                raw, = read(r8, "f")
+                effects.append(("perk", raw))
+                put(r8, "f", raw*scale if override is None else override)
+            elif rva == 0x6797c0:
+                amount = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))[0]
+                effects.append(("damage", amount))
+            elif rva == 0xccb290:
+                assert r8 in (base+0x191c610, base+0x191c5f8)
+                effects.append((bytes(u.mem_read(r8, 17)).split(b"\0")[0].decode(), 0))
+            elif rva == 0x69bc90:
+                effects.append(("reaction", 0))
+            else:
+                assert rva in (0xcca610, 0xcc95d0)
+            u.reg_write(x.UC_X86_REG_RAX, result)
+            u.reg_write(x.UC_X86_REG_RIP, stub+5)
+        for rva in (0x6b21b0, 0x2f60c0, 0x76b0b0, 0x2f5860, 0x685a30, 0x38cff0, 0x6797c0,
+                    0xccb290, 0x69bc90, 0xcca610, 0xcc95d0):
+            hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+rva, end=base+rva))
+        rng = random.Random(38322)
+        for i in range(976):
+            event, effects = [], []
+            player, hit, flies = i % 2 == 0, i % 5 != 0, i % 7 == 0
+            cell, mesh, attached = i % 11 != 0, i % 13 != 0, i % 17 != 0
+            preserve, no_sim = i % 3 == 0, i % 8 == 0
+            scale = rng.choice((0, .5, 1, 2))
+            water = rng.choice((-500, 69, 70, 120))
+            peak = rng.choice((0, 299, 300, 301, 600, 601, 900, 2000, rng.uniform(0, 1200)))
+            c, s = rng.choice(((1, 0), (0, 1), (.6, -.8)))
+            offset = (.125, .25, -.5) if i % 4 else ZERO
+            position = (rng.uniform(-1, 1), rng.uniform(-1, 1), 0 if i % 4 == 0 else rng.uniform(-2, 2))
+            override = None
+            if i >= 960:
+                # Boundaries at the stock heights and adjusted player feedback threshold.
+                player = i % 2 == 0
+                hit = cell = mesh = attached = True
+                flies = preserve = no_sim = False
+                position = offset = ZERO
+                water = -500
+                peak = (600 if player else 300) + (0 if i < 962 else 1)
+                override = (-1, 0, 1, 499, 500, 500.0000305175781, 501, 999)[(i-960)//2]
+            put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, *position, 0)
+            put(controller+0xc0, "4f", *offset, 0)
+            put(controller+0x240, "f", peak)
+            put(controller+0x218, "I", (128 if hit else 0) | (0x20000 if no_sim else 0))
+            put(base+0x31df300, "Q", actor if player else 0)
+            put(actor, "Q", base+(0x19296c0 if player else 0x191b548))
+            put(actor+0xd8, "Q", base+(0x192a298 if player else 0x191c0e8))
+            put(actor+0x60, "Q", loaded if cell else 0)
+            put(loaded+0x68, "Q", loaded if mesh else 0)
+            put(actor+0xf8, "Q", process if attached else 0)
+            put(race+0x108, "I", 128 if flies else 0)
+            put(actor+0x54, "3f", 11, 12, 0)
+            put(registry+0x130, "B", preserve)
+            native.call(0x1098e20, controller)
+            assert len(event) == 1 and read(controller+0x58, "Q")[0] == 0
+            yield dict(player=player, hit=hit, flies=flies, cell=cell, mesh=mesh, attached=attached,
+                       preserve=preserve, noSim=no_sim, scale=scale, override=override, water=water, peak=peak, axis=(c, s),
+                       offset=offset, position=position, event=event[0], result=read(actor+0x54, "3f"),
+                       pending=bool(read(controller+0x218, "I")[0] & 128), effects=effects)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        for at, value in saved:
+            u.mem_write(at, value)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        if own_tls:
+            u.mem_unmap(tls, 4096)
+        u.mem_unmap(arena, 0x6000)

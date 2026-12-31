@@ -44,6 +44,13 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 13, 0x1098e90),
                                             ("bhkCharProxyController", 0x1a89578, 11, 0x1098c90),
                                             ("bhkCharProxyController", 0x1a89578, 7, 0x1098b60),
+                                            ("bhkCharProxyController", 0x1a89578, 2, 0x1098920),
+                                            ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
+                                            ("Actor", 0x191c0e8, 1, 0x6b21b0),
+                                            ("Actor", 0x191b548, 0x70, 0x2ebce0),
+                                            ("PlayerCharacter", 0x192a298, 1, 0x6b21b0),
+                                            ("PlayerCharacter", 0x19296c0, 0x70, 0x747af0),
+                                            ("PlayerCharacter", 0x19296c0, 0x71, 0x76b0b0),
                                             ("ahkpCharacterProxy", 0x1a96970, 3, 0xb9f720),
                                             ("bhkCharProxyController", 0x1a89540, 1, 0x10976a0),
                                             ("ahkpCharacterProxy", 0x1a96970, 4, 0xba04d0),
@@ -221,6 +228,11 @@ class Native:
                            (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
                            (0x1098db9, 0xb9d280), (0xb9d296, 0xb9e4e0), (0xb9f66a, 0xb65eb0),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
+                           (0x1098973, 0xaa7180), (0x10989e5, 0xb9dd80), (0x1098e79, 0x6c0470),
+                           (0x6b21f2, 0x7dd840), (0x7dd869, 0x675310), (0x7dd894, 0x54abe0),
+                           (0x7dd8b3, 0x2f0ef0), (0x6b2248, 0x1064a70), (0x6b225b, 0x6bd530),
+                           (0x6bd564, 0x685c30), (0x6bd5c4, 0x15a98ca), (0x6bd5dc, 0x38cff0),
+                           (0x6b2277, 0x6797c0), (0x6b22c9, 0xccb290),
                            (0x1067f11, 0x1051d10), (0x10ca084, 0xaa71c0), (0x1068393, 0xaa7200),
                            (0x10683a7, 0xaa7200), (0x10685f3, 0x1068740),
                            (0x1097294, 0x1063880), (0x1099a63, 0x1063880),
@@ -413,6 +425,13 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb65000, 0xb66000), (0xb3a000, 0xb3b000), (0x19f5000, 0x19f6000),
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
+                       (0x199000, 0x19b000), (0x6c0000, 0x6c1000), (0x6b2000, 0x6b3000),
+                       (0x191b000, 0x191d000), (0x1929000, 0x192b000), (0x747000, 0x748000),
+                       (0x76b000, 0x76c000), (0x2eb000, 0x2ec000), (0x7dd000, 0x7de000),
+                       (0x2f0000, 0x2f1000), (0x2e7000, 0x2e8000), (0x2f5000, 0x2f7000),
+                       (0x672000, 0x673000), (0x728000, 0x729000), (0x6bd000, 0x6be000),
+                       (0x685000, 0x686000), (0x38c000, 0x38d000), (0x679000, 0x67a000),
+                       (0x69b000, 0x69c000), (0xcc9000, 0xccc000),
                        (0x1097000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
                        (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
@@ -702,6 +721,7 @@ def collect(native, args, output):
     result["steps"] = list(native_proxy.steps(native))
     result["tilt"] = list(native_proxy.tilt(native))
     result["integration"] = list(native_proxy.integration(native))
+    result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

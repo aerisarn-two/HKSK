@@ -559,6 +559,13 @@ The outer controller calls its integration slot at `+106591C` and then
 clears the request at `+106592E`, even when `canJump` was false. A blocked
 request is not a promise to jump on a later frame.
 
+On regaining support, `InAir` sets controller bit 7 at `+10C7CF9`.
+The end-of-frame proxy callback `+1098E20` sends a
+`bhkCharacterMoveFinishEvent` containing the offset-corrected position
+in game units. The actor sink `+6B21B0` applies the position and checks
+bit 7 for fall damage. This is separate from the animation graph's
+landing events. See the [move-finish differential](../tools/hksim/README.md#publishing-a-proxy-position-to-the-actor).
+
 ## 8. Flight
 
 **FlightTakeOff, FlightCruising, FlightHovering, FlightLanding, FlightPerching,

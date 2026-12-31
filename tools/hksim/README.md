@@ -1126,8 +1126,38 @@ step's constraint edits.
 The native fixture runs the collectors, `B9F720` manifold refresh,
 Bethesda listener, repeated simplex solves and phantom position store.
 It supplies phantom queries and steep-step decisions. Multi-surface
-refresh, world broadphase updates, dynamic body impulses and conversion
-from phantom position to actor displacement remain outside this path.
+refresh, world broadphase updates and dynamic body impulses remain
+outside this path.
+
+### Publishing a proxy position to the actor
+
+[`ProxyMoveFinish.Publish`](../../src/HKSK/Simulation/ProxyMoveFinish.cs)
+models the `bhkCharacterMoveFinishEvent` sent at the end of the frame.
+Use the final phantom transform and the controller's local `+C0` offset,
+both in Havok units. Skyrim subtracts the rotated offset, then converts
+the result to game units. `EventPosition` is that position. Subtract
+the old actor position from `ActorPosition` to measure applied travel.
+
+* The registered actor sink requires 3D and a parent cell. Missing
+  either leaves position and the pending impact bit unchanged. `PreserveZ`
+  is the resolved registry flag from `54ABE0`. It retains the old actor
+  height unless the attached controller has `NoSim` set.
+* Pass the pending controller bit 7 (`Hit` on a supported air transition)
+  and peak Z in game units. An attached controller clears the bit after
+  handling the impact, even for a flying race. The fall distance uses
+  the offset-corrected **controller** Z. The immersion test uses the
+  newly applied **actor** Z. At 70% immersion or above, damage is skipped.
+* The stock thresholds are 300 game units for NPCs and 600 for the
+  player. Above threshold, supply the perk service as `adjustFallDamage`
+  (`d => d` for no adjustment). Positive adjusted damage requests a
+  reaction and, for the player, `FSTLandHardLight` through 500 or
+  `FSTLandHardHeavy` above 500.
+
+The fixture runs the event source, actor and player sink, position
+setter and damage calculation. It supplies engine services including
+reference handles, water level, actor height and perk adjustments.
+The comparison ends at requests for damage, feedback and reaction;
+it does not change health or establish delivery of `JumpLand` to a graph.
 
 ### Testing a step against a box
 
@@ -2019,6 +2049,7 @@ when `/tmp` is a RAM filesystem.
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
+| `1098E20`, `6C0470`, `6B21B0`, `7DD840`, `2F0EF0`, `6BD530` | [Move finish](native_proxy.py): 976 events, 784 pending impacts, 623 consumed. Exact event and actor positions, 169 perk calls, 133 damage requests and 50 player feedback selections. The CRT power import uses float-rounded host math. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |
