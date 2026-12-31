@@ -1,0 +1,33 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "magicbehavior.hkx",
+  "machine": "SneakMagicReadyBehavior",
+  "initial": "SneakMagicReadyStanding_MSG",
+  "variables": {
+    "iRightHandType": 9, "iLeftHandType": 0, "iSyncIdleLocomotion": 0,
+    "iSyncTurnState": 1, "i1stPerson": 0, "TurnDelta": -26
+  },
+  "variableFrames": {
+    "1": { "i1stPerson": 1 },
+    "4": { "iLeftHandType": 9 },
+    "8": { "iRightHandType": 8 },
+    "12": { "iLeftHandType": 8 },
+    "16": { "iRightHandType": 0 },
+    "20": { "iLeftHandType": 9 },
+    "24": { "iRightHandType": 9 },
+    "28": { "iLeftHandType": 0 },
+    "31": { "i1stPerson": 0 },
+    "75": { "TurnDelta": 90 },
+    "107": { "i1stPerson": 1 }
+  },
+  "events": {
+    "39": ["turnRight"], "54": ["turnStop"],
+    "76": ["turnLeft"], "89": ["turnStop"]
+  },
+  "randomState": 37,
+  "changes": [],
+  "frames": 115,
+  "hz": 30,
+  "trace": true,
+  "agent": {}
+}

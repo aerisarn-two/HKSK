@@ -491,6 +491,31 @@ Multiple slots can point to either generator. Selecting another slot
 with the same pointer preserves the active machine, including its
 current state and any transitions.
 
+An alternative may be a clip selector or a masked base clip with a
+selector override. If it bypasses a machine to reach the same controls,
+`AF14B1` retains those clocks in both directions. The outgoing machine
+finishes its update, but only the surviving paths rebuild. Compare
+machine lifetimes with clip activations: a machine can retire without
+retiring either hand. This handoff requires independent unwrapped clip
+states or clip selectors, a stable outer selection input during the
+child update and no simultaneous sharing across parent trees.
+
+[jump-magic-ready.json](cases/jump-magic-ready.json) runs the male
+`RootBehaviorGraph` through `MagicForceEquipRight` on row 91.
+`Magic_Equip_Out` reaches the linked magic graph on row 105. The
+outgoing and incoming `MLh_Idle` generators have independent clocks.
+At row 124 `i1stPerson` bypasses `MagicReadyIdleTurnBehavior` without
+restarting the left hand. The right hand joins at row 132. On row 141
+the machine reenters with the two hands at 0.3 and 1.2 s. The next
+bypass and return (150 and 160) also preserve both controls. These
+are supplied graph words, not camera changes observed in a scene.
+
+[sneak-ready-turn.json](cases/sneak-ready-turn.json) starts at
+`SneakMagicReadyBehavior` in `magicbehavior.hkx`. `Sneak_Idle` survives
+the switch to a masked hand selector and back (rows 2 and 32). With
+`TurnDelta` −26 and +90, the right and left turns start on rows 40
+and 77. The mask returns on row 108 with `Sneak_Idle` at 0.6333 s.
+
 [magic-standing.json](cases/magic-standing.json) exercises a different
 layout under `MagicForceEquipStanding_MSG`. The shield arm has a
 two-clip base followed by **two descriptors for one machine**. The first
@@ -1687,6 +1712,7 @@ when `/tmp` is a RAM filesystem.
 | `B1B81D`, `ACE230`, `AF3790`, `AF7C22` | [Live machine re-entry](native_nested.py): 444 schedules, 11,040 steps, 15,408 clocks and visitor entries, 15,960 clip updates, 4,120 effect updates, 23,472 deliveries, 38,328 ordered output writes, 298 consumed indices and 1,697 echo records. Includes both queue passes, simultaneous changes at three levels, and one shared control under two blenders. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
+| `ACE720`, `AF14B1`, `58510`, `C41730` | [Machine and hand selectors](native_nested.py): 672 schedules, 18,480 steps, 30,808 clocks and visitor entries, 32,500 clip updates, 8,556 effect updates, 30,960 deliveries, 26,960 machine updates, 2,356 lifecycle calls, 336 forced entries and 58,632 ordered writes. Includes masked overrides, shared base controls, two-hand transfers and retiring effects. Peak pose X error 4.77e−7. |
 | `ACE720`, `AF14B1`, `C41730` | [Repeated machine descriptors](native_nested.py): 224 schedules, 6,272 steps, 12,216 clocks and visitor entries, 12,864 clip updates, 2,872 effect updates, 10,680 deliveries, 864 lifecycle calls, 112 forced indices and 19,232 ordered writes. Peak pose X error 4.77e−7. Includes a bound zero-to-one weight, one- and two-clip bases, and a shared selector alternative. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |

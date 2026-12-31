@@ -418,7 +418,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         probe = install(native, graph, states, nested, tracks)
         if "parallel" in nested:
             # MachineWords owns the first six output words.
-            words = probe.modifier.words+24 if nested["parallel"].get("selector") else None
+            config = nested["parallel"]
+            words = probe.modifier.words+24 if config.get("selector") or "hands" in config else None
     if overlays:
         from native_sparse import EffectProbe
         probe = EffectProbe(tracks, graph, clips, overlays)

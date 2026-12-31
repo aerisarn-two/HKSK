@@ -645,13 +645,18 @@ public sealed partial class BlenderPlayer
         if (owner is { ActiveTransitions: 0, DestinationTree: { } old } &&
             machines is [var arm] && TransfersMachine(old, root))
             arm.TakeOver(old);
-        return new(top, modifiers, machines.ToArray(), owner) { SavedRoot = root };
+        bool transfer = root is hkbManualSelectorGenerator manual && machines.Count == 1 &&
+            manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
+            targetMachine!.m_states.Any(s =>
+                s.m_generator is hkbClipGenerator or hkbManualSelectorGenerator && seen.Contains(s.m_generator));
+        return new(top, modifiers, machines.ToArray(), owner, transfer) { SavedRoot = root };
     }
 
     private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
-        MachineArm[]? machineArms = null, MotionPlayer? owner = null)
+        MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false)
     {
         this.root = root;
+        TransfersControls = transfersControls;
         createModifiers = modifiers;
         arms = machineArms ?? [];
         List<int> indices = [];
@@ -1131,7 +1136,8 @@ public sealed partial class BlenderPlayer
         if (node is MachineArm machine)
         {
             var player = machine.Live!.Player;
-            if (player.Rig != rig || player.ActiveLeaves.Intersect(leaves.Select(l => l.Clip)).Any())
+            var other = TransfersControls ? active.OfType<Leaf>().Select(l => l.Clip) : Clips;
+            if (player.Rig != rig || player.ActiveLeaves.Intersect(other).Any())
                 throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
             var frame = player.Snapshot();
             if (!machine.Borrowed)
@@ -1342,6 +1348,12 @@ public sealed partial class BlenderPlayer
     internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events,
         SharedLeaves? shared = null, bool advance = true, Action<MotionClip, bool>? activation = null)
     {
+        Reconcile(order, shared, activation);
+        return Current = Publish(frameTime, order, events, advance);
+    }
+
+    private void Reconcile(List<BlenderOperation> order, SharedLeaves? shared, Action<MotionClip, bool>? activation)
+    {
         List<Node> next = [];
         Rebuild(root, next, order, shared);
         if (MachineLast && activation != null)
@@ -1368,7 +1380,6 @@ public sealed partial class BlenderPlayer
                 throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
         }
         shared?.Include(this);
-        return Current = Publish(frameTime, order, events, advance);
     }
 
     internal void Join(SharedLeaves shared)
@@ -1402,7 +1413,8 @@ public sealed partial class BlenderPlayer
         return generateModifiers ? root.Controls : default;
     }
 
-    private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events, bool advance = true)
+    private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events,
+        bool advance = true, bool restoreDelta = false)
     {
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
@@ -1413,9 +1425,9 @@ public sealed partial class BlenderPlayer
         if (advance)
         {
             trajectory = MotionClip.Matrix(delta) * trajectory;
-            LastDelta = delta;
             time += frameTime;
         }
+        if (advance || restoreDelta) LastDelta = delta;
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events, pose.Valid) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
         int[] Changed(BlenderAction action) => order.Where(o => o.Action == action && o.Index >= 0)

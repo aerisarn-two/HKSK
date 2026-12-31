@@ -989,6 +989,43 @@ public sealed class MotionPlayer
 
     internal void DeactivateAll() => Deactivate(layers.Count);
 
+    internal void SaveSelectorControls(Dictionary<MotionClip, BlenderPlayer.CarriedControl> previous)
+    {
+        for (int i = layers.Count-1; i >= 0; i--)
+        {
+            var layer = layers[i];
+            if (layer.Borrowed || layer.RepeatedBy != null || layer.Modifiers != null || layer.Sync != null)
+                throw new NotSupportedException("Expected unwrapped independent selector states.");
+            if (layer.Tree is { SavedRoot: hkbManualSelectorGenerator selector } tree && ActiveGenerators.SelectsClips(selector))
+                tree.SaveControls(previous);
+            else if (layer.Leaf is { } clip && layer.Inputs == null)
+                previous.Add(clip, new(layer.Clock!, clip.Travel(layer.Before, layer.Time,
+                    layer.Clock!.Cycles - layer.BeforeCycles), layer.Speed));
+            else throw new NotSupportedException("A selector can retain direct clips or clip selectors only.");
+        }
+    }
+
+    internal void RestoreSelectorControls(Dictionary<MotionClip, BlenderPlayer.CarriedControl> previous)
+    {
+        var layer = layers.Single();
+        if (layer.Modifiers != null)
+            throw new NotSupportedException("Expected an unwrapped selector destination.");
+        if (layer.Tree is { SavedRoot: hkbManualSelectorGenerator selector } tree && ActiveGenerators.SelectsClips(selector))
+        {
+            tree.RestoreControls(previous, publish: true);
+            LastDelta = tree.LastDelta;
+        }
+        else if (layer.Leaf is { } clip && layer.Inputs == null)
+        {
+            if (!previous.TryGetValue(clip, out var control)) return;
+            layer.Clock = control.Clock;
+            layer.Time = control.Clock.Local;
+            layer.Speed = control.Speed;
+            LastDelta = control.Delta;
+        }
+        else throw new NotSupportedException("A selector can enter direct clips or clip selectors only.");
+    }
+
     // The parent blender has not yet read its parameter when its child
     // updates. If the arm disappears, B2A21E retires the entire old list
     // destination first, including effects that completed on this step.
@@ -1341,7 +1378,8 @@ public sealed class MotionPlayer
                 }
                 // AF1732: the old blender is the last parent even though
                 // the new one owns the single update record and its delta.
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, childMuted, retiringBranch || i < retire,
+                bool leaving = !retiringBranch && i >= retire && layer.Tree?.LeavingSelectedMachine() == true;
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, childMuted, retiringBranch || i < retire || leaving,
                     updates, CueRaised, deferRetirement: layer.Tree != null,
                     overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1]);
                 events.AddRange(pose.Crossings);
@@ -1390,6 +1428,8 @@ public sealed class MotionPlayer
         {
             var work = deferred[i];
             var old = work.Owner.Machines;
+            if (work.Owner.FinishHandoff(frameTime ?? (float)dt, work.Order, work.Events, shared, ActivationChanged))
+                continue;
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
             if (old != work.Owner.Machines)
                 foreach (var arm in work.Owner.Machines) NotifyInitial(arm.Player.layers[^1]);

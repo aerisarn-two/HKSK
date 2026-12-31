@@ -1,0 +1,29 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "RootBehaviorGraph",
+  "initial": "Default_Behavior",
+  "variables": {
+    "currentDefaultState": 10, "iRightHandType": 1, "iLeftHandType": 0,
+    "iSyncIdleLocomotion": 0, "iSyncTurnState": 1, "i1stPerson": 0,
+    "IsFirstPerson": 0, "iRightHandEquipped": 12
+  },
+  "events": {
+    "54": ["JumpStandingStart"],
+    "90": ["MagicForceEquipRight"]
+  },
+  "variableFrames": {
+    "90": { "iLeftHandType": 9 },
+    "123": { "i1stPerson": 1 },
+    "131": { "iRightHandType": 9 },
+    "140": { "i1stPerson": 0 },
+    "149": { "i1stPerson": 1 },
+    "159": { "i1stPerson": 0 }
+  },
+  "randomState": 12345,
+  "changes": [],
+  "frames": 180,
+  "hz": 30,
+  "agent": {},
+  "trace": true
+}

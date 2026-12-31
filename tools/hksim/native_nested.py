@@ -255,15 +255,19 @@ class ParallelJob(MachineWords):
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.transfer = config.get("transfer")
         put = native.movement.put
-        if config.get("selector"):
-            # Slot 6 is an input. Keep it outside the six output hooks.
-            put(0x13f318, "II", 7, 7)
-            put(graph+0x628, "II", 7, 7)
-            put(0x13f500+6*6+4, "B", 4)
-            table = 0x13fa00
-            put(blend+16, "Q", table)
+        selectors = [blend] if config.get("selector") else []
+        if "hands" in config:
+            selectors += [0x13ac20, 0x13ae00]
+        for i, node in enumerate(selectors):
+            # Inputs follow the six machine output words.
+            slot = 6+i
+            put(0x13f318, "II", slot+1, slot+1)
+            put(graph+0x628, "II", slot+1, slot+1)
+            put(0x13f500+6*slot+4, "B", 4)
+            table = 0x13fa00+i*256
+            put(node+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
-            put(table+80, "iiiibBBBB", 0x59, 0, 0, 6, -1, 0, 3, 4, 0)
+            put(table+80, "iiiibBBBB", 0x59, 0, 0, slot, -1, 0, 3, 4, 0)
             if "repeated" in config:
                 # The first machine descriptor copies a REAL weight. The
                 # other always keeps the same machine in the active set.
@@ -457,8 +461,33 @@ def install(native, graph, states, spec, tracks):
             if not mixed:
                 machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
             put(child+16, "Q", 0)
+            other = states[3] if mixed else GRAND
+            if "hands" in config:
+                from native_tree import selector_node
+                from native_switch import install as switch_node
+                outer, inner = 0x13ac20, 0x13ae00
+                native.u.mem_write(outer, bytes(896))
+                selector_node(native, outer, [states[3], inner, inner])
+                selector_node(native, inner, [states[4], states[3]])
+                other = outer
+                if config["hands"] == "dual":
+                    switch = 0x13b800
+                    native.u.mem_write(switch, bytes(512))
+                    switch_node(native, switch, [states[3], inner], [[.25]])
+                    put(switch+0x28, "Q", 1)
+                    put(switch+0x30, "Q", 1)
+                    put(outer+264, "Q", switch)
+                if config["hands"] in ("shared", "dual"):
+                    put(CHILD+0x258, "Q", outer)
+                elif config["hands"] == "sharedBase":
+                    put(CHILD+0x258, "Q", states[4])
+                if config["hands"] in ("masked", "sharedBase"):
+                    other = 0x13b800
+                    native.u.mem_write(other, bytes(512))
+                    switch_node(native, other, [states[4], outer], [[.25]])
+                    put(other+0x28, "Q", 1)
+                    put(other+0x30, "Q", 1)
             if selector:
-                other = states[3] if mixed else GRAND
                 if "overlay" in config:
                     from native_switch import install as switch_node
                     other = 0x13b800
@@ -485,7 +514,7 @@ def install(native, graph, states, spec, tracks):
             elif "switch" in config:
                 from native_switch import install as switch_node
                 native.u.mem_write(child+0x48, bytes(0x240))
-                switch_node(native, child, [CHILD, states[3] if mixed else GRAND], [[config["switch"]]])
+                switch_node(native, child, [CHILD, other], [[config["switch"]]])
                 put(child+0x30, "Q", 1)
             else:
                 put(child+0x58, "h", config["master"])
@@ -1322,7 +1351,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False, overlay=False, repeated=False):
+def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -1346,6 +1375,11 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False):
             tree["groups"] = [[1, 3, 3, 1] if not initial else [3, 1, 1, 3]]
             slots = [0]*4 + [3]*2 + [1]*4 + [2]*2 + [0]*4 + [3]*4 + [1]*8
             frames = [(events.get(i, []), dt, [slot]) for i, slot in enumerate(slots)]
+            if hands:
+                config["hands"] = hands
+                for i, (_, _, values) in enumerate(frames):
+                    values.extend([1 if hands == "dual" and i in (5, 6, 11, 12, 19, 20) else (i//2)%3,
+                                   0 if hands == "dual" else (i//3)%2])
             if repeated:
                 config["masks"] = [1, .75, .25] if markers else [.5, 1, 0]
                 config["repeated"] = bool(initial)
@@ -1357,7 +1391,8 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False):
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
 
 
-def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False):
+def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
+                  hands=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1401,6 +1436,11 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             if simultaneous:
                 events[10] = [16]
         frames = [(events.get(i, []), dt, []) for i in range(25)]
+        if hands:
+            assert switch and mixed
+            spec["parallel"]["hands"] = "override"
+            for i, (_, _, values) in enumerate(frames):
+                values.extend([(i//2)%3, (i//3)%2])
         # At 30 Hz the second event precedes retirement of the first fade.
         if latch:
             for clone, flags in itertools.product((False, True), (0, 2)):

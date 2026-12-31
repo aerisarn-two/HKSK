@@ -441,6 +441,8 @@ internal static class NativeComparison
             bool sharedOverlay = nested && hierarchy.TryGetProperty("sharedOverlay", out _);
             bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             bool repeatedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("repeated", out _);
+            string? hands = parallel && hierarchy.GetProperty("parallel").TryGetProperty("hands", out var handLayout)
+                ? handLayout.GetString() : null;
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             JsonElement childPayloads = default;
             bool linkedNotifications = nested && hierarchy.TryGetProperty("payloads", out childPayloads);
@@ -909,16 +911,18 @@ internal static class NativeComparison
                 }
                 if (outputWords)
                 {
+                    List<string> wordNames = ["active", "state", "childActive", "childState"];
+                    if (parallel) wordNames.AddRange(["secondActive", "secondState"]);
+                    else wordNames.Add("start");
+                    if (selectedMachine) wordNames.Add("slot");
+                    if (repeatedMachine) wordNames.Add("weight");
+                    if (hands != null) wordNames.AddRange(["outer", "inner"]);
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
                         m_data = new()
                         {
-                            m_stringData = new() { m_variableNames = repeatedMachine ?
-                                ["active", "state", "childActive", "childState", "secondActive", "secondState", "slot", "weight"] : selectedMachine ?
-                                ["active", "state", "childActive", "childState", "secondActive", "secondState", "slot"] : parallel ?
-                                ["active", "state", "childActive", "childState", "secondActive", "secondState"] :
-                                ["active", "state", "childActive", "childState", "start"] },
-                            m_variableInfos = parallel ? Enumerable.Range(0, repeatedMachine ? 8 : selectedMachine ? 7 : 6).Select(k =>
+                            m_stringData = new() { m_variableNames = wordNames },
+                            m_variableInfos = parallel ? Enumerable.Range(0, wordNames.Count).Select(k =>
                                 new hkbVariableInfo { m_type = (sbyte)(k >= 6 ? 4 : k % 2 * 3) }).ToArray() :
                                 [new() { m_type = 0 }, new() { m_type = 3 }, new() { m_type = 0 },
                                 new() { m_type = 3 }, new() { m_type = 3 }]
@@ -969,12 +973,41 @@ internal static class NativeComparison
                             m_ChildrenA = [new() { m_pGenerator = layer,
                                 m_spBoneWeight = new() { m_boneWeights = [config.GetProperty(key).GetSingle()] } }]
                         };
-                        if (switchMachines) graph.m_states[1].m_generator = Overlay(mixedSwitch ? nodes[3] : other, "switch");
+                        hkbGenerator hand = nodes[3];
+                        if (hands != null)
+                        {
+                            hkbManualSelectorGenerator Select(int slot, params hkbGenerator[] arms) => new()
+                            {
+                                m_generators = arms, m_variableBindingSet = new()
+                                {
+                                    m_indexOfBindingToEnable = -1,
+                                    m_bindings = [new() { m_memberPath = "selectedGeneratorIndex",
+                                        m_variableIndex = slot, m_bitIndex = -1 }]
+                                }
+                            };
+                            int firstSlot = selectedMachine ? 7 : 6;
+                            var innerSelector = Select(firstSlot+1, nodes[4], nodes[3]);
+                            hkbGenerator secondSlot = hands == "dual" ? new BSBoneSwitchGenerator
+                            {
+                                m_userData = 1, m_pDefaultGenerator = nodes[3],
+                                m_ChildrenA = [new() { m_pGenerator = innerSelector, m_spBoneWeight = new() { m_boneWeights = [.25f] } }]
+                            } : innerSelector;
+                            hand = Select(firstSlot, nodes[3], secondSlot, innerSelector);
+                            if (hands is "shared" or "dual") child.m_states[0].m_generator = hand;
+                            if (hands == "sharedBase") child.m_states[0].m_generator = nodes[4];
+                            if (hands is "masked" or "sharedBase")
+                                hand = new BSBoneSwitchGenerator
+                                {
+                                    m_userData = 1, m_pDefaultGenerator = nodes[4],
+                                    m_ChildrenA = [new() { m_pGenerator = hand, m_spBoneWeight = new() { m_boneWeights = [.25f] } }]
+                                };
+                        }
+                        if (switchMachines) graph.m_states[1].m_generator = Overlay(mixedSwitch ? hand : other, "switch");
                         else if (selectedMachine)
                         {
                             var selector = (hkbManualSelectorGenerator)states[1];
                             selector.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
-                            hkbGenerator alternative = selectedOverlay ? Overlay(nodes[3], "overlay") : nodes[3];
+                            hkbGenerator alternative = selectedOverlay ? Overlay(nodes[3], "overlay") : hand;
                             hkbGenerator primary = child;
                             if (repeatedMachine)
                             {
@@ -1305,10 +1338,9 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
-                else if (selectedMachine)
+                else if (selectedMachine || hands != null)
                 {
-                    variables.Set(6, frame[2][0].GetSingle());
-                    if (repeatedMachine) variables.Set(7, frame[2][1].GetSingle());
+                    for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
                 else if (bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
@@ -1483,7 +1515,8 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, machineCopies.Count(), 0);
-                        if (parallel) check(repeatedMachine ? "65198 repeated machine pose" :
+                        if (parallel) check(hands != null ? "65198 machine selector pose" :
+                            repeatedMachine ? "65198 repeated machine pose" :
                             transfer != null ? "65198 transferred machine pose" : mixedBlend ? "65198 mixed blender pose" :
                             switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
                             selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
@@ -1553,7 +1586,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
-                        repeatedMachine ? "58510 repeated machine" :
+                        hands != null ? $"58510 machine selector {hands}" : repeatedMachine ? "58510 repeated machine" :
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
                         directDefault ? "58510 switch direct default" :
@@ -3779,6 +3812,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("repeatedMachines"), rig, Check);
+        Graphs(data.GetProperty("machineHands"), rig, Check);
         Graphs(data.GetProperty("switchDirect"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
@@ -4733,7 +4767,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 512 : 490) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 519 : 497) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

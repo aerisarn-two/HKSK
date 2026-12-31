@@ -109,8 +109,10 @@ public static class ActiveGenerators
             {
                 foreach (var arm in s.m_generators) pending.Push(arm);
             }
-            else if (next is not (hkbClipGenerator or BSBoneSwitchGenerator { m_pDefaultGenerator: hkbClipGenerator,
-                         m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] }) && !SwitchesSelectors(next)) return false;
+            else if (next is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbClipGenerator,
+                         m_ChildrenA: [{ m_pGenerator: var arm }] } && arm is hkbClipGenerator or hkbManualSelectorGenerator)
+                pending.Push(arm);
+            else if (next is not hkbClipGenerator && !SwitchesSelectors(next)) return false;
         }
         return true;
     }
@@ -122,7 +124,8 @@ public static class ActiveGenerators
 
     internal static hkbStateMachine? OverlayBasis(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
-            m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] } ? basis : null;
+            m_ChildrenA: [{ m_pGenerator: var arm }] } &&
+        (arm is hkbClipGenerator || SelectsClips(arm)) ? basis : null;
 
     // Two descriptors apply different masks to the same machine. The
     // second one is permanently active, even when the first weight is zero.
@@ -165,14 +168,17 @@ public static class ActiveGenerators
                 OverlayBasis(overlay) is { } common && selector.m_generators.Any(g => ReferenceEquals(g, common)) &&
                 selector.m_generators.All(g => ReferenceEquals(g, common) || ReferenceEquals(g, overlay)))
                 return common;
-            // Repeated slots can alias either a single machine or a single clip.
+            // Repeated slots can alias the machine or the same clip-only
+            // hand selection, with or without a masked base clip.
             hkbStateMachine? machine = null;
-            hkbClipGenerator? clip = null;
-            foreach (var arm in selector.m_generators)
-                if (arm is hkbStateMachine m && (machine == null || ReferenceEquals(machine, m))) machine = m;
-                else if (arm is hkbClipGenerator c && (clip == null || ReferenceEquals(clip, c))) clip = c;
+            hkbGenerator? alternative = null;
+            foreach (var arm in selector.m_generators.Distinct())
+                if (arm is hkbStateMachine m && machine == null) machine = m;
+                else if (alternative == null && (arm is hkbClipGenerator || SelectsClips(arm) ||
+                    arm is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbClipGenerator,
+                        m_ChildrenA: [{ m_pGenerator: var layer }] } && SelectsClips(layer))) alternative = arm;
                 else return null;
-            return clip == null ? null : machine;
+            return alternative == null ? null : machine;
         }
         HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
         while (Unwrap(node) is hkbBlenderGenerator

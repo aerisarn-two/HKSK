@@ -807,6 +807,9 @@ def collect(native, args, output):
     result["switchPaths"] = list(native_switch.paths(native))
     result["selectorSwitches"] = list(native_switch.paths(native, nested=True))
     result["repeatedMachines"] = list(selected_machines(native, mixed=True, repeated=True))
+    result["machineHands"] = list(parallel_arms(native, mixed=True, switch=True, hands=True))
+    for layout in ("selected", "masked", "shared", "sharedBase", "dual"):
+        result["machineHands"].extend(selected_machines(native, mixed=True, hands=layout))
     import native_selectors
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))

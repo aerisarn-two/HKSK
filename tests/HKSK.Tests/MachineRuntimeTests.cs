@@ -473,6 +473,54 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void BypassingAndReenteringTheTurnMachinePreservesBothHandControls()
+    {
+        var root = Machine();
+        var turn = Machine();
+        var left = new hkbClipGenerator { m_name = "left" };
+        var right = new hkbClipGenerator { m_name = "right" };
+        var hands = new hkbManualSelectorGenerator
+        {
+            m_generators = [new BSBoneSwitchGenerator
+            {
+                m_pDefaultGenerator = right,
+                m_ChildrenA = [new() { m_pGenerator = left, m_spBoneWeight = new() { m_boneWeights = [1] } }]
+            }]
+        };
+        turn.m_states[0].m_generator = hands;
+        root.m_states[0].m_generator = new hkbManualSelectorGenerator
+        {
+            m_generators = [turn, hands],
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex", m_variableIndex = 0 }]
+            }
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("slot", 0f));
+        var player = new MachinePlayer(root, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, new(Vector3.UnitX, Quaternion.Identity, Vector3.One)]
+        }, rate: g == left ? 2 : 1, cues: g == left ? [new("42", .625)] : []), int.Parse);
+        player.Step(.125f, []);
+        foreach (int slot in new[] { 1, 0 })
+        {
+            words.Set(0, (float)slot);
+            var step = player.Step(.125f, [], predictionOffset: 0);
+            Assert.Equal(slot == 0, Assert.Single(step.NestedLifetimes).Entering);
+            Assert.Empty(step.Activated);
+            Assert.Empty(step.Deactivated);
+            Assert.Equal(["right", "left"], step.ClipUpdates.Select(u => u.Clip));
+            Assert.Equal([1f, 0f], step.Entries.Select(e => e.Motion.Weight));
+            Assert.Equal(slot == 1 ? .5f : .75f, step.Pose.Local[0].Translation.X);
+            Assert.Equal(slot == 0, step.After.Any(e => e.EventId == 42));
+        }
+        Assert.Equal([.375f, .75f], player.ActiveControls.Select(c => c.Elapsed));
+    }
+
+    [Fact]
     public void AContinuingMachineKeepsItsForcedIndexUntilBlendReentry()
     {
         var root = Machine(

@@ -116,9 +116,9 @@ public sealed class BlenderBindings
         }
     }
 
-    internal ManualSelection Select(hkbManualSelectorGenerator node, List<BlenderOperation> order)
+    internal ManualSelection Select(hkbManualSelectorGenerator node, List<BlenderOperation>? order)
     {
-        if (copies.Count != 0) order.Add(new(BlenderAction.Copy, copies[0].Index));
+        if (copies.Count != 0) order?.Add(new(BlenderAction.Copy, copies[0].Index));
         return ManualSelection.Read(node, variables);
     }
 
