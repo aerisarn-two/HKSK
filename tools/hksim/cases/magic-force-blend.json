@@ -1,0 +1,24 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "subtree": true,
+  "initial": "MagicForceEquipBlend",
+  "variables": { "fMagicForceEquipBlendValue": 1, "iRightHandType": 1 },
+  "variableFrames": {
+    "3": { "fMagicForceEquipBlendValue": 0.75 },
+    "6": { "fMagicForceEquipBlendValue": 0.25 },
+    "9": { "fMagicForceEquipBlendValue": 0 },
+    "12": { "fMagicForceEquipBlendValue": -0.5 },
+    "15": { "iRightHandType": 8 },
+    "18": { "fMagicForceEquipBlendValue": -1 },
+    "21": { "iRightHandType": 0 },
+    "24": { "fMagicForceEquipBlendValue": -0.25 },
+    "27": { "fMagicForceEquipBlendValue": 0 },
+    "30": { "fMagicForceEquipBlendValue": 1 }
+  },
+  "changes": [],
+  "frames": 36,
+  "hz": 30,
+  "trace": true,
+  "agent": {}
+}

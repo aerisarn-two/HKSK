@@ -53,9 +53,11 @@ public sealed class BlenderBindings
         {
             Add(bones, -1);
             clipCopies = new List<(int, string)>[bones.m_ChildrenA.Count + 1];
+            Masks = new float[]?[clipCopies.Length];
             for (int i = 0; i < clipCopies.Length; i++)
             {
                 clipCopies[i] = [];
+                if (i > 0) Masks[i] = BoneSwitch.Mask(bones.m_ChildrenA[i-1], variables, properties);
                 if ((i == 0 ? bones.m_pDefaultGenerator : bones.m_ChildrenA[i-1].m_pGenerator) is hkbClipGenerator clip)
                     Clip(clip, i);
             }

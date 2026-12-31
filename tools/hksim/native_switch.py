@@ -67,3 +67,43 @@ def trees(native):
         overlays = [(False, [0, 2] if sparse and i%2 == sparse%2 else [0, 1, 2, 3]) for i in range(n)]
         yield tree_steps(native, specs, [list(range(n))], [0], values(0),
                          [(values(i), dt) for i in range(24)], overlays=overlays, switch=masks)
+
+
+def paths(native):
+    """Unshared and shared controls through independent switches and parametric ladders."""
+    from native_tree import tree_steps
+    # S: switch, M: manual selector, P: parametric blender, B: fixed blender.
+    layouts = [
+        ("SM", [[0, -2], [1, 2, 1]]),
+        ("MS", [[0, -2, 2, -2], [0, 1]]),
+        ("BSS", [[-2, -3], [0, 1], [1, 0]]),
+        ("MSS", [[-2, -3, 0], [0, 1], [2, 0]]),
+        ("PS", [[-2, 0], [0, 1]]),
+        ("PS", [[0, -2], [0, 1]]),
+        ("PSSM", [[-2, 0, -3], [0, 1], [0, -4], [2, 2, 3]]),
+        ("PMS", [[-2, -3], [0, 1, 2], [0, 1]]),
+        ("SB", [[0, -2], [1, 0]]),
+        ("PB", [[0, -2], [0, 1]]),
+        ("MSP", [[-2, -3, 0], [0, 1], [-2, 0]]),
+        ("PS", [[-2, -2, 0], [0, 1]]),
+        ("BSP", [[-2, -3], [0, 1], [2, -2]]),
+        ("BSM", [[-2, -3], [0, 1], [-2, 2, 1]])]
+    for (layout, groups), dt, sparse, reverse, skip in itertools.product(
+            layouts, (1/30, .125), (False, True), (False, True), (False, True)):
+        n = max(max(g) for g in groups)+1
+        specs = [(d, 1, [(0, .125), (1, d*.7)]) for d in (.5, .625, .875, 1)[:n]]
+        masks = [[0, 1, .5, 0], [1, 0, 0, .25]]
+        switches = [dict(mask=masks[i%2], skip=skip) if c == "S" else None for i, c in enumerate(layout)]
+        keys = [[1-j if reverse else j for j in range(len(g))] if c == "P" else None
+                for c, g in zip(layout, groups)]
+        def values(i):
+            seq = [0, .25, .75, 1, 1, 1.5, 2, 1.25, 1, 0, .5, 2, 0]
+            at = seq[i%len(seq)]
+            return ([(1-at if reverse else at) if c == "P" else (i//2)%len(g) if c == "M" else 0
+                     for c, g in zip(layout, groups)],
+                    [.75+i%3*.25, 1.25-i%2*.5, .8, 1.2][:n], [.025*(i%4), .125, 0, .25][:n])
+        bindings = [[0, 2], [1, 2, 3], [0, 1], [2, 3]] if sparse else [[0, 1, 2, 3]]*4
+        yield tree_steps(native, specs, groups, [16 if c == "P" else 0 for c in layout], values(0),
+                         [(values(i), dt) for i in range(1, 27)], [3 if c == "M" else None for c in layout],
+                         loop=not reverse, overlays=[(False, mapping) for mapping in bindings[:n]],
+                         masks=[[None, masks[0]] if c == "B" else None for c in layout], switches=switches, keys=keys)

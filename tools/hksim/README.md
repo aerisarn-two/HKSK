@@ -1137,8 +1137,9 @@ with a null descriptor mask and obtains four bones from `HeadPartsBlend`.
 The stock differential checks both cases and `RightArm` across 273
 snapshots, 546 clocks, 15 deliveries and 21,749 exact published locals.
 
-`BSBoneSwitchGenerator` supports distinct normal clips, with a default
-and ordered overrides. A positive mask entry replaces translation and
+`BSBoneSwitchGenerator` supports normal clips, with a default and
+ordered overrides. A single override can also be a manual selector of
+clips or a fixed independent two-clip blend. A positive mask entry replaces translation and
 rotation if the override has that bone. The last such write wins, even
 at 0.001. Scale stays in the default buffer, including when a previously
 invalid slot becomes valid. Missing and short masks skip the entire
@@ -1148,6 +1149,16 @@ their incoming pose weight, but only the default contributes movement.
 `ACBF23` skips the switch update when `userData & 1` is set; otherwise
 the first update (`AD21E0`) sets it. All 69 switches in the stock
 character behaviors already have this bit set.
+
+[magic-force-blend.json](cases/magic-force-blend.json) isolates
+`MagicForceEquipBlend` from `0_master.hkx` on the male rig. Its
+independent parametric keys run from 1 to −1. Both switches and the
+direct middle arm share `MRh_and_MLh_ForceEquip`. At row 7 it contributes
+twice to the pose (0.25 and 0.75) with one update. The next movement
+request sees only the first path, at weight 0.25. `weaponDraw` arrives
+once on row 11 and `Magic_Equip_Out` once on row 15. The override selector
+changes to `StaffRight_Idle` at row 16 and back to `MRh_Idle` at row 22.
+This tests the saved blend, not entry through the outer equip machine.
 
 [sneak-equip-switch.json](cases/sneak-equip-switch.json) resolves the
 saved `spBoneWeight` property by name: behavior slot 5 → `LeftArm` →
@@ -1644,6 +1655,7 @@ when `/tmp` is a RAM filesystem.
 | `BBAEB0`, `BBAF10`, `BBB160` | [One-shot assignments](native_evaluate.py): 96 schedules, 2,496 steps, 128 initial and 1,472 subsequent ordered writes exact. Entry only, exit only, paired, direct and listed, in-place and cloned. Includes 88 steps with multiple private calls. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
+| `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |
 | `63118`, `ACDD80` | [Stock left-hand equip](native_saved_blender.py): 91 snapshots, 182 clocks, 4 deliveries and 9,009 exact published local transforms. The native fixture supplies the resolved mask from the character file. Managed replay loads the original descriptor binding. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |

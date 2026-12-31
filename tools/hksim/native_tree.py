@@ -38,7 +38,7 @@ def selector_binding(put, arena, index, kind):
 
 
 def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False,
-               masters=None, cyclic=None, switch=None, masks=None):
+               masters=None, cyclic=None, switch=None, masks=None, switches=None, keys=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -59,15 +59,24 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     graph_nodes(native, graph, [root], clips, [0]*len(clips), loop, specs, cues, True)
     assets = overlay_assets(put, overlays) if overlays else []
     world = []
-    assert len(groups) == len(flags) <= 3
+    assert len(groups) == len(flags) <= 4
+    switch_nodes = {blends[i]: s for i, s in enumerate(switches or []) if s}
     kinds = selectors or [None]*len(groups)
     for i, (node, children) in enumerate(zip(blends, groups)):
         n = len(children)
-        if switch:
+        if switch or node in switch_nodes:
             from native_switch import install
-            assert len(groups) == 1
-            install(native, node, clips, switch)
-            put(node+0x30, "Q", int(len(clips) == 3))
+            if switch:
+                assert len(groups) == 1
+                install(native, node, clips, switch)
+                put(node+0x30, "Q", int(len(clips) == 3))
+            else:
+                assert n == 2
+                install(native, node, [nodes[c] for c in children], [switches[i]["mask"]])
+                # The synthetic mask has no bindings. Mark the descriptor
+                # cache ready as on the ordinary blender above.
+                put(node+0x28, "B", 1)
+                put(node+0x30, "Q", int(switches[i]["skip"]))
             world.append([1]*n)
             continue
         if kinds[i] is not None:
@@ -94,6 +103,11 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     for i, kind in enumerate(kinds):
         if kind is not None:
             selector_binding(put, 0x139000, i, kind)
+        elif blends[i] in switch_nodes:
+            put(blends[i]+16, "Q", 0)
+        elif keys and keys[i]:
+            for j, key in enumerate(keys[i]):
+                put(blends[i]+384+128*j+64, "f", key)
         elif masks:
             # Keep clip and selector input copies live. Fixed blenders
             # have no blendParameter binding and each edge owns its mask.
@@ -118,7 +132,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
              0xb01990: "Update", 0xae8210: "Update", 0xae90a0: "Seek",
              0xb01b00: "Deactivate", 0xae85b0: "Deactivate", 0xacfc70: "Event"}
     log, events = [], []
-    if switch:
+    if switch or switch_nodes:
         calls[0xad20d0] = "Activate"
         calls[0xad21e0] = "Update"
     if cyclic:
@@ -128,7 +142,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
 
     def observe(u, address, size, data):
         op = calls[address-native.base]
-        if switch and address-native.base in (0xad20d0, 0xad21e0) and u.reg_read(x.UC_X86_REG_RCX) != root:
+        if address-native.base in (0xad20d0, 0xad21e0) and u.reg_read(x.UC_X86_REG_RCX) not in (
+                {root} if switch else switch_nodes):
             return
         if op == "Event":
             events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
@@ -155,6 +170,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             if switch and node == root:
                 assert i == length-1 and freq == sync == 0
                 assert bool(u.mem_read(node+0x30, 1)[0] & 1) == bool(rows_started or len(clips) == 3)
+                active.append([index, freq, sync])
+                continue
+            if node in switch_nodes:
+                assert freq == sync == 0
                 active.append([index, freq, sync])
                 continue
             if cyclic and node == root:
@@ -217,9 +236,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 t.output(output)
                 if index >= 0:
                     native.call(0xae87d0, node, CONTEXT, 0, output)
-                elif switch:
-                    put(inputs, f"{len(clips)}Q", *(outputs[c] for c in groups[0]))
-                    native.call(0xbb35e0, root, CONTEXT, inputs, output)
+                elif switch or node in switch_nodes:
+                    children = groups[-1-index]
+                    put(inputs, f"{len(children)}Q", *(outputs[c] for c in children))
+                    native.call(0xbb35e0, node, CONTEXT, inputs, output)
                 elif cyclic and node == root:
                     put(inputs, "QQ", outputs[-1], outputs.get(clone_id, 0))
                     native.call(0xbb42e0, root, CONTEXT, inputs, output)
@@ -234,8 +254,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                     assert hint == bool(u.mem_read(output+16+0x3c, 1)[0] & 1)
                     row.setdefault("selectorHints", []).append((index, hint))
                 else:
-                    if cyclic:
-                        children = groups[0 if index == clone_id else -1-index]
+                    if cyclic or keys and keys[-1-index]:
+                        children = groups[0 if cyclic and index == clone_id else -1-index]
                         master, = struct.unpack("<h", u.mem_read(node+0x58, 2))
                         sources = [outputs[c] for k, c in enumerate(children) if active[j][3+k] > 0 or k == master]
                     else:
@@ -258,7 +278,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         control(initial)
         put(CONTEXT + 8, "Q", graph)
         native.call(0xadba30, root, CONTEXT)
-        native.call(0xad20d0 if switch else 0xbb3b60 if cyclic else 0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
+        native.call(0xad20d0 if switch or root in switch_nodes else 0xbb3b60 if cyclic else
+                    0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
         if cyclic:
             clone, = struct.unpack("<Q", u.mem_read(root+0x90, 8))
             ids[clone] = clone_id
@@ -284,6 +305,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
                  masters=masters, **({"cyclic": cyclic} if cyclic else {}),
                  **({"masks": masks} if masks else {}),
+                 **({"switches": switches, "keys": keys} if switches else {}),
                  **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
 
 

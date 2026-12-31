@@ -51,6 +51,8 @@ internal static class NativeTreeComparison
             bool cyclic = test.TryGetProperty("cyclic", out var wrapper);
             bool bones = test.TryGetProperty("switch", out var masks);
             bool masked = test.TryGetProperty("masks", out var descriptors);
+            bool paths = test.TryGetProperty("switches", out var switches);
+            bool IsSwitch(int i) => bones || paths && switches[i].ValueKind == JsonValueKind.Object;
             int clipBase = bones ? 0 : groups.Length;
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
@@ -97,6 +99,7 @@ internal static class NativeTreeComparison
                 }).ToList()
             };
             var leaves = new hkbClipGenerator?[clips.Length];
+            var branches = new hkbGenerator?[groups.Length];
             hkbGenerator Build(int id)
             {
                 if (id >= 0)
@@ -107,32 +110,43 @@ internal static class NativeTreeComparison
                             ["playbackSpeed", "startTime"] : ["startTime", "playbackSpeed"])
                     };
                 int i = -1-id;
-                if (bones) return new BSBoneSwitchGenerator
+                return branches[i] ??= Branch(id, i);
+            }
+            hkbGenerator Branch(int id, int i)
+            {
+                if (IsSwitch(i))
                 {
-                    m_userData = test.GetProperty("skipUpdate").GetBoolean() ? 1UL : 0UL,
-                    m_name = id.ToString(), m_pDefaultGenerator = Build(0),
-                    m_ChildrenA = masks.EnumerateArray().Select((mask, j) => new BSBoneSwitchGeneratorBoneData
+                    var skip = bones ? test.GetProperty("skipUpdate") : switches[i].GetProperty("skip");
+                    var layers = bones ? masks.EnumerateArray().ToArray() : [switches[i].GetProperty("mask")];
+                    return new BSBoneSwitchGenerator
                     {
-                        m_pGenerator = Build(j+1), m_spBoneWeight = mask.ValueKind == JsonValueKind.Null ? null :
-                            new() { m_boneWeights = mask.Deserialize<float[]>()! }
-                    }).ToList()
-                };
+                        m_userData = skip.GetBoolean() ? 1UL : 0UL,
+                        m_name = id.ToString(), m_pDefaultGenerator = Build(groups[i][0]),
+                        m_ChildrenA = layers.Select((mask, j) => new BSBoneSwitchGeneratorBoneData
+                        {
+                            m_pGenerator = Build(groups[i][j+1]), m_spBoneWeight = mask.ValueKind == JsonValueKind.Null ? null :
+                                new() { m_boneWeights = mask.Deserialize<float[]>()! }
+                        }).ToList()
+                    };
+                }
                 if (selectors?[i] != null)
                     return new hkbManualSelectorGenerator
                     {
                         m_name = id.ToString(), m_generators = groups[i].Select(Build).ToArray(),
                         m_variableBindingSet = Bind(i, "selectedGeneratorIndex")
                     };
+                bool fixedWeights = masked && descriptors[i].ValueKind == JsonValueKind.Array;
                 return new hkbBlenderGenerator
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = masters?[i] ?? -1,
                     m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
-                    m_variableBindingSet = masked || cyclic && i == 0 ? null : Bind(i, "blendParameter"),
+                    m_variableBindingSet = fixedWeights || cyclic && i == 0 ? null : Bind(i, "blendParameter"),
                     m_maxCyclicBlendParameter = groups[i].Length,
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
-                        m_generator = Build(child), m_weight = masked ? 1 : j, m_worldFromModelWeight = world[i][j],
-                        m_boneWeights = masked && descriptors[i][j].ValueKind == JsonValueKind.Array ?
+                        m_generator = Build(child), m_worldFromModelWeight = world[i][j],
+                        m_weight = fixedWeights ? 1 : paths ? test.GetProperty("keys")[i][j].GetSingle() : j,
+                        m_boneWeights = fixedWeights && descriptors[i][j].ValueKind == JsonValueKind.Array ?
                             new() { m_boneWeights = descriptors[i][j].Deserialize<float[]>()! } : null
                     }).ToList()
                 };
@@ -167,7 +181,7 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = masked ? "masked paths" : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
+                string label = paths ? "switch paths" : masked ? "masked paths" : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector";
                 if (player.Cyclic is { } state)
                 {
@@ -188,7 +202,7 @@ internal static class NativeTreeComparison
                 float[] Record(BlenderNodeState node)
                 {
                     int id = node.Index;
-                    if (bones && id == -1 || cyclic && id == -1-groups.Length) return [id, node.Frequency, node.SyncTime];
+                    if (id < 0 && IsSwitch(-1-id) || cyclic && id == -1-groups.Length) return [id, node.Frequency, node.SyncTime];
                     if (node.Selection is { } choice)
                         return [id, node.Frequency, node.SyncTime, choice.Selected, choice.Current];
                     if (id < 0) return [id, node.Frequency, node.SyncTime, .. node.Weights];
@@ -231,7 +245,7 @@ internal static class NativeTreeComparison
                         var expected = NativeComparison.Read(output.GetProperty("tracks")[i+2]);
                         if (result.Pose.Local[i] != expected)
                             throw new InvalidDataException($"Tree {index}/{step}/{i}: {result.Pose.Local[i]} vs {expected}");
-                        check(masked ? "59528 masked paths" : bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                        check(paths ? "63118 switch paths" : masked ? "59528 masked paths" : bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
                     }
                 }
                 step++;

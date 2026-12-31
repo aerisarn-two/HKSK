@@ -33,7 +33,7 @@ public sealed partial class BlenderPlayer
         public readonly int Index = index;
         public readonly string Name = name;
         public GraphClock Sync = GraphClock.Inactive;
-        public bool Active, Fresh;
+        public bool Active, Fresh, SharedPath;
         public bool Additive => this is Leaf l ? l.Clip.Additive : this is Branch { DeltaOutput: true };
         public Node? Mirror;
         public bool Suppressed;
@@ -71,7 +71,7 @@ public sealed partial class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
-        public bool Independent, CueSuppressed, SharedOverlay;
+        public bool Independent, CueSuppressed;
         public Leaf? Alias;
 
         public void Inherit(Leaf owner, bool sameGroup = false)
@@ -493,13 +493,13 @@ public sealed partial class BlenderPlayer
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
-            Dictionary<hkbClipGenerator, Leaf>? controls = null)
+            Dictionary<hkbGenerator, Node>? controls = null)
         {
             // AF14B1 reuses a saved clip reached through independent
             // descriptors. Each parent still owns its mask and weight.
-            if (node is hkbClipGenerator shared && controls?.TryGetValue(shared, out var existing) == true)
+            if (node != null && controls?.TryGetValue(node, out var existing) == true)
             {
-                existing.SharedOverlay = true;
+                existing.SharedPath = true;
                 return existing;
             }
             if (selectedOverlay && ReferenceEquals(node, targetMachine) && machines.Count == 1)
@@ -530,23 +530,28 @@ public sealed partial class BlenderPlayer
             if (node is BSBoneSwitchGenerator bones)
             {
                 bool overlay = targetMachine != null && ReferenceEquals(ActiveGenerators.OverlayBasis(bones), targetMachine);
-                if (!overlay && !(node == root && pair) && (bones.m_pDefaultGenerator is not hkbClipGenerator ||
-                    bones.m_ChildrenA is not { Count: > 0 } || bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator)))
+                bool direct = bones.m_ChildrenA.Count > 0 && bones.m_ChildrenA.All(c => c.m_pGenerator is hkbClipGenerator);
+                bool supported = bones.m_pDefaultGenerator is hkbClipGenerator && (direct || bones.m_ChildrenA switch
+                {
+                    [{ m_pGenerator: hkbManualSelectorGenerator s }] => s.m_generators.All(g => g is hkbClipGenerator),
+                    [{ m_pGenerator: hkbBlenderGenerator group }] => ActiveGenerators.IndependentPair(group) &&
+                        group.m_children.All(c => c.m_generator is hkbClipGenerator),
+                    _ => false
+                });
+                if (!overlay && !(node == root && pair) && !supported)
                     throw new NotSupportedException($"Unsupported bone switch arms on {bones.m_name}.");
-                var switchBindings = new BlenderBindings(bones, variables);
+                var switchBindings = new BlenderBindings(bones, variables, properties);
+                controls ??= new(ReferenceEqualityComparer.Instance);
                 int count = bones.m_ChildrenA.Count + 1;
                 var world = new float[count];
                 world[0] = 1;
                 var result = new Branch(--group, bones.m_name, 0, -1, 0, 0,
                     new(0, 0, Enumerable.Repeat(1f, count).ToArray(), world), switchBindings)
                     { Switch = true, SkipSwitchUpdate = (bones.m_userData & 1) != 0, Children = new Node[count] };
-                result.Children[0] = Visit(bones.m_pDefaultGenerator, switchBindings, 0);
+                result.Children[0] = Visit(bones.m_pDefaultGenerator, switchBindings, 0, controls);
                 for (int i = 1; i < count; i++)
-                {
-                    var child = bones.m_ChildrenA[i-1];
-                    result.Children[i] = Visit(child.m_pGenerator, switchBindings, i);
-                    result.Children[i].Mask = BoneSwitch.Mask(child, variables, properties);
-                }
+                    result.Children[i] = Visit(bones.m_ChildrenA[i-1].m_pGenerator, switchBindings, i, controls);
+                if (supported && direct) controls.Add(bones, result);
                 return result;
             }
             if (node is hkbManualSelectorGenerator selector)
@@ -577,7 +582,7 @@ public sealed partial class BlenderPlayer
                     {
                         if (saved.Property != slot || root is not (hkbPoseMatchingGenerator or hkbManualSelectorGenerator))
                             throw new NotSupportedException($"Unsupported shared candidate overlay: {clip.m_name}.");
-                        saved.Leaf.SharedOverlay = true;
+                        saved.Leaf.SharedPath = true;
                         return saved.Leaf;
                     }
                     if (properties == null || variables.PropertyNameOf(slot) is not { } name ||
@@ -610,8 +615,8 @@ public sealed partial class BlenderPlayer
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings) { Saved = b };
-            if (b.m_flags == 0 && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
-                b.m_children.All(c => c.m_weight > 0 &&
+            if (b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
+                b.m_children.All(c => (b.m_flags == 16 || c.m_weight > 0) &&
                     c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
                 controls ??= new(ReferenceEqualityComparer.Instance);
             else controls = null;
@@ -759,9 +764,10 @@ public sealed partial class BlenderPlayer
         if (!float.IsFinite(poseWeight)) throw new ArgumentOutOfRangeException(nameof(poseWeight));
         if (!float.IsFinite(motionWeight)) throw new ArgumentOutOfRangeException(nameof(motionWeight));
         List<PlayingClip> playing = [];
-        HashSet<Leaf>? visited = null;
+        HashSet<Node>? visited = null;
         void Visit(Branch b, float pose, float motion)
         {
+            if (b.SharedPath && !(visited ??= []).Add(b)) return;
             foreach (int i in b.Slots)
             {
                 // C438EE checks for the exact blender class. A pose matcher
@@ -777,7 +783,7 @@ public sealed partial class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
-                    if (c.Alias != null || (c.SharedOverlay || root.Cyclic?.Crossing == true) && !(visited ??= []).Add(c)) continue;
+                    if (c.Alias != null || (c.SharedPath || root.Cyclic?.Crossing == true) && !(visited ??= []).Add(c)) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -923,9 +929,9 @@ public sealed partial class BlenderPlayer
     private void Rebuild(Node node, List<Node> next, List<BlenderOperation> order,
         SharedLeaves? shared = null, Node? prior = null)
     {
-        // AF14B1 skips the second descent. The two candidate blenders still
-        // consume the same generated clip through separate weighted paths.
-        if (node is Leaf { SharedOverlay: true } && next.Contains(node)) return;
+        // AF14B1 skips the second descent. Each descriptor still consumes
+        // the same output through its own weighted pose path.
+        if (node.SharedPath && next.Contains(node)) return;
         if (shared == null && node.Mirror is { } primary)
         {
             Mirror(node, primary, next);
@@ -1112,7 +1118,7 @@ public sealed partial class BlenderPlayer
             for (int i = 1; i < b.Children.Length; i++)
             {
                 var child = b.Children[i];
-                layers[i-1] = (Generate(child, weight, weights, clocks, generateModifiers).Pose, child.Mask);
+                layers[i-1] = (Generate(child, weight, weights, clocks, generateModifiers).Pose, b.Bindings!.Masks[i]);
             }
             if (generateModifiers) b.Controls = b.Children[0].Controls;
             return (BoneSwitch.Generate(basis.Pose, layers), basis.Delta);
