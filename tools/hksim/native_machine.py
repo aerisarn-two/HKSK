@@ -257,7 +257,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             probe = ScalarProbe(native, graph, children, modifiers, clips + nodes)
             wrappers = probe.wrappers
         else:
-            probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
+            # Keep nested blenders in the fixture's identity map too: only
+            # the selected modifiers are cloned by this probe.
+            probe = ScalarProbe(native, graph, states, modifiers, clips + nodes if tree else [])
             states = probe.wrappers
     elif modifiers and "sharedDrives" in modifiers:
         from native_shared_drives import DriveProbe
@@ -288,6 +290,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if modifiers and "arms" in modifiers:
         for ptr, wrapper in zip(slots, wrappers, strict=True):
             put(ptr, "Q", wrapper)
+    if tree and tree.get("repeatWrapper"):
+        states[3] = states[1]
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
@@ -310,7 +314,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                          probe if modifiers or nested else None) | dict(
+                          probe if modifiers or nested else None, tree and tree.get("returning")) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct)
@@ -367,7 +371,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
             put(array + 64 + j*32, "f4xI", time, event + (i if distinct and j < len(cues) else 0))
 
 
-def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None):
+def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -449,6 +453,15 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
         if probe:
             row.append(probe.snapshot())
+        if controls:
+            samples = []
+            for index, _ in clocks:
+                node = clips[index]
+                data, size = struct.unpack("<QI", u.mem_read(node+0xe0, 12))
+                assert 0 <= size <= 2
+                samples.append([struct.unpack("<f", u.mem_read(node+0xf4, 4))[0],
+                                [struct.unpack("<fff", u.mem_read(data+16*j, 12)) for j in range(size)]])
+            row.append(samples)
         row.append(seeks.copy())
         rows.append(row)
     for hook in hooks:
@@ -521,7 +534,30 @@ def shared_group_vectors(native):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, tree=tree, modifiers=spec)
 
 
+def returning_vectors(native):
+    """Return to the first tree while its outgoing effect is still active."""
+    shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in
+              ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))]
+    for mode, reentry, dt, layout, outer in itertools.product(
+            (1, 2, 3), range(4), (1/30, .0625), range(4), (False, True)):
+        groups = [[1, -3], [3, -3], [2, 4]] if layout >= 2 else [[1, 2], [3, 4]]
+        tree = dict(groups=groups, states=[0, -1, -2, -1], blendFlags=17 if layout == 1 else 16,
+                    groupFlags={"2": 17}, initial=[.5]*len(groups), returning=True, repeatWrapper=outer)
+        spec = dict(single=True, alarm=.375, bound=False, event=60, gate=[7, 8, True])
+        if not outer:
+            spec["arms"] = [[0, 0], [0, 1]] if layout < 2 else [[0, 0], [2, 1]]
+        frames = []
+        for i in range(24):
+            events = {1: [1], 9: [1], 12: [1], 15: [8], 17: [7]}
+            phase = (.25, .75, 0, 1, .5)[i % 5] if layout == 3 else .5
+            frames.append((events.get(i, []), dt, [.5, .75, phase][:len(groups)]))
+        yield graph_steps(native, [(.17, 15), (.35, 24), (.52, 10)], frames, [0, .125, .2, .3, .28],
+                          seconds=.3125, mode=mode, flags=[0]*4, tree=tree, reentry=reentry, modifiers=spec,
+                          sync=shapes if dt == .0625 else None)
+
+
 def tree_machine_vectors(native):
+    yield from returning_vectors(native)
     yield from shared_group_vectors(native)
     yield from shared_arm_vectors(native)
     yield from dormant_vectors(native)

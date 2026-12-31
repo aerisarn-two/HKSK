@@ -184,7 +184,11 @@ public sealed class MachinePlayer
             [root], pendingChanges);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
-    public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
+    public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
+
+    /// <summary>One snapshot per live control. Pose echoes are not additional playing clips.</summary>
+    public IEnumerable<ControlSample> ActiveControls => player.ActiveControls.Select(c =>
+        new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray()));
 
     /// <summary>Inspect the currently published entries outside the two event passes.</summary>
     public PlayingClip[] Collect(float offset) => player.Collect(c => c.Cache, offset);
@@ -202,6 +206,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node, MotionPlayer owner)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
+        if (owner.FindTreeWrapper(wrapper) is { } existing) return existing;
         var group = CreateModifiers(wrapper, owner.Rig);
         // The initial child can activate before the parent's player exists.
         if (owner.SharesModifiers(group) || (owner != player && player?.SharesModifiers(group) == true))
@@ -289,7 +294,7 @@ public sealed class MachinePlayer
                 var previous = player.DestinationModifiers;
                 player.DestinationModifiers = Activate(state.m_generator);
                 tree.RefreshSync();
-                previous?.Run(ModifierPass.Deactivate);
+                if (previous != player.DestinationModifiers) previous?.Run(ModifierPass.Deactivate);
                 return;
             }
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?

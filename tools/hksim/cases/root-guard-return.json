@@ -1,0 +1,26 @@
+{
+  "cache": "build/catsimple/all-stagecombat81aw/Data/Meshes/animationdatasinglefile.txt",
+  "speedCache": "build/catsimple/all-stagecombat81aw/Data/Meshes/speeddatasinglefile.txt",
+  "machine": "PineCatRootBehavior",
+  "initial": "PineCatRoot_MG",
+  "hz": 30,
+  "frames": 100,
+  "trace": true,
+  "footPlaneZ": 0,
+  "variables": { "iGetUpType": 0, "Speed": 0 },
+  "events": { "2": ["combatStanceStart"], "45": ["moveStart"], "48": ["moveStop"] },
+  "variableFrames": {
+    "45": { "Speed": 40, "Direction": 0.75 },
+    "47": { "Speed": 120, "Direction": 0 },
+    "48": { "Speed": 0 }
+  },
+  "skin": {
+    "path": "build/hksim/skin81aw.json",
+    "contact": 0.25,
+    "groups": {
+      "FL": ["claw_f.L", "foot_f.L"], "FR": ["claw_f.R", "foot_f.R"],
+      "BL": ["claw_b.L", "foot_b.L"], "BR": ["claw_b.R", "foot_b.R"]
+    }
+  },
+  "changes": []
+}

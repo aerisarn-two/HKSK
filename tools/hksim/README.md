@@ -84,6 +84,9 @@ include even the clips that entered and left within a single frame.
 `machine.seeks` lists every leaf seek in execution order, in sync seconds
 before the clip's rate and start are applied. `machine.clipUpdates` shows
 the mapped step before multiplication by the new playback speed.
+`machine.controls` lists each active control once, in update order for
+the next step, with its local time, elapsed time and fading pose echoes.
+`clocks` can contain several weighted contributions from that same control.
 A received event can have a null
 target. Agent entries are collected after the first pass, before the clocks
 advance. A cue accepted in the second pass can thus introduce a new clip
@@ -170,9 +173,15 @@ runs `attackStart_PineBite` and `attackStart_PineGuardBite` at step 20
 produce `HitFrame` on rows 35 and 38 and `attackStop` on 64 and 62.
 These are offline graph events with external speed inputs.
 
-Two historical controls exercise shared branches on the unmodified root,
+Three historical controls exercise shared branches on the unmodified root,
 with `build/hksim/skin81aw.json` and a synthetic ground plane:
 
+* [Early guard return](cases/root-guard-return.json): stop three steps
+  after starting. `GuardOnFoot` is still live. On row 49 the two echoes
+  belong to `Act_Combat_loop` and `Guard_Walk_F_RM`. Full guard returns on
+  row 54. The front-right paw reaches −0.725454 on row 51 and slips
+  5.230138 on row 52. Moving the stop to 5, 8, 11, 17 or 28 steps after
+  departure gives no echoes and full guard on rows 59, 62, 65, 71 or 82.
 * [Guard interruption](cases/root-guard-interruption.json): `combatStanceStart`
   at step 2, `moveStart` at 45, a turn and speed change, `moveStop` at 50.
   `Guard_Walk_L_RM` and `Guard_Walk_F_RM` enter on row 47, the two trot
@@ -795,6 +804,8 @@ also require Python `lz4`. No game code is shipped.
 | `C41730`, `B03D40` | 16 additional shared-clip schedules with private wrapper outputs, 304 generated translations exact and rotations within 5.97e−8. 576 damping evaluations, 696 feedback writes and 576 twist angles match. |
 | `AF14A9`, `AF1732`, `AD0FA4` | One blender under two independent parents, with gated timers and optional synchronized children. 144 schedules, 3,744 steps, 7,548 clip deltas, 489 seeks, 3,852 timer updates and 4,522 gate deliveries exact; 7,428 playing entries. |
 | `C41730` | Shared group generation: 16 additional schedules, 304 translations exact and rotations within 1.20e−7. 912 damping evaluations, 1,088 feedback writes and 912 twist angles match. |
+| `B00296`, `ACE230`, `B02500` | Return to a still-live blender under independent effects: 192 schedules, 4,608 steps, 15,252 clip deltas, 876 seeks, 7,858 timer updates and 8,933 gate deliveries exact. Includes all four re-entry modes, changing membership and marker synchronization inside the tree. |
+| `C41730` | 16 additional returning-tree jobs: 384 translations exact, rotations within 1.20e−7, 928 damping evaluations, 1,048 feedback writes and 928 twist angles. Together the two sets match 16,064 elapsed times and 1,548 echo records exactly; peak visitor weight error 1.20e−7. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |
 | `C41730`, `ACF9EF`, `B196F0` | 64 schedules with damping and twist inside blender arms. 1,024 steps including 64 skipped jobs, 960 generated translations exact and rotations within 5.97e−8. 1,600 damping evaluations, 2,472 feedback writes and 1,344 angle copies match. |
 | `B0B670` | Replayed private inputs and synthetic ray responses from the seven historical movement runs above through the saved six `Scan*IK` and two `PadLevel` modifiers. 2,918 world tracks, 5,836 leg records, 9,896 rays and 134,228 local transforms exact. This checks the individual operations, not the scene or the whole graph. |
@@ -1229,7 +1240,15 @@ the child computed its sync time, so the first delta still uses the old
 phase. Inspect `machine.destinationElapsed` and `destinationEchoes` for the
 post-dispatch control. The pose echoes do not add movement entries.
 
+Returning to a blender that is still fading out also uses one control
+per clip. Under independent effects, `Default` tests the **root's**
+cyclic bit. An independent blender without a master can restart cyclic
+leaves with echoes, while a synchronized cyclic root keeps playing.
+`Blend` preserves the wrapper timer and gate state. `Reset` reactivates
+the subtree with current inputs and seeks the new synchronized membership.
+Inspect `machine.controls`, including for nested machines.
+
 Full graph scheduling, global event routing, interrupting a shared effect
-before its first update, reusing a clip in a live multi-generator chain,
+before its first update, returning to a direct clip in a live multi-generator chain,
 sparse tracks, controller response, scene IK and collision still
 require separate verification.

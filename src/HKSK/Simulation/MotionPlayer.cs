@@ -139,6 +139,8 @@ public sealed class MotionPlayer
         public ClipClock? Clock;
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
+        public Layer? RepeatedBy;
+        public StateModifiers? OwnModifiers => RepeatedBy == null ? Modifiers : null;
         public ModifierTracks Controls;
         public BoneTransform[]? SourcePose, SavedPose;
         public bool CapturePose;
@@ -177,20 +179,20 @@ public sealed class MotionPlayer
         }
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
-    internal IEnumerable<(string Clip, float Local)> ActiveClocks
+    internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls
     {
         get
         {
             for (int i = layers.Count - 1; i >= 0; i--)
                 if (layers[i].Nested is { } child)
                 {
-                    foreach (var c in child.Player.ActiveClocks) yield return c;
+                    foreach (var c in child.Player.ActiveControls) yield return c;
                 }
                 else if (layers[i].Tree is { } tree)
                 {
-                    foreach (var c in tree.ActiveClocks) yield return c;
+                    foreach (var c in tree.ActiveControls) yield return c;
                 }
-                else yield return (layers[i].Clip.Name, layers[i].Clock!.Local);
+                else yield return (layers[i].Clip.Name, layers[i].Clock!);
         }
     }
     internal Action<MotionClip, bool>? ActivationChanged { get; set; }
@@ -205,6 +207,9 @@ public sealed class MotionPlayer
         layers.Any(l => l.Modifiers?.ExclusiveNodes.Overlaps(group.ExclusiveNodes) == true ||
             l.Tree?.SharesModifiers(group) == true ||
             l.Machine?.Player.SharesModifiers(group) == true);
+
+    internal StateModifiers? FindTreeWrapper(hkbModifierGenerator wrapper) =>
+        layers.FindLast(l => l.Tree != null && ReferenceEquals(l.Modifiers?.Saved, wrapper))?.Modifiers;
 
     private void Suppression(Span<bool> suppressed)
     {
@@ -241,6 +246,11 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
+            if (layer.RepeatedBy is { } owner)
+            {
+                layer.Controls = owner.Controls;
+                continue;
+            }
             layer.Controls = layer.Machine?.Player.GenerateModifiers(characterPose) ?? default;
             if (layer.Tree != null)
             {
@@ -287,7 +297,8 @@ public sealed class MotionPlayer
         Span<bool> suppressed = stackalloc bool[layers.Count];
         Suppression(suppressed);
         bool changed = false;
-        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Tree?.SetSuppression(suppressed[i]);
+        for (int i = layers.Count - 1; i >= 0; i--)
+            if (layers[i].RepeatedBy == null) layers[i].Tree?.SetSuppression(suppressed[i]);
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             if (!suppressed[i] && layers[i].Machine is { } child)
@@ -297,7 +308,7 @@ public sealed class MotionPlayer
                 received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
             }
             if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
-            if (!suppressed[i] && layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
+            if (!suppressed[i] && layers[i].OwnModifiers is { } group) changed |= group.Receive(id, trace);
         }
         return changed;
 
@@ -311,7 +322,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             layers[i].Tree?.RebuildModifiers(true);
-            layers[i].Modifiers?.Rebuild(true);
+            layers[i].OwnModifiers?.Rebuild(true);
         }
         if (!transitioned)
         {
@@ -321,7 +332,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             layers[i].Tree?.RebuildModifiers(false);
-            layers[i].Modifiers?.Rebuild(false);
+            layers[i].OwnModifiers?.Rebuild(false);
         }
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
@@ -583,7 +594,25 @@ public sealed class MotionPlayer
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
         var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
+        var previous = layers.FindLast(l => l.Tree?.SavedRoot != null && ReferenceEquals(l.Tree.SavedRoot, tree.SavedRoot) &&
+            l.Modifiers == modifiers);
+        if (previous != null)
+        {
+            if (tree.SavedRoot is not hkbBlenderGenerator || fade is { Timing: not Timing.Independent } ||
+                layers.Any(l => l.Sync != null) || (fade != null && previous == layers[^1]))
+                throw new NotSupportedException("Expected a returning blender during independent effects.");
+            // AF1732 stores each effect's child flags after descending into
+            // the older effects. The newest edge to the same root wins.
+            foreach (var layer in layers)
+                if (layer == previous || layer.RepeatedBy == previous) layer.RepeatedBy = next;
+        }
         var shared = SharedArms(tree);
+        if (previous != null && fade?.Reentry == Reentry.Reset)
+        {
+            tree.Reset(shared!, ActivationChanged);
+            modifiers?.Run(ModifierPass.Deactivate);
+            modifiers?.Run(ModifierPass.Activate);
+        }
         if (fade == null)
         {
             Deactivate(layers.Count, shared);
@@ -591,6 +620,12 @@ public sealed class MotionPlayer
         }
         else if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
         Append(next, shared);
+        if (previous != null && fade is { Reentry: not Reentry.Reset })
+        {
+            tree.Reenter(fade);
+            // A second-pass return can be sampled before any other update.
+            foreach (var layer in layers) layer.Tree?.Recompose(controlsChanged: true);
+        }
     }
 
     private static void ConnectTree(Layer from, Layer to)
@@ -684,7 +719,7 @@ public sealed class MotionPlayer
                         if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
             }
             else ActivationChanged?.Invoke(layers[i].Clip, false);
-            layers[i].Modifiers?.Run(ModifierPass.Deactivate);
+            layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
         }
     }
 
@@ -919,11 +954,11 @@ public sealed class MotionPlayer
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
-            if (layer.Modifiers != null)
-                step = layer.Modifiers.MapStep(step, layer.Published(null), layer.SeekClocks);
+            if (layer.OwnModifiers is { } group)
+                step = group.MapStep(step, layer.Published(null), layer.SeekClocks);
             layer.SeekClocks = null;
             clipSteps[i] = step;
-            layer.Tree?.MapSteps(step, suppressed[i]);
+            if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i]);
         }
         // 59950 enumerates the destination before the source. 58329
         // consumes that active list in order, even on the retirement step.
@@ -965,7 +1000,7 @@ public sealed class MotionPlayer
                 layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
             }
             if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);
-            layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
+            layer.OwnModifiers?.Run(ModifierPass.Update, suppressed[i]);
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
         {
@@ -1026,8 +1061,8 @@ public sealed class MotionPlayer
         // Newly enabled children activate before retiring records deactivate.
         if (machine)
         {
-            for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(true);
-            for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(false);
+            for (int i = layers.Count - 1; i >= retire; i--) layers[i].OwnModifiers?.Rebuild(true);
+            for (int i = layers.Count - 1; i >= retire; i--) layers[i].OwnModifiers?.Rebuild(false);
         }
         if (deferRetirement && retire > 0)
             armRetirement = (retire, effectSteps[retire..].ToArray(), shared);
@@ -1062,7 +1097,7 @@ public sealed class MotionPlayer
         {
             var l = layers[i];
             l.SourcePose?.CopyTo(local, 0);
-            var pose = l.Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
+            var pose = (l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
             if (nativeClocks)
             {
                 var delta = l.Modifiers?.GeneratedWorld ?? pose?.WorldFromIdentity ?? l.Clock!.Extracted;

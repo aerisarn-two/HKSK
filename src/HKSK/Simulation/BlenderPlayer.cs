@@ -81,6 +81,17 @@ public sealed class BlenderPlayer
         private readonly Dictionary<Node, StateModifiers?> oldNodes = [];
         private readonly HashSet<StateModifiers> retained = [];
         private readonly List<StateModifiers> retiring = [];
+        private bool resetting;
+        public bool RebuildAfterReset => resetting && next.Count != 0;
+
+        public void Reset(Node node, Action<MotionClip, bool>? activation)
+        {
+            resetting = true;
+            if (node is Leaf leaf && previous.Remove(leaf.Clip))
+                activation?.Invoke(leaf.Clip, false);
+            if (node.Modifiers is { } group && retained.Add(group))
+                group.Run(ModifierPass.Deactivate);
+        }
 
         public void Remember(BlenderPlayer tree)
         {
@@ -169,6 +180,7 @@ public sealed class BlenderPlayer
         public MatchState? State => Matcher is { } m ? new(Name, Children[m.Current].Name, m.Current,
             m.Best, m.Error, m.TimeSinceBetter, m.Playing, m.ResetPending, m.Weights.ToArray()) : null;
         public bool Frozen;
+        public bool RestartSync;
         public ManualSelection? Selection;
         public BlenderInputs Inputs = inputs;
         public Node[] Children = [];
@@ -265,9 +277,9 @@ public sealed class BlenderPlayer
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     internal IEnumerable<MotionClip> ActiveClips => (Machine?.Player.ActiveLeaves ?? [])
         .Concat(active.OfType<Leaf>().Select(c => c.Clip));
-    internal IEnumerable<(string Clip, float Local)> ActiveClocks =>
-        (Machine?.Player.ActiveClocks ?? []).Concat(active.OfType<Leaf>().Where(c => c.Alias == null)
-            .Select(c => (c.Name, c.Clock.Local)));
+    internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls =>
+        (Machine?.Player.ActiveControls ?? []).Concat(active.OfType<Leaf>().Where(c => c.Alias == null)
+            .Select(c => (c.Name, c.Clock)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
@@ -623,6 +635,7 @@ public sealed class BlenderPlayer
             branch.Selection = group.Selection;
             branch.Weights = group.Weights;
             branch.Slots = group.Slots;
+            branch.RestartSync = group.RestartSync;
         }
         else throw new NotSupportedException($"Cannot share a matcher or machine arm: {node.Name}.");
     }
@@ -709,7 +722,8 @@ public sealed class BlenderPlayer
             {
                 var weights = b.Slots.Select(i => b.Master < 0 ? b.Weights[i] : i == b.Master ? 1f : 0f).ToArray();
                 b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
-                    b.Fresh ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
+                    b.Fresh || b.RestartSync ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
+                b.RestartSync = false;
                 if (!b.KeepActive && b.Sync.Frequency != 0)
                     foreach (int i in b.Slots)
                     {
@@ -721,7 +735,7 @@ public sealed class BlenderPlayer
         }
         if (node.Fresh && node.Wrapper != null)
         {
-            var group = createModifiers!(node.Wrapper, rig);
+            var group = node.Modifiers ?? createModifiers!(node.Wrapper, rig);
             if (group.WritesControls || SharesModifiers(group))
                 throw new NotSupportedException($"Expected disjoint modifiers without control tracks on blender arm {node.Wrapper.m_name}.");
             exclusive.UnionWith(group.ExclusiveNodes);
@@ -753,7 +767,9 @@ public sealed class BlenderPlayer
         {
             weights[c.Index] = weight;
             clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
-            return (c.Clip.Generate(c.Clock.Local, BoneTransform.Identity, c.Clock.Extracted), c.Delta);
+            var local = new BoneTransform[rig.Count];
+            c.Clock.Sample(local, 1);
+            return (new(GeneratorBlend.Compose(BoneTransform.Identity, c.Clock.Extracted), c.Clock.Extracted, local), c.Delta);
         }
         if (node is MachineArm machine)
         {
@@ -786,6 +802,38 @@ public sealed class BlenderPlayer
         // A graph rebuild on event dispatch recomputes sync without an update.
         foreach (var node in active) node.Step = 0;
         Rebuild(root, [], []);
+    }
+
+    // B1B81D forces enumeration with current bindings, including changed
+    // slots. A fresh synchronized parent seeks every contributing child.
+    internal void Reset(SharedLeaves shared, Action<MotionClip, bool>? activation)
+    {
+        foreach (var node in active)
+        {
+            shared.Reset(node, activation);
+            node.Active = false;
+        }
+        var old = active;
+        active = [];
+        exclusive.Clear();
+        Finish(0, [], [], advance: false);
+        foreach (var node in old)
+            if (!node.Active) node.Modifiers = null;
+    }
+
+    // B00296 chooses once from the destination generator's published
+    // cyclic bit. ACE230 visits its active descendants, not every saved arm.
+    internal void Reenter(Fade fade)
+    {
+        var mode = fade.Reentry == Reentry.Default ? Sync.Loop ? Reentry.Continue : Reentry.Blend : fade.Reentry;
+        if (mode == Reentry.Continue) return;
+        foreach (var node in active)
+        {
+            // B02500 sets +9C. B02103 consumes it on the next sync pass;
+            // the first mapped update still uses the old publication.
+            if (node is Branch branch) branch.RestartSync = true;
+            if (node is Leaf { Fraction: null } c) c.Clock.Reenter(mode, (float)fade.Seconds, c.Start);
+        }
     }
 
     internal void SeekFromEffect(float seconds, Action<MotionClip, float>? seeked)
@@ -879,7 +927,7 @@ public sealed class BlenderPlayer
     }
 
     internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events,
-        SharedLeaves? shared = null)
+        SharedLeaves? shared = null, bool advance = true)
     {
         List<Node> next = [];
         Rebuild(root, next, order, shared);
@@ -894,11 +942,16 @@ public sealed class BlenderPlayer
             }
         active = next;
         shared?.Include(this);
-        return Current = Publish(frameTime, order, events);
+        return Current = Publish(frameTime, order, events, advance);
     }
 
     internal void Join(SharedLeaves shared)
     {
+        if (shared.RebuildAfterReset)
+        {
+            Finish(0, [], [], shared, advance: false);
+            return;
+        }
         if (!shared.Include(this)) return;
         RefreshSync();
         Current = Publish(0, [.. Current.Order], [], advance: false);
@@ -906,9 +959,9 @@ public sealed class BlenderPlayer
 
     // A child event or modifier pass changes the private pose, not the
     // measured trajectory, elapsed clocks or blender membership.
-    internal void Recompose(bool generateModifiers = false)
+    internal void Recompose(bool generateModifiers = false, bool controlsChanged = false)
     {
-        if (Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true))) return;
+        if (!controlsChanged && Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true))) return;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings);

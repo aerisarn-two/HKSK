@@ -555,6 +555,8 @@ internal static class NativeComparison
                         }).ToArray();
                 }
                 else if (!nested && !armModifiers) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                if (trees && tree.TryGetProperty("repeatWrapper", out var repeat) && repeat.GetBoolean())
+                    states[3] = states[1];
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
@@ -1011,7 +1013,7 @@ internal static class NativeComparison
                 }
                 if (wrapped && !scalar && !sharedDrives)
                 {
-                    var expected = nested ? row[14][5] : row[row.GetArrayLength() - 2];
+                    var expected = nested ? row[14][5] : trees ? row[14] : row[row.GetArrayLength() - 2];
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
                         (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
                     var received = expected[4].EnumerateArray().Select(v =>
@@ -1077,7 +1079,24 @@ internal static class NativeComparison
                 else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested || bound)
                 {
-                    string label = trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
+                    bool returning = trees && tree.TryGetProperty("returning", out _);
+                    if (returning)
+                    {
+                        int k = 0;
+                        foreach (var sample in player.ActiveControls)
+                        {
+                            var observed = row[row.GetArrayLength() - 2][k++];
+                            var echoes = observed[1].EnumerateArray().Select(e =>
+                                new PoseEcho(e[0].GetSingle(), e[1].GetSingle(), e[2].GetSingle()));
+                            if (sample.Elapsed != observed[0].GetSingle() || !sample.Echoes.SequenceEqual(echoes))
+                                throw new InvalidDataException($"Graph step {i}, tree {tree}, reentry {test.GetProperty("reentry")}: " +
+                                    $"native {observed}, managed {JsonSerializer.Serialize(sample)}");
+                            check("59253 returning elapsed", sample.Elapsed, observed[0].GetSingle(), 0);
+                            for (int j = 0; j < sample.Echoes.Length; j++)
+                                check("59278 returning echoes", sample.Echoes[j].Weight, observed[1][j][1].GetSingle(), 0);
+                        }
+                    }
+                    string label = returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
                         controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
@@ -2502,7 +2521,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 301 : 291) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 305 : 295) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -353,6 +353,7 @@ try
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
                         matches = machine.Matches.ToArray(),
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
+                        controls = machine.ActiveControls.ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,

@@ -131,7 +131,8 @@ class Native:
         for slot, function in ((4, 0xb034e0), (5, 0xb03500), (9, 0xb03600)):
             if pe.qword(base + 0x19de528 + 8 * slot) != base + function:
                 raise ValueError(("hkbManualSelectorGenerator", slot))
-        for slot, function in ((4, 0xb018b0), (5, 0xb01990), (7, 0xb01b00), (9, 0xb01bb0), (26, 0xadc050)):
+        for slot, function in ((4, 0xb018b0), (5, 0xb01990), (7, 0xb01b00), (9, 0xb01bb0),
+                               (26, 0xadc050), (27, 0xb02500)):
             if pe.qword(base + 0x19de110 + 8 * slot) != base + function:
                 raise ValueError(("hkbBlenderGenerator", slot))
         for slot, function in ((4, 0xb1b750), (5, 0xb1b7c0), (9, 0xb1b7f0), (0x1a, 0xadc050), (0x1c, 0xb1ba40),

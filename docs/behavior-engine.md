@@ -461,6 +461,20 @@ updates and generates once. Both parents apply their own weights and
 bone masks to the result. Retire a wrapper only after resolving the
 surviving branches, even if its previous parent disappears first.
 
+When an independent effect returns to a still-live blender, the old
+and new layers also share its state wrapper. `AF1732` stores the edge
+flags after descending, so the outermost effect wins at that root.
+The first path still owns the movement visitor entry. For `Default`,
+`B00296` reads the destination sync record's cyclic byte, not the
+individual clip modes. A zero-frequency independent root selects
+`Blend`; a cyclic synchronized root selects `Continue`. `ACE230`
+walks the reachable records backwards and calls generator slot 27.
+`AE9230` rewinds ordinary controls with an echo and skips mode 2.
+`B02500` sets the blender's `+0x9C` flag. The published phase maps
+one last update before `B02103` consumes the flag and `B26820` uses
+the first contributing child as phase donor. `Reset` takes the earlier
+`B1B81D` enumeration path, including new bindings, activation and seeks.
+
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step

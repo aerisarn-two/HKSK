@@ -3,6 +3,7 @@ using HKFBX.Model;
 namespace HKSK.Simulation;
 
 public readonly record struct PoseEcho(float Offset, float Weight, float Slope);
+public readonly record struct ControlSample(string Clip, float Local, float Elapsed, PoseEcho[] Echoes);
 
 /// <summary>Ordinary single/loop playback, positive rates. AE 59253 with default animation control.</summary>
 public sealed class ClipClock
@@ -28,12 +29,14 @@ public sealed class ClipClock
 
     // AE 59490 -> ACE230 -> AE9230. One generator, one event clock.
     // Echoes are offsets sampled by 59278, not extra playing entries.
-    public void Reenter(Reentry mode, float seconds)
+    public void Reenter(Reentry mode, float seconds) => Reenter(mode, seconds, (float)clip.Start);
+
+    internal void Reenter(Reentry mode, float seconds, float start)
     {
         if (!Enum.IsDefined(mode) || !(seconds >= 0 && float.IsFinite(seconds)))
             throw new ArgumentOutOfRangeException();
         if (mode == Reentry.Continue || (mode == Reentry.Default && clip.Loop)) return;
-        float duration = clip.Animation.Duration, start = (float)clip.Start;
+        float duration = clip.Animation.Duration;
         float offset = Local - start;
         if (offset < 0) offset += duration;
         Local = start == duration ? 0 : start;

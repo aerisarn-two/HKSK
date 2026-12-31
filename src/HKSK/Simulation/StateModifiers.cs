@@ -33,6 +33,7 @@ internal sealed class StateModifiers
     private readonly ModifierScope root;
     private readonly StateModifiers? inner;
     private float updateStep;
+    internal hkbModifierGenerator Saved { get; }
     public int Depth { get; }
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls, inherited;
@@ -52,6 +53,7 @@ internal sealed class StateModifiers
         List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null,
         StateModifiers? inner = null)
     {
+        Saved = wrapper;
         this.inner = inner;
         Depth = 1 + (inner?.Depth ?? 0);
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)

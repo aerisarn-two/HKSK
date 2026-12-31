@@ -153,6 +153,53 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ReturningToALiveBlenderRewindsItsLeavesButKeepsItsWrapperAndOldPose()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f, m_blendCurve = 1 } });
+        graph.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 2, m_toStateId = 0,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f, m_blendCurve = 1 } }] };
+        graph.m_states[1].m_generator = new hkbClipGenerator { m_name = "rest" };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_modifier = new hkbTimerModifier { m_enable = true, m_name = "alarm",
+                m_alarmTimeSeconds = .3f, m_alarmEvent = new() { m_id = 60 } },
+            m_generator = new hkbBlenderGenerator
+            {
+                m_flags = 16, m_indexOfSyncMasterChild = -1, m_blendParameter = .5f,
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "left" } },
+                    new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "right" } }
+                ]
+            }
+        };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity with
+                { Translation = g.m_name == "rest" ? Vector3.Zero : Vector3.UnitX }]
+        }), int.Parse);
+        player.Step(.125f, []);
+        player.Step(.125f, [1]);
+        var frame = player.Step(.125f, [2], 0);
+        Assert.Empty(frame.Activated);
+        Assert.Equal(.375f, Assert.Single(frame.Timers).Elapsed);
+        Assert.Single(frame.After, e => e.EventId == 60);
+        Assert.Equal(["left", "right", "rest"], frame.Entries.Select(e => e.Clip));
+        Assert.Equal(5, frame.Pose.Clocks.Length);
+        var left = Assert.Single(player.ActiveControls, c => c.Clip == "left");
+        Assert.Equal(.125f, left.Elapsed);
+        Assert.Equal(new PoseEcho(.25f, .75f, -2), Assert.Single(left.Echoes));
+        // Both paths use the same echo-weighted pose (x=.3125).
+        Assert.Equal(.3125f * (.5f * .75f + .25f), frame.Pose.Local[0].Translation.X);
+        var done = player.Step(.375f, []);
+        Assert.Equal(["rest"], done.Deactivated);
+        Assert.Equal(.75f, Assert.Single(done.Timers).Elapsed);
+        Assert.All(player.ActiveControls, c => Assert.Empty(c.Echoes));
+    }
+
+    [Fact]
     public void SharedSynchronizedGroupRetainsItsTimerAndSeeksOnlyNewChildren()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
