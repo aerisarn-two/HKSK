@@ -1347,6 +1347,27 @@ survives. `Plan(ref yaw, impulse.Rate)` exposes the same gate separately.
 
 ### Actor movement and air actions
 
+For a loaded standing NPC with an attached proxy and world, first check
+`NpcControllerScene.Route`. Race flag 9 or Life 9 selects `Alternate`
+(`1065C60`). On the ordinary path `689370` can call `6BE2F0` before
+building a controller frame. With the actor graph enabled, state bit 10
+and cell bit 13 clear, and no active mode-4 timer targeting the actor,
+`QueryNavmesh` tests a grounded, simulated proxy against the squared
+3D viewer distance. The default limit is 4,096 game units if the scene
+test passes and controller bit 18 is clear, otherwise 2,048. Equality
+stays on the simulated path. Supply the `4D71A0` lookup for the current
+actor only when requested. A failed lookup falls through to `Simulate`.
+
+On `Navmesh`, `Place` rotates the requested XY by actor yaw, evaluates
+the current triangle plane at the new XY (even outside the triangle)
+and replaces Z. `NavTriangle` uses saved vertex order. The old phantom
+basis converts the triangle normal to local space for pitch/roll filtering;
+the new basis rotates the proxy offset. The move-finish event uses the
+target in game units. Controller `+90` is the actual delta in Havok units,
+without division by time. Clear the old manifold and previous displacement.
+The comparison supplies visibility, lookup and a proxy outside the
+broadphase; it stops at event dispatch or either controller call.
+
 `ActorFrame.Step` wraps `QuadrupedProxy.Step` for the ordinary branch of
 `689370` (Actor and PlayerCharacter slot `C8`). Supply the displacement
 already selected by actor policy, actor yaw, the global tilt interval
@@ -2758,6 +2779,7 @@ when `/tmp` is a RAM filesystem.
 | `106531F`, `10660B0`, `1066290`, `1098A80`, `B65E30` | [Yaw and rotation](native_proxy.py): 1,024 adjusted yaw calls, 512 direct quaternion inputs, 1,488 exact phantom stores and 48 skips. [Full controller frames](native_jump.py) with modifiers: 1,424 frames, 216 skipped, 784 cancellations, 424 active adjustments and 1,440 exact integration inputs. |
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
+| `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
 | `1065F50`, `10652CB`, `1066020`, `1065A00` | [Timed velocity](native_stride.py): 640 offers, 436 replacements, 2,880 NPC frames, 3,186 substeps. Exact through 202 split frames with active timers, 396 expirations and 415 moving frames with zero commanded displacement. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |

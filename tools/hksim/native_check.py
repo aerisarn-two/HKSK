@@ -53,6 +53,7 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 11, 0x1098c90),
                                             ("bhkCharProxyController", 0x1a89578, 7, 0x1098b60),
                                             ("bhkCharProxyController", 0x1a89578, 2, 0x1098920),
+                                            ("bhkCharProxyController", 0x1a89578, 3, 0x1098800),
                                             ("bhkCharProxyController", 0x1a89578, 4, 0x1098a30),
                                             ("bhkCharProxyController", 0x1a89578, 5, 0x1098a80),
                                             ("bhkCharProxyController", 0x1a89578, 6, 0x1098b20),
@@ -293,6 +294,12 @@ class Native:
                            (0xb9fe20, 0xba18f0), (0xb9f24e, 0xba06a0),
                            (0x1098973, 0xaa7180), (0x10989e5, 0xb9dd80), (0x1098e79, 0x6c0470),
                            (0x6899e7, 0x65c480), (0x6899fa, 0x14e68f0), (0x689be0, 0x723330),
+                           (0x6893e2, 0x722110), (0x68968f, 0x6e1530), (0x6896c1, 0x806d70),
+                           (0x6896ee, 0x6be2f0), (0x689c04, 0x1065c60), (0x6be40d, 0x14e68f0),
+                           (0x6be564, 0x4d71a0), (0x6be56e, 0x11b70b0), (0x6be57f, 0x11b7080),
+                           (0x6be5a1, 0x11b6f20), (0x6be5c5, 0x11e3a50), (0x6be6b8, 0x11e2320),
+                           (0x6be83b, 0x1066290), (0x6bea43, 0x6c0470), (0x1098849, 0xaa7180),
+                           (0x10988d0, 0xb9dda0), (0xb9ddb7, 0xb65eb0),
                            (0x689c78, 0x1064d20), (0x689cc6, 0x5535a0),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
@@ -601,7 +608,9 @@ class Native:
                        (0x1824000, 0x1825000), (0x182d000, 0x182e000), (0x20cc000, 0x20cd000),
                        (0x20a7000, 0x20a8000),
                        (0x6b6000, 0x6b7000), (0xbd2000, 0xbd4000),
-                       (0x689000, 0x68a000), (0x552000, 0x556000),
+                       (0x689000, 0x68b000), (0x552000, 0x556000), (0x806000, 0x807000),
+                       (0x11b6000, 0x11b8000), (0x11ea000, 0x11eb000), (0x11e2000, 0x11e4000),
+                       (0x31ec000, 0x31ed000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
                        (0x154000, 0x155000), (0x3275000, 0x3276000), (0x1804000, 0x1805000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
@@ -981,6 +990,8 @@ def collect(native, args, output):
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))
+    from native_distant import distant
+    result["distant"] = list(distant(native))
     result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))
     result["impulseStride"] = list(native_stride.stride(native, jumping=True, actor_call=True, impulses=True))
     result["finish"] = list(native_proxy.finish(native))

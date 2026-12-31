@@ -5172,6 +5172,65 @@ internal static class NativeComparison
         }
     }
 
+    private static void DistantCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool B(string name) => row.GetProperty(name).GetBoolean();
+            float F(string name) => row.GetProperty(name).GetSingle();
+            Vector3 V(string name, int i = 0) => new(row.GetProperty(name)[i].GetSingle(),
+                row.GetProperty(name)[i+1].GetSingle(), row.GetProperty(name)[i+2].GetSingle());
+            NpcControllerScene scene = new(new(10, -5, 30), V("viewer"), B("visible"), row.GetProperty("flags").GetUInt32(),
+                (ControllerMode)row.GetProperty("mode").GetInt32(), B("graph"), B("race9"), B("state10"),
+                B("cell13"), B("target") && B("active"), B("enabled"), Life9: B("life9"));
+            var route = scene.Route(B("resolved"));
+            int site = route switch
+            {
+                NpcControllerRoute.Simulate => 0x689c78,
+                NpcControllerRoute.Alternate => 0x689c04,
+                _ => 0x6c0470
+            };
+            if (scene.TestDistance != B("tested") || scene.QueryNavmesh != B("lookup") ||
+                site != row.GetProperty("route").GetInt32())
+                throw new InvalidDataException($"NPC controller dispatch {route}: {row}.");
+            check("689370 controller dispatch", site, row.GetProperty("route").GetInt32(), 0);
+            var move = V("move");
+            if (route != NpcControllerRoute.Navmesh)
+            {
+                var input = new ActorFrame(.03125f, move, F("yaw"), 0, 77, scene.Visible).Input(false, false);
+                float[] frame = [input.Delta, 0, 0, input.Yaw, input.Displacement.X, input.Displacement.Y,
+                    input.Displacement.Z, input.MovementSpeed, input.ForceSupport ? 1 : 0];
+                for (int j = 0; j < frame.Length; j++)
+                    check("689370 controller dispatch", frame[j], row.GetProperty("frame")[j].GetSingle(), 0);
+                continue;
+            }
+            float A(int index) => row.GetProperty("basis")[index].GetSingle();
+            Matrix4x4 initial = new(A(0), A(1), A(2), 0, A(4), A(5), A(6), 0, A(8), A(9), A(10), 0, .5f, 1, 2, 1);
+            var result = scene.Place(new(V("vertices", 3), V("vertices"), V("vertices", 6)), move, F("yaw"),
+                initial, new(.125f, -.25f, .375f), new(-.125f, .33f, 0), Vector3.UnitZ);
+            var m = result.Phantom;
+            void Match(string key, params float[] actual)
+            {
+                for (int j = 0; j < actual.Length; j++)
+                {
+                    float expected = row.GetProperty(key)[j].GetSingle();
+                    if (actual[j] != expected)
+                        throw new InvalidDataException($"Navmesh {key}[{j}] {actual[j]} vs {expected}: {row}.");
+                    check("6BE2F0 navmesh placement", actual[j], expected, 0);
+                }
+            }
+            Match("event", result.EventPosition.X, result.EventPosition.Y, result.EventPosition.Z);
+            Match("normal", result.Normal.X, result.Normal.Y, result.Normal.Z);
+            Match("tilt", result.Tilt.Pitch, result.Tilt.Roll);
+            check("6BE2F0 navmesh placement", result.TiltTime ?? 1.25f, F("time"), 0);
+            Match("phantom", m.M11,m.M12,m.M13,0, m.M21,m.M22,m.M23,0, m.M31,m.M32,m.M33,0,
+                m.M41,m.M42,m.M43,0);
+            Match("output", result.ControllerOutput.X, result.ControllerOutput.Y, result.ControllerOutput.Z);
+            if (V("previous") != default || F("contacts") != 0)
+                throw new InvalidDataException("Distant placement left proxy history.");
+        }
+    }
+
     private static void RotationCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -5832,6 +5891,7 @@ internal static class NativeComparison
         ManifoldCases(data.GetProperty("stairs"), Check);
         CornerCases(data.GetProperty("quadruped"), Check);
         RotationCases(data.GetProperty("rotation"), Check);
+        DistantCases(data.GetProperty("distant"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
@@ -6975,7 +7035,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 652 : 630) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 654 : 632) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
