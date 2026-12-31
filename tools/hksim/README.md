@@ -1842,10 +1842,18 @@ writers. The separate [driver comparison](native_scene_foot.py) runs
   probe leaves its temporary slot untouched. Supply `FootProbeScratch`
   to reproduce occupied slots; omitted slots start invalid. `AD41C0`
   clears the support points and invalidates the fit but retains normals.
-* These rules differ from `hkbFootIkModifier`. The comparison covers full
-  dense Z-up poses at unit world scale, independent legs, vertical offset,
-  hip gain and supplied ray hits. Partial poses and the live manager
-  generating track 11 are outside this run.
+* `characterScale` is sampled at solver construction from character `+88`.
+  It scales foot ends, height limits, planting thresholds and ray lengths.
+  The published planted flag still uses the original threshold (`AD2EFC`).
+  Track 0's uniform scale is independent and sampled every solve. Skyrim
+  scales the supplied local translations and root scale, then fills sparse
+  holes and the missing suffix from the unscaled reference pose. It solves
+  every leg but writes back only the prefix, marks it dense and reverses
+  the track scale. Pass a writable `valid` span for sparse inputs.
+* These rules differ from `hkbFootIkModifier`. The comparison covers
+  Z-up poses, positive uniform world scale, independent legs, vertical
+  offset, hip gain and supplied ray hits. The live manager generating
+  track 11 is outside this run.
 
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
@@ -2998,6 +3006,7 @@ when `/tmp` is a RAM filesystem.
 | `BCF2FF`, `BCCAB6`, `BCCC1F`, `BCCD0C` | [Scene foot dispatch](native_scene_foot.py): 1,280 publications, 1,096 timing writes, 184 driver calls, 1,096 resets and 265 solver releases. 80 driver frames differed from the published world. Synchronous and job routes identical. |
 | `AFEE20` → `AD2300`, `AD42B0`, `A9DDF0`, `AD6C00` | [Scene foot solve](native_scene_foot.py): 96 schedules, 1,536 frames including 48 missing tracks and 96 zero fractions. Direct and batched calls identical. All 5,600 rays, 3,584 leg records, 1,536 weighted errors and 12,288 local transforms exact. |
 | `AD4A90` → `AD4DA0`, `AD5030`, `AD5AC0`, `AD6220` | [Driver alignment](native_scene_foot.py): 448 schedules, 7,168 frames, 40,000 rays including 1,792 lateral misses (896 occupied slots), 23,552 support points and normals, 77,824 exact locals. Direct and batched calls identical. |
+| `AD262A`, `AD42B0`, `AD8720`, `AD84B0`, `AD3FDD` | [Driver scaling and prefixes](native_scene_foot.py): 80 schedules, 1,280 frames including 960 shortened poses and 800 sparse inputs (200 missing roots). Direct and batched calls identical; 6,400 rays, 3,840 leg records, 6,496 locals and validity bits exact. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

@@ -37,7 +37,7 @@ public sealed class FootIk
     public FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes = null)
         : this(rig, node, axes, null) { }
 
-    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, Vector3[]? normals)
+    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, Vector3[]? normals, float setupScale = 1)
     {
         scene = normals != null;
         this.rig = rig;
@@ -68,9 +68,13 @@ public sealed class FootIk
                 throw new NotSupportedException($"Invalid or shared leg {i} on {node.m_name}.");
             chain.Reverse();
             chains[i] = chain.ToArray();
-            plants[i] = new(new(Xyz(l.m_footEndLS), Vector3.UnitZ, Vector3.UnitZ, node.m_originalGroundHeightMS,
-                l.m_footPlantedAnkleHeightMS, l.m_footRaisedAnkleHeightMS, l.m_maxAnkleHeightMS,
-                l.m_minAnkleHeightMS, node.m_raycastDistanceUp, node.m_raycastDistanceDown, node.m_lockFeetWhenPlanted));
+            // AD42B0 scales the solver at creation. Original ground, lateral
+            // probes and AD2EFC's separate planted comparison stay unscaled.
+            plants[i] = new(new(Xyz(l.m_footEndLS) * setupScale, Vector3.UnitZ, Vector3.UnitZ,
+                node.m_originalGroundHeightMS, l.m_footPlantedAnkleHeightMS * setupScale,
+                l.m_footRaisedAnkleHeightMS * setupScale, l.m_maxAnkleHeightMS * setupScale,
+                l.m_minAnkleHeightMS * setupScale, node.m_raycastDistanceUp * setupScale,
+                node.m_raycastDistanceDown * setupScale, node.m_lockFeetWhenPlanted));
         }
         foreach (var l in node.m_legs)
             for (int p = rig.Bones[l.m_hipIndex].ParentIndex; p >= 0; p = rig.Bones[p].ParentIndex)

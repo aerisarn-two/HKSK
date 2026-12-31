@@ -7259,6 +7259,7 @@ internal static class NativeComparison
         FootModifiers(data.GetProperty("footModifiers"), Check);
         FootDriverCases(data.GetProperty("footDriver"), Check);
         FootDriverCases(data.GetProperty("footAlignment"), Check);
+        FootDriverCases(data.GetProperty("footScale"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
@@ -7285,7 +7286,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 663 : 641) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 664 : 642) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7394,6 +7395,7 @@ internal static class NativeComparison
             {
                 m_legs = [], m_lockFeetWhenPlanted = locked, m_useCharacterUpVector = !locked,
                 m_verticalOffset = spec.GetProperty("offset").GetSingle(),
+                m_originalGroundHeightMS = spec.TryGetProperty("ground", out var ground) ? ground.GetSingle() : 0,
                 m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34
             };
             for (int j = 0; j < count; j++)
@@ -7438,7 +7440,17 @@ internal static class NativeComparison
                         new Vector3(slots[i].Deserialize<float[]>()!);
                     scratch = new() { Right = Slot(0), Left = Slot(1) };
                 }
-                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast, scratch);
+                var valid = row.TryGetProperty("valid", out var bits) ? bits.Deserialize<bool[]>() : null;
+                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast, scratch,
+                    row.TryGetProperty("characterScale", out var scale) ? scale.GetSingle() : 1, valid);
+                if (row.TryGetProperty("mask", out var mask))
+                {
+                    uint expected = mask.GetUInt32();
+                    if (result != null && expected != uint.MaxValue)
+                        throw new InvalidDataException($"Driver did not mark output dense at {index}.");
+                    for (int j = 0; j < pose.Length; j++)
+                        check("AD84B0 driver validity", valid == null || valid[j] ? 1 : 0, (expected >> j) & 1, 0);
+                }
                 if ((result != null) != (track is { Fraction: > 0 }) ||
                     (result?.World ?? world) != Read(output[0]) || calls != rays.GetArrayLength() ||
                     driver.Error != row.GetProperty("error").GetSingle())

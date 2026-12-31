@@ -6,7 +6,7 @@ namespace HKSK.Simulation;
 
 /// <summary>One persistent character foot driver (AD2300). Supply the
 /// temporary output's track 11, not a modifier's private control track.
-/// Dense Z-up, unit world scale and independent legs.</summary>
+/// Z-up, positive uniform world scale and independent legs.</summary>
 public sealed class SceneFootDriver
 {
     private readonly Skeleton rig;
@@ -14,6 +14,7 @@ public sealed class SceneFootDriver
     private readonly float[] limits;
     private readonly float offset;
     private readonly FootAxes? axes;
+    private readonly BoneTransform[] work;
     private FootIk? solver;
     private readonly LegFeedback[] feedback;
     private readonly Vector3[] normals;
@@ -26,6 +27,7 @@ public sealed class SceneFootDriver
     {
         this.rig = rig;
         this.axes = axes;
+        work = new BoneTransform[rig.Count];
         offset = info.m_verticalOffset;
         limits = info.m_legs.Select(l => l.m_maxAnkleAngleDegrees).ToArray();
         feedback = new LegFeedback[limits.Length];
@@ -61,9 +63,13 @@ public sealed class SceneFootDriver
 
     /// <summary>Run once per publication on the private local prefix.
     /// Missing track 11 skips the solve; a present zero fraction resets it.
-    /// The temporary world result does not replace the transform event.</summary>
+    /// The temporary world result does not replace the transform event.
+    /// Supply characterScale from character +88 on each call; the solver
+    /// captures it on initialization. A nonempty validity span represents
+    /// a sparse input prefix and is promoted to dense on a successful solve.</summary>
     public FootFrame? Step(SceneFootPass pass, Span<BoneTransform> local, FootControlTrack? track,
-        Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch = null)
+        Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch = null, float characterScale = 1,
+        Span<bool> valid = default)
     {
         if (pass.Reset) { Reset(); return null; }
         if (track == null || local.IsEmpty || limits.Length == 0) return null;
@@ -74,8 +80,27 @@ public sealed class SceneFootDriver
         if (track.Gains[8] > 0 && limits.Length > 1 && axes == null && (setup.m_forwardAlignFraction < 1 ||
             setup.m_sidewaysAlignFraction < 1 || setup.m_alignMode != 0 && limits.Length > 2))
             throw new NotSupportedException("Expected character axes for partial or narrow alignment.");
-        solver ??= new(rig, setup, axes, normals);
-        var result = solver.Generate(local, pass.World!.Value, dt, offset, limits, cast, track, scratch);
+        var world = pass.World!.Value;
+        float scale = world.Scale.X;
+        if (!(scale > 0 && float.IsFinite(scale) && characterScale > 0 && float.IsFinite(characterScale)) ||
+            world.Scale != new Vector3(scale))
+            throw new NotSupportedException("Expected positive uniform foot driver scales.");
+        if (local.Length > rig.Count || !valid.IsEmpty && valid.Length != local.Length)
+            throw new ArgumentException("Expected a skeleton prefix with matching validity.");
+
+        solver ??= new(rig, setup, axes, normals, characterScale);
+        // BF06E0 scales the supplied prefix before AD8720 fills missing
+        // locals and the rest of the skeleton from the raw reference pose.
+        local.CopyTo(work);
+        ScalePrefix(work.AsSpan(0, local.Length), scale);
+        for (int i = 0; i < valid.Length; i++)
+            if (!valid[i]) work[i] = rig.Bones[i].ReferencePose;
+        for (int i = local.Length; i < work.Length; i++)
+            work[i] = rig.Bones[i].ReferencePose;
+        var result = solver.Generate(work, world with { Scale = Vector3.One }, dt, offset, limits, cast, track, scratch);
+        work.AsSpan(0, local.Length).CopyTo(local);
+        valid.Fill(true);
+        ScalePrefix(local, 1 / scale);
         Error = result.Error;
         for (int i = 0; i < feedback.Length; i++)
         {
@@ -84,6 +109,14 @@ public sealed class SceneFootDriver
             Vector3 point = result.SupportHistory.Length == 0 ? default : result.SupportHistory[i];
             feedback[i] = new(new(point, 0), leg.VerticalError, leg.Hit, leg.Planted);
         }
-        return result;
+        return scale == 1 ? result : result with { World = result.World with { Scale = world.Scale } };
+    }
+
+    private static void ScalePrefix(Span<BoneTransform> local, float scale)
+    {
+        if (scale == 1) return;
+        for (int i = 0; i < local.Length; i++)
+            local[i] = local[i] with { Translation = local[i].Translation * scale };
+        local[0] = local[0] with { Scale = local[0].Scale * scale };
     }
 }

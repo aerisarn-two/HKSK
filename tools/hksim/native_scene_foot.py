@@ -124,8 +124,8 @@ def lateral_slots(native):
         native.u.hook_del(hook)
 
 
-def solves(native, batch=False, alignment=False):
-    """AD2300 on dense poses with an explicit track 11 and an external ray caster."""
+def solves(native, batch=False, alignment=False, scaled=False):
+    """AD2300 on private poses with an explicit track 11 and an external ray caster."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
     from native_machine import STUB, HEAP
     from native_foot import scene
@@ -136,7 +136,11 @@ def solves(native, batch=False, alignment=False):
         rig = CHARACTER+0x140
         table = driver+0x900
         modes = [(count, None, 1, 1) for count in (1, 2, 4)]
-        if alignment:
+        if scaled:
+            alignment = True
+            modes = [(count, width, .35, .7) for count, width in ((1, None), (2, None),
+                     (4, None), (4, 0), (4, 4))]
+        elif alignment:
             modes = [(count, width, forward, sideways) for count in (2, 3, 4)
                      for width in ((None,) if count == 2 else (None, 4, 0))
                      for forward, sideways in ((1, 1), (.35, .7), (0, 1), (1, 0))]
@@ -169,7 +173,8 @@ def solves(native, batch=False, alignment=False):
             put(data+0x88, "Q", info)
             put(driver+0x10, "Qii", driver+0x80, 0, count)
             offset = 1.125 if variant else 0
-            put(info+0x10, "Qii4fI", legs, count, count, 16, 12, 0, offset, 34)
+            ground = .875 if scaled else 0
+            put(info+0x10, "Qii4fI", legs, count, count, 16, 12, ground, offset, 34)
             put(info+0x40, "BB", lock, not lock)
             if alignment:
                 put(info+0x34, "3f", forward, sideways, width or 0)
@@ -188,6 +193,13 @@ def solves(native, batch=False, alignment=False):
             for i, fraction in enumerate(fractions):
                 world = [i*.5, -1, .25, *IDENTITY[3:]]
                 local = [b.copy() for b in reference]
+                if scaled:
+                    # AD42B0 reads character world only when constructing a solver.
+                    # AD25D2 instead reads track 0 every time.
+                    character_scale = (.75, 1.375, .65, 1.8)[i//4]
+                    put(read(CHARACTER+0x88, "Q")[0]+32, "4f", *([character_scale]*4))
+                    world[8:11] = [(.625, 1.25, 1, 1.15)[i%4]]*3
+                    local[0][0:3] = [.5, -1.5, 2.25]
                 if rotated:
                     world[4:8] = (.2, .4, .4, .8) if i >= 8 else (0, 0, .6, .8)
                     local[0][4:8] = (0, 0, .6, .8)
@@ -200,7 +212,14 @@ def solves(native, batch=False, alignment=False):
                         local[3+j*3][4:8] = (-.6, 0, 0, .8) if i % 2 else (0, .6, 0, .8)
                 t.output(OUTPUT, [world, IDENTITY, *local])
                 p = OUTPUT+16
-                length = 96+size*48+16
+                if scaled:
+                    prefix = (size, 1, size-1, 2, 1, size//2, 3, size)[i%8]
+                    local = local[:prefix]
+                    valid = [bool((i+j+int(rotated))%3) for j in range(prefix)] if i%3 else None
+                    mask = (1 << (prefix+1))-1 if valid is None else sum(1 << j for j, v in enumerate(valid) if v)
+                    put(p+48, "hh", prefix, prefix)
+                    put(p+160+prefix*48, "I", mask)
+                length = 96+len(local)*48+16
                 u.mem_write(p+208, bytes(u.mem_read(p+64, length)))
                 u.mem_write(p+64, bytes(144))
                 put(p, "II", 208+length+48, 3 if fraction is None else 12)
@@ -225,11 +244,15 @@ def solves(native, batch=False, alignment=False):
                 rows.append(dict(world=world, local=local, dt=dt, fraction=fraction, hits=hits.copy(),
                                  calls=calls.copy(), error=read(driver+0x40, "f")[0],
                                  legs=[read(driver+0x80+48*j+40, "fBB") for j in range(count)],
-                                 pose=[read(p+208+48*j, "12f") for j in range(size+2)]))
+                                 pose=[read(p+208+48*j, "12f") for j in range(len(local)+2)]))
+                if scaled:
+                    rows[-1].update(characterScale=character_scale, valid=valid, mask=read(p+208+length-16, "I")[0])
                 if alignment:
                     if probes:
                         rows[-1]["scratch"] = slots.copy()
                     rows[-1]["points"] = [read(driver+0x80+48*j, "4f") for j in range(count)]
                     rows[-1]["normals"] = [read(driver+0x90+48*j, "3f") for j in range(count)]
             extra = dict(width=width, forward=forward, sideways=sideways) if alignment else {}
+            if scaled:
+                extra["ground"] = ground
             yield dict(count=count, lock=lock, limit=limit, offset=offset, reference=reference, gains=gains, rows=rows, **extra)

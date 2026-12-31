@@ -481,6 +481,8 @@ class Native:
                            (0xad4f1f, 0xad6220), (0xad4f05, 0xad5030), (0xad65dc, 0xbf73a0),
                            (0xad5279, 0xad68f0), (0xad6957, 0xad6ba0), (0xad58a0, 0xad6d00),
                            (0xad5c7e, 0x3fa250), (0xad5fbb, 0xad6d00), (0xad6003, 0xad6d00),
+                           (0xad262a, 0xbf06e0), (0xad2820, 0xad87b0), (0xad878e, 0xaa5f70),
+                           (0xad3fa7, 0xaa5f70), (0xad3faf, 0xad84b0), (0xad3fdd, 0xbf06e0),
                            (0xbcce2e, 0xbf1d70), (0xbccb3c, 0xbd9090),
                            (0xbe047a, 0xadd7d0), (0xbe0493, 0xace3b0), (0xbe04c3, 0xae9710),
                            (0xbceee4, 0xbcc2c0), (0xbcf043, 0xbe03d0), (0xbcf207, 0xbcc2c0),
@@ -1050,6 +1052,8 @@ def collect(native, args, output):
     assert result["footDriver"] == list(solves(native, batch=True))
     result["footAlignment"] = list(solves(native, alignment=True))
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
+    result["footScale"] = list(solves(native, scaled=True))
+    assert result["footScale"] == list(solves(native, batch=True, scaled=True))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:
