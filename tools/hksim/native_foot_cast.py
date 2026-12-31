@@ -20,8 +20,8 @@ def provider(native, characters=(CHARACTER,), physical=None):
         return struct.unpack("<"+fmt, u.mem_read(address, struct.calcsize("<"+fmt)))
 
     with ExitStack() as stack:
-        u.mem_map(arena, 0x8000)
-        stack.callback(u.mem_unmap, arena, 0x8000)
+        u.mem_map(arena, 0x10000)
+        stack.callback(u.mem_unmap, arena, 0x10000)
         u.mem_map(base+0x3204000, 4096)  # uncontended DB lock
         stack.callback(u.mem_unmap, base+0x3204000, 4096)
         for r, value in ((0x325bb88, db), (0x17c8440, stub), (0x21a3e00, group)):
@@ -87,6 +87,9 @@ def provider(native, characters=(CHARACTER,), physical=None):
                 ray = u.reg_read(x.UC_X86_REG_R8)
                 hit = current["shapes"][index][2]
                 trace.append((index, read(ray, "3f4x3f4xI")))
+                if current.get("boxes"):
+                    assert read(rcx, "Q")[0] == base+0x19e6e00
+                    return  # run B37200, including misses and edge normals
                 put(rdx, "B", hit is not None)
                 if hit:
                     put(u.reg_read(x.UC_X86_REG_R9), "5f", *hit[1], 0, hit[0])
@@ -143,6 +146,8 @@ def provider(native, characters=(CHARACTER,), physical=None):
             u.mem_write(stub+48, b"\x48\xa1"+struct.pack("<Q", stub+80)+b"\xc3")
 
         def prepare(spec):
+            nonlocal objects
+            current.clear()
             current.update(spec)
             trace.clear()
             if physical:
@@ -155,7 +160,10 @@ def provider(native, characters=(CHARACTER,), physical=None):
             put(arena+0x4430, "Q", world if spec["world"] else 0)
             put(phantom+0x48, "B", 2 if spec["proxy"] else 0)
             put(phantom+0x4c, "I", spec["filter"])
-            put(phantom+0x1a0, "QI", arena+0x2800, len(spec["shapes"]))
+            objects = arena+0x9800
+            contacts = arena+0x8000
+            assert len(spec["shapes"]) <= 64
+            put(phantom+0x1a0, "QI", contacts, len(spec["shapes"]))
             if "source" in spec:
                 fallback(spec)
             if "motion" in spec:
@@ -167,18 +175,22 @@ def provider(native, characters=(CHARACTER,), physical=None):
                 put(proxy+0x20, "Q", body)
                 put(body+0x40, "b7xB", -32, 1)
                 put(body+0x160, "B", spec["motion"])
-                put(body+0x90, "QI", arena+0x2800, len(spec["shapes"]))
-            for j, (mask, transform, _) in enumerate(spec["shapes"]):
+                put(body+0x90, "QI", contacts, len(spec["shapes"]))
+            for j, (mask, transform, data) in enumerate(spec["shapes"]):
                 shape = objects+256*j
-                put(arena+0x2808+16*j, "Q", shape+32)
+                put(contacts+8+16*j, "Q", shape+32)
                 if "motion" in spec:
-                    agent = arena+0x2a00+64*j
-                    put(arena+0x2800+16*j, "Q", agent)
+                    agent = arena+0x8500+64*j
+                    put(contacts+16*j, "Q", agent)
                     pair = (body+32, shape+32)
                     put(agent+24, "QQ", *(pair if j%2 else pair[::-1]))
                     put(shape+32+0x24, "I", spec["keys"][j])
-                put(shape, "Q", tables)
-                put(shape+32, "Q8xQ", 0 if spec.get("missing") == j else shape, shape+128)
+                geometry = shape+192
+                if spec.get("boxes"):
+                    put(geometry, "Q16xI4xf12x3f", base+0x19e6e00, 3, data[3], *data[:3])
+                else:
+                    put(geometry, "Q", tables)
+                put(shape+32, "Q8xQ", 0 if spec.get("missing") == j else geometry, shape+128)
                 put(shape+32+0x2c, "I", mask)
                 put(shape+128, "16f", *(v for i in range(4) for v in (*transform[3*i:3*i+3], 0)))
 
@@ -211,6 +223,55 @@ def rigid_scene(k):
         # Equal fractions with different normals expose the traversal order.
         spec["shapes"] = [(1, t, (.375, (j+1, 0, 1))) for j, (_, t, _) in enumerate(spec["shapes"])]
     return spec
+
+
+def box_scene(k, rigid):
+    """Local contacts only. Include both sides of the 20-entry inline
+    boundary and the 40-entry minimum heap capacity in C03870."""
+    spec = scene(k)
+    count = (19, 20, 21, 40, 41)[k//7 % 5] if rigid and k%7 == 0 else 5
+    shapes = []
+    for j in range(count):
+        mask, matrix, _ = spec["shapes"][j%5]
+        height = ((j*3+k)%7-3)*.035
+        center = ((j%3-1)*.125, (j%2-.5)*.25, height-.06)
+        shapes.append((mask if j or k%4 else 1, (*matrix[:9], *center),
+                       (.125+.08*(j%3), .25, .05, (k+j)%4*.005)))
+    spec.update(race=0, world=True, proxy=not rigid, boxes=True, shapes=shapes)
+    if rigid:
+        spec.update(motion=(1, 4, 5)[k % 3], missing=k//3 % 9,
+                    keys=[(k*7+3*j)%4 + (0x80000000 if j%5 == 2 else 0) for j in range(count)])
+    return spec
+
+
+def box_rays(native):
+    """Direct local B37200 segments. Include coincident faces, starts and
+    ends on the shell, zero length, and corner entries of mixed sign."""
+    import itertools
+    import random
+    u, put = native.u, native.movement.put
+    box = 0x1e00000
+    u.mem_map(box, 4096)
+    try:
+        rng = random.Random(0xb37200)
+        points = list(itertools.product((-2, -1, 0, 1, 2), repeat=3))
+        for i in range(4096):
+            if i < 2048:
+                shape = (.875, .875, .875, .125)
+                start = points[i%len(points)]
+                end = ((0, 0, 0), tuple(-x for x in start), start, rng.choice(points))[i//len(points)%4]
+            else:
+                shape = tuple(rng.uniform(.01, 1) for _ in range(4))
+                start, end = [tuple(rng.uniform(-2, 2) for _ in range(3)) for _ in range(2)]
+            put(box, "Q16xI4xf12x3f", native.base+0x19e6e00, 3, shape[3], *shape[:3])
+            put(box+128, "8f", *start, 0, *end, 0)
+            put(box+272, "f", 1)
+            put(box+320, "I", 0)
+            native.call(0xb37200, box, box+64, box+128, box+256)
+            hit = struct.unpack("<3f4xf", u.mem_read(box+256, 20)) if u.mem_read(box+64, 1)[0] else None
+            yield [shape, start, end, hit]
+    finally:
+        u.mem_unmap(box, 4096)
 
 
 def fallback_scene(k):

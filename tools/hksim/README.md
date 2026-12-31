@@ -1856,7 +1856,8 @@ and storage. The quadruped fixture runs two 13-bone characters with separate
 registered casters for the same actor. It varies uniform scale, visible
 prefix, caster route and prior support, with both plane and narrow alignment.
 Even when the prefix ends before the first ankle, all four legs can feed
-the next writer. The test supplies sorted candidates and shape/world hits.
+the next writer. `liveQuadruped` supplies sorted candidates and shape/world
+hits. `liveBoxes` supplies ordered candidates and box geometry instead.
 
 For standalone replay call `Step` with a private local copy, the dispatch
 record, the temporary track and a world ray caster. `Feedback` is the leg
@@ -1936,6 +1937,12 @@ never a local cast. A valid controller bypasses `get3D` entirely.
   candidate even with group zero. Otherwise a zero group on either side
   bypasses the mask. Nonzero groups must differ and the layer must be
   1, 2, 3, 13, 17 or 32.
+* `FootRayShape.Box(filter, box)` shares the `B37200` intersection with
+  `ProxyStep.CheckBox`. Supply the rigid frame and the **inner** half extents
+  in Havok units. Skyrim adds the convex radius along each axis. A ray
+  starting inside misses. A ray starting on a face and heading inward can
+  hit at fraction zero. Equal entry times use the last face tested: positive
+  Z, Y, X, then negative Z, Y, X. The caster rotates the local normal.
 * For a rigid controller set `FootRayScene.Rigid` to a `FootRigidContacts`
   snapshot in linked-agent order. Supply the opposite collidable's unsigned
   `+24` key and its shape (possibly null). `10542D0` reads the contacts in
@@ -3164,6 +3171,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0680` → `AD2300` → `54AC90` → `54AF00` | [Live quadruped IK](native_scene_foot.py): 1,920 publications, 1,028 solves (462 shortened), 4,918 phantom traversals, 14,266 local shape queries, 3,758 world queries and 610 ungrounded events. All support points, normals, writer feedback, 17,685 buffered and 15,865 published locals exact. Synchronous and job routes identical. |
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
+| `B37200`, `1096DF3`, `1054529`, `C038BA` → `AA36F0` | [Box intersections](native_foot_cast.py): 4,096 local segments, 2,085 hits including 255 at zero. [Live box scenes](native_manager.py): 1,920 publications, 1,028 solves, 4,248 phantom and 4,742 rigid traversals, 34,980 shape calls. Includes 492 rigid casts exceeding the 20-entry inline buffer (21, 40 or 41 contacts). Both generation routes agree; all 15,865 published locals exact. |
 | `54B280` → `675310`, `722110`, `1052030` | [Reference fallback](native_foot_cast.py): 720 probes, including 120 missing handles, 120 non-Actors and 360 missing process, middle or controller pointers. Matched 273 fallback world calls, filter groups, target selection and hit history. Handle resolution and scene object accessors supplied. |
 | `54A6E0`, `54A2A0`–`54AC90`, `54BF10`, `54C6F0` | [Foot registry](native_foot_cast.py): 599 operations on 72 character keys and two handles, 261 graph reads, 144 refreshes and 56,550 exact slot records. In 95 snapshots a later matching hit did not preserve Z. Heap, handles, graph getters and manager access supplied. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |

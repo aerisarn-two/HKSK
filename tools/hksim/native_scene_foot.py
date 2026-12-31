@@ -64,6 +64,7 @@ class LiveFeet:
         bones = config["bones"]
         self.count = (bones-1)//3
         self.physical = config.get("physical")
+        self.boxes = config.get("boxes", False)
         self.order = [0, 1] if not self.physical or not config["seed"] % 2 else [1, 0]
         if self.count == 4:
             from native_foot_cast import provider
@@ -127,8 +128,9 @@ class LiveFeet:
         self.rows = [{}, {}]
         self.calls.clear()
         if self.count == 4:
-            from native_foot_cast import scene
-            self.spec = scene(step+40*seed)
+            from native_foot_cast import scene, box_scene
+            k = step+40*seed
+            self.spec = box_scene(k, seed%2 == 1) if self.boxes else scene(k)
             if self.physical:
                 # The worker's sorted list contains one shape at identity.
                 mask, _, hit = self.spec["shapes"][(step+seed) % 5]

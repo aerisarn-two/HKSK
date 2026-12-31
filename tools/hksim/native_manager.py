@@ -324,7 +324,8 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native, zero=False, partial=False, feet=False, solve=False, quadruped=False):
+def embedded(native, zero=False, partial=False, feet=False, solve=False, quadruped=False, boxes=False):
+    quadruped |= boxes
     solve |= quadruped
     for k in range(24 if solve else 16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
@@ -339,6 +340,8 @@ def embedded(native, zero=False, partial=False, feet=False, solve=False, quadrup
         if solve:
             from native_scene_foot import live_config
             config.update(live_config(k, quadruped))
+            if boxes:
+                config.update(boxes=True, narrow=bool(k & 2))
             if k >= 16:
                 # Cut while a predicted pose is buffered. Cross between
                 # active and empty track 11 without waiting for clip cues.

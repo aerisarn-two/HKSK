@@ -328,6 +328,7 @@ class Native:
                            (0x54b03b, 0x1096bd0), (0x54b0ad, 0x10542d0), (0x54b2ad, 0x17ebe0),
                            (0x109b2a2, 0xb98910), (0x109b2dc, 0xb98910), (0x10543ec, 0xc03870),
                            (0xc0394f, 0xc03a10), (0x105443f, 0x107c870), (0x105458d, 0xaa7180),
+                           (0xc038ba, 0xaa36f0), (0xaa374f, 0x15a97ec),
                            (0x54b2f8, 0x675310), (0x1098b9c, 0xb9ddf0), (0xad565d, 0xad7f70),
                            (0x54b48c, 0x1052030), (0x105207d, 0x1052030),
                            (0x54a395, 0x54baf0), (0x54a4fc, 0x54bcd0), (0x54a659, 0x54b7b0),
@@ -1007,6 +1008,7 @@ def collect(native, args, output):
     result["sceneFeet"] = list(embedded(native, feet=True))
     result["liveFeet"] = list(embedded(native, solve=True))
     result["liveQuadruped"] = list(embedded(native, quadruped=True))
+    result["liveBoxes"] = list(embedded(native, boxes=True))
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
     result["taggedTypes"] = list(movement_types(native, tagged=True))
@@ -1095,7 +1097,8 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
-    from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry
+    from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry, box_rays
+    result["boxRays"] = list(box_rays(native))
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["fallbackFootCast"] = list(casts(native, fallback_scene))

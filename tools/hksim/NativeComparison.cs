@@ -4464,7 +4464,9 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Live normal {index}:{i}:{j}: {driver.Normals[j]} vs {normals[j]}.");
                 if (driver.ErrorTranslation != new Vector3(row.GetProperty("translation").Deserialize<float[]>()!))
                     throw new InvalidDataException($"Live error translation {index}:{i}: {driver.ErrorTranslation}.");
-                check("54AC90 live quadruped", caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
+                string group = row.GetProperty("scene").TryGetProperty("boxes", out _)
+                    ? "54AC90 live boxes" : "54AC90 live quadruped";
+                check(group, caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
             }
             else check("AD2300 live solve", calls, row.GetProperty("calls").GetArrayLength(), 0);
         }
@@ -7317,6 +7319,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("sceneFeet"), Check);
         ManagerCases(data.GetProperty("liveFeet"), Check);
         ManagerCases(data.GetProperty("liveQuadruped"), Check);
+        ManagerCases(data.GetProperty("liveBoxes"), Check);
         ManagerCases(data.GetProperty("movementTypes"), Check);
         ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
@@ -7674,6 +7677,7 @@ internal static class NativeComparison
         FootCastCases(data.GetProperty("footCast"), Check);
         FootCastCases(data.GetProperty("rigidFootCast"), Check);
         FootCastCases(data.GetProperty("fallbackFootCast"), Check);
+        BoxRayCases(data.GetProperty("boxRays"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7702,7 +7706,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 685 : 663) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 687 : 665) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7871,6 +7875,20 @@ internal static class NativeComparison
         }
     }
 
+    private static void BoxRayCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 Point(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        foreach (var row in cases.EnumerateArray())
+        {
+            var box = FootRayShape.Box(0, new(Matrix4x4.Identity, Point(row[0]), row[0][3].GetSingle()));
+            var actual = box.Cast(new(Point(row[1]), Point(row[2]), null));
+            FootRayHit? expected = row[3].ValueKind == JsonValueKind.Null ? null :
+                new(row[3][3].GetSingle(), Point(row[3]));
+            if (actual != expected) throw new InvalidDataException($"Box ray {actual} vs {row}.");
+            check("B37200 box rays", actual?.Fraction ?? -1, expected?.Fraction ?? -1, 0);
+        }
+    }
+
     private static FootRayScene RayScene(JsonElement row, Action<int, FootRay> visit)
     {
         static FootRayHit? Hit(JsonElement hit) => hit.ValueKind == JsonValueKind.Null ? null :
@@ -7878,12 +7896,20 @@ internal static class NativeComparison
         var bodies = row.GetProperty("shapes").EnumerateArray().Select((s, i) =>
         {
             var m = s[1].Deserialize<float[]>()!;
-            return new FootRayShape(s[0].GetUInt32(), new(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0,
-                m[6], m[7], m[8], 0, m[9], m[10], m[11], 1), ray =>
-                {
-                    visit(i, ray);
-                    return Hit(s[2]);
-                });
+            Matrix4x4 transform = new(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0,
+                m[6], m[7], m[8], 0, m[9], m[10], m[11], 1);
+            uint filter = s[0].GetUInt32();
+            FootRayShape? box = null;
+            if (row.TryGetProperty("boxes", out _))
+            {
+                var b = s[2].Deserialize<float[]>()!;
+                box = FootRayShape.Box(filter, new(transform, new Vector3(b), b[3]));
+            }
+            return new FootRayShape(filter, transform, ray =>
+            {
+                visit(i, ray);
+                return box == null ? Hit(s[2]) : box.Cast(ray);
+            });
         }).ToArray();
         FootRigidContacts? rigid = null;
         if (row.TryGetProperty("motion", out var motion))

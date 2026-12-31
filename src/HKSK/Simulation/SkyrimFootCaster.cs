@@ -5,7 +5,21 @@ namespace HKSK.Simulation;
 
 /// <summary>One collision candidate. The shape receives a local
 /// Havok-space segment and returns a shape-local normal.</summary>
-public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay, FootRayHit?> Cast);
+public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay, FootRayHit?> Cast)
+{
+    /// <summary>B37200: an unkeyed hkpBoxShape. Half extents exclude the
+    /// convex radius. Frame and dimensions use Havok units.</summary>
+    public static FootRayShape Box(uint filter, ProxyBox box)
+    {
+        ProxyStep.CheckFrame(box.Frame);
+        var half = box.HalfExtents;
+        if (half.X <= 0 || half.Y <= 0 || half.Z <= 0 || box.ConvexRadius < 0 ||
+            !float.IsFinite(half.LengthSquared() + box.ConvexRadius))
+            throw new InvalidDataException("Invalid foot ray box.");
+        var expanded = half + new Vector3(box.ConvexRadius);
+        return new(filter, box.Frame, ray => ProxyStep.CastBox(ray.From, ray.To, expanded));
+    }
+}
 
 /// <summary>One collision agent's opposite collidable. Keep shapeless entries
 /// in the input: Skyrim skips them only after ordering the contacts.</summary>

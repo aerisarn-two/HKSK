@@ -89,32 +89,37 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
         }
         var from = Local(start);
         var to = Local(end);
-        float fraction = CastBox(from, to, halfExtents + new Vector3(convexRadius));
+        float fraction = CastBox(from, to, halfExtents + new Vector3(convexRadius))?.Fraction ?? 1;
         return new(index, new(from, to, fraction)) { StairMaterial = fraction < 1 && isStairs?.Invoke() == true };
     }
 
     // B37200 excludes rays starting inside, and treats both endpoints
-    // on the same boundary as outside. Test positive faces first, Z to X.
-    private static float CastBox(Vector3 start, Vector3 end, Vector3 half)
+    // on the same boundary as outside. Test positive faces first, Z to X;
+    // B37370 replaces the entry normal on an equal fraction.
+    internal static FootRayHit? CastBox(Vector3 start, Vector3 end, Vector3 half)
     {
         float enter = 0, leave = 1;
-        bool outside = false;
+        Vector3 normal = default;
         for (int sign = 1; sign >= -1; sign -= 2)
             for (int i = 2; i >= 0; i--)
             {
                 float a = start[i] * sign - half[i];
                 float b = end[i] * sign - half[i];
-                if (a >= 0 && b >= 0) return 1;
+                if (a >= 0 && b >= 0) return null;
                 if (a < 0 && b < 0) continue;
                 float fraction = a / (a - b);
                 if (a >= 0)
                 {
-                    outside = true;
-                    enter = Math.Max(enter, fraction);
+                    if (fraction >= enter)
+                    {
+                        enter = fraction;
+                        normal = default;
+                        normal[i] = sign;
+                    }
                 }
                 else leave = Math.Min(leave, fraction);
-                if (leave < enter) return 1;
+                if (leave < enter) return null;
             }
-        return outside ? enter : 1;
+        return normal == default ? null : new(enter, normal);
     }
 }
