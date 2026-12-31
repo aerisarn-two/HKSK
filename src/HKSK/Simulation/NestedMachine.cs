@@ -12,7 +12,11 @@ public sealed record NestedState(string Machine, int Id, string State, int Previ
     public NestedState? Sibling { get; init; }
     public int[] Pending { get; init; } = [];
 }
-public readonly record struct NestedUpdate(string Machine, float Delta, float[] EffectSteps);
+public readonly record struct NestedUpdate(string Machine, float Delta, float[] EffectSteps)
+{
+    /// <summary>Forced entry consumed on update without a new activation.</summary>
+    public int? EntryIndex { get; init; }
+}
 public readonly record struct NestedLifetime(string Machine, bool Entering, int? EntryIndex);
 
 /// <summary>One direct child machine. Dispatch changes state immediately; generator
@@ -38,8 +42,23 @@ internal sealed class NestedMachine
     private Edge? pending;
     private ForcedEntry? pendingBelow;
     private bool sharesDirectChild;
+    private bool reenter;
+    private int? forcedState;
+    private GraphClock? sharedClock;
+    internal bool ReentryChange { get; private set; }
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
     internal bool ChangingState => pending != null;
+
+    internal void Reenter(Fade fade, int? entry)
+    {
+        if (reenter || Referenced || sharesDirectChild || Runtime.PendingTargets.Any())
+            throw new NotSupportedException($"Unsupported live re-entry of {machine.m_name}.");
+        if (entry.HasValue) forcedState = entry;
+        if (fade.Reentry == Reentry.Continue) return;
+        // AF3790 sets +101. AF8D6A does not read +FC until the update.
+        reenter = true;
+        Player.RestartDescendants(fade);
+    }
     internal hkbStateMachine Saved => machine;
     public MachineRuntime Runtime { get; }
     public MotionPlayer Player { get; }
@@ -119,7 +138,12 @@ internal sealed class NestedMachine
         pending = Runtime.Dispatch(id);
         if (pending != null && sharesDirectChild)
             throw new NotSupportedException("Changing ownership of a common child machine is not verified.");
-        if (pending != null) Runtime.Nested = null;
+        // A second transition in the same dispatch can walk this chain
+        // again before rebuild. Both descriptors still reach the live arm.
+        if (pending != null && !(Player.DestinationTree is { } old &&
+            BehaviorLinks.Generator(MachineRuntime.Playback(Runtime.Current), links) is { } next &&
+            BlenderPlayer.TransfersMachine(old, next)))
+            Runtime.Nested = null;
         Drain(false);
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };
     }
@@ -143,6 +167,7 @@ internal sealed class NestedMachine
         Runtime.Nested = Player.DestinationMachine?.Runtime;
         pending = null;
         pendingBelow = null;
+        ReentryChange = false;
     }
 
     private void Apply(MotionPlayer root)
@@ -159,6 +184,11 @@ internal sealed class NestedMachine
             pending.m_toNestedStateId : null;
         if (generator is hkbStateMachine nested)
         {
+            if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)
+            {
+                sharedClock = clock;
+                return;
+            }
             var child = create(nested, entry, below: pendingBelow);
             if (child.Player.ActiveLeaves.Any(c => root.IsActive(c) && !Player.IsActive(c)))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
@@ -187,29 +217,48 @@ internal sealed class NestedMachine
         // the order, including the child's destination before its source.
         Player.CueRaised = cue;
         float[] steps = new float[Runtime.ActiveCount];
-        var pose = Player.Step(dt, true, steps, clips, suppressAll: suppressed,
+        var pose = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
             overlaySuppressed: overlaySuppressed, updateMachine: () =>
             {
                 // AF7CE0 starts the waiting edge during the machine update.
                 // The old leaf already advanced. Leave activation to the
                 // common rebuild before the second queue pass.
-                if (Runtime.Update(dt, steps) is { } started)
+                if (Runtime.Update(dt, steps, reenter, forcedState) is { } started)
                 {
-                    if (deferRetirement || retiringBranch || Player.Destination == null || steps.Length != 0 ||
+                    if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
                         Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
-                        throw new NotSupportedException("Delayed child initiation requires two direct clips.");
+                        throw new NotSupportedException("An update-time child transition requires two direct clips.");
                     pending = started;
+                    ReentryChange = reenter;
                 }
-                updates.Add(new(machine.m_name, dt, steps));
+                updates.Add(new(machine.m_name, dt, steps) { EntryIndex = !reenter || forcedState == null ? null :
+                    machine.m_states.TakeWhile(s => s.m_stateId != forcedState).Count() });
+                if (reenter) forcedState = null;
+                reenter = false;
                 Drain(suppressed);
             });
+        sharedClock = null;
         Runtime.Nested = Player.DestinationMachine?.Runtime;
         return pose;
     }
 
+    // Reset calls AF2950 directly. There is no B2A240 output copy
+    // between this exit and the new activation of the same record.
+    internal NestedMachine Reset(Factory create, int? entry)
+    {
+        entry ??= forcedState;
+        Runtime.Exit(Events.Queue);
+        lifetimes.Add(new(machine.m_name, false, null));
+        var replacement = create(machine, entry);
+        if (Runtime.PendingChange) replacement.Runtime.RestoreChange();
+        return replacement;
+    }
+
     public void Deactivate()
     {
+        if (forcedState.HasValue)
+            throw new NotSupportedException("Retiring a continuing machine with an unconsumed entry.");
         Player.DeactivateAll();
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
         Runtime.Exit(Events.Queue);

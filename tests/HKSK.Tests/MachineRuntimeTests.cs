@@ -473,6 +473,36 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void AContinuingMachineKeepsItsForcedIndexUntilBlendReentry()
+    {
+        var root = Machine(
+            new Edge { m_eventId = 7, m_toStateId = 0, m_toNestedStateId = 2, m_flags = 0x2100,
+                m_transition = new hkbBlendingTransitionEffect { m_selfTransitionMode = 1, m_duration = .5f } },
+            new Edge { m_eventId = 8, m_toStateId = 0,
+                m_transition = new hkbBlendingTransitionEffect { m_selfTransitionMode = 3, m_duration = .5f } });
+        var child = Machine(new Edge { m_eventId = 9, m_toStateId = 2 });
+        child.m_selfTransitionMode = 1;
+        root.m_states[0].m_generator = child;
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), g => new(g == child.m_states[0].m_generator ? "old" : "new", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse);
+        player.Step(.125f, []);
+        var keep = player.Step(.125f, [7]);
+        Assert.Null(Assert.Single(keep.NestedUpdates).EntryIndex);
+        Assert.Equal(0, player.Nested!.Id);
+        Assert.Equal(.25f, Assert.Single(player.ActiveControls).Local);
+        var restart = player.Step(.125f, [8]);
+        Assert.Empty(restart.NestedLifetimes);
+        Assert.Equal(2, Assert.Single(restart.NestedUpdates).EntryIndex);
+        Assert.Equal("old", Assert.Single(restart.ClipUpdates).Clip);
+        Assert.Equal("new", Assert.Single(restart.Activated));
+        Assert.Equal(0f, Assert.Single(player.ActiveControls).Local);
+        Assert.Equal(2, player.Nested!.Id);
+        Assert.Null(Assert.Single(player.Step(.125f, []).NestedUpdates).EntryIndex);
+    }
+
+    [Fact]
     public void CueChangesStateBeforePublishingTheNextMachineOutput()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });

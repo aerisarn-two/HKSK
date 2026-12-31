@@ -12,7 +12,7 @@ COMMON = 0x962010
 
 
 def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False, extra_arm=False, transfer=False):
+                third=False, extra_arm=False, transfer=False, pairs=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -77,7 +77,7 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert ptr(descriptors + 96) == GRAND
     if deep:
         by_state = ptr(ptr(descriptors + 48 + 0x20))
-        assert struct.unpack("<2i", u.mem_read(by_state, 8)) == ((-1, 2) if reverse else (2, -1))
+        assert struct.unpack("<2i", u.mem_read(by_state, 8)) == ((2, 2) if pairs else (-1, 2) if reverse else (2, -1))
         assert struct.unpack("<ii", u.mem_read(descriptors+96+40, 8)) == (1, int(reverse))
 
 
@@ -374,8 +374,15 @@ def install(native, graph, states, spec, tracks):
     deep = "grand" in spec
     if deep:
         g = spec["grand"]
-        machine(native, GRAND, [states[1], states[4]], 97, g["event"], 64, g["fade"])
-        put(CHILD + 0x258, "Q", GRAND)
+        if g.get("pairs"):
+            machine(native, GRAND, [0x13c010+0x210, states[4]], 97, g["event"], 64, g["fade"])
+            for blend in states[1:3]:
+                put(blend+16, "Q", 0)
+                put(blend+384+48, "Q", GRAND)
+                put(blend+384+64, "ff", 1, 1)
+        else:
+            machine(native, GRAND, [states[1], states[4]], 97, g["event"], 64, g["fade"])
+            put(CHILD + 0x258, "Q", GRAND)
         if g.get("reverse"):
             # Keep state IDs and edges fixed, exchange the array slots
             # and the values in both ID -> index tables.
@@ -550,6 +557,18 @@ def install(native, graph, states, spec, tracks):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
+    if "self" in spec:
+        target = spec["self"]
+        put(0x139a20+52, "iiihH", 1, -1, target, 0, 0x2100 if target >= 0 else 0x100)
+        if spec["missing"]:
+            put(CHILD+0x250, "Q", 0)
+        if "later" in spec:
+            put(0x139a18, "II", 2, 2)
+            put(0x13be00+0x48, "B", 3)
+            at = 0x139a20 + 72
+            native.u.mem_write(at, bytes(72))
+            put(at+32, "Q8x4ihH", 0x13be00, 7, 1, -1, spec["later"], 0,
+                0x2100 if spec["later"] >= 0 else 0x100)
     if "wild" in spec:
         wild = spec["wild"]
         owner = GRAND if "interrupt" in wild or deep and "nestedTarget" not in wild else CHILD
@@ -605,7 +624,8 @@ def install(native, graph, states, spec, tracks):
             targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
-                deep and spec["grand"].get("reverse", False), third, extra_arm, spec.get("parallel", {}).get("transfer"))
+                deep and spec["grand"].get("reverse", False), third, extra_arm, spec.get("parallel", {}).get("transfer"),
+                deep and spec["grand"].get("pairs", False))
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
@@ -1379,6 +1399,60 @@ def common_child(native):
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def machine_reentry(native):
+    """AF3790 marks active machines. AF7C22 consumes even an ignored forced index."""
+    shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+        (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1))]
+    layouts = (range(3), (0, 1, 2, 11, 12), (*range(11), 13), range(11))
+    for mode, dt, loop, (effect, route) in itertools.product(
+            range(3), (1/30, .0625), (False, True),
+            [(effect, route) for effect, routes in enumerate(layouts) for route in routes]):
+        # With one event for both levels the child can start an effect
+        # before the parent effect visits its already active descendants.
+        together = route in (1, 2, 6, 7)
+        target = (-1, 32, 32, 22, 32, 32, -1, 22, 32, -1, -1, 32, 32, 32)[route]
+        event = 2 if together else 4
+        spec = dict(target=-1, guard=-1, event=event, seconds=.25, childFade=route in (2, 5, 7, 10, 13),
+                    wrapper=None, timers=None, self=target, missing=route == 8,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=mode))
+        events = {1: [1], 11: [event]}
+        if route in (9, 10, 13):
+            events[10] = [2]
+        if route in (11, 12):
+            # Continue leaves +FC pending until a subsequent Blend. A
+            # second forced destination overwrites the previous index.
+            events[19] = [7]
+            spec["later"] = -1 if route == 11 else 22
+        frames = [(events.get(i, []), dt) for i in range(24)]
+        yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25],
+                          seconds=.25, mode=1, flags=[0]*4, sync=shapes[:4], nested=spec,
+                          trace_modes=True, reentry=effect, loop=loop)
+    # Clip 1 adds one to the cue ID. Self entry now occurs in the
+    # post-update pass; a blend consumes the index on the next update.
+    for mode, dt, effect, inner in itertools.product(range(3), (1/30, .0625), (2, 3), (False, True)):
+        spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=inner,
+                    wrapper=None, timers=None, self=32, missing=False,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=mode))
+        frames = [([1] if i == 1 else [], dt) for i in range(24)]
+        yield graph_steps(native, [(.45, 3)], frames, [0, .125, .2, .25],
+                          seconds=.25, mode=1, flags=[0]*4, sync=shapes[:4], nested=spec,
+                          trace_modes=True, reentry=effect, loop=True)
+    # A parent re-enters the stance machine while the stance changes.
+    # Both blenders reach the same grandchild, and optionally the same clip.
+    for dt, same, inner, mode, simultaneous in itertools.product(
+            (1/30, .0625), (False, True), (False, True), (1, 2, 3), (False, True)):
+        spec = dict(target=-1, guard=-1, event=2, seconds=.25, childFade=True,
+                    wrapper=None, timers=None, self=32, missing=False,
+                    grand=dict(guard=-1, target=-1, event=2 if simultaneous else 5, fade=inner, pairs=True))
+        tree = dict(groups=[[1, 3], [1, 3 if same else 2]], states=[0, -1, -2, 3, 4],
+                    blendFlags=0, initial=[0, 0])
+        events = {1: [1], 11: [2], 22: [5]}
+        frames = [(events.get(i, []), dt, [0, 0]) for i in range(32)]
+        yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3],
+                          seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec,
+                          trace_modes=True, reentry=3, tree=tree)
 
 
 def transferred_arms(native):

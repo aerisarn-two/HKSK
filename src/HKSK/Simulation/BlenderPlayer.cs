@@ -1186,7 +1186,7 @@ public sealed partial class BlenderPlayer
             // B02500 sets +9C. B02103 consumes it on the next sync pass;
             // the first mapped update still uses the old publication.
             if (node is Branch branch) branch.RestartSync = true;
-            if (node is Leaf { Fraction: null } c) c.Clock.Reenter(mode, (float)fade.Seconds, c.Start, c.Rate);
+            if (node is Leaf { Fraction: null, Alias: null } c) c.Clock.Reenter(mode, fade.CurrentSeconds, c.Start, c.Rate);
         }
     }
 

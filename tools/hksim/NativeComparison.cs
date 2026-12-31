@@ -993,7 +993,17 @@ internal static class NativeComparison
                 {
                     var inner = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
                         grand.GetProperty("fade").GetBoolean(), nodes[1], nodes[4]);
-                    child.m_states[0].m_generator = inner;
+                    if (grand.TryGetProperty("pairs", out _))
+                    {
+                        foreach (var state in child.m_states)
+                        {
+                            var pair = (hkbBlenderGenerator)state.m_generator!;
+                            pair.m_variableBindingSet = null;
+                            pair.m_children[0].m_weight = pair.m_children[0].m_worldFromModelWeight = 1;
+                            pair.m_children[0].m_generator = inner;
+                        }
+                    }
+                    else child.m_states[0].m_generator = inner;
                     if (child.m_wildcardTransitions != null && !nestedTarget)
                     {
                         inner.m_wildcardTransitions = child.m_wildcardTransitions;
@@ -1092,6 +1102,23 @@ internal static class NativeComparison
                 leave.m_fromNestedStateId = hierarchy.GetProperty("guard").GetInt32();
                 if (leave.m_fromNestedStateId >= 0) leave.m_flags = 4096;
                 leave.m_eventId = hierarchy.GetProperty("event").GetInt32();
+                if (hierarchy.TryGetProperty("self", out var self))
+                {
+                    leave.m_toStateId = 1;
+                    leave.m_toNestedStateId = self.GetInt32();
+                    leave.m_flags = (short)(leave.m_toNestedStateId >= 0 ? 0x2100 : 0x100);
+                    if (hierarchy.GetProperty("missing").GetBoolean()) child.m_states[0].m_transitions = null;
+                    if (hierarchy.TryGetProperty("later", out var later))
+                    {
+                        var blend = Effect(2)!;
+                        blend.m_selfTransitionMode = 3;
+                        graph.m_states[1].m_transitions!.m_transitions = [leave, new()
+                        {
+                            m_eventId = 7, m_toStateId = 1, m_toNestedStateId = later.GetInt32(),
+                            m_flags = (short)(later.GetInt32() >= 0 ? 0x2100 : 0x100), m_transition = blend
+                        }];
+                    }
+                }
                 var back = graph.m_states[2].m_transitions!.m_transitions[0];
                 back.m_eventId = 3;
                 back.m_toStateId = 0;
@@ -1482,10 +1509,12 @@ internal static class NativeComparison
                         !result.NestedLifetimes.Select(l => (Level(l.Machine), l.Entering))
                             .SequenceEqual(observed[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetBoolean()))) ||
                         !result.NestedLifetimes.Where(l => l.EntryIndex.HasValue).Select(l => (Level(l.Machine), l.EntryIndex!.Value))
+                            .Concat(result.NestedUpdates.Where(u => u.EntryIndex.HasValue).Select(u => (Level(u.Machine), u.EntryIndex!.Value)))
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
+                    check(hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
+                        selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
@@ -3708,6 +3737,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
         Graphs(data.GetProperty("sharedOverlays"), rig, Check);
+        Graphs(data.GetProperty("machineReentry"), rig, Check);
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
@@ -4656,7 +4686,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 492 : 470) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 493 : 471) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

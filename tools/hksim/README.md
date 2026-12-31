@@ -423,6 +423,18 @@ latch turns on at 4 and 100 and off at 79 and 175. The outer
 `RootBehavior` also has a `combatStanceStart` edge back to its own state
 with a nested target; this case isolates the three blenders below it.
 
+[spider-root-stance.json](cases/spider-root-stance.json) runs the same
+inputs from `Root`, then adds an aim event, another stance change, Spin,
+RightStab and unequip. At row 132 the outer self effect restarts the one
+`Forward_Walk` control, retaining its old offset (0.6185916 s) as a pose
+echo. The child-only case keeps advancing instead. At row 207
+`MLh_SpellAimState` requests index 2; `DefaultBehavior` consumes it but
+stays in state 0 (machine self mode 0). The attack clips deliver `HitFrame`
+on rows 258, 264 and 336 and `ReturnToDefault` on rows 275 and 346.
+`Idle HeadParts_Combat` advances exactly once per row from 221 through 407.
+All 425 AnimationData requests are available. This is a saved machine
+replay, not an observation of spell casting or hit resolution in a scene.
+
 A state can also use a bone switch with two machine arms. Both receive
 independent time steps even if the mask selects no bones. The override
 is the nested target, while the default supplies world and movement
@@ -463,7 +475,8 @@ current state and any transitions.
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. Follow `child` for deeper levels, `sibling` for the older
   branch during a fade. Only the current state's child supplies a source guard.
-  `nestedUpdates` records its actual delta and effect steps. `nestedLifetimes`
+  `nestedUpdates` records its actual delta, effect steps and any forced
+  `entryIndex` consumed during live re-entry. `nestedLifetimes`
   records activation, the optional forced entry **index**, and deactivation.
 * In `before` and `after`, `child` identifies a delivery to the child.
   A null child means no delivery, while a null target means no transition.
@@ -1608,6 +1621,7 @@ when `/tmp` is a RAM filesystem.
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `AF1732`, `AF175D`, `C41730` | [Shared second clip under sibling machines](native_nested.py): 168 schedules, 6,552 steps, 14,208 clocks and visitor entries, 14,712 clip updates, 14,278 deliveries. One native generation per live control. All 792 two-parent records name the destination blender as delta parent; the source suppresses 264. Peak pose X error 4.77e−7. |
 | `AF7FEA`, `AF8154`, `AF175D` | [Transferred machine arms](native_nested.py): 448 schedules, 18,816 steps, 41,696 clocks and visitor entries, 43,456 clip updates, 39,376 deliveries, 9,344 latch writes. Checked the delta parent on 1,920 two-parent records. Peak pose X error 2.39e−7. |
+| `B1B81D`, `ACE230`, `AF3790`, `AF7C22` | [Live machine re-entry](native_nested.py): 444 schedules, 11,040 steps, 15,408 clocks and visitor entries, 15,960 clip updates, 4,120 effect updates, 23,472 deliveries, 38,328 ordered output writes, 298 consumed indices and 1,697 echo records. Includes both queue passes, simultaneous changes at three levels, and one shared control under two blenders. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
@@ -1974,6 +1988,28 @@ notifications this reissues the child's current entry and sets bit 0
 at `AF954D`. Neither the child's clock nor its active effects reset.
 The cut path skips both traversals.
 In 9,950 updates the child's mapped step differed from the parent's step.
+
+When an independent effect has the **same direct machine** on both
+sides, the effect mode and the machine's own self mode are distinct:
+
+* `B00296` resolves Default from the published cyclic bit. Continue
+  leaves a forced index at `+0xFC` for a later Blend or replacement.
+  Reset (`B1B81D`) deactivates and reactivates during enumeration, with
+  no intervening inactive output copy. The fresh clock supplies the step.
+* Blend walks active records once (`ACE230`). `AE9230` restarts each
+  clip with pose echoes; `AF3790` marks each machine at `+0x101`.
+  The first update still maps the previously published clock.
+* `AF7C22` resolves the start after the generators advance. Mode 0
+  consumes the index without switching. For a different target, modes
+  1 and 2 search by destination (`AF4600`), ignoring the event ID. Only
+  mode 2 forces a cut if there is no edge (`AF473C`). A new effect starts
+  at age zero and its destination gets no update until the next step.
+
+The verified paths require a stable parent, zero fraction, independent
+effects and no reference boundary. Reset and update-time state changes
+require direct clips; destination search covers at most one unconditional
+local edge. Retiring a continuing machine with a pending index, competing
+routes and synchronized outer effects are rejected.
 
 `ACE0D4` and `ACE10A` resolve machine and child to the same clock during
 a seek. The phase round trip at `ACE12F` → `ACE143` overwrites that clock.

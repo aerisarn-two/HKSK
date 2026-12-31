@@ -366,7 +366,9 @@ public sealed class MachinePlayer
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
+            if (saved == nested && below == null && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
+                sharedClock = clock;
+            else player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -613,7 +615,7 @@ public sealed class MachinePlayer
         updating.Clear();
         sharedClock = null;
         bool childInitiated = player.PendingChildren;
-        if (childInitiated && (initiated != null || effectSteps.Length != 0 ||
+        if (childInitiated && (initiated != null || effectSteps.Length != 0 && player.DestinationMachine?.ReentryChange != true ||
             player.DestinationMachine?.Player.PendingChildren != false))
             throw new NotSupportedException("Delayed child initiation requires a stable parent.");
         Apply(initiated);

@@ -159,14 +159,36 @@ public sealed class MachineRuntime
         local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested, links));
         wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested, links);
         // AF8D6A consumes a forced nested entry before testing the start mode.
-        int? start = entryId ?? (machine.m_startStateMode == 2
-            ? RandomStart() : ActiveGenerators.StateIdOf(machine, variables));
-        Current = start is int id && states.TryGetValue(id, out var first) && first.m_enable ? first :
-            throw new NotSupportedException("Missing or disabled initial state.");
+        Current = StartState(entryId);
         PreviousId = Current.m_stateId;
         Enter(Current, false);
         Sync(Current.m_stateId);
         Publish(ModifierPass.Activate);
+    }
+
+    private State StartState(int? entryId)
+    {
+        int? start = entryId ?? (machine.m_startStateMode == 2
+            ? RandomStart() : ActiveGenerators.StateIdOf(machine, variables));
+        return start is int id && states.TryGetValue(id, out var first) && first.m_enable ? first :
+            throw new NotSupportedException("Missing or disabled initial state.");
+    }
+
+    // AF7C22 runs after the old generators advance, even in mode 0.
+    // AF4600 searches by destination rather than dispatching another event.
+    private Edge? Reenter(int? entryId)
+    {
+        int id = StartState(entryId).m_stateId;
+        if (id == Current.m_stateId || machine.m_selfTransitionMode == 0) return null;
+        var choices = local[Current.m_stateId].Where(c => c.Edge.m_toStateId == id).ToArray();
+        if (choices.Length > 1 || choices.Any(c => c.Edge.m_flags is not (0 or 0x100) || c.Edge.m_condition != null) ||
+            wild.Any(c => c.Edge.m_toStateId == id) || pending.Count != 0 ||
+            active.Any(p => p.Edge.m_flags is not (0 or 0x100)))
+            throw new NotSupportedException($"Unsupported re-entry routes on {machine.m_name}.");
+        if (choices.Length == 1) return Start(new(choices[0].Edge, null));
+        // AF473C: only mode 2 forces a cut if there is no route.
+        return machine.m_selfTransitionMode == 2 ?
+            Start(new(new Edge { m_toStateId = id, m_eventId = -1 }, null)) : null;
     }
 
     // AF133C, ACC04E and B2A240 copy outputs after the lifecycle call.
@@ -499,7 +521,7 @@ public sealed class MachineRuntime
         return Update(dt, []);
     }
 
-    internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps)
+    internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps, bool reenter = false, int? entryId = null)
     {
         if (!float.IsFinite(dt) || dt <= 0) throw new ArgumentOutOfRangeException(nameof(dt));
         TimeInState += dt;
@@ -518,8 +540,8 @@ public sealed class MachineRuntime
             effects[i] = new(target, shared || remaining <= 0);
         }
         Retire(MotionPlayer.RetiredPrefix(effects));
-        Edge? started = null;
-        if (pending.FirstOrDefault(c => c.Ready) is { } next)
+        Edge? started = reenter ? Reenter(entryId) : null;
+        if (started == null && pending.FirstOrDefault(c => c.Ready) is { } next)
         {
             pending.Clear();
             started = Start(next);

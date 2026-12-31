@@ -768,6 +768,59 @@ public sealed class MotionPlayer
         Append(next, notify: fade.Reentry == Reentry.Reset);
     }
 
+    internal GraphClock? ReenterMachine(hkbStateMachine saved, Fade? fade, int? entry, MotionPlayer root,
+        NestedMachine.Factory create)
+    {
+        if (layers is not [{ Nested: { } child, Borrowed: false, Modifiers: null }] ||
+            !ReferenceEquals(saved, child.Saved)) return null;
+        if (fade is not { Timing: Timing.Independent, StartFraction: 0 } || fade.Live?.UsesClock == true)
+            throw new NotSupportedException($"Unsupported self effect on {saved.m_name}.");
+        if (fade.Reentry == Reentry.Reset)
+        {
+            // B1B81D requests reactivation during enumeration. The new
+            // control, not the outgoing publication, supplies the delta.
+            if (child.Referenced || child.Player.layers.Any(l => l.Leaf == null || l.Modifiers != null) ||
+                saved.m_states.Any(s => MachineRuntime.Playback(s) is not hkbClipGenerator))
+                throw new NotSupportedException("A machine reset requires direct clips.");
+            var replacement = child.Reset(create, entry);
+            // Enumeration resets a retained leaf immediately. Other
+            // controls retire in old record order after activation.
+            var clip = replacement.Player.Destination!;
+            if (child.Player.IsActive(clip)) ActivationChanged?.Invoke(clip, false);
+            layers.Clear();
+            Append(new(null, 0, nested: replacement));
+            foreach (var old in child.Player.ActiveLeaves)
+                if (old != clip) ActivationChanged?.Invoke(old, false);
+            return replacement.Player.PublishedClock;
+        }
+        RebuildChildren(root);
+        var clock = child.Player.PublishedClock;
+        var mode = fade.Reentry == Reentry.Default ? clock.Loop ? Reentry.Continue : Reentry.Blend : fade.Reentry;
+        child.Reenter(fade with { Reentry = mode }, entry);
+        return clock;
+    }
+
+    // ACE230 visits live records, including the sources of unfinished
+    // effects. B1BB97 has already copied the clock used for this update.
+    private GraphClock? beforeRestart;
+    internal void RestartDescendants(Fade fade)
+    {
+        beforeRestart = PublishedClock;
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            var layer = layers[i];
+            if (layer.Borrowed || layer.RepeatedBy != null || layer.Sync != null || layer.CarriedOverlay != null)
+                throw new NotSupportedException("Re-entry requires independent, unshared descendants.");
+            foreach (var child in layer.Machines) child.Reenter(fade, null);
+            layer.Tree?.Reenter(fade);
+            if (layer.Clock != null && layer.Fraction == null)
+            {
+                layer.Clock.Reenter(Reentry.Blend, fade.CurrentSeconds, layer.Start, (float)layer.Rate);
+                layer.Time = layer.Clock.Local;
+            }
+        }
+    }
+
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers,
         bool deferRebuild = false)
     {
@@ -1229,12 +1282,13 @@ public sealed class MotionPlayer
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
-                var info = sharedClock ?? layer.Published(null);
+                var info = sharedClock ?? beforeRestart ?? layer.Published(null);
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
             if (layer.OwnModifiers is { } group)
-                step = group.MapStep(step, layer.Published(null), layer.SeekClocks);
+                step = group.MapStep(step, layers.Count == 1 && beforeRestart.HasValue ?
+                    beforeRestart.Value : layer.Published(null), layer.SeekClocks);
             if (layer.Nested is { Referenced: true } nested)
             {
                 var info = nested.Player.PublishedClock;
@@ -1244,6 +1298,7 @@ public sealed class MotionPlayer
             clipSteps[i] = step;
             if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed);
         }
+        beforeRestart = null;
         // 59950 enumerates the destination before the source. 58329
         // consumes that active list in order, even on the retirement step.
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
