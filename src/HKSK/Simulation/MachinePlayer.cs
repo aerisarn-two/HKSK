@@ -264,7 +264,7 @@ public sealed class MachinePlayer
     {
         EnqueueNotifications();
         if (edge == null) return;
-        var fade = edge.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
+        var fade = Runtime.StartedFade;
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];

@@ -100,7 +100,7 @@ internal sealed class NestedMachine
     private void Apply(MotionPlayer root)
     {
         var pending = this.pending!;
-        var fade = pending.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
+        var fade = Runtime.StartedFade;
         if (Runtime.Current.m_stateId != pending.m_toStateId || fade is { StartFraction: not 0 })
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
         var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);

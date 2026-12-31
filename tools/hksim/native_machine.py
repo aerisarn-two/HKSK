@@ -222,13 +222,26 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     clips = [clip + (i*0x210 if starts else 0) for i in range(len(starts) if starts else 4)]
     words = None
     states = clips
+    bound_effect = direct and direct.get("effect")
     if direct:
         from native_blender import bind_reals
         put(SM + 0x7c, "i", -1)
         fields = [[0x64, 0x60] if direct["start"] else [0x64] for _ in clips]
         if direct.get("controlled"):
             fields = [[0x6c]]*len(clips)
-        words, count = bind_reals(put, graph, clips, fields, 0x13f300)
+        if bound_effect:
+            templates = [0x13bc00+256*i for i in range(4)]
+            words, count = bind_reals(put, graph, templates, [[0x50]]*4, 0x13f300)
+            # The fixture has no reflection registry. Mark only the cloned
+            # effect's field offsets as pre-resolved before ADBA30 runs.
+            def resolved(u, address, size, data):
+                node = u.reg_read(x.UC_X86_REG_RCX)
+                if node in CLONES:
+                    put(node+0x28, "B", 1)
+            site = native.base + 0xaf130d
+            hook = u.hook_add(UC_HOOK_CODE, resolved, begin=site, end=site)
+        else:
+            words, count = bind_reals(put, graph, clips, fields, 0x13f300)
         put(words, f"{count}f", *direct["initial"])
     if tree:
         from native_tree import blender_node, selector_binding, selector_node
@@ -356,9 +369,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         native.call(0xb034e0 if selectors[nodes.index(states[0])] else 0xb018b0, states[0], CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
-    return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                          probe if modifiers or nested or overlays else None,
-                          trace_modes or tree and tree.get("returning")) | dict(
+    result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
+                            probe if modifiers or nested or overlays else None,
+                            trace_modes or tree and tree.get("returning"), bound_effect)
+    if bound_effect:
+        u.hook_del(hook)
+    return result | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
@@ -416,7 +432,8 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
             put(array + 64 + j*32, "f4xI", time, event + (i if distinct and j < len(cues) else 0))
 
 
-def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False):
+def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False,
+                   bound_effect=False):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -476,10 +493,12 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         time, = struct.unpack("<f", u.mem_read(SM+0xf0, 4))
         assert len(passes) == 2
         targets = [word(0x13b020 + 40*i) for i in range(word(SM+0xb8))]
-        ages = []
+        ages, durations = [], []
         for i in range(len(targets)):
             effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
+            if bound_effect:
+                durations.append(struct.unpack("<f44xf", u.mem_read(effect + 0x50, 52)))
         row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
                updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
         if words or getattr(probe, "collect", False):
@@ -511,6 +530,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                                 [struct.unpack("<fff", u.mem_read(data+16*j, 12)) for j in range(size)],
                                 bool(u.mem_read(node+0x104, 1)[0]), bool(u.mem_read(node+0x106, 1)[0])])
             row.append(samples)
+        if bound_effect:
+            row.append(durations)
         row.append(seeks.copy())
         rows.append(row)
     for hook in hooks:
@@ -518,6 +539,22 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     if probe:
         probe.close()
     return dict(rows=rows)
+
+
+def duration_vectors(native):
+    """B1B750/B1C160: activation, changing the deadline and interrupting a live effect."""
+    for dt, sync, root, layout, schedule in itertools.product(
+            (1/30, .0625), (False, True), (0, 1, 4), range(5), range(3)):
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        frames = []
+        for i in range(24):
+            seconds = [.3125, .125 if i < 3 else .5, .5 if i < 5 else .0625,
+                       0 if i < 3 else .25, .375 if i < 5 else 0][layout]
+            events = [1] if i in ((1,), (1, 4, 7), (1, 12, 14))[schedule] else []
+            frames.append((events, dt, [seconds, .375 if i < 8 else .25, .15625, .5]))
+        yield graph_steps(native, [(0, 5), (.35, 25), (.52, 14)], frames, [0, .125, .2, .3],
+                          seconds=.75, mode=1, sync=shapes if sync else None, flags=[root | (2 if sync else 0)]*4,
+                          direct=dict(effect=True, start=False, initial=[.625]*4))
 
 
 def dormant_vectors(native):

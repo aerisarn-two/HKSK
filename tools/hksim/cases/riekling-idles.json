@@ -1,0 +1,22 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "rieklingbehavior.hkx",
+  "machine": "MT Idle Behavior",
+  "initial": "MT Idle 2",
+  "randomState": 37,
+  "variables": { "defaultBlend": 0.125 },
+  "variableFrames": {
+    "4": { "defaultBlend": 0.25 },
+    "13": { "defaultBlend": 0.05 },
+    "19": { "defaultBlend": 0.125 }
+  },
+  "events": {
+    "2": ["NextIdle"],
+    "12": ["IdleDefault"],
+    "22": ["NextIdle"]
+  },
+  "frames": 32,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

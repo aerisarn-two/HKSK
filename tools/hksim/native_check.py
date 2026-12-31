@@ -606,6 +606,8 @@ if __name__ == "__main__":
             subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
+    from native_machine import duration_vectors
+    result["graphs"].extend(duration_vectors(native))
     result["graphs"].extend(trimmed_vectors(native))
     result["graphs"].extend(enforced_vectors(native))
     import native_reverse

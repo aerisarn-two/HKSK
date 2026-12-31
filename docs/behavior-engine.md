@@ -355,7 +355,7 @@ with explicit child-first steps. Fixed-time gates are rejected: activation
 at `AF24E4` diagnoses them as unsupported by Bethesda. Global routing
 (dual local/global flags still allow local dispatch), nested state IDs,
 abut, listeners, payloads, nonzero machine self modes and next/previous-number
-events, synchronized effects and dynamic effect bindings are outside this
+events, synchronized effects and effect bindings other than REAL `duration` are outside this
 path. It requires resolvable expression conditions without assignments or
 event statements. The native machine tests call `hkbExpressionCondition`
 on streams compiled by the game, including reads of the current sync word.
@@ -364,6 +364,15 @@ For synchronized cyclic clip transitions use
 [`MachinePlayer`](../tools/hksim/README.md#machine-event-replay).
 It passes the graph's resolved effect delta to the machine separately from
 the frame delta. Inspect `ActiveAges` in the same order as `ActiveTargets`.
+`ActiveDurations` reports the latest copied duration for each live effect.
+`AF130D` copies the bound value before `B1B750` initializes the countdown.
+On update, `B1C0DA` subtracts the mapped delta from the **previous** remaining
+time. `B1BA56` checks for completion before `B1C1E9` republishes the new
+duration minus age. Shortening an effect below its current age can leave
+both controls active for one extra update. During that interval a positive
+shortened duration gives full destination weight, while a zero total gives
+zero destination weight (`B29D21`). Extending an already expired countdown
+does not revive it. The saved template is never edited.
 States can also own disjoint blender trees with independent or synchronized
 transitions. In the latter case the effect maps its seek to the destination
 tree clock, then through the active descendants. `MachineFrame.Seeks`

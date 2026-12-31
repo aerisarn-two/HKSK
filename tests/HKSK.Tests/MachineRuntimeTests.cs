@@ -50,6 +50,35 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ShortenedDurationChangesPoseBeforeRetiringTheEffect()
+    {
+        var effect = new hkbBlendingTransitionEffect
+        {
+            m_duration = .75f,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "duration", m_variableIndex = 0, m_bitIndex = -1 }]
+            }
+        };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_transition = effect });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("blend", .5f));
+        var player = new MachinePlayer(graph, words, g => new(g == graph.m_states[0].m_generator ? "a" : "b", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse);
+        player.Step(.0625f, [1]);
+        words.Set(0, .0625f);
+        var step = player.Step(.0625f, []);
+        Assert.Equal(.125f, Assert.Single(player.Runtime.ActiveAges));
+        Assert.Equal(.0625f, Assert.Single(player.Runtime.ActiveDurations));
+        Assert.Equal(1, step.Pose.Clocks.Single(c => c.Clip == "b").Weight);
+        words.Set(0, .5f);
+        Assert.Equal("a", Assert.Single(player.Step(.0625f, []).Deactivated));
+        Assert.Equal(.75f, effect.m_duration);
+    }
+
+    [Fact]
     public void ReadinessBeatsPriorityOnlyAcrossLists()
     {
         var waiting = new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 5, m_flags = 2,

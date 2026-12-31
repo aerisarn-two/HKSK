@@ -47,9 +47,10 @@ public sealed class MachineRuntime
         }
     }
 
-    private sealed class Playing(Edge edge, bool returning, int source)
+    private sealed class Playing(Edge edge, bool returning, int source, Fade fade)
     {
         public readonly Edge Edge = edge;
+        public readonly Fade Fade = fade;
         public readonly bool Returning = returning;
         public int Source = source;
         public float Age;
@@ -80,6 +81,8 @@ public sealed class MachineRuntime
     public int ActiveCount => active.Count;
     public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
     public IEnumerable<float> ActiveAges => active.Select(p => p.Age);
+    public IEnumerable<float> ActiveDurations => active.Select(p => p.Fade.CurrentSeconds);
+    internal Fade? StartedFade => active.LastOrDefault()?.Fade;
     public bool TryDequeue(out int eventId) => notifications.TryDequeue(out eventId);
 
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
@@ -176,9 +179,18 @@ public sealed class MachineRuntime
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
             if (edge.m_transition != null && (edge.m_transition is not hkbBlendingTransitionEffect fx ||
-                fx.m_variableBindingSet?.m_bindings.Count > 0 || !float.IsFinite(fx.m_duration) ||
-                fx.m_duration < 0))
-                throw new NotSupportedException($"Expected a fixed blending effect: {edge.m_transition.m_name}");
+                !float.IsFinite(fx.m_duration) || fx.m_duration < 0))
+                throw new NotSupportedException($"Expected a blending effect: {edge.m_transition.m_name}");
+            if (edge.m_transition?.m_variableBindingSet is { m_bindings.Count: > 0 } set)
+            {
+                var b = set.m_bindings[0];
+                if (set.m_bindings.Count != 1 || set.m_indexOfBindingToEnable != -1 ||
+                    b.m_memberPath != "duration" || b.m_bitIndex != -1 ||
+                    b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
+                    (uint)b.m_variableIndex >= variables.Count ||
+                    variables.TypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL)
+                    throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
+            }
             if (edge.m_transition is hkbBlendingTransitionEffect blend &&
                 Fade.FromEffect(blend).Timing != Timing.Independent && !graphClocks)
                 throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
@@ -309,7 +321,15 @@ public sealed class MachineRuntime
                 while (count < active.Count && active[count].Edge.m_toStateId == active[0].Edge.m_toStateId) count++;
                 Retire(count);
             }
-            active.Add(new(e, candidate.Returning, Current.m_stateId));
+            var effect = (hkbBlendingTransitionEffect)e.m_transition;
+            var fade = Fade.FromEffect(effect);
+            if (effect.m_variableBindingSet is { m_bindings.Count: > 0 } set)
+            {
+                var input = new DurationInput(variables, set.m_bindings[0].m_variableIndex);
+                input.Copy();
+                fade = fade with { Seconds = input.Value, Duration = input };
+            }
+            active.Add(new(e, candidate.Returning, Current.m_stateId, fade));
         }
         if (e.m_transition == null || !Has(e, FLAG_DELAY_STATE_CHANGE))
             Enter(states[e.m_toStateId], candidate.Returning, cascade: e.m_transition != null);
@@ -345,7 +365,10 @@ public sealed class MachineRuntime
             var p = active[i];
             int target = p.Edge.m_toStateId;
             float effectStep = effectSteps.IsEmpty ? dt : effectSteps[i];
-            float remaining = ((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_duration - p.Age - effectStep;
+            // B1C0DA decrements the previous publication. B1BA56 tests it
+            // before B1C1E9 installs the newly copied duration minus age.
+            float remaining = p.Fade.CurrentSeconds - p.Age - effectStep;
+            p.Fade.Duration?.Copy();
             p.Age += effectStep;
             bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);
             effects[i] = new(target, shared || remaining <= 0);

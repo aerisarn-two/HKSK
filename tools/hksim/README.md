@@ -59,6 +59,11 @@ For example, run [cow-tail.json](cases/cow-tail.json) on
 from the saved order 3, 1, 2. Six `PickNewTailWag` events select
 2, 1, 1, 1, 1, 1, ending at RNG word 1254543302. The eligible edges
 name `TailWag`, a different event, and allow self-entry.
+The Riekling's [idle machine](cases/riekling-idles.json) binds its blending
+effect's `duration` to `defaultBlend`. Inspect `machine.durations` alongside
+`machine.active` and `machine.ages`. On row 14 the age is .06666667 s
+and the duration is .05 s; retirement occurs on row 15. Run this case on
+`meshes/actors/dlc02/riekling/rieklingproject.hkx`.
 `variableFrames` can change scalar words before the first event pass of a
 step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
@@ -1062,6 +1067,7 @@ also require Python `lz4`. No game code is shipped.
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | `AD0EA0`, `ADBA30`, `AE8210`, `AE90A0` | 180 direct bound schedules, single and loop, cuts and overlapping effects. 4,320 exact steps, 5,508 clip deltas, 1,188 effect deltas and 84 seeks. 5,292 playing entries, peak weight error 1.79e−7. |
+| `AF130D`, `B1B750`, `B1BA56`, `B1C160` | 180 independent and synchronized REAL duration schedules, 4,320 steps, 1,845 exact duration and remaining-time pairs (102 negative remainders), 6,585 clip updates, 2,265 effect updates, 210 seeks. 6,165 playing entries, peak weight error 1.79e−7. Clone binding offsets are pre-resolved. |
 | `AEB484`, `AE82FD`, `AEA1E8`, `AE9F35` | Mode 2: 24 controls, 288 exact clock, completion and queue results, including reverse sweeps with embedded reference motion. 48 graph schedules, 1,248 exact steps, 1,893 clip deltas, 396 effect deltas and 1,797 playing entries (peak weight error 1.20e−7). |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |

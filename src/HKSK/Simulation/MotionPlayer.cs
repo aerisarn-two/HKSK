@@ -1,5 +1,6 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKSK.Engine;
 using HKX2;
 
 namespace HKSK.Simulation;
@@ -10,11 +11,28 @@ public enum RootSource { Blend, From, To }
 public enum Reentry { Default, Continue, Reset, Blend }
 public enum TransitionEvents { Default, Both, IgnoreFrom, IgnoreTo }
 
+// Shared by the machine record and its motion layer, never by saved effect
+// templates or different activations of the same transition.
+internal sealed class DurationInput(Variables variables, int index)
+{
+    public float Value { get; private set; }
+    public void Copy()
+    {
+        float seconds = variables.Real(index);
+        if (!float.IsFinite(seconds) || seconds < 0)
+            throw new InvalidDataException($"Invalid bound transition duration: {seconds}.");
+        Value = seconds;
+    }
+}
+
 /// <summary>Resolved values, not variable bindings. Use null for a hard cut.</summary>
 public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
     BlendCurve Curve = BlendCurve.BLEND_CURVE_SMOOTH, RootSource Root = RootSource.Blend,
     Reentry Reentry = Reentry.Default, double StartFraction = 0, TransitionEvents Events = TransitionEvents.Default)
 {
+    internal DurationInput? Duration { get; init; }
+    internal float CurrentSeconds => Duration?.Value ?? (float)Seconds;
+
     public static Fade FromEffect(hkbBlendingTransitionEffect effect)
     {
         int flags = effect.m_flags;
@@ -64,7 +82,7 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 
     internal float PredictedWeight(float age, float offset)
     {
-        float total = age + ((float)Seconds - age);
+        float total = age + (CurrentSeconds - age);
         return total == 0 ? 0 : (float)Evaluate(Math.Clamp((age + offset) / total, 0, 1));
     }
 
@@ -812,8 +830,8 @@ public sealed class MotionPlayer
         {
             Layer l = layers[i];
             float offset = i == 0 || steps.IsEmpty ? 0 : steps[i - 1];
-            l.Weight = l.FixedWeight ?? (l.Fade is { Seconds: > 0 } fade
-                ? fade.PoseWeight(l.Age, (float)fade.Seconds - l.Age, offset)
+            l.Weight = l.FixedWeight ?? (l.Fade is { } fade && (fade.Seconds > 0 || fade.Duration != null)
+                ? fade.PoseWeight(l.Age, fade.CurrentSeconds - l.Age, offset)
                 : l.Fade?.Weight(l.Age + offset) ?? 1);
             l.Share = l.Weight * remaining;
             remaining *= 1 - l.Weight;
@@ -955,7 +973,7 @@ public sealed class MotionPlayer
                 }
                 continue;
             }
-            float remaining = steps.IsEmpty ? (float)layer.Fade!.Seconds - layer.Age : layer.Remaining;
+            float remaining = steps.IsEmpty ? layer.Fade!.CurrentSeconds - layer.Age : layer.Remaining;
             layer.Sync.Update(source, destination, steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);
         }
     }
@@ -986,7 +1004,7 @@ public sealed class MotionPlayer
             var l = layers[i];
             // Predict the prefix that AF2690 will remove before the active-list
             // rebuild. Keep the start-of-step age for analytical phase mapping.
-            if (l.FixedWeight == null) l.Remaining = (float)l.Fade!.Seconds - l.Age - effectSteps[i - 1];
+            if (l.FixedWeight == null) l.Remaining = l.Fade!.CurrentSeconds - l.Age - effectSteps[i - 1];
             effects[i - 1] = new(l.TargetState, l.FixedWeight == null && l.Remaining <= 0);
         }
         int retire = RetiredPrefix(effects);
