@@ -79,7 +79,9 @@ def cadence(native):
     put(setup+0x20, "Q", skeleton)
     put(skeleton+0x30, "I", 7)
     put(wrapper+0x148, "QQ", world, pose)
-    put(wrapper+0x160, "Q8xI", arena+0x8000, 7)  # no scene bone targets
+    from native_scene import Scene
+    scene = Scene(native, arena+0x8000)
+    put(wrapper+0x160, "Q8xI", scene.entries, 7)
     put(wrapper+0x190, "Q8xI", lod, 2)
     put(lod, "fHBxfHBx", 300**2, 5, 1, 675**2, 2, 0)
     put(wrapper+0x208, "Q", graph)
@@ -116,6 +118,7 @@ def cadence(native):
              (0xacbc60, 0xacd1d0, 0xbd72c0, 0xbd9090, 0xbda400)]
     try:
         for i in range(64):
+            scene.reset()
             put(wrapper+0x220, "QQ", first, second)
             put(world, "12f", *IDENTITY)
             u.mem_write(pose, bytes(48*7))
@@ -159,7 +162,8 @@ def cadence(native):
                            weights=get(wrapper+0x230, "ff"), buffer=int(current == second),
                            sample=tracks.result(current)["tracks"][:request+2] if generated else None,
                            count=get(wrapper+0x240, "H")[0], character=get(world, "12f"), event=events[0],
-                           locals=[get(pose+48*b, "12f") for b in range(7)])
+                           locals=[get(pose+48*b, "12f") for b in range(7)],
+                           targets=scene.targets, scene=scene.read())
     finally:
         for hook in hooks:
             u.hook_del(hook)

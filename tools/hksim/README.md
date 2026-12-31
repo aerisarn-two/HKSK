@@ -1698,6 +1698,22 @@ frames, prediction reuse and different event-name tables. The API covers
 direct clip cuts, full poses and no embedded motion. It assumes no external
 channel writes, reentrant callbacks, deferred manager queue or scene IK.
 
+#### Scene bone writes
+
+`GraphPublication.WriteScene(targets, scene)` applies the published prefix
+to persistent `SceneLocal` slots. Resolve each skeleton index to a slot,
+or `-1` for an absent node. `BDFA20` writes direct node locals at `+48`.
+For nonnegative flattened indices it reads the array at `+130`, stride
+`0x80`, then uses the entry itself or the node referenced at entry `+70`.
+Aliases share one destination; the last visited bone wins.
+
+The engine normalizes the quaternion using scalar square root and division,
+then writes the rotation and translation. It preserves the node's uniform
+scale, even for nonuniform animated scales. `SceneLocal.Rigid` uses row
+vectors; `Scale` is separate. `SceneBones.Write` also accepts an explicit
+count: a negative or oversized count selects the entire mapping. These are
+local writes, before scene hierarchy propagation or skinning.
+
 #### Fixed blenders
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
@@ -2531,6 +2547,7 @@ when `/tmp` is a RAM filesystem.
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
+| `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

@@ -431,6 +431,7 @@ class Native:
                            (0xbc0797, 0xbcf570), (0xbc0805, 0xbcedb0), (0xbc088f, 0xbcf360),
                            (0xbc0999, 0xbcf480), (0xbccf40, 0xafdba0), (0xbcf3dc, 0x2fa4b0),
                            (0xbcb53a, 0xc41730), (0xbcb566, 0xbf9330), (0xbcb582, 0xad1920),
+                           (0xbcb612, 0xbdfa20), (0xbcf541, 0xbdfa20),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -787,6 +788,8 @@ def collect(native, args, output):
     from native_cadence import deadlines, cadence
     result["deadlines"] = list(deadlines(native))
     result["cadence"] = list(cadence(native))
+    from native_scene import scene_bones
+    result["sceneBones"] = list(scene_bones(native))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

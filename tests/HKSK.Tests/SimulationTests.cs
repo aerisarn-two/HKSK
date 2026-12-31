@@ -1202,6 +1202,19 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SceneBoneWritesPreserveNodeScaleAndResolveAliasesInPoseOrder()
+    {
+        var id = BoneTransform.Identity;
+        var last = new BoneTransform(Vector3.UnitX, new(0, 0, 2, 0), new(4, 5, 6));
+        SceneLocal[] scene = [new(Matrix4x4.Identity, .75f), new(Matrix4x4.Identity, 2)];
+        SceneBones.Write([id, id, last, last], [0, -1, 0, 1], scene, 3);
+        Assert.Equal(-Vector3.UnitY, Vector3.TransformNormal(Vector3.UnitY, scene[0].Rigid));
+        Assert.Equal(Vector3.UnitX, scene[0].Rigid.Translation);
+        Assert.Equal(.75f, scene[0].Scale);
+        Assert.Equal(new SceneLocal(Matrix4x4.Identity, 2), scene[1]);
+    }
+
+    [Fact]
     public void GraphCadenceCanPublishMotionWithoutCallingTheGenerator()
     {
         var id = BoneTransform.Identity;

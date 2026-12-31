@@ -3993,9 +3993,40 @@ internal static class NativeComparison
         }
     }
 
+    private static SceneLocal[] InitialScene() => Enumerable.Range(0, 4)
+        .Select(i => new SceneLocal(Matrix4x4.CreateTranslation(i, 0, -i), .5f+i)).ToArray();
+
+    private static void CheckScene(SceneLocal[] nodes, JsonElement row, int index, string group,
+        Action<string, double, double, double> check)
+    {
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            var d = nodes[i].Rigid;
+            float[] values = [d.M11, d.M21, d.M31, d.M12, d.M22, d.M32, d.M13, d.M23, d.M33,
+                d.M41, d.M42, d.M43, nodes[i].Scale];
+            var expected = row.GetProperty("scene")[i].Deserialize<float[]>()!;
+            if (!values.SequenceEqual(expected))
+                throw new InvalidDataException($"{group} {index}:{i}: {string.Join(",", values)} vs {string.Join(",", expected)}.");
+            for (int j = 0; j < values.Length; j++) check(group, values[j], expected[j], 0);
+        }
+    }
+
+    private static void SceneCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var scene = InitialScene();
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var locals = row.GetProperty("locals").EnumerateArray().Select(Read).ToArray();
+            SceneBones.Write(locals, row.GetProperty("targets").Deserialize<int[]>()!, scene, row.GetProperty("request").GetInt32());
+            CheckScene(scene, row, index++, "BDFA20 scene slots", check);
+        }
+    }
+
     private static void CadenceCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphCadence? graph = null;
+        SceneLocal[] scene = [];
         var locals = new BoneTransform[7];
         int index = 0;
         foreach (var row in cases.EnumerateArray())
@@ -4003,6 +4034,7 @@ internal static class NativeComparison
             if (row.GetProperty("start").GetBoolean())
             {
                 graph = new(BoneTransform.Identity, 7, new(300*300, 5), new(675*675, 2));
+                scene = InitialScene();
                 Array.Clear(locals);
             }
             void Match(string group, float actual, float expected)
@@ -4035,6 +4067,8 @@ internal static class NativeComparison
             Match("BCC95C weights", p.Output.Weights.X, row.GetProperty("weights")[0].GetSingle());
             Match("BCC95C weights", p.Output.Weights.Y, row.GetProperty("weights")[1].GetSingle());
             p.Output.Pose.Local.CopyTo(locals, 0);
+            p.WriteScene(row.GetProperty("targets").Deserialize<int[]>()!, scene);
+            CheckScene(scene, row, index, "BCF480 scene slots", check);
             if (p.Output.World.Character != Read(row.GetProperty("character")) ||
                 !locals.SequenceEqual(row.GetProperty("locals").EnumerateArray().Select(Read)))
                 throw new InvalidDataException($"Scheduled character mismatch at {index}.");
@@ -5822,6 +5856,7 @@ internal static class NativeComparison
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
+        SceneCases(data.GetProperty("sceneBones"), Check);
         PumpCases(data.GetProperty("pump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
         AnimationTweener tweener = new();
@@ -6194,7 +6229,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 616 : 594) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 618 : 596) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
