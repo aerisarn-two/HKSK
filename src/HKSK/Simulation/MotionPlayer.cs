@@ -1317,7 +1317,7 @@ public sealed class MotionPlayer
         // AD0F64 tests the original graph step for every record. A forced
         // zero update bypasses phase round trips, but a mapped zero during
         // a positive update still goes through the child clocks.
-        bool zeroGraphStep = wrapper && dt == 0;
+        bool zeroGraphStep = wrapper && (frameTime ?? dt) == 0;
         if (!zeroGraphStep && layers[^1].Sync is { } top) propagated = top.Parent.ChildStep(top.Parent, propagated);
         for (int i = layers.Count - 1; i > 0; i--)
         {
@@ -1404,7 +1404,7 @@ public sealed class MotionPlayer
                 {
                     bool retiring = retiringBranch || i < retire;
                     advanceLast = () => events.AddRange(child.Advance(childStep, frameTime ?? (float)dt,
-                        childMuted, retiring, updates, CueRaised, deferRetirement: true).Crossings);
+                        childMuted, retiring, updates, CueRaised, deferRetirement: true, wrapper: wrapper).Crossings);
                     continue;
                 }
                 if (i > 0 && layer.Tree?.TookMachine == true)
@@ -1420,7 +1420,7 @@ public sealed class MotionPlayer
                 bool leaving = !retiringBranch && i >= retire && layer.Tree?.LeavingSelectedMachine() == true;
                 var pose = child.Advance(childStep, frameTime ?? (float)dt, childMuted, retiringBranch || i < retire || leaving,
                     updates, CueRaised, deferRetirement: layer.Tree != null,
-                    overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1]);
+                    overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1], wrapper: wrapper);
                 events.AddRange(pose.Crossings);
             }
             if (layer.Nested != null || layer.UnwrappedBy != null)
@@ -1540,8 +1540,16 @@ public sealed class MotionPlayer
     // Blending deltas and composing once changes both translation and rotation.
     internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
     {
+        var (world, delta) = WrapperTracks(character);
+        // ACDE1C normalizes only the final graph output.
+        return (world with { Rotation = MotionClip.Unit(world.Rotation) }, delta);
+    }
+
+    private (BoneTransform World, BoneTransform Extracted) WrapperTracks(BoneTransform character)
+    {
         (BoneTransform, BoneTransform) Tracks(Layer layer)
         {
+            if (layer.Nested != null) return layer.Nested.Player.WrapperTracks(character);
             if (layer.Tree != null) return layer.Tree.WrapperRoot(character);
             var motion = layer.Clock!.Extracted;
             return (GeneratorBlend.Compose(character, motion), motion);
@@ -1555,7 +1563,7 @@ public sealed class MotionPlayer
             world = GeneratorBlend.TransitionWorld(world, absolute, layer.Fade!, weight);
             delta = GeneratorBlend.BlendRoot(delta, next, weight);
         }
-        return (world with { Rotation = MotionClip.Unit(world.Rotation) }, delta);
+        return (world, delta);
     }
 
     internal static void Emit(List<Crossing> events, int first, bool suppressed, Action<Crossing>? cue)

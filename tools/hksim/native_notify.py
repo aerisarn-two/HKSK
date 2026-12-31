@@ -71,7 +71,7 @@ def notifications(native):
         yield dict(**config, rows=list(schedule(native, 900, .03125, .35, False, False, config)))
 
 
-def fading_notifications(native, pairs=False):
+def fading_notifications(native, pairs=False, nested=False):
     """Interrupt up to three effects per wrapper before or between generations."""
     from native_manager import references
     for k in range(14):
@@ -82,6 +82,8 @@ def fading_notifications(native, pairs=False):
                         markers=[.09375, .625] if flags & 2 else [])
             if pairs:
                 fade.update(pairs=True, bound=True)
+            if nested:
+                fade["nested"] = True
             config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                           shared=False, mute=k % 4 < 2, references=references(4+k), carry=bool(k & 2),
                           fade=fade, notify=dict(seed=k, layouts=[first, second]))

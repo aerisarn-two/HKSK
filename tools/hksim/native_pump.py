@@ -41,6 +41,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         fade = manager.get("fade")
     moving = fade and "references" in fade
     pairs = fade and fade.get("pairs")
+    nested = fade and fade.get("nested")
+    child_events = []
 
     def get(at, fmt):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -50,7 +52,11 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         if r == 0xacd4b0:
             passes.append([])
         elif r == 0xaf2940:
-            passes[-1].append(get(u.reg_read(x.UC_X86_REG_R8), "i")[0])
+            event = get(u.reg_read(x.UC_X86_REG_R8), "i")[0]
+            if nested and u.reg_read(x.UC_X86_REG_RCX) in children:
+                child_events.append((children.index(u.reg_read(x.UC_X86_REG_RCX)), event))
+            else:
+                passes[-1].append(event)
         elif r == 0xae8210:
             clip = u.reg_read(x.UC_X86_REG_RCX)
             if fade:
@@ -85,14 +91,22 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             if pairs:
                 options.update(direct=None, tree=dict(groups=[[0, 1], [2, 3]], states=[-1, -2, -1, -2],
                                                       blendFlags=17, rates=True, initial=[.5]*2+[1]*4))
+            if nested:
+                from native_nested import CHILD
+                children = (CHILD, CHILD+arena+0x20000-graph)
+                options["nested"] = dict(childFade=True, target=-1, guard=-1, event=3,
+                                         wrapper=None, timers=None, seconds=fade["seconds"])
         else:
             options = {}
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
                     payloads=manager["payloads"] if manager else None, foot_writers=writers, **options)
         if fade:
             # graph_steps offsets non-marker trigger IDs by the clip index.
-            for i in range(4):
-                put(0x139000+(i+1)*0x500+80, "i", 1+i if i < (1 if pairs else 3) else 45)
+            route = (1, 3, 45, 45) if nested else (1, 45, 45, 45) if pairs else (1, 2, 3, 45)
+            for i, event in enumerate(route):
+                put(0x139000+(i+1)*0x500+80, "i", event)
+            if nested:
+                put(CHILD+0x4d0, "i", 46)  # forward-only child: 22 -> 32
             if not manager:
                 scan = ActiveDeadlines(native, graph, [0x13c010+i*0x210 for i in range(4)])
                 hooks.append(scan.hook)
@@ -138,7 +152,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         native.call(0xbcd150, wrapper)
         if manager:
             from native_manager import run
-            yield from run(native, arena, frame, dt, manager, passes, steps, events, updates)
+            yield from run(native, arena, frame, dt, manager, passes, steps, events, updates, child_events)
             return
         for step in range(40):
             passes.clear()
@@ -147,6 +161,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             updates.clear()
             discarded.clear()
             deltas.clear()
+            child_events.clear()
             put(frame, "f", dt)
             put(frame+0x2a, "B", forced and step in (4, 8, 15, 23, 28, 35))
             extra = {}
@@ -179,13 +194,16 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
                     extra["roots"] = [get(p+get(p+20+j*16, "h")[0], "12f") for j in range(2)]
                     extra["world"] = get(world, "12f")
                     extra["event"] = events[0]
-            if pairs:
+            if nested:
+                extra["child"] = child_state(get, 0)
+                extra["childEvents"] = child_events.copy()
+            if pairs or nested:
                 scan.sample()
                 extra["after"] = scan.samples[-1]
             yield dict(state=state, force=bool(get(frame+0x2a, "B")[0]),
                        passes=passes.copy(), steps=steps.copy(), updates=updates.copy(),
                        pose=get(pose, "12f"), discarded=discarded.copy(),
-                       local=extra["after"][1][0][1] if pairs else get(0x13c010+state*0x210+0xf0, "f")[0],
+                       local=extra["after"][1][0][1] if pairs or nested else get(0x13c010+state*0x210+0xf0, "f")[0],
                        **extra)
     finally:
         for hook in hooks:
@@ -210,7 +228,16 @@ def pair_parameters(step):
     return [values[(step+j) % len(values)] for j in range(2)]
 
 
-def fading_pump(native, moving=False, pairs=False):
+def child_state(get, shift):
+    from native_nested import CHILD
+    node = CHILD+shift
+    if not get(node+0x88, "B")[0]:
+        return None
+    return [get(node+0x80, "i")[0], get(node+0xf0, "f")[0],
+            [get(get(node+0x800+40*j, "Q")[0]+0x84, "f")[0] for j in range(get(node+0xb8, "I")[0])]]
+
+
+def fading_pump(native, moving=False, pairs=False, nested=False):
     from native_manager import references
     for distance in (0, 530, 900):
         for dt in (.03125, .055):
@@ -224,5 +251,7 @@ def fading_pump(native, moving=False, pairs=False):
                                 fade.update(references=references(4*mode)[int(bound)], carry=trigger == .125)
                             if pairs:
                                 fade["pairs"] = True
+                            if nested:
+                                fade["nested"] = True
                             yield dict(distance=distance, dt=dt, trigger=trigger, cycle=False, fade=fade,
                                        rows=list(schedule(native, distance, dt, trigger, False, True, fade=fade)))

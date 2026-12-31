@@ -522,12 +522,14 @@ public sealed class MachinePlayer
         }
     }
 
-    private DispatchResult[] DispatchBatch()
+    // ACC300 delivers one event directly to the same active records as
+    // a FIFO entry, without consuming or filtering the pending queue.
+    private DispatchResult[] DispatchBatch(GraphEvent? immediate = null)
     {
-        var batch = new DispatchResult[queue.Count];
+        var batch = new DispatchResult[immediate.HasValue ? 1 : queue.Count];
         for (int i = 0; i < batch.Length; i++)
         {
-            var (id, payload) = queue.Dequeue();
+            var (id, payload) = immediate ?? queue.Dequeue();
             int local = events.Local(id);
             bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
             var edge = local < 0 ? null : Runtime.Dispatch(local);
@@ -620,6 +622,16 @@ public sealed class MachinePlayer
         pair.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "blendParameter") != false &&
         pair.m_children.All(c => c.m_variableBindingSet == null && c.m_boneWeights == null && LoopingArm(c.m_generator));
 
+    private static bool WrapperEdges(hkbStateMachineStateInfo state) =>
+        state.m_transitions?.m_transitions.All(t => t.m_flags == 0 &&
+            (t.m_transition == null || t.m_transition is hkbBlendingTransitionEffect
+                { m_flags: 0 or 1 or 2 or 3 or 4 or 6, m_endMode: 0, m_variableBindingSet: null,
+                  m_toGeneratorStartTimeFraction: 0, m_selfTransitionMode: 0, m_duration: > 0 })) != false;
+
+    private static bool WrapperChild(hkbGenerator? node) =>
+        node is hkbStateMachine child && !(child.m_wildcardTransitions?.m_transitions.Count > 0) &&
+        child.m_states.All(s => LoopingArm(MachineRuntime.Playback(s)) && WrapperEdges(s));
+
     private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0)
@@ -629,12 +641,9 @@ public sealed class MachinePlayer
         foreach (var state in states.Values)
         {
             var node = MachineRuntime.Playback(state);
-            bool supported = fades ? LoopingArm(node) || WrapperPair(node) : WrapperClip(node);
-            if (!supported || state.m_transitions?.m_transitions.Any(t => t.m_flags != 0 ||
-                t.m_transition != null && t.m_transition is not hkbBlendingTransitionEffect
-                    { m_flags: 0 or 1 or 2 or 3 or 4 or 6, m_endMode: 0, m_variableBindingSet: null,
-                      m_toGeneratorStartTimeFraction: 0, m_selfTransitionMode: 0, m_duration: > 0 }) == true)
-                throw new NotSupportedException("Expected unbound cuts or direct looping wrapper fades.");
+            bool supported = fades ? LoopingArm(node) || WrapperPair(node) || WrapperChild(node) : WrapperClip(node);
+            if (!supported || !WrapperEdges(state))
+                throw new NotSupportedException("Expected wrapper cuts or looping clip, pair or child-machine fades.");
         }
     }
 
@@ -645,15 +654,12 @@ public sealed class MachinePlayer
     internal bool NotifyWrapper(int id)
     {
         CheckWrapper();
-        // ACC300 calls ACFC70 directly. Preserve the existing FIFO and
-        // append exit/entry events without running the wrapper pump.
-        var edge = Runtime.Dispatch(id);
-        Apply(edge);
-        return edge != null;
+        var result = DispatchBatch(new(id))[0];
+        return result.TargetState.HasValue || result.Child?.Transitioned == true;
     }
 
     /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
-    /// current-pose generation. Direct clip states with cuts or fades. Byte
+    /// current-pose generation. Byte
     /// +243 clears the queue instead of running the wrapper pump.</summary>
     public MachineFrame StepWrapper(float dt, bool suppressEvents = false) => StepWrapper(dt, suppressEvents, null);
 

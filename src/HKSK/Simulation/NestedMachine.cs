@@ -212,7 +212,7 @@ internal sealed class NestedMachine
     }
 
     public PoseFrame Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null)
+        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null, bool wrapper = false)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.
@@ -220,12 +220,12 @@ internal sealed class NestedMachine
         float[] steps = new float[Runtime.ActiveCount];
         var pose = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
-            overlaySuppressed: overlaySuppressed, updateMachine: () =>
+            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: () =>
             {
                 // AF7CE0 starts the waiting edge during the machine update.
                 // The old leaf already advanced. Leave activation to the
                 // common rebuild before the second queue pass.
-                if (Runtime.Update(dt, steps, reenter, forcedState) is { } started)
+                if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
                 {
                     if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
                         Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)

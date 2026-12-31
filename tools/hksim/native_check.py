@@ -977,6 +977,7 @@ def collect(native, args, output):
     result["fadingPump"] = list(fading_pump(native))
     result["fadingPump"].extend(fading_pump(native, moving=True))
     result["pairPump"] = list(fading_pump(native, moving=True, pairs=True))
+    result["nestedPump"] = list(fading_pump(native, moving=True, nested=True))
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
@@ -991,6 +992,7 @@ def collect(native, args, output):
     result["notifications"] = list(notifications(native))
     result["fadingNotifications"] = list(fading_notifications(native))
     result["pairNotifications"] = list(fading_notifications(native, pairs=True))
+    result["nestedNotifications"] = list(fading_notifications(native, nested=True))
     from native_actions import action_graphs
     result["actionGraphs"] = list(action_graphs(native))
     result["managedActors"] = list(synced(native, managed=True))

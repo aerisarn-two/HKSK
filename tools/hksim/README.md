@@ -1810,8 +1810,8 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts and fades between looping clips or synchronized clip
-pairs with embedded reference motion.
+direct clip cuts and fades between looping clips, synchronized clip
+pairs or one direct child machine with looping clip states.
 The partial-prefix fixture uses cuts. Set `GraphBinding.BoneLevels` in native table order. Distinguish
 `GraphPublication.Requested` from `BufferedLocals.Length` (last generation)
 and `Output.Pose.Local.Length` (published prefix after interpolation).
@@ -1953,6 +1953,12 @@ simultaneous looping clip fades with null input payloads, no linked managers
 and no scene event listener. The two wrappers use different event tables,
 clip triggers and prediction distances. Both synchronous and job generation
 see the same effect stack after the pump.
+
+With one local child machine, immediate delivery follows the active records,
+including unsuppressed retiring children. A child transition alone counts
+as consumption by that wrapper. Both levels share the pending queue.
+Each level blends its own absolute frames and extracted deltas; only the
+outer graph applies the final track-0 quaternion normalization.
 
 #### Actor channels
 
@@ -3065,6 +3071,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
 | `BC0C90`, `BC0680`, `C41730` | [Notifications during fades](native_notify.py): 84 paired schedules, 3,360 frames, 2,160 named calls (147 consumed once, 150 twice), 4,719 updates, 7,464 clip steps, 3,441 internal deliveries, 1,077 subscriber events. Exact ages, queues, states, roots and poses on both routes, including 261 publications with three effects and 255 reuses during fades. |
 | `BC0C90`, `BC0680`, `C41730` | [Synchronized pairs under notification](native_notify.py): 84 paired schedules with changing speed and blend inputs, 3,360 frames, 4,644 updates and 10,242 clip steps. Exact queues, states, poses, 2,517 internal deliveries, 738 subscriber events and 6,720 world frames including 6,610 non-unit scales. Synchronous and job routes identical. |
+| `BC0C90`, `AF2940`, `C41730` | [Child-machine notifications](native_notify.py): 84 paired schedules, 3,360 frames, 2,160 calls (102 consumed once, 165 twice), 4,710 updates, 7,188 clip steps, 1,620 child deliveries during the pump and 1,059 subscriber events. Both routes agree, including 549 simultaneous parent/child fades. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
@@ -3084,6 +3091,7 @@ when `/tmp` is a RAM filesystem.
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `BCEDB0`, `AD0F64`, `AED200`, `BCF480` | [Fading wrappers](native_pump.py): 288 schedules, 11,520 frames, 8,828 updates (652 zero), 11,402 clip steps, 3,718 FIFO batches and 6,086 ordered deliveries. All deadlines, active controls, effect ages and buffered/published locals exact. Includes 204 reuses during fades and 5,760 publications with exact embedded tracks, character frames and transform events. |
 | `BCEDB0`, `BE03D0`, `AD0EA0`, `BCF480` | [Synchronized pairs](native_pump.py): 72 schedules, 2,880 frames, 2,175 updates (168 zero), 4,416 clip steps, 732 batches and 1,374 deliveries. Exact pre/post deadlines, 5,703 post-publication controls, root tracks and local transforms. Includes 534 single-arm and 201 four-arm publications. |
+| `BCEDB0`, `AF2690`, `AF2940`, `BCF480` | [Child-machine fades](native_pump.py): 144 schedules, 5,760 frames, 4,414 updates, 5,701 clip steps, 3,028 root and 1,857 child deliveries. Matched 4,038 live child states and clocks, including 217 forced zero updates and 72 simultaneous parent/child fades. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
 | `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |

@@ -3,7 +3,7 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_machine import QUEUE, SM, STUB
-from native_pump import pair_parameters, schedule
+from native_pump import child_state, pair_parameters, schedule
 from native_tracks import transform
 
 
@@ -18,7 +18,7 @@ def attach_references(native, wrapper, shift, clips):
             put(ref+128+16*k, "4f", *sample)
 
 
-def run(native, arena, frame, dt, config, passes, steps, events, updates):
+def run(native, arena, frame, dt, config, passes, steps, events, updates, child_events):
     u, base, put = native.u, native.base, native.movement.put
     scratch = arena+0x10000
     scratch_size = 0x48000 if "feedback" in config and "actions" in config else 0x40000
@@ -226,6 +226,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 else:
                     extra["action" if actions else "calls"] = notify.send(step)
                     passes.clear()
+            child_events.clear()
             if feedback:
                 extra["feedback"] = feedback.run(step, actions)
                 if movt:
@@ -246,6 +247,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2
             if fade:
+                if fade.get("nested"):
+                    extra["children"] = [child_state(get, d) for d in (0, shift)]
+                    extra["childEvents"] = child_events.copy()
                 extra["steps"] = [[*clips[clip], delta] for clip, delta in steps]
                 extra["ages"] = [[get(get(0x13b000+d+40*i)[0]+0x84, "f")[0]
                                   for i in range(get(SM+d+0xb8, "I")[0])] for d in (0, shift)]
