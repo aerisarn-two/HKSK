@@ -320,6 +320,7 @@ internal static class NativeComparison
             var flags = test.GetProperty("flags").Deserialize<ushort[]>();
             bool bound = test.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object;
             bool durationInput = bound && direct.TryGetProperty("effect", out _);
+            int endMode = durationInput && direct.TryGetProperty("endMode", out var end) ? end.GetInt32() : 0;
             hkbBlendingTransitionEffect? Effect(int i) => seconds == 0 ? null : new()
             {
                 m_variableBindingSet = !durationInput ? null : new()
@@ -327,7 +328,7 @@ internal static class NativeComparison
                     m_indexOfBindingToEnable = -1,
                     m_bindings = [new() { m_memberPath = "duration", m_variableIndex = i, m_bitIndex = -1 }]
                 },
-                m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
+                m_endMode = (sbyte)endMode, m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
                 m_selfTransitionMode = test.GetProperty("reentry").GetSByte(),
                 m_flags = flags?[i] ?? (ushort)(synchronized ? 2 : 0),
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
@@ -871,13 +872,15 @@ internal static class NativeComparison
                 bool ages = player.Runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!);
                 if (durationInput)
                 {
-                    var effects = player.Runtime.ActiveDurations.Zip(player.Runtime.ActiveAges).ToArray();
+                    var effects = player.Runtime.ActiveDurations.Zip(player.Runtime.ActiveRemaining).ToArray();
                     if (effects.Length != row[14].GetArrayLength()) throw new InvalidDataException("Effect count.");
                     for (int j = 0; j < effects.Length; j++)
                     {
-                        var (duration, age) = effects[j];
+                        var (duration, remaining) = effects[j];
                         check("B1B750 duration", duration, row[14][j][0].GetSingle(), 0);
-                        check("B1C160 remaining", duration - age, row[14][j][1].GetSingle(), 0);
+                        if (remaining != row[14][j][1].GetSingle())
+                            throw new InvalidDataException($"Step {i} effect {j} mode {endMode} sync {sync}, frame {frame}: native {row}, managed remaining {remaining:R}.");
+                        check($"B1C160 remaining {endMode}", remaining, row[14][j][1].GetSingle(), 0);
                     }
                 }
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
@@ -1695,6 +1698,63 @@ internal static class NativeComparison
         return new(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
     }
 
+    private static int SavedAttack(JsonElement data)
+    {
+        var files = data[1].EnumerateArray().Select(raw =>
+            HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
+        var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == 99));
+        var graph = files[1].First<hkbBehaviorGraph>()!;
+        var root = files[1].All<hkbStateMachine>().Single(m => m.m_name == "1HM_1stPAttackRightBehavior");
+        var defaults = (TransitionEvents)files[^1].First<hkbProjectData>()!.m_defaultEventMode;
+        var names = root.m_states.Select(s => s.m_generator!.m_name).ToArray();
+        var resolve = SavedClips(files, rig, names);
+        int Index(string clip) => Array.IndexOf(names, clip);
+        int steps = 0, clocks = 0, events = 0, effects = 0;
+        foreach (var schedule in data[2].EnumerateArray())
+        {
+            var variables = Variables.Of(graph);
+            var player = new MachinePlayer(root, variables, resolve, int.Parse, defaults);
+            int i = 0;
+            foreach (var frame in schedule[0].EnumerateArray())
+            {
+                variables.Set("blendAttackRelease", frame[2][0].GetSingle());
+                variables.Set("weaponSpeedMult", frame[2][1].GetSingle());
+                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!);
+                var row = schedule[1][i++];
+                var runtime = player.Runtime;
+                if (runtime.Current.m_stateId != row[0].GetInt32() || runtime.TimeInState != row[1].GetSingle() ||
+                    !player.ActiveClocks.Select(c => (Index(c.Clip), c.Local)).SequenceEqual(
+                        row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle()))) ||
+                    !result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!) ||
+                    !result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!) ||
+                    !result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!) ||
+                    !result.Activated.Select(Index).SequenceEqual(row[6].Deserialize<int[]>()!) ||
+                    !result.Deactivated.Select(Index).SequenceEqual(row[7].Deserialize<int[]>()!) ||
+                    !result.ClipUpdates.Select(u => Index(u.Clip)).SequenceEqual(row[8].Deserialize<int[]>()!) ||
+                    !runtime.ActiveTargets.SequenceEqual(row[9].Deserialize<int[]>()!) ||
+                    !runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!) ||
+                    !result.ClipUpdates.Select(u => u.Delta).SequenceEqual(row[11].Deserialize<float[]>()!) ||
+                    !result.EffectSteps.SequenceEqual(row[12].Deserialize<float[]>()!) ||
+                    runtime.PendingCount != row[14][0].GetInt32() ||
+                    !runtime.ActiveDurations.Zip(runtime.ActiveRemaining).SequenceEqual(
+                        row[15].EnumerateArray().Select(c => (c[0].GetSingle(), c[1].GetSingle()))))
+                    throw new InvalidDataException($"Attack release step {steps+1}: state, gate, clock, event or deadline mismatch.");
+                var raw = row[14][1].GetBytesFromBase64();
+                for (int j = 0; j < rig.Count; j++)
+                    if (result.Pose.Local[j] != Local(raw, j))
+                        throw new InvalidDataException($"Attack release {steps+1}/{j}: {result.Pose.Local[j]} vs {Local(raw, j)}.");
+                steps++;
+                clocks += row[2].GetArrayLength();
+                events += result.Before.Length + result.After.Length;
+                effects += row[15].GetArrayLength();
+            }
+        }
+        if ((steps, clocks, events, effects) != (300, 307, 29, 7))
+            throw new InvalidDataException("Incomplete attack release schedules.");
+        Console.WriteLine($"ACDD80 attack release: {steps} steps, {clocks} clocks, {events} events, {effects} deadlines, {steps * rig.Count} exact published local transforms.");
+        return steps * rig.Count;
+    }
+
     private static int SavedBlender(JsonElement data)
     {
         var (name, bones, expectedClocks, expectedEvents) = data[0].GetString() switch
@@ -1709,36 +1769,20 @@ internal static class NativeComparison
             HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
         var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == bones));
         var graph = files[1].First<hkbBehaviorGraph>()!;
-        var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
         var root = files[1].All<hkbBlenderGenerator>().Single(b => b.m_name == name);
         var variables = Variables.Of(graph);
         bool staff = data[0].GetString() == "staff";
         string[] names = staff ? ["Stf_Equip", "MRh_and_Stf_ForceEquipClip", "MRh_Idle"] :
             root.m_children.Select(c => ((hkbClipGenerator)c.m_generator!).m_name).ToArray();
-        MotionClip Resolve(hkbClipGenerator g)
-        {
-            var binding = files[2 + Array.IndexOf(names, g.m_name)].All<hkaAnimationBinding>().Single();
-            var animation = binding.m_animation!;
-            var annotations = animation.m_annotationTracks.SelectMany(t => t.m_annotations)
-                .Select(a => (a.m_time, tags.IndexOf(a.m_text)));
-            List<SyncPoint> markers = [];
-            List<Cue> cues = [];
-            foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, animation.m_duration, annotations))
-            {
-                uint flags = graph.m_data!.m_eventInfos[t.EventId].m_flags;
-                if ((flags & 2) != 0) markers.Add(new(tags[t.EventId], syncTime));
-                if ((flags & 1) == 0) cues.Add(new(t.EventId.ToString(), t.Time, t.Acyclic));
-            }
-            return MotionClip.FromSpline(g.m_name, rig, binding, g.m_mode == 1, g.m_startTime, g.m_playbackSpeed,
-                markers, cues, enforcedDuration: g.m_enforcedDuration);
-        }
+        var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
+        var resolve = SavedClips(files, rig, names);
         BlenderPlayer? player = null;
         int step = 0, clocks = 0, events = 0;
         foreach (var row in data[2].EnumerateArray())
         {
             variables.Set(staff ? "fMagicForceEquipBlendValue" : name == "Blend_MT_Right" ? "SpeedSampled" :
                 "staggerMagnitude", row[0].GetSingle());
-            player ??= BlenderPlayer.FromGenerator(root, variables, Resolve);
+            player ??= BlenderPlayer.FromGenerator(root, variables, resolve);
             var frame = step == 0 ? player.Current : player.Step(1f/30);
             if (frame.Frequency != row[2][0].GetSingle() || frame.SyncTime != row[2][1].GetSingle() ||
                 frame.Nodes[^1].Cyclic != row[2][2].GetBoolean() ||
@@ -1770,6 +1814,29 @@ internal static class NativeComparison
             throw new InvalidDataException($"Incomplete {name} schedule.");
         Console.WriteLine($"ACDD80 {name}: {step} snapshots, {clocks} clocks, {events} events, {step * rig.Count} exact published local transforms.");
         return step * rig.Count;
+    }
+
+    private static Func<hkbClipGenerator, MotionClip> SavedClips(HavokFile[] files, Skeleton rig, string[] names)
+    {
+        var graph = files[1].First<hkbBehaviorGraph>()!;
+        var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
+        return g =>
+        {
+            var binding = files[2 + Array.IndexOf(names, g.m_name)].All<hkaAnimationBinding>().Single();
+            var animation = binding.m_animation!;
+            var annotations = animation.m_annotationTracks.SelectMany(t => t.m_annotations)
+                .Select(a => (a.m_time, tags.IndexOf(a.m_text)));
+            List<SyncPoint> markers = [];
+            List<Cue> cues = [];
+            foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, animation.m_duration, annotations))
+            {
+                uint flags = graph.m_data!.m_eventInfos[t.EventId].m_flags;
+                if ((flags & 2) != 0) markers.Add(new(tags[t.EventId], syncTime));
+                if ((flags & 1) == 0) cues.Add(new(t.EventId.ToString(), t.Time, t.Acyclic));
+            }
+            return MotionClip.FromSpline(g.m_name, rig, binding, g.m_mode == 1, g.m_startTime, g.m_playbackSpeed,
+                markers, cues, enforcedDuration: g.m_enforcedDuration);
+        };
     }
 
     private static int SparseClips(JsonElement data)
@@ -2064,7 +2131,7 @@ internal static class NativeComparison
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
         int wolf = 0, rejected = 0, filled = 0, published = 0;
-        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0;
+        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0, attack = 0;
         Dictionary<string, int> saved = [];
         while (Console.ReadLine() is { } line)
         {
@@ -2073,6 +2140,11 @@ internal static class NativeComparison
             if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right")
             {
                 saved.Add(row[0].GetString()!, SavedBlender(row));
+                continue;
+            }
+            if (row[0].GetString() == "attack")
+            {
+                attack += SavedAttack(row);
                 continue;
             }
             if (row[0].GetString() == "sparse")
@@ -2161,7 +2233,7 @@ internal static class NativeComparison
         Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
-        return (mirrors, bindings, reflected, sparse) == (50, 240, 56425, 6708) &&
+        return (mirrors, bindings, reflected, sparse, attack) == (50, 240, 56425, 6708, 29700) &&
             saved.Count == 4 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
@@ -3768,7 +3840,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 408 : 386) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 410 : 388) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

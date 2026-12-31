@@ -373,6 +373,16 @@ both controls active for one extra update. During that interval a positive
 shortened duration gives full destination weight, while a zero total gives
 zero destination weight (`B29D21`). Extending an already expired countdown
 does not revive it. The saved template is never edited.
+
+`ActiveRemaining` is the published countdown. For end mode 1, `B1C1AD`
+uses the clock tail `1 / frequency − local`; mode 2 (`B1C172`) takes
+the smaller of this and `duration − age`. Both use zero for an inactive
+clock. Independent effects use the source's record (`B1BFAB` → `B1C330`).
+Synchronized effects use their **own newly blended clock**, so measuring
+the outgoing animation's remaining seconds gives a different result.
+These modes require `MachinePlayer` and distinct direct controls for
+clip-to-clip fades. The saved 1HM attack release uses mode 2.
+
 States can also own disjoint blender trees with independent or synchronized
 transitions. In the latter case the effect maps its seek to the destination
 tree clock, then through the active descendants. `MachineFrame.Seeks`

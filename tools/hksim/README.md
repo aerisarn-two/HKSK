@@ -64,6 +64,15 @@ effect's `duration` to `defaultBlend`. Inspect `machine.durations` alongside
 `machine.active` and `machine.ages`. On row 14 the age is .06666667 s
 and the duration is .05 s; retirement occurs on row 15. Run this case on
 `meshes/actors/dlc02/riekling/rieklingproject.hkx`.
+
+Run [attack release](cases/attack-release.json) on
+`meshes/actors/character/defaultmale.hkx`. The request on step 2 waits
+for `InitiateWinBegin` on row 7. The transition starts on row 8 with
+`machine.durations` of .09 s but `machine.remaining` of only .06666666 s:
+end mode 2 caps the fade at the intro's end. The intro retires on row 10
+and `HitFrame` arrives on row 20. This uses the named subtree in the
+regular character project, not the separate `_1stperson` animations.
+
 `variableFrames` can change scalar words before the first event pass of a
 step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
@@ -1076,6 +1085,8 @@ also require Python `lz4`. No game code is shipped.
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | `AD0EA0`, `ADBA30`, `AE8210`, `AE90A0` | 180 direct bound schedules, single and loop, cuts and overlapping effects. 4,320 exact steps, 5,508 clip deltas, 1,188 effect deltas and 84 seeks. 5,292 playing entries, peak weight error 1.79e−7. |
 | `AF130D`, `B1B750`, `B1BA56`, `B1C160` | 180 independent and synchronized REAL duration schedules, 4,320 steps, 1,845 exact duration and remaining-time pairs (102 negative remainders), 6,585 clip updates, 2,265 effect updates, 210 seeks. 6,165 playing entries, peak weight error 1.79e−7. Clone binding offsets are pre-resolved. |
+| `B1C160`, `B1C330` | Source end and capped duration: 144 schedules, 4,608 steps, 963 mode-1 and 454 mode-2 exact deadlines, 6,235 clip updates and 1,627 effect updates. Includes interrupted synchronized effects and inactive source clocks. |
+| `58510` → `ACDD80` | [Saved 1HM release](native_attack.py), 30/60 Hz, early, in-window and automatic release with the `defaultmale` project event mask: 300 steps, 307 clocks, 29 event deliveries, 7 active deadlines and 29,700 published locals exact. |
 | `AEB484`, `AE82FD`, `AEA1E8`, `AE9F35` | Mode 2: 24 controls, 288 exact clock, completion and queue results, including reverse sweeps with embedded reference motion. 48 graph schedules, 1,248 exact steps, 1,893 clip deltas, 396 effect deltas and 1,797 playing entries (peak weight error 1.20e−7). |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |

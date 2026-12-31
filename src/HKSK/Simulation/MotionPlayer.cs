@@ -13,15 +13,28 @@ public enum TransitionEvents { Default, Both, IgnoreFrom, IgnoreTo }
 
 // Shared by the machine record and its motion layer, never by saved effect
 // templates or different activations of the same transition.
-internal sealed class DurationInput(Variables variables, int index)
+internal sealed class EffectTiming(Variables variables, int index, float seconds, int endMode)
 {
-    public float Value { get; private set; }
+    public float Value { get; private set; } = seconds;
+    public float? Deadline { get; private set; }
+    public bool UsesClock => endMode != 0;
+
     public void Copy()
     {
-        float seconds = variables.Real(index);
-        if (!float.IsFinite(seconds) || seconds < 0)
-            throw new InvalidDataException($"Invalid bound transition duration: {seconds}.");
-        Value = seconds;
+        if (index < 0) return;
+        float value = variables.Real(index);
+        if (!float.IsFinite(value) || value < 0)
+            throw new InvalidDataException($"Invalid bound transition duration: {value}.");
+        Value = value;
+    }
+
+    // B1BFAB supplies the source record for independent effects. B1BE9E
+    // instead passes the new blended publication on the synchronized path.
+    public void Publish(GraphClock clock, float age)
+    {
+        if (!UsesClock) return;
+        float tail = clock.Period - clock.Local;
+        Deadline = clock.Frequency == 0 ? 0 : endMode == 1 ? tail : Math.Min(tail, Value - age);
     }
 }
 
@@ -30,13 +43,17 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
     BlendCurve Curve = BlendCurve.BLEND_CURVE_SMOOTH, RootSource Root = RootSource.Blend,
     Reentry Reentry = Reentry.Default, double StartFraction = 0, TransitionEvents Events = TransitionEvents.Default)
 {
-    internal DurationInput? Duration { get; init; }
-    internal float CurrentSeconds => Duration?.Value ?? (float)Seconds;
+    internal EffectTiming? Live { get; init; }
+    internal float CurrentSeconds => Live?.Value ?? (float)Seconds;
+    internal float Remaining(float age) => Live?.Deadline ?? CurrentSeconds - age;
 
-    public static Fade FromEffect(hkbBlendingTransitionEffect effect)
+    public static Fade FromEffect(hkbBlendingTransitionEffect effect) => FromMachine(effect, false);
+
+    internal static Fade FromMachine(hkbBlendingTransitionEffect effect, bool graphClocks)
     {
         int flags = effect.m_flags;
-        if (effect.m_endMode != 0 || (flags & ~7) != 0 || (flags & 5) == 5)
+        if (effect.m_endMode != 0 && (!graphClocks || effect.m_endMode is not (1 or 2)) ||
+            (flags & ~7) != 0 || (flags & 5) == 5)
             throw new NotSupportedException($"Unsupported transition settings: {effect.m_name}");
         return new(effect.m_duration, (flags & 2) != 0 ? Timing.Markers : Timing.Independent,
             (BlendCurve)effect.m_blendCurve, (flags & 1) != 0 ? RootSource.To :
@@ -82,7 +99,7 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 
     internal float PredictedWeight(float age, float offset)
     {
-        float total = age + (CurrentSeconds - age);
+        float total = age + Remaining(age);
         return total == 0 ? 0 : (float)Evaluate(Math.Clamp((age + offset) / total, 0, 1));
     }
 
@@ -579,6 +596,8 @@ public sealed class MotionPlayer
         Layer previous = layers[^1];
         if (nativeClocks && layers.Count == 1 && destination == previous.Leaf && entry == null && markers == null)
         {
+            if (fade.Live?.UsesClock == true)
+                throw new NotSupportedException("End-of-source timing needs distinct active generators.");
             // B1B875/B1BB43: one child, no destination seek, even with flag 2.
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
             previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds, previous.Start, (float)previous.Rate);
@@ -830,8 +849,8 @@ public sealed class MotionPlayer
         {
             Layer l = layers[i];
             float offset = i == 0 || steps.IsEmpty ? 0 : steps[i - 1];
-            l.Weight = l.FixedWeight ?? (l.Fade is { } fade && (fade.Seconds > 0 || fade.Duration != null)
-                ? fade.PoseWeight(l.Age, fade.CurrentSeconds - l.Age, offset)
+            l.Weight = l.FixedWeight ?? (l.Fade is { } fade && (fade.Seconds > 0 || fade.Live != null)
+                ? fade.PoseWeight(l.Age, fade.Remaining(l.Age), offset)
                 : l.Fade?.Weight(l.Age + offset) ?? 1);
             l.Share = l.Weight * remaining;
             remaining *= 1 - l.Weight;
@@ -941,7 +960,12 @@ public sealed class MotionPlayer
         for (int i = 1; i < layers.Count; i++)
         {
             var layer = layers[i];
-            if (layer.Sync == null) continue;
+            if (layer.Sync == null)
+            {
+                if (layer.Fade?.Live is { UsesClock: true } timing)
+                    timing.Publish(SourceClock(layers[i - 1], null), layer.Age);
+                continue;
+            }
             layer.SeekClocks = null;
             var source = SourceClock(layers[i - 1], layer.Sync.Markers);
             var destination = layer.Published(layer.Sync.Markers);
@@ -971,10 +995,12 @@ public sealed class MotionPlayer
                         layer.Seek(seek);
                     }
                 }
+                layer.Fade!.Live?.Publish(layer.Sync.Parent, layer.Age);
                 continue;
             }
-            float remaining = steps.IsEmpty ? layer.Fade!.CurrentSeconds - layer.Age : layer.Remaining;
+            float remaining = steps.IsEmpty ? layer.Fade!.Remaining(layer.Age) : layer.Remaining;
             layer.Sync.Update(source, destination, steps.IsEmpty ? 0 : steps[i - 1], layer.Age, remaining);
+            layer.Fade!.Live?.Publish(layer.Sync.Parent, layer.Age);
         }
     }
 
@@ -1004,7 +1030,7 @@ public sealed class MotionPlayer
             var l = layers[i];
             // Predict the prefix that AF2690 will remove before the active-list
             // rebuild. Keep the start-of-step age for analytical phase mapping.
-            if (l.FixedWeight == null) l.Remaining = l.Fade!.CurrentSeconds - l.Age - effectSteps[i - 1];
+            if (l.FixedWeight == null) l.Remaining = l.Fade!.Remaining(l.Age) - effectSteps[i - 1];
             effects[i - 1] = new(l.TargetState, l.FixedWeight == null && l.Remaining <= 0);
         }
         int retire = RetiredPrefix(effects);

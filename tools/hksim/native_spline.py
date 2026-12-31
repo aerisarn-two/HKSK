@@ -180,7 +180,7 @@ def samples(native, archive, stream):
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
-    assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}}
+    assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}, "attack": {}}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
@@ -194,6 +194,12 @@ def samples(native, archive, stream):
                 if name == "meshes/actors/dlc02/riekling/character assets/skeleton.hkx":
                     assets["riekling"] = raw
                 folder, _, filename = name.rpartition("/")
+                if name in ("meshes/actors/character/defaultmale.hkx",
+                            "meshes/actors/character/behaviors/1hm_behavior.hkx",
+                            "meshes/actors/character/character assets/skeleton.hkx",
+                            "meshes/actors/character/animations/1hm_attackright.hkx",
+                            "meshes/actors/character/animations/1hm_attackrightintro.hkx"):
+                    assets["attack"][filename[:-4]] = raw
                 if (name in ("meshes/actors/dlc02/riekling/behaviors/rieklingbehavior.hkx",
                              "meshes/actors/dlc02/riekling/character assets/skeleton.hkx") or
                         folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("mt_walkl", "mt_runl")):
@@ -268,6 +274,8 @@ def samples(native, archive, stream):
         import native_saved_blender
         for kind in ("staff", "sabrecat", "twohand", "right"):
             native_saved_blender.samples(native, assets[kind], stream, kind)
+        import native_attack
+        native_attack.samples(native, assets["attack"], stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         u.mem_unmap(base + 0x369a000, 4096)

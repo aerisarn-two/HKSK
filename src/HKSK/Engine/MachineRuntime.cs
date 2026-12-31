@@ -82,6 +82,7 @@ public sealed class MachineRuntime
     public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
     public IEnumerable<float> ActiveAges => active.Select(p => p.Age);
     public IEnumerable<float> ActiveDurations => active.Select(p => p.Fade.CurrentSeconds);
+    public IEnumerable<float> ActiveRemaining => active.Select(p => p.Fade.Remaining(p.Age));
     internal Fade? StartedFade => active.LastOrDefault()?.Fade;
     public bool TryDequeue(out int eventId) => notifications.TryDequeue(out eventId);
 
@@ -192,7 +193,7 @@ public sealed class MachineRuntime
                     throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
             }
             if (edge.m_transition is hkbBlendingTransitionEffect blend &&
-                Fade.FromEffect(blend).Timing != Timing.Independent && !graphClocks)
+                Fade.FromMachine(blend, graphClocks).Timing != Timing.Independent && !graphClocks)
                 throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
             Expression? condition = null;
             if (!Has(edge, FLAG_DISABLE_CONDITION) && edge.m_condition != null)
@@ -322,12 +323,13 @@ public sealed class MachineRuntime
                 Retire(count);
             }
             var effect = (hkbBlendingTransitionEffect)e.m_transition;
-            var fade = Fade.FromEffect(effect);
-            if (effect.m_variableBindingSet is { m_bindings.Count: > 0 } set)
+            var fade = Fade.FromMachine(effect, true);
+            int index = effect.m_variableBindingSet?.m_bindings.FirstOrDefault()?.m_variableIndex ?? -1;
+            if (index >= 0 || effect.m_endMode != 0)
             {
-                var input = new DurationInput(variables, set.m_bindings[0].m_variableIndex);
+                var input = new EffectTiming(variables, index, effect.m_duration, effect.m_endMode);
                 input.Copy();
-                fade = fade with { Seconds = input.Value, Duration = input };
+                fade = fade with { Seconds = input.Value, Live = input };
             }
             active.Add(new(e, candidate.Returning, Current.m_stateId, fade));
         }
@@ -367,8 +369,8 @@ public sealed class MachineRuntime
             float effectStep = effectSteps.IsEmpty ? dt : effectSteps[i];
             // B1C0DA decrements the previous publication. B1BA56 tests it
             // before B1C1E9 installs the newly copied duration minus age.
-            float remaining = p.Fade.CurrentSeconds - p.Age - effectStep;
-            p.Fade.Duration?.Copy();
+            float remaining = p.Fade.Remaining(p.Age) - effectStep;
+            p.Fade.Live?.Copy();
             p.Age += effectStep;
             bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);
             effects[i] = new(target, shared || remaining <= 0);

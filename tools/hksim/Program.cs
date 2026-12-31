@@ -382,6 +382,7 @@ try
                         matches = machine.Matches.ToArray(),
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
                         durations = machine.Runtime.ActiveDurations.ToArray(),
+                        remaining = machine.Runtime.ActiveRemaining.ToArray(),
                         controls = machine.ActiveControls.ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,

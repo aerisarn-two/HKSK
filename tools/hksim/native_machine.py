@@ -190,6 +190,29 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
                 capacity=capacity, start=start, change=change, syncStart=sync_start, choice=choice)
 
 
+def effect_registry(native):
+    # 59492 unwraps two special generator classes. The fixture has neither.
+    put = native.movement.put
+    registry = 0x13f000
+    put(native.base + 0x3260f70, "Q", registry)
+    put(registry, "Q", registry)
+    put(registry + 32, "QQ", registry + 64, registry + 64)
+    native.u.mem_write(registry + 64, b"\x48\x89\xc8\xc3")  # return this
+    put(CHARACTER + 0x60, "Q", registry + 128)
+    put(native.base + 0x325a808, "Q", registry + 192)  # single-threaded refcounts
+
+
+def resolved_effects(native):
+    # The fixture has no reflection registry. Mark only the cloned
+    # effect's field offsets as pre-resolved before ADBA30 runs.
+    def resolved(u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        if node in CLONES:
+            native.movement.put(node+0x28, "B", 1)
+    site = native.base + 0xaf130d
+    return native.u.hook_add(UC_HOOK_CODE, resolved, begin=site, end=site)
+
+
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
@@ -205,14 +228,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     put(CONTEXT + 8, "Q", 0)
     put(CHARACTER + 0x80, "Q", QUEUE)
     if seconds:
-        # 59492 unwraps two special generator classes. The fixture has neither.
-        registry = 0x13f000
-        put(native.base + 0x3260f70, "Q", registry)
-        put(registry, "Q", registry)
-        put(registry + 32, "QQ", registry + 64, registry + 64)
-        u.mem_write(registry + 64, b"\x48\x89\xc8\xc3")  # return this
-        put(CHARACTER + 0x60, "Q", registry + 128)
-        put(native.base + 0x325a808, "Q", registry + 192)  # single-threaded refcounts
+        effect_registry(native)
         for i in range(4):
             template = 0x13bc00 + 0x100*i
             put(0x139000 + (i+1)*0x500 + 64, "Q", template)
@@ -231,15 +247,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             fields = [[0x6c]]*len(clips)
         if bound_effect:
             templates = [0x13bc00+256*i for i in range(4)]
+            for template in templates:
+                put(template+0x5a, "B", direct.get("endMode", 0))
             words, count = bind_reals(put, graph, templates, [[0x50]]*4, 0x13f300)
-            # The fixture has no reflection registry. Mark only the cloned
-            # effect's field offsets as pre-resolved before ADBA30 runs.
-            def resolved(u, address, size, data):
-                node = u.reg_read(x.UC_X86_REG_RCX)
-                if node in CLONES:
-                    put(node+0x28, "B", 1)
-            site = native.base + 0xaf130d
-            hook = u.hook_add(UC_HOOK_CODE, resolved, begin=site, end=site)
+            hook = resolved_effects(native)
         else:
             words, count = bind_reals(put, graph, clips, fields, 0x13f300)
         put(words, f"{count}f", *direct["initial"])
@@ -555,6 +566,20 @@ def duration_vectors(native):
         yield graph_steps(native, [(0, 5), (.35, 25), (.52, 14)], frames, [0, .125, .2, .3],
                           seconds=.75, mode=1, sync=shapes if sync else None, flags=[root | (2 if sync else 0)]*4,
                           direct=dict(effect=True, start=False, initial=[.625]*4))
+
+
+def deadline_vectors(native):
+    """B1C160: source end, capped duration, and a synchronized effect's own clock."""
+    for end, loop, sync, dt, delay, interrupt in itertools.product(
+            (1, 2), (False, True), (0, 1, 2), (1/30, .0625), (1, 6, 12), (False, True)):
+        shapes = [(d, r, [(0, .125), (1, .7*d)] if sync == 2 else [])
+                  for d, r in ((.5, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        events = (delay, delay+2) if interrupt else (delay,)
+        frames = [([1] if i in events else [], dt, [.3125 if i <= delay+3 else .25, .375, .25, .5])
+                  for i in range(32)]
+        yield graph_steps(native, [(0, 5), (.25, 25)], frames, [0, .125, .2, .3], loop=loop,
+                          seconds=.75, mode=1, sync=shapes, flags=[2 if sync else 0]*4,
+                          direct=dict(effect=True, start=False, endMode=end, initial=[.625]*4))
 
 
 def dormant_vectors(native):

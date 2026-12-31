@@ -1,0 +1,11 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "1hm_behavior.hkx",
+  "machine": "1HM_1stPAttackRightBehavior",
+  "initial": "1HM_AttackRightIntro",
+  "events": { "2": ["attackRelease"] },
+  "frames": 60,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

@@ -139,7 +139,8 @@ class Native:
             if pe.qword(base + 0x19de110 + 8 * slot) != base + function:
                 raise ValueError(("hkbBlenderGenerator", slot))
         for slot, function in ((4, 0xb1b750), (5, 0xb1b7c0), (9, 0xb1b7f0), (0x1a, 0xadc050), (0x1c, 0xb1ba40),
-                               (0x20, 0xb1baa0), (0x21, 0xb1c200), (0x22, 0xb1c300)):
+                               (0x20, 0xb1baa0), (0x21, 0xb1c200), (0x22, 0xb1c300),
+                               (0x24, 0xb1c330), (0x25, 0xb1c3b0)):
             if pe.qword(base + 0x19e2d88 + 8 * slot) != base + function:
                 raise ValueError(slot)
         if base + 0x1a0b998 not in pe.rtti_vftables("hkaInterleavedUncompressedAnimation"):
@@ -607,8 +608,9 @@ if __name__ == "__main__":
             subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
-    from native_machine import duration_vectors
+    from native_machine import duration_vectors, deadline_vectors
     result["graphs"].extend(duration_vectors(native))
+    result["graphs"].extend(deadline_vectors(native))
     result["graphs"].extend(trimmed_vectors(native))
     result["graphs"].extend(enforced_vectors(native))
     import native_reverse

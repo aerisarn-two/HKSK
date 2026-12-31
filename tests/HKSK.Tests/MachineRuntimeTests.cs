@@ -78,6 +78,25 @@ public sealed class MachineRuntimeTests
         Assert.Equal(.75f, effect.m_duration);
     }
 
+    [Theory]
+    [InlineData(1, .125f, .1875f)]
+    [InlineData(2, .125f, .0625f)]
+    [InlineData(2, .5f, .1875f)]
+    public void SourceDeadlineUsesThePublishedClockInsteadOfTheAssetDuration(int mode, float duration, float remaining)
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = duration, m_endMode = (sbyte)mode } });
+        Assert.Throws<NotSupportedException>(() => new MachineRuntime(graph, Variables.Empty));
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, Variables.Empty, g => new(g == graph.m_states[0].m_generator ? "a" : "b", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }, loop: false, rate: 2), int.Parse);
+        player.Step(.25f, []);
+        player.Step(.0625f, [1]);
+        Assert.Equal(remaining, Assert.Single(player.Runtime.ActiveRemaining));
+        Assert.Equal("a", Assert.Single(player.Step(remaining, []).Deactivated));
+    }
+
     [Fact]
     public void ReadinessBeatsPriorityOnlyAcrossLists()
     {
