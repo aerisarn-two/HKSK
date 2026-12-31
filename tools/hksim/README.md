@@ -1075,6 +1075,30 @@ just a candidate hit. Degenerate edges and corners can mark planes with
 status 2 or 1. This computes motion against the supplied planes; the
 proxy also performs scene casts and can change the manifold between calls.
 
+### Proxy support from existing contacts
+
+[`ProxyManifold.Check`](../../src/HKSK/Simulation/ProxyManifold.cs) takes
+ordered `ProxyPoint` contacts on rigid bodies in layers 1 and 2. Supply
+the current and previous controller modes, movement bit, `ChaseBip`
+and a callback for the `1067E90` step decision on steep contacts. The
+comparison executes `1098E90` with the actual `10976A0` listener and
+the proxy's `BA04D0` extraction slot, a cached material and a supplied
+manifold. It covers motion types 1, 4 and 5, with a Z-up character.
+
+* `result.Contact` is the input to `ControllerState.Step`. In the
+  tested path, walkable and accepted step contacts set `CanJump` only
+  when the current mode matches the previous one. A rejected steep
+  contact with normal Z at least 0.2 can still give potential support.
+* Keep `Contact.Normal` separate from `SurfaceNormal`. The first
+  accumulates candidates in listener order. The second uses the
+  constraints touched by a 1/60 s downward solve, with normal Z above
+  0.08. The solve temporarily removes plane velocities; the reported
+  `SurfaceVelocity` averages the original contributing velocities.
+* `Constraints` retains those velocities and the extra slope planes.
+  These are support-query constraints. The integration callback can
+  apply different adjustments. Scene collision detection, material
+  lookup and orientation callbacks are outside this comparison.
+
 ### Input before assembly
 
 A directory containing `bank.json` takes precedence over HBT detection.
@@ -1921,6 +1945,7 @@ when `/tmp` is a RAM filesystem.
 | `1065827`, `10658DB`, `106592E` | [Controller substeps](native_jump.py): 1,728 fresh contact checks and state dispatches. Includes 288 blocked requests cleared after the integration callback, 288 accepted, 288 launches, 120 immediate falls and 168 support landings. |
 | `1064D20`, `10653B7`, `106591C` | [Controller frames](native_jump.py): 1,424 calls, 216 skipped, 976 single and 232 double. All 1,440 integration inputs and 1,248 support refreshes match, including rotated commands, the fixed clock and reuse of cached ground support. |
 | `C2CF30`–`C2E268` | [Proxy simplex](native_proxy.py): 2,592 solves, 8,004 exact interactions. Includes 287 partial advances, 159 cases reaching four active planes, moving surfaces, friction, priority and singular contacts. Positions, velocities, times, penalties and status match exactly. |
+| `1098E90`, `B9D340`, `BA04D0`, `10976A0` | [Proxy support](native_proxy.py): 1,320 manifolds, 3,714 extracted contacts, 2,124 supplied step decisions and 6,241 final constraints. Exactly 772 supported, 186 sliding and 362 unsupported surfaces; 350 `CanJump` and 664 `TryStep` results. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |

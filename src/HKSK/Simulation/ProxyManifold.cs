@@ -1,0 +1,151 @@
+using System.Numerics;
+using static HKSK.Simulation.RagdollMapper;
+
+namespace HKSK.Simulation;
+
+/// <summary>Rigid-body motion at the time of the query. Use Swept for
+/// dynamic bodies and instantaneous velocities for fixed/keyframed bodies.</summary>
+public readonly record struct ProxyBody(Vector3 Center, Vector3 Linear, Vector3 Angular, int MotionType)
+{
+    public static ProxyBody Swept(Vector3 start, Vector3 end, Vector3 angularDelta, float inverseDelta) =>
+        new(end, (end - start) * inverseDelta, angularDelta * inverseDelta, 1);
+}
+
+public readonly record struct ProxyPoint(Vector3 Position, Vector3 Normal, float Distance, ProxyBody Body,
+    int Layer = 1);
+
+public readonly record struct ProxySupport(ControllerContact Contact, bool TryStep, bool HasLayerTwo,
+    int SupportCount, Vector3 SurfaceNormal, Vector3 SurfaceVelocity, ProxyPlane[] Constraints);
+
+/// <summary>1098E90 with an existing contact manifold and the Skyrim
+/// 10976A0 listener. NormalThreshold and MaxSlopeCosine are independent.</summary>
+public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlopeCosine, float KeepDistance,
+    float RecoverySpeed, float MaxSurfaceSpeed, float Static, float ExtraUp, float ExtraDown, float Dynamic)
+{
+    public ProxyPlane Extract(ProxyPoint point, float timeTravelled = 0)
+    {
+        var body = point.Body;
+        if (body.MotionType is not (1 or 4 or 5))
+            throw new NotSupportedException("Expected swept, keyframed or fixed rigid-body motion.");
+        if (!float.IsFinite(point.Distance) || !float.IsFinite(timeTravelled) || timeTravelled < 0 ||
+            !(MathF.Abs(Dot(point.Normal, point.Normal) - 1) <= .001f))
+            throw new InvalidDataException("Invalid proxy contact.");
+        var velocity = body.Linear + Cross(body.Angular, point.Position - body.Center);
+        float offset = (point.Distance - KeepDistance) - Dot(point.Normal, velocity) * timeTravelled;
+        if (offset < -1.1920929e-7f)
+        {
+            velocity += point.Normal * -(offset * RecoverySpeed);
+            offset = 0;
+        }
+        return new(point.Normal, offset, velocity, Static, ExtraUp, ExtraDown, Dynamic,
+            body.MotionType switch { 5 => 2, 4 => 1, _ => 0 });
+    }
+
+    private static Vector3 Normalize(Vector3 v)
+    {
+        float square = Dot(v, v);
+        return square == 0 ? default : v * ReciprocalRoot(square);
+    }
+
+    // Both BA1790 and 1097CBF scale the fourth lane (distance) too.
+    private static ProxyPlane Tilt(ProxyPlane plane, float z)
+    {
+        var n = plane.Normal with { Z = z };
+        float square = Dot(n, n);
+        if (square == 0) throw new NotSupportedException("Degenerate proxy slope plane.");
+        float scale = ReciprocalRoot(square);
+        return plane with { Normal = n * scale, Offset = plane.Offset * scale };
+    }
+
+    /// <summary>Supply the scene's 1067E90 decision for each steep contact.
+    /// Layers 1 and 2, default orientation, no mount or material override.</summary>
+    public ProxySupport Check(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
+        bool moving, bool chaseBip = false, Func<int, bool>? canStep = null)
+    {
+        if (!Enum.IsDefined(mode) || !Enum.IsDefined(previousMode) || !float.IsFinite(NormalThreshold) ||
+            !float.IsFinite(MaxSlopeCosine) || !float.IsFinite(KeepDistance) || !float.IsFinite(RecoverySpeed))
+            throw new InvalidDataException("Invalid proxy support input.");
+        var planes = new List<ProxyPlane>(points.Count * 2 + 4);
+        for (int i = 0; i < points.Count; i++)
+        {
+            if (points[i].Layer is not (1 or 2)) throw new NotSupportedException("Unverified proxy layer.");
+            planes.Add(Extract(points[i]));
+        }
+        for (int i = 0; i < points.Count; i++)
+        {
+            float z = planes[i].Normal.Z;
+            if (z > .01f && z < MaxSlopeCosine) planes.Add(Tilt(planes[i], 0));
+        }
+
+        int count = 0, added = 0, steepOnly = 0;
+        bool tryStep = false, canJump = false, layerTwo = false;
+        var normal = Vector3.UnitZ;
+        for (int i = 0; i < points.Count; i++)
+        {
+            var plane = planes[i];
+            if (points[i].Layer == 2)
+            {
+                layerTwo = true;
+                if (points[i].Body.MotionType is 4 or 5) plane = plane with { ExtraDown = .577f };
+            }
+            planes[i] = plane;
+            float z = plane.Normal.Z;
+            if (z < 0) continue;
+            if (z >= NormalThreshold)
+            {
+                canJump |= mode == previousMode;
+                if (!moving) planes[i] = plane with { ExtraDown = 5.770000457763672f };
+            }
+            else if (canStep?.Invoke(i) ?? throw new InvalidDataException("Missing steep-contact step decision."))
+            {
+                tryStep = true;
+                canJump |= mode == previousMode;
+                plane = Tilt(plane, 1);
+                planes[i] = chaseBip ? plane : plane with { Dynamic = 0 };
+            }
+            else
+            {
+                if (!chaseBip && added < 4)
+                {
+                    planes.Add(Tilt(plane, 0) with { Velocity = default });
+                    added++;
+                    if (z >= .2f) steepOnly++;
+                }
+                if (z < .2f) continue;
+            }
+            normal = count++ == 0 ? plane.Normal : normal + plane.Normal;
+        }
+
+        // B9D730 removes surface motion for the downward solve, then
+        // averages the original velocities of the contributing planes.
+        var stationary = planes.Select(p => p with { Velocity = default }).ToArray();
+        var solve = ProxySimplex.Solve(default, -Vector3.UnitZ, 1f/60, 1f/60, MaxSurfaceSpeed, stationary);
+        var surface = Classify(solve.Velocity);
+        Vector3 axis = default, velocity = default;
+        int touches = 0;
+        if (surface != SurfaceSupport.Unsupported)
+        {
+            for (int i = 0; i < planes.Count; i++)
+            {
+                if (!solve.Interactions[i].Touched || planes[i].Normal.Z <= .08f) continue;
+                axis += planes[i].Normal;
+                velocity += planes[i].Velocity;
+                touches++;
+            }
+            if (touches == 0) surface = SurfaceSupport.Unsupported;
+            else velocity *= 1f / touches;
+        }
+        var contact = new ControllerContact(surface, count > 0, count == steepOnly, Normalize(normal),
+            NormalThreshold, canJump);
+        return new(contact, tryStep, layerTwo, count, Normalize(axis), velocity, planes.ToArray());
+    }
+
+    private SurfaceSupport Classify(Vector3 velocity)
+    {
+        var change = Vector3.Abs(velocity + Vector3.UnitZ);
+        if (change.X <= .001f && change.Y <= .001f && change.Z <= .001f) return SurfaceSupport.Unsupported;
+        if (Dot(velocity, velocity) < .001f) return SurfaceSupport.Supported;
+        float z = Normalize(velocity).Z;
+        return MaxSlopeCosine * MaxSlopeCosine <= 1 - z * z ? SurfaceSupport.Supported : SurfaceSupport.Sliding;
+    }
+}

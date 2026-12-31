@@ -3817,6 +3817,58 @@ internal static class NativeComparison
         }
     }
 
+    private static void ManifoldCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            var rows = test.GetProperty("rows");
+            var points = rows.EnumerateArray().Select((r, i) =>
+            {
+                int motion = r[2].GetInt32();
+                var body = motion == 1 ? ProxyBody.Swept(new(.125f, 0, 0), new(.25f, 0, 0), new(0, .1f, 0), 10)
+                    : new ProxyBody(new(.25f, 0, 0), new(i+.5f, 1, -.5f), new(0, 0, -.125f), motion);
+                return new ProxyPoint(new(1, 2, 3), V(r[0]), r[1].GetSingle(), body, r[3].GetInt32());
+            }).ToArray();
+            var model = new ProxyManifold(test.GetProperty("threshold").GetSingle(), test.GetProperty("slope").GetSingle(),
+                .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+            for (int i = 0; i < points.Length; i++)
+            {
+                var p = test.GetProperty("raw")[i];
+                var plane = model.Extract(points[i]);
+                if (plane != new ProxyPlane(V(p), p[3].GetSingle(), V(p, 4), p[7].GetSingle(), p[8].GetSingle(),
+                    p[9].GetSingle(), p[10].GetSingle(), p[11].GetInt32()))
+                    throw new InvalidDataException($"Proxy plane {i}: {test}, managed {plane}");
+                check("BA04D0 contact extraction", plane.Offset, p[3].GetSingle(), 0);
+            }
+            bool moving = test.GetProperty("moving").GetBoolean(), chase = test.GetProperty("chase").GetBoolean();
+            List<int> probes = [];
+            var result = model.Check(points, (ControllerMode)test.GetProperty("mode").GetInt32(),
+                (ControllerMode)test.GetProperty("previous").GetInt32(), moving, chase,
+                i => { probes.Add(i); return rows[i][4].GetBoolean(); });
+            var contact = result.Contact;
+            int flags = 0x10000 | (moving ? 8 : 0) | (chase ? 0x800 : 0) | (contact.Potential ? 512 : 0) |
+                (contact.CanJump ? 1024 : 0) | (result.TryStep ? 4 : 0) | (result.HasLayerTwo ? 0x20000000 : 0);
+            var expected = test.GetProperty("planes");
+            if (flags != test.GetProperty("flags").GetInt32() || contact.Veto != test.GetProperty("veto").GetBoolean() ||
+                contact.Normal != V(test.GetProperty("normal")) || result.SupportCount != test.GetProperty("count").GetInt32() ||
+                (int)contact.Surface != test.GetProperty("surface").GetInt32() || result.SurfaceNormal != V(test.GetProperty("surfaceNormal")) ||
+                result.SurfaceVelocity != V(test.GetProperty("velocity")) || expected.GetArrayLength() != result.Constraints.Length ||
+                !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(e => e.GetInt32())))
+                throw new InvalidDataException($"Proxy check: {test}, managed {result}, flags {flags}");
+            check("1098E90 proxy support", flags, test.GetProperty("flags").GetInt32(), 0);
+            for (int i = 0; i < result.Constraints.Length; i++)
+            {
+                var p = expected[i];
+                var plane = result.Constraints[i];
+                if (plane with { Velocity = default } != new ProxyPlane(V(p), p[3].GetSingle(), default,
+                    p[4].GetSingle(), p[5].GetSingle(), p[6].GetSingle(), p[7].GetSingle(), p[8].GetInt32()))
+                    throw new InvalidDataException($"Proxy constraint {i}: {test}, managed {plane}");
+                check("10976A0 support constraints", plane.Offset, p[3].GetSingle(), 0);
+            }
+        }
+    }
+
     private static void SimplexCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -3987,6 +4039,7 @@ internal static class NativeComparison
         SupportCases(data.GetProperty("support"), Check);
         ControllerFrames(data.GetProperty("controllerFrames"), Check);
         SimplexCases(data.GetProperty("simplex"), Check);
+        ManifoldCases(data.GetProperty("manifold"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5052,7 +5105,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 548 : 526) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 551 : 529) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

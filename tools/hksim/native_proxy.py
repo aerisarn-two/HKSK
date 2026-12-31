@@ -65,3 +65,103 @@ def simplex(native):
     finally:
         u.hook_del(hook)
         u.mem_unmap(arg, 4096)
+
+
+def manifold(native):
+    """1098E90, cached material, supplied manifold and 1067E90 step decisions."""
+    from native_jump import movement_settings
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    gs = u.reg_read(x.UC_X86_REG_GS_BASE)
+    arena = 0x1800000
+    u.mem_map(arena, 0x6000)
+    tls = base+0x369a000
+    own_tls = not any(lo <= tls <= hi for lo, hi, _ in u.mem_regions())
+    if own_tls:
+        u.mem_map(tls, 4096)
+    hooks = []
+    try:
+        assert u.mem_read(tls+0x278, 4) == bytes(4)
+        u.reg_write(x.UC_X86_REG_GS_BASE, arena)
+        put(arena+0x58, "QQ", arena+0x60, arena)
+        controller, proxy, points, bodies = arena+0x1010, arena+0x2000, arena+0x2400, arena+0x3000
+        orient, table, stub = arena+0x1800, arena+0x1900, arena+0x1c00
+        put(controller-16, "Q8xQ", base+0x1a89540, base+0x1a89578)
+        put(controller+0x330, "Q8xQ", table, proxy)
+        put(controller+0x190, "Q", orient)
+        put(orient, "Q", table)
+        put(table+0x48, "Q", stub)
+        put(table+0x138, "Q", stub)
+        u.mem_write(stub, b"\x31\xc0\xc3")
+        put(proxy, "Q", base+0x1a96970)
+        put(proxy+0x90, "4f", *UP, 0)
+        put(proxy+0xb4, "if", 4, 20)
+        put(proxy+0xc8, "QiiQ", proxy+0x100, 1, 1, 0)
+        put(proxy+0x100, "Q", controller-16)
+        put(controller+0x304, "I", 1)
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def step(u, address, size, _):
+            assert u.reg_read(x.UC_X86_REG_RCX) == controller
+            i = (u.reg_read(x.UC_X86_REG_RDX)-points)//64
+            probes.append(i)
+            sp = u.reg_read(x.UC_X86_REG_RSP)
+            u.reg_write(x.UC_X86_REG_RAX, int(rows[i][-1]))
+            u.reg_write(x.UC_X86_REG_RIP, read(sp, "Q")[0])
+            u.reg_write(x.UC_X86_REG_RSP, sp+8)
+        def inspect(u, address, size, _):
+            arg = u.reg_read(x.UC_X86_REG_RCX)
+            start, count = read(arg+72, "Qi")
+            for i in range(count):
+                row = read(start+i*64, "12fi")
+                assert row[4:7] == ZERO
+                constraints.append(row[:4]+row[8:])
+        def extracted(u, address, size, _):
+            sp = u.reg_read(x.UC_X86_REG_RSP)
+            planes = read(sp+0x20, "Q")[0]
+            row = read(planes+len(raw)*64, "12fi")
+            raw.append(row[:7]+row[8:])
+        for rva, fn in ((0x1067e90, step), (0xc2cf30, inspect), (0xb9d493, extracted)):
+            hooks.append(u.hook_add(UC_HOOK_CODE, fn, begin=base+rva, end=base+rva))
+        rng = random.Random(62635)
+        normals = [UP, (.6, 0, .8), (-.8, 0, .6), (0, .8, .6), (1, 0, 0), (0, 0, -1)]
+        for z in (.01, .08, .081, .199, .2, .4, .599, .7, .999):
+            normals.append((math.sqrt(1-z*z), 0, z))
+        cases = [([(n, .05, 5, 1, allow)], mode, .6, .6, moving, False)
+                 for n, allow, mode, moving in itertools.product(normals, (False, True), (0, 2), (False, True))]
+        for i in range(1200):
+            rows = [(rng.choice(normals), rng.choice((-.01, .05, .051, .067, .15)),
+                     rng.choice((1, 4, 5)), rng.choice((1, 2)), rng.choice((False, True)))
+                    for _ in range(i % 7)]
+            cases.append((rows, i % 3, rng.choice((.4, .6, .9)), rng.choice((.5, .6, .8)), i % 2 == 0, i % 5 == 0))
+        for index, (rows, mode, threshold, slope, moving, chase) in enumerate(cases):
+            constraints, probes, raw = [], [], []
+            previous = 0 if index < 120 else rng.randrange(3)
+            put(controller+0x200, "ii", mode, previous)
+            put(controller+0x218, "I", 0x10404 | (8 if moving else 0) | (0x800 if chase else 0))
+            put(controller+0x300, "f", threshold)
+            put(proxy+0x20, "Qii", points, len(rows), 8)
+            put(proxy+0x88, "ff", .75, .125)
+            put(proxy+0xa0, "fff", .05, .1, .05)
+            put(proxy+0xd8, "ff", slope, 2.5)
+            for j, (normal, distance, motion, layer, allow) in enumerate(rows):
+                body = bodies+j*0x300
+                put(points+64*j, "8fQ8xQi", 1, 2, 3, 0, *normal, distance, proxy, body+0x20, -1)
+                put(body+0x40, "b7xB3xI", -32, 1, layer)
+                put(body+0x160, "B", motion)
+                put(body+0x1b0, "8f", .125, 0, 0, 0, .25, 0, 0, 10)
+                put(body+0x200, "4f", 0, .1, 0, 0)
+                put(body+0x230, "8f", j+.5, 1, -.5, 0, 0, 0, -.125, 0)
+            native.call(0x1098e90, controller, limit=500000)
+            yield dict(rows=rows, mode=mode, previous=previous, threshold=threshold, slope=slope, moving=moving,
+                       chase=chase, raw=raw, planes=constraints, probes=probes, flags=read(controller+0x218, "I")[0],
+                       veto=bool(read(controller+0x31c, "B")[0]), normal=read(controller+0x110, "3f"),
+                       count=read(controller+0x2a8, "I")[0], surface=read(controller+0x1a0, "I")[0],
+                       surfaceNormal=read(controller+0x1b0, "3f"), velocity=read(controller+0x1c0, "3f"))
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        if own_tls:
+            u.mem_unmap(tls, 4096)
+        u.mem_unmap(arena, 0x6000)

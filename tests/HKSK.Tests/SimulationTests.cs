@@ -27,6 +27,26 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SteepContactCanSupportTheControllerWithoutPermittingAJump()
+    {
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        ProxyBody body = new(default, default, default, 5);
+        ProxyPoint slope = new(default, new(.9797959f, 0, .2f), .05f, body);
+        var blocked = model.Check([slope], ControllerMode.Grounded, ControllerMode.Grounded, true, canStep: _ => false);
+        Assert.Equal(SurfaceSupport.Sliding, blocked.Contact.Surface);
+        Assert.True(blocked.Contact.Veto);
+        Assert.True(blocked.Contact.Resolve(false, default).Supported);
+        Assert.False(blocked.Contact.CanJump);
+        var step = model.Check([slope], ControllerMode.Grounded, ControllerMode.Grounded, true, canStep: _ => true);
+        Assert.True(step.TryStep);
+        Assert.True(step.Contact.CanJump);
+        Assert.True(step.Contact.Normal.Z > .7f);
+        var changed = model.Check([slope], ControllerMode.Grounded, ControllerMode.InAir, true, canStep: _ => true);
+        Assert.True(changed.TryStep);
+        Assert.False(changed.Contact.CanJump);
+    }
+
+    [Fact]
     public void ProxyStopsAtFirstImpactBeforeResolvingTheRemainingSlide()
     {
         ProxyPlane floor = new(Vector3.UnitZ, 0, new(0, 0, .5f));

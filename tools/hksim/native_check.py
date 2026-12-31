@@ -41,6 +41,9 @@ class Native:
                                             ("bhkCharacterStateOnGround", 0x1a92808, 8, 0x10c82d0),
                                             ("bhkCharacterStateJumping", 0x1a92640, 8, 0x10c8030),
                                             ("bhkCharacterStateInAir", 0x1a925c8, 8, 0x10c7cc0),
+                                            ("bhkCharProxyController", 0x1a89578, 13, 0x1098e90),
+                                            ("bhkCharProxyController", 0x1a89540, 1, 0x10976a0),
+                                            ("ahkpCharacterProxy", 0x1a96970, 4, 0xba04d0),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
             if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
                 raise ValueError(tag)
@@ -202,6 +205,8 @@ class Native:
                            (0xb9d767, 0xc2cf30), (0xb9efff, 0xc2cf30), (0xc2d256, 0xc2d310),
                            (0xc2d76c, 0xc2d7a0), (0xc2d74e, 0xc2da90), (0xc2d6a7, 0xc2de50),
                            (0xc2d705, 0xc2e130), (0xc2d35e, 0xc2e170),
+                           (0x1098f53, 0xb9d340), (0xb9d4aa, 0xba1790), (0xb9d66c, 0xba0990),
+                           (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -385,6 +390,10 @@ class Native:
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
                        (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
+                       (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
+                       (0x1097000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
+                       (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
+                       (0x1067000, 0x1069000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219e000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -663,6 +672,7 @@ def collect(native, args, output):
     result["controllerFrames"] = list(native_jump.controller_frames(native))
     import native_proxy
     result["simplex"] = list(native_proxy.simplex(native))
+    result["manifold"] = list(native_proxy.manifold(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

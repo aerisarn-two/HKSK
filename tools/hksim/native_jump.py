@@ -151,8 +151,10 @@ def movement_settings(native):
     for page in (0x3337000, 0x20d1000):
         u.mem_protect(base+page, 4096, UC_PROT_READ | UC_PROT_WRITE)
     try:
+        native.call(0xeb0e0)
         native.call(0xeb0f0)
         native.call(0xeb200)
+        assert struct.unpack("<4f", u.mem_read(base+0x3337710, 16)) == (0, 0, -1, 0)
         assert struct.unpack("<4f", u.mem_read(base+0x3337700, 16)) == (0, 0, 1, 0)
         assert struct.unpack("<4f", u.mem_read(base+0x33376e0, 16)) == (1, 1, 0, 0)
         u.reg_write(x.UC_X86_REG_RSP, native.stack)
