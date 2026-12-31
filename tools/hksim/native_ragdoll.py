@@ -206,6 +206,38 @@ def commands(count, slot, live_targets=True):
              mode=[slot, 1, 2, 4-2*slot], weights=[]), key]
 
 
+def control_input(native, count, group, i):
+    data = bytearray(sample(native, count, group, raw=True))
+    gains = None
+    if i % 3:
+        # Inject the already published track (including partial fractions).
+        start, = struct.unpack_from("<h", data, 196)
+        gains = [.37 if i % 2 else 1, [(i+1)*.192+j*.033 for j in range(12)]]
+        struct.pack_into("<f", data, 200, gains[0])
+        struct.pack_into("<12f", data, start, *gains[1])
+    return bytes(data), dict(modifiers=group, foot=gains)
+
+
+def sparse_blenders(native):
+    """A single live keyframe target track alongside masked or unassigned siblings."""
+    import itertools
+    for count, slot in itertools.product((1, 5, 19), (0, 1)):
+        live = control_input(native, count, commands(count, slot), 1)
+        other = control_input(native, count, commands(count, 1-slot, live_targets=False), 2)
+        for index, value, threshold in itertools.product(range(3), (0, .0001, .2, .75, 1), (0, 1)):
+            inputs = [other, other]
+            inputs.insert(index, live)
+            weights = [.31, .75]
+            weights.insert(index, value)
+            data, result = blender(native, count, [(blob, w, float(j != index), [0]*3 if j == index else None)
+                                    for j, ((blob, _), w) in enumerate(zip(inputs, weights))], threshold)
+            rows = [dict(extra=[s for _, s in inputs[1:]], weights=weights, threshold=threshold, **result)]
+            for weight in (.7, .125):
+                data, result = blender(native, count, [(data, weight, 0, None), (other[0], .25, 1, None)])
+                rows.append(dict(extra=[other[1]], weights=[weight, .25], threshold=0, **result))
+            yield dict(count=count, first=inputs[0][1], blends=rows)
+
+
 def blenders(native):
     """Full and partial control tracks through four nested blenders."""
     import itertools
@@ -217,16 +249,9 @@ def blenders(native):
                   [a[0], b[0]], [a[1], b[1]], [b[1] | dict(mode=[0, 0, 0, 3])]]
         bank, specs = [], []
         for i, group in enumerate(groups):
-            data = bytearray(sample(native, count, group or [a[0] | dict(enable=False)], raw=True))
-            gains = None
-            if i % 3:
-                # Inject the already published track (including partial fractions).
-                start, = struct.unpack_from("<h", data, 196)
-                gains = [.37 if i % 2 else 1, [(i+1)*.192+j*.033 for j in range(12)]]
-                struct.pack_into("<f", data, 200, gains[0])
-                struct.pack_into("<12f", data, start, *gains[1])
-            bank.append(bytes(data))
-            specs.append(dict(modifiers=group, foot=gains))
+            data, spec = control_input(native, count, group or [a[0] | dict(enable=False)], i)
+            bank.append(data)
+            specs.append(spec)
         for i, j in itertools.product(range(len(groups)), repeat=2):
             rows = []
             data = bank[i]
@@ -239,6 +264,7 @@ def blenders(native):
                 data, result = blender(native, count, children, threshold)
                 rows.append(dict(extra=[specs[h] for h in ids], weights=ws, threshold=threshold, **result))
             yield dict(count=count, first=specs[i], blends=rows)
+    yield from sparse_blenders(native)
 
 
 def transitions(native):

@@ -1368,6 +1368,14 @@ public sealed class MachineRuntimeTests
         Assert.True(key.m_keyframeInfo[0].m_isValid);
         Assert.Equal(0, Assert.Single(RagdollControls.Generate(2, [key]).Targets!).Bone);
         Assert.Empty(RagdollControls.Generate(2, [key, key]).Targets!);
+        var live = new ModifierTracks(RagdollControls.Generate(2, [key]), null);
+        var mask = new ModifierTracks(saved, new FootControlTrack(Enumerable.Repeat(.5f, 12).ToArray(), 1));
+        var blended = ModifierTracks.Blend([(mask, .75f), (live, .25f)]);
+        Assert.Equal(.25f, blended.Drives!.Fractions.Targets);
+        Assert.Equal(Quaternion.Identity, Assert.Single(blended.Drives.Targets!).Rotation);
+        Assert.Equal(.75f, blended.Foot!.Fraction);
+        Assert.Equal(.5f, blended.Foot.Gains[0]);
+        Assert.Throws<NotSupportedException>(() => ModifierTracks.Blend([(live, .5f), (live, .5f)]));
     }
 
     [Fact]

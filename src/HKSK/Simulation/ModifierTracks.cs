@@ -17,8 +17,8 @@ public readonly record struct ModifierTracks(RagdollControls? Drives, FootContro
         if (total == 0) throw new ArgumentException("Expected a contributing child.");
         // B21E2D copies the entire output, bypassing normalization.
         if (children.Length == 1 && threshold == 0) return children[0].Tracks;
-        if (children.Any(c => c.Tracks.Drives?.Fractions.Targets > 0))
-            throw new NotSupportedException("Blending live sparse keyframe targets through a blender is not verified.");
+        if (children.Count(c => c.Tracks.Drives?.Fractions.Targets > 0) > 1)
+            throw new NotSupportedException("Multiple live sparse keyframe tracks in one blender are not verified.");
         // B233CF normalizes the data per track; B233DB then scales all
         // on-fractions by the reciprocal of the total child weight.
         float inverse = 1 / total;

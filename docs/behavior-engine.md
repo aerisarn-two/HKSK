@@ -633,9 +633,11 @@ arm of weight .75 carrying fraction .25 and gain 1, mixed with weight
 The same second arm with no writer gives fraction .1875 and gain 1.
 The reference threshold adds no control contribution. Only a transition
 can initiate powered-to-rigid pose replacement; the parent blender uses
-the already replaced pose. Live sparse target rows through a multi-input
-blender remain unverified and are rejected. The saved mask path has no
-such rows after activation.
+the already replaced pose. One child may supply live sparse target rows
+alongside other masks, drives and foot gains. Two live target tracks are
+rejected: in the 19-bone fixture the merge at `AEE9D6` also changed the
+first four gains in track 11. The saved mask path has no live rows after
+activation.
 
 #### Foot control tracks
 

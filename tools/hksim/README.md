@@ -350,7 +350,9 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   `keyframed` is a mask, not a pose. Saved `keyframeInfo` rows lose
   validity on activation; bindings that repopulate them aren't supported.
   For externally resolved live rows, call `RagdollControls.Generate`
-  directly and read `Targets`. The same container restrictions
+  directly and read `Targets`. `ModifierTracks.Blend` accepts up to one
+  child with a live target track alongside masks and foot gains.
+  The same container restrictions
   as damping apply. These are commands, not simulated rigid-body motion.
 * `machine.finalDrives` reports the result after the active blenders and
   transition stack. Check `fractions` separately from field values: a 25% powered
@@ -865,7 +867,7 @@ also require Python `lz4`. No game code is shipped.
 | `B16640`, `B17090`, `B16DA0`, 65198 | [21 shared-writer schedules](native_shared_drives.py), 357 steps, 609 active writer records, 807 calls on 519 wrapper outputs and 11,314 exact final fields. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
-| 59528 → 59286/93/94 | [Control blenders](native_ragdoll.py): 363 four-level chains, 1,452 outputs. Exact agreement on 8,712 drive fractions, 7,260 presence decisions, 59,247 drive fields, 1,452 foot fractions and 15,264 gains. Includes zero weights, masked children, partial track 11, equal and differing palettes, and non-unit weight sums. |
+| 59528 → 59286/93/94 | [Control blenders](native_ragdoll.py): 363 four-level chains and 180 three-level chains with one live target track, 1,992 outputs. Exact agreement on 11,952 drive fractions, 9,960 presence decisions, 94,095 drive fields, 1,992 foot fractions and 21,744 gains. Includes zero weights, masked children, partial track 11, equal and differing palettes, and non-unit weight sums. |
 | 58510 → 65198 | [Machine arm generation](native_shared_drives.py): 72 schedules, 1,512 steps, 3,672 ordered wrapper outputs, 2,484 foot writes, 1,512 final foot fractions and 14,256 final gains exact. Includes arm retirement and reactivation, nested fades, shared drive writers and an outer override. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
