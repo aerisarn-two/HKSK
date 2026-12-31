@@ -37,13 +37,14 @@ public sealed class FootIk
     public FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes = null)
         : this(rig, node, axes, null) { }
 
-    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, Vector3[]? normals, float setupScale = 1)
+    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, Vector3[]? normals, float setupScale = 1,
+        Vector3 driverTranslation = default)
     {
         scene = normals != null;
         this.rig = rig;
         this.node = node;
         this.axes = axes;
-        errorTranslation = Xyz(node.m_errorOutTranslation);
+        errorTranslation = scene ? driverTranslation : Xyz(node.m_errorOutTranslation);
         int n = node.m_legs.Count;
         driverNormals = normals ?? [];
         if (n < 1 || rig.Bones.Where((b, i) =>
@@ -104,7 +105,12 @@ public sealed class FootIk
     /// <summary>Apply to a private local pose. Delta is the last update's mapped step.</summary>
     public FootFrame Generate(Span<BoneTransform> local, BoneTransform world, float delta,
         float offset, ReadOnlySpan<float> ankleLimits, Func<FootRay, FootRayHit?> cast, FootControlTrack? track = null,
-        FootProbeScratch? scratch = null)
+        FootProbeScratch? scratch = null) =>
+        Generate(local, world, delta, offset, ankleLimits, cast, track, scratch, false);
+
+    internal FootFrame Generate(Span<BoneTransform> local, BoneTransform world, float delta,
+        float offset, ReadOnlySpan<float> ankleLimits, Func<FootRay, FootRayHit?> cast, FootControlTrack? track,
+        FootProbeScratch? scratch, bool suppressSceneFeedback)
     {
         if (world.Scale != Vector3.One || local.Length != rig.Count || ankleLimits.Length != plants.Length)
             throw new NotSupportedException("Expected rigid world, dense pose and one angle limit per foot.");
@@ -137,7 +143,7 @@ public sealed class FootIk
         var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
         float alignment = Gain(g.m_alignWorldFromModelGain);
         float feedback = Gain(g.m_worldFromModelFeedbackGain);
-        if (feedback > 0)
+        if (feedback > 0 && !suppressSceneFeedback)
         {
             // AD2B63 consumes the previous solve's already weighted error.
             errorTranslation = up * (scene ? driverError : error * feedback);

@@ -248,19 +248,25 @@ def lateral_slots(native):
         native.u.hook_del(hook)
 
 
-def solves(native, batch=False, alignment=False, scaled=False):
+def solves(native, batch=False, alignment=False, scaled=False, routes=False):
     """AD2300 on private poses with an explicit track 11 and an external ray caster."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
     from native_machine import STUB, HEAP
     from native_foot import scene
     u, put = native.u, native.movement.put
-    with (scene(native) as (_, _, caster, read, calls, hits), solver_storage(native, read),
+    with (ExitStack() as stack, scene(native) as (_, _, caster, read, calls, hits), solver_storage(native, read),
           lateral_slots(native) as slots):
         driver, info, legs, data, parents = (0x13b000+i for i in (0, 512, 768, 1536, 2048))
         rig = CHARACTER+0x140
         table = driver+0x900
         modes = [(count, None, 1, 1) for count in (1, 2, 4)]
-        if scaled:
+        if routes:
+            from native_foot_cast import provider, scene as ray_scene
+            prepare, trace, cached, _ = stack.enter_context(provider(native))
+            db = read(native.base+0x325bb88, "Q")[0]
+            alignment = True
+            modes = [(count, width, .35, .7) for count, width in ((1, None), (2, None), (4, 4))]
+        elif scaled:
             alignment = True
             modes = [(count, width, .35, .7) for count, width in ((1, None), (2, None),
                      (4, None), (4, 0), (4, 4))]
@@ -344,13 +350,37 @@ def solves(native, batch=False, alignment=False, scaled=False):
                     put(p+48, "hh", prefix, prefix)
                     put(p+160+prefix*48, "I", mask)
                 length = 96+len(local)*48+16
-                u.mem_write(p+208, bytes(u.mem_read(p+64, length)))
-                u.mem_write(p+64, bytes(144))
-                put(p, "II", 208+length+48, 3 if fraction is None else 12)
+                start = 224 if routes else 208
+                u.mem_write(p+start, bytes(u.mem_read(p+64, length)))
+                u.mem_write(p+64, bytes(start-64))
+                put(p, "II", start+length+48, 3 if fraction is None else 12)
                 for j in range(3):
-                    put(p+20+j*16, "h", 208+j*48)
-                put(p+192, "hhhhfBB", 1, 1, 208+length, 48, fraction or 0, 0, 0)
-                put(p+208+length, "12f", *gains)
+                    put(p+20+j*16, "h", start+j*48)
+                put(p+192, "hhhhfBB", 1, 1, start+length, 48, fraction or 0, 0, 0)
+                put(p+start+length, "12f", *gains)
+                if routes:
+                    k = i+16*(variant+2*rotated+4*lock+8*count)
+                    spec = ray_scene(k)
+                    prepare(spec)
+                    native.call(0x54b530, cached)
+                    # A map miss permits character +70, then world +148.
+                    registered = i not in (2, 4, 6, 8, 9, 12, 14)
+                    character = i in (0, 2, 4, 7, 11)
+                    fallback = i not in (2, 6, 8, 11)
+                    put(db+0x100, "Q", CHARACTER if registered else CHARACTER+16)
+                    put(CHARACTER+0x70, "QQ", caster if character else 0, driver+0x1000 if fallback else 0)
+                    put(driver+0x1120, "4f", 0, 0, 1, 0)
+                    # A second valid-looking slot must never be dereferenced
+                    # while the character supplies its own caster.
+                    put(driver+0x1148, "Q", (driver+0x1200 if character else caster) if fallback else 0)
+                    attached = (i+lock) % 4 != 2
+                    track12 = (None, .5, 1, 0, -.5)[(i+rotated) % 5]
+                    put(CHARACTER+0x38, "Q", data+768 if attached else 0)
+                    if track12 is not None and fraction is not None:
+                        put(p+4, "I", 13)
+                        put(p+216, "f", track12)
+                    disabled = i in (10, 11) and lock
+                    native.call(0xad4260, driver, int(disabled))
                 hits[:] = [None if (i+j) % 4 == 2 else (.25+(j%2)*.4, (0, .6, .8)) for j in range(count)]
                 hits[:] = [h for hit in hits for h in (hit, None)]
                 probes = width and fraction and read(driver+0x49, "B")[0]
@@ -368,7 +398,11 @@ def solves(native, batch=False, alignment=False, scaled=False):
                 rows.append(dict(world=world, local=local, dt=dt, fraction=fraction, hits=hits.copy(),
                                  calls=calls.copy(), error=read(driver+0x40, "f")[0],
                                  legs=[read(driver+0x80+48*j+40, "fBB") for j in range(count)],
-                                 pose=[read(p+208+48*j, "12f") for j in range(len(local)+2)]))
+                                 pose=[read(p+start+48*j, "12f") for j in range(len(local)+2)]))
+                if routes:
+                    rows[-1].update(registered=registered, character=character, fallback=fallback, disabled=disabled,
+                                    attached=attached, track12=track12, scene=spec, trace=trace.copy(),
+                                    latched=read(cached+0x30, "B")[0], translation=read(driver+0x20, "3f"))
                 if scaled:
                     rows[-1].update(characterScale=character_scale, valid=valid, mask=read(p+208+length-16, "I")[0])
                 if alignment:

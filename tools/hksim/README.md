@@ -1894,6 +1894,20 @@ lookup (`54AC90`) still refreshes the actor, race and controller at
   handle resolution, an existing database entry, sorted candidate lists,
   local shape hits and world hits. It excludes rigid-body controllers.
 
+`SceneFootDriver.ResolveCaster` tries the registered caster, the character's
+`+70` and then the world's `+148`. This is a lookup order, not a series
+of retries after a miss. With no caster, a positive fraction leaves the
+pose, solver and previous feedback intact. `SetDisabled(true)` instead
+resets immediately (`AD4260`). `AD41C0` clears the weighted error at `+40`
+but retains `ErrorTranslation` at `+20`.
+
+For standalone outputs with track 12, set `SceneFootPass.HasTrack12Driver`
+from character `+38` and `Track12Fraction` from `+D8`. When both the pointer
+and a positive fraction are present, `AD2B44` skips application of the
+previous error to the temporary world. The legs still solve and `AD3F75`
+still computes the next weighted error. The manager fixture uses twelve
+tracks (indices 0–11); it does not generate track 12.
+
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
 the **absolute** character frame. Graph finalization normalizes track 0's
@@ -3048,6 +3062,7 @@ when `/tmp` is a RAM filesystem.
 | `AD262A`, `AD42B0`, `AD8720`, `AD84B0`, `AD3FDD` | [Driver scaling and prefixes](native_scene_foot.py): 80 schedules, 1,280 frames including 960 shortened poses and 800 sparse inputs (200 missing roots). Direct and batched calls identical; 6,400 rays, 3,840 leg records, 6,496 locals and validity bits exact. |
 | `BC0680` → `B0A8D0`, `BCCD60` / `AECA70` → `AD2300` → `B27910` | [Live scene IK](native_manager.py): 24 paired schedules, 1,920 publications, 1,295 updates, 1,112 writer calls, 1,194 driver inputs, 1,005 solves (234 on reuse), 2,010 rays and 70 ungrounded events. Synchronous and job routes identical; 6,219 buffered and 5,711 published locals exact. |
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
+| `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

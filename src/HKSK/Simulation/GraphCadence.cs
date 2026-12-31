@@ -27,6 +27,9 @@ public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float 
 public readonly record struct SceneFootPass(bool Flag, float? TimedDelta, BoneTransform? World)
 {
     public bool Reset => World == null;
+    /// <summary>Character +38 and the temporary output's track 12, when present.</summary>
+    public bool HasTrack12Driver { get; init; }
+    public float? Track12Fraction { get; init; }
 }
 
 /// <summary>Null Update means reuse; zero means generate with zero elapsed time.</summary>

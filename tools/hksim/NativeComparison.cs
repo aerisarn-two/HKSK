@@ -7374,6 +7374,7 @@ internal static class NativeComparison
         FootDriverCases(data.GetProperty("footAlignment"), Check);
         FootDriverCases(data.GetProperty("footScale"), Check);
         FootCastCases(data.GetProperty("footCast"), Check);
+        FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
@@ -7400,7 +7401,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 669 : 647) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 670 : 648) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7605,8 +7606,53 @@ internal static class NativeComparison
                     scratch = new() { Right = Slot(0), Left = Slot(1) };
                 }
                 var valid = row.TryGetProperty("valid", out var bits) ? bits.Deserialize<bool[]>() : null;
-                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast, scratch,
+                SceneFootPass pass = new(true, row.GetProperty("dt").GetSingle(), world);
+                Func<FootRay, FootRayHit?>? cast = Cast;
+                SkyrimFootCaster? provider = null;
+                List<(int, FootRay)> visits = [];
+                if (row.TryGetProperty("scene", out var scene))
+                {
+                    bool Flag(string name) => row.GetProperty(name).GetBoolean();
+                    driver.SetDisabled(Flag("disabled"));
+                    pass = pass with { HasTrack12Driver = Flag("attached"),
+                        Track12Fraction = row.GetProperty("track12").Deserialize<float?>() };
+                    var source = RayScene(scene, (id, segment) => visits.Add((id, segment)));
+                    provider = new(() => source);
+                    FootRayHit? Fallback(FootRay ray) => Flag("character")
+                        ? throw new InvalidDataException("World selected before character.") : Cast(ray);
+                    cast = SceneFootDriver.ResolveCaster(Flag("registered") ? provider : null,
+                        Flag("character") ? Cast : null, Flag("fallback") ? Fallback : null);
+                    if (Flag("registered"))
+                    {
+                        var selected = cast!;
+                        cast = ray =>
+                        {
+                            int next = visits.Count;
+                            var hit = selected(ray);
+                            if (provider.LastQuery is { } query)
+                                visits.Insert(next, (provider.UsedPhantom ? -2 : -1, query));
+                            return hit;
+                        };
+                    }
+                }
+                var result = driver.Step(pass, pose, track, cast, scratch,
                     row.TryGetProperty("characterScale", out var scale) ? scale.GetSingle() : 1, valid);
+                if (provider != null)
+                {
+                    var trace = row.GetProperty("trace");
+                    if (visits.Count != trace.GetArrayLength() ||
+                        driver.ErrorTranslation != new Vector3(row.GetProperty("translation").Deserialize<float[]>()!))
+                        throw new InvalidDataException($"Driver routing {index}: {visits.Count}, {driver.ErrorTranslation} vs {row}.");
+                    for (int j = 0; j < visits.Count; j++)
+                    {
+                        var (id, ray) = visits[j];
+                        var t = trace[j][1];
+                        var v = t.Deserialize<float[]>()!;
+                        if (trace[j][0].GetInt32() != id || ray != new FootRay(new(v), new(v.AsSpan(3)), t[6].GetUInt32()))
+                            throw new InvalidDataException($"Driver query {index}:{j}: {id}, {ray} vs {trace[j]}.");
+                    }
+                    check("AD2426 scene routes", provider.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
+                }
                 if (row.TryGetProperty("mask", out var mask))
                 {
                     uint expected = mask.GetUInt32();
@@ -7615,7 +7661,7 @@ internal static class NativeComparison
                     for (int j = 0; j < pose.Length; j++)
                         check("AD84B0 driver validity", valid == null || valid[j] ? 1 : 0, (expected >> j) & 1, 0);
                 }
-                if ((result != null) != (track is { Fraction: > 0 }) ||
+                if ((result != null) != (track is { Fraction: > 0 } && cast != null && !driver.Disabled) ||
                     (result?.World ?? world) != Read(output[0]) || calls != rays.GetArrayLength() ||
                     driver.Error != row.GetProperty("error").GetSingle())
                     throw new InvalidDataException($"Driver cycle {index}: {result} vs {row}.");

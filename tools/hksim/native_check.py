@@ -741,7 +741,7 @@ class Native:
                        (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
-                       (0xaa6000, 0xaa8000), (0xad6000, 0xad9000), (0xadc000, 0xadd000),
+                       (0xaa6000, 0xaa8000), (0xad6000, 0xada000), (0xadc000, 0xadd000),
                        (0xbf1000, 0xbf5000), (0x183d000, 0x183e000), (0xbec000, 0xbf0000),
                        (0xc4a000, 0xc4f000), (0x1a0b000, 0x1a0c000),
                        (0x20c8000, 0x20c9000), (0xc52000, 0xc54000), (0x1835000, 0x1836000),
@@ -1065,6 +1065,8 @@ def collect(native, args, output):
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
     from native_foot_cast import casts
     result["footCast"] = list(casts(native))
+    result["footRoutes"] = list(solves(native, routes=True))
+    assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:

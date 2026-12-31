@@ -5,7 +5,7 @@ using HKX2;
 namespace HKSK.Simulation;
 
 /// <summary>One character's twelve-track output and persistent scene query service.</summary>
-public sealed record SceneFootBinding(SceneFootDriver Driver, Func<FootRay, FootRayHit?> Cast,
+public sealed record SceneFootBinding(SceneFootDriver Driver, Func<FootRay, FootRayHit?>? Cast,
     FootProbeScratch? Scratch = null);
 
 /// <summary>One persistent character foot driver (AD2300). Supply the
@@ -27,6 +27,20 @@ public sealed class SceneFootDriver
     /// <summary>AD41C0 preserves +10 normals but invalidates the support history.</summary>
     public ReadOnlySpan<Vector3> Normals => normals;
     public float Error { get; private set; }
+    /// <summary>Driver +20, retained when the feedback write is skipped.</summary>
+    public Vector3 ErrorTranslation { get; private set; }
+    public bool Disabled { get; private set; }
+
+    /// <summary>AD2426 and AD7F70. A registered provider wins even if its rays miss.</summary>
+    public static Func<FootRay, FootRayHit?>? ResolveCaster(SkyrimFootCaster? registered,
+        Func<FootRay, FootRayHit?>? character, Func<FootRay, FootRayHit?>? world) =>
+        registered != null ? registered.Cast : character ?? world;
+
+    public void SetDisabled(bool disabled)
+    {
+        Disabled = disabled;
+        if (disabled) Reset();
+    }
 
     public SceneFootDriver(Skeleton rig, hkbFootIkDriverInfo info, FootAxes? axes = null)
     {
@@ -73,12 +87,13 @@ public sealed class SceneFootDriver
     /// captures it on initialization. A nonempty validity span represents
     /// a sparse input prefix and is promoted to dense on a successful solve.</summary>
     public FootFrame? Step(SceneFootPass pass, Span<BoneTransform> local, FootControlTrack? track,
-        Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch = null, float characterScale = 1,
+        Func<FootRay, FootRayHit?>? cast, FootProbeScratch? scratch = null, float characterScale = 1,
         Span<bool> valid = default)
     {
         if (pass.Reset) { Reset(); return null; }
-        if (track == null || local.IsEmpty || limits.Length == 0) return null;
+        if (Disabled || track == null || local.IsEmpty || limits.Length == 0) return null;
         if (track.Fraction <= 0) { Reset(); return null; }
+        if (cast == null) return null;
         if (track.Gains.Length != 12 || !float.IsFinite(track.Fraction) || track.Gains.Any(v => !float.IsFinite(v)) ||
             pass.TimedDelta is not float dt || !float.IsFinite(dt) || dt < 0)
             throw new ArgumentException("Expected a timed scene pass and twelve finite gains.");
@@ -93,7 +108,7 @@ public sealed class SceneFootDriver
         if (local.Length > rig.Count || !valid.IsEmpty && valid.Length != local.Length)
             throw new ArgumentException("Expected a skeleton prefix with matching validity.");
 
-        solver ??= new(rig, setup, axes, normals, characterScale);
+        solver ??= new(rig, setup, axes, normals, characterScale, ErrorTranslation);
         // BF06E0 scales the supplied prefix before AD8720 fills missing
         // locals and the rest of the skeleton from the raw reference pose.
         local.CopyTo(work);
@@ -102,7 +117,10 @@ public sealed class SceneFootDriver
             if (!valid[i]) work[i] = rig.Bones[i].ReferencePose;
         for (int i = local.Length; i < work.Length; i++)
             work[i] = rig.Bones[i].ReferencePose;
-        var result = solver.Generate(work, world with { Scale = Vector3.One }, dt, offset, limits, cast, track, scratch);
+        bool suppress = pass.HasTrack12Driver && pass.Track12Fraction > 0;
+        var result = solver.Generate(work, world with { Scale = Vector3.One }, dt, offset, limits, cast, track, scratch,
+            suppress);
+        ErrorTranslation = result.ErrorTranslation;
         work.AsSpan(0, local.Length).CopyTo(local);
         valid.Fill(true);
         ScalePrefix(local, 1 / scale);
