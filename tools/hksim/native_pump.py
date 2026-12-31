@@ -26,7 +26,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
     put(tls+0x100, "Q", tls+0x200)
     u.mem_write(stub, b"\xc3")
     bones = manager.get("bones", 1) if manager else 1
-    assert 1 <= bones <= 4
+    assert 1 <= bones <= 4 or bones == 13
     tracks = Tracks(native, [IDENTITY]*bones)
     writers = manager.get("writers") if manager else None
 
@@ -34,7 +34,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         tracks.output(address, [IDENTITY]*(2+bones))
         if writers:
             from native_scene_foot import extend_output
-            extend_output(native, address)
+            extend_output(native, address, bones)
     passes, steps, events, discarded, updates = [], [], [], [], []
     deltas = []
     if manager:
@@ -99,7 +99,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         else:
             options = {}
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
-                    payloads=manager["payloads"] if manager else None, foot_writers=writers, **options)
+                    payloads=manager["payloads"] if manager else None,
+                    foot_writers=(writers, (bones-1)//3) if writers else None, **options)
         if fade:
             # graph_steps offsets non-marker trigger IDs by the clip index.
             route = (1, 3, 45, 45) if nested else (1, 45, 45, 45) if pairs else (1, 2, 3, 45)
@@ -121,8 +122,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         put(wrapper+0xe2, "h", -1)
         put(wrapper+0x110, "Q", setup)
         put(setup+0x20, "Q", skeleton)
-        put(setup+0x40, "Q", arena+0xb00)
-        put(arena+0xba8, "f", 1)
+        character_data = arena+(0xd00 if bones > 4 else 0xb00)
+        put(setup+0x40, "Q", character_data)
+        put(character_data+0xa8, "f", 1)
         put(skeleton+0x30, "I", bones)
         put(skeleton+0x38, "Q", CHARACTER+0x200)
         for j in range(bones):
@@ -139,9 +141,11 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         put(world, "12f", *IDENTITY)
         put(wrapper+0x208, "Q", graph)
         for i in range(4):
-            data = arena+0x3600+0x200*i
-            put(0x13e100+128*i+0x20, "QII", data+384, bones, bones)
-            put(data+384, f"{bones}h", *range(bones))
+            # BCF241 and BCF4C0 write the TLS marker at arena+6968.
+            data = arena+0x6a00+0x540*i if bones > 4 else arena+0x3600+0x200*i
+            indices = data+96*bones
+            put(0x13e100+128*i+0x20, "QII", indices, bones, bones)
+            put(indices, f"{bones}h", *range(bones))
             put(0x13e500+128*i+0x18, "I", bones)
             put(0x13e500+128*i+0x38, "QII", data, 2*bones, 2*bones)
             for j in range(2*bones):

@@ -394,7 +394,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states[3] = states[1]
     if foot_writers:
         from native_scene_foot import wrap_feet
-        states = wrap_feet(native, states, foot_writers)
+        states = wrap_feet(native, states, *foot_writers)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or

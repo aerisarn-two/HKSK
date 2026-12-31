@@ -7,8 +7,8 @@ from native_tracks import CHARACTER
 
 
 @contextmanager
-def provider(native):
-    """Pre-register a character and its caster. Supply handle resolution,
+def provider(native, characters=(CHARACTER,)):
+    """Pre-register characters for the same actor. Supply handle resolution,
     world hits and shape-local hits; execute candidate filtering and reduction."""
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1e00000
@@ -32,8 +32,11 @@ def provider(native):
         put(db+0x1c, "I", 1)
         put(db+0x28, "Q", entry+64)
         put(db+0x38, "QQ", entry, cached)
-        put(entry, "QIIQ", CHARACTER, 42, 0, entry+64)
-        put(cached, "QI", base+0x18e9d40, 42)
+        assert 1 <= len(characters) <= 2
+        for i, character in enumerate(characters):
+            successor = entry+24 if i+1 < len(characters) else entry+64
+            put(entry+24*i, "QIIQ", character, 42, i, successor)
+            put(cached+56*i, "QI", base+0x18e9d40, 42)
         put(actor+0x1a, "B", 0x3e)
         put(actor+0xf8, "Q", process)
         put(process+8, "Q", mid)

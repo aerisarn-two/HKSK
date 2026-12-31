@@ -985,6 +985,7 @@ def collect(native, args, output):
     result["partialManager"] = list(embedded(native, partial=True))
     result["sceneFeet"] = list(embedded(native, feet=True))
     result["liveFeet"] = list(embedded(native, solve=True))
+    result["liveQuadruped"] = list(embedded(native, quadruped=True))
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
     result["taggedTypes"] = list(movement_types(native, tagged=True))

@@ -1849,8 +1849,12 @@ writer in twelve-track storage yields a zero fraction. The manager runs
 the driver once per publication, including prediction reuse. Read corrected
 locals from `Output.Pose.Local` and the temporary world from `FootResult`;
 neither the prediction buffers nor `Output.World` receive IK corrections.
-The live fixture supplies the changing writer gain, world hits and storage.
-It covers one leg per wrapper, unit world scale and dense prefixes.
+The single-leg live fixture supplies the changing writer gain, world hits
+and storage. The quadruped fixture runs two 13-bone characters with separate
+registered casters for the same actor. It varies uniform scale, visible
+prefix, caster route and prior support, with both plane and narrow alignment.
+Even when the prefix ends before the first ankle, all four legs can feed
+the next writer. The test supplies sorted candidates and shape/world hits.
 
 For standalone replay call `Step` with a private local copy, the dispatch
 record, the temporary track and a world ray caster. `Feedback` is the leg
@@ -3101,6 +3105,7 @@ when `/tmp` is a RAM filesystem.
 | `AD4A90` → `AD4DA0`, `AD5030`, `AD5AC0`, `AD6220` | [Driver alignment](native_scene_foot.py): 448 schedules, 7,168 frames, 40,000 rays including 1,792 lateral misses (896 occupied slots), 23,552 support points and normals, 77,824 exact locals. Direct and batched calls identical. |
 | `AD262A`, `AD42B0`, `AD8720`, `AD84B0`, `AD3FDD` | [Driver scaling and prefixes](native_scene_foot.py): 80 schedules, 1,280 frames including 960 shortened poses and 800 sparse inputs (200 missing roots). Direct and batched calls identical; 6,400 rays, 3,840 leg records, 6,496 locals and validity bits exact. |
 | `BC0680` → `B0A8D0`, `BCCD60` / `AECA70` → `AD2300` → `B27910` | [Live scene IK](native_manager.py): 24 paired schedules, 1,920 publications, 1,295 updates, 1,112 writer calls, 1,194 driver inputs, 1,005 solves (234 on reuse), 2,010 rays and 70 ungrounded events. Synchronous and job routes identical; 6,219 buffered and 5,711 published locals exact. |
+| `BC0680` → `AD2300` → `54AC90` → `54AF00` | [Live quadruped IK](native_scene_foot.py): 1,920 publications, 1,028 solves (462 shortened), 4,918 phantom traversals, 14,266 local shape queries, 3,758 world queries and 610 ungrounded events. All support points, normals, writer feedback, 17,685 buffered and 15,865 published locals exact. Synchronous and job routes identical. |
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |

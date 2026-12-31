@@ -5,15 +5,22 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
 
-def live_config(k):
+def live_config(k, quadruped=False):
     from native_tracks import IDENTITY
     rig = [IDENTITY] + [[*p, *IDENTITY[3:]] for p in ((0, 0, 22), (0, 4, -9), (0, -4, -7))]
     writers = [[.4+.12*i, .25, .6, .9, .8, .35, .45, .65, 0, .35, 30, .62]
                if i != 3 or k & 4 else None for i in range(4)]
-    return dict(rig=rig, writers=writers)
+    if not quadruped:
+        return dict(rig=rig, writers=writers)
+    rig = [IDENTITY] + [[*p, *IDENTITY[3:]] for x in (-5, 5) for y in (-7, 7)
+                        for p in ((x, y, 22), (0, 4, -9), (0, -4, -7))]
+    for gains in writers:
+        if gains:
+            gains[8] = .4
+    return dict(rig=rig, writers=writers, quadruped=True, bones=len(rig), narrow=bool(k & 1))
 
 
-def wrap_feet(native, clips, writers):
+def wrap_feet(native, clips, writers, count):
     put = native.movement.put
     states = clips.copy()
     for i, gains in enumerate(writers):
@@ -27,49 +34,65 @@ def wrap_feet(native, clips, writers):
         put(control, "Q", native.base+0x19e03e8)
         put(control+0x28, "B", 1)
         put(control+0x42, "B5xB", 2, 1)
-        put(control+0x50, "12fQii", *gains, leg, 1, 1)
-        put(leg+16, "i", 77)
+        put(control+0x50, "12fQii", *gains, leg, count, count)
+        for j in range(count):
+            put(leg+48*j+16, "i", 77+j)
         states[i] = node
     return states
 
 
-def extend_output(native, address):
-    """Reserve headers 3..11 and a twelve-REAL control track after four local slots."""
+def extend_output(native, address, bones):
+    """Reserve headers 3..11 and a twelve-REAL control track after the validity words."""
     p = address+16
     u, put = native.u, native.movement.put
-    u.mem_write(p+208, bytes(u.mem_read(p+64, 304)))
+    size = 96+48*bones+16
+    u.mem_write(p+208, bytes(u.mem_read(p+64, size)))
     u.mem_write(p+64, bytes(144))
-    put(p, "II", 560, 12)
+    put(p, "II", 208+size+48, 12)
     for j in range(3):
         put(p+20+j*16, "h", 208+j*48)
-    put(p+192, "4hf", 12, 12, 512, 4, 0)
+    put(p+192, "4hf", 12, 12, 208+size, 4, 0)
 
 
 class LiveFeet:
-    """Actual state-local writers and persistent driver, one leg per wrapper."""
-    def __init__(self, native, wrappers, frame, get, shift):
+    """State-local writers and one persistent driver per wrapper."""
+    def __init__(self, native, wrappers, frame, get, shift, config):
         from native_foot import scene
         self.native, self.frame, self.get = native, frame, get
         self.wrappers, self.shift = wrappers, shift
         self.stack = ExitStack()
-        _, _, caster, read, self.calls, self.hits = self.stack.enter_context(scene(native))
-        self.stack.enter_context(solver_storage(native, read))
+        bones = config["bones"]
+        self.count = (bones-1)//3
+        if self.count == 4:
+            from native_foot_cast import provider
+            self.configure, self.calls, self.cached, _ = self.stack.enter_context(
+                provider(native, [w+0xc0 for w in wrappers]))
+            self.stack.enter_context(lateral_slots(native))
+            caster = 0
+        else:
+            _, _, caster, _, self.calls, self.hits = self.stack.enter_context(scene(native))
+        self.stack.enter_context(solver_storage(native, get))
         put = native.movement.put
         self.setting = native.base+0x20c5b00
         self.stack.callback(put, self.setting, "B", get(self.setting, "B")[0])
         for w in wrappers:
             driver, info, leg = w+0x4a00, w+0x4c00, w+0x4d00
-            put(w+0x418, "Qii", w+0x4e00, 4, 4)
-            put(w+0x4e00, "4h", -1, 0, 1, 2)
+            data = get(w+0x340)[0]
+            put(w+0x418, "Qii", w+0x4ec0, bones, bones)
+            put(w+0x4ec0, f"{bones}h", -1, *(p for j in range(self.count) for p in (0, 3*j+1, 3*j+2)))
             put(w+0x100, "Q", driver)
             put(w+0x120, "Q", w+0x4f00)
             put(w+0x4f10, "4f", 0, 0, 1, 0)
             put(w+0x130, "Q", caster)
-            put(w+0xb30, "4f", 0, 0, 1, 0)
-            put(w+0xb88, "Q", info)
-            put(driver+0x10, "Qii", driver+0x80, 0, 1)
-            put(info+0x10, "Qii4fI", leg, 1, 1, 16, 12, 0, 1.125, 34)
-            put(leg+16, "8f7f3h", 1, 0, 0, 0, 0, 1, -4, 0, 10, 16, 60, -10, 179, 0, 65, 1, 2, 3)
+            put(data+0x30, "12f", 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0)
+            put(data+0x88, "Q", info)
+            put(driver+0x10, "Qii", driver+0x80, 0, self.count)
+            put(info+0x10, "Qii4fI", leg, self.count, self.count, 16, 12, 0, 1.125, 34)
+            if self.count == 4:
+                put(info+0x34, "3f2xB", .35, .7, 4, config["narrow"])
+            for j in range(self.count):
+                put(leg+96*j+16, "8f7f3h", 1, 0, 0, 0, 0, 1, -4, 0, 10, 16, 60, -10, 179, 0, 65,
+                    1+3*j, 2+3*j, 3+3*j)
         for r in (0xad2300, 0xbccabb, 0xbccc24, 0xb0a8d0):
             at = native.base+r
             hook = native.u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at)
@@ -101,7 +124,12 @@ class LiveFeet:
         put = self.native.movement.put
         self.rows = [{}, {}]
         self.calls.clear()
-        self.hits[:] = [None if (step+j+seed)%5 in (1, 2) else (.3+j*.08, (0, .6, .8)) for j in range(4)]
+        if self.count == 4:
+            from native_foot_cast import scene
+            self.spec = scene(step+40*seed)
+            self.configure(self.spec)
+        else:
+            self.hits[:] = [None if (step+j+seed)%5 in (1, 2) else (.3+j*.08, (0, .6, .8)) for j in range(4)]
         for i, row in enumerate(self.rows):
             row["gain"] = .15+.1*((step+seed+i) % 8)
             for state in range(4):
@@ -115,12 +143,27 @@ class LiveFeet:
         end = len(self.calls)
         for w, row in reversed(list(zip(self.wrappers, self.rows))):
             row["buffer"] = self.track(self.get(w+0x220)[0])
-            row["feedback"] = self.get(w+0x4aa8, "fBB")
+            def feedback(at):
+                if self.count == 1:
+                    return self.get(at, "fBB")
+                return [self.get(at+48*j, "fBB") for j in range(self.count)]
+            row["feedback"] = feedback(w+0x4aa8)
             row["error"] = self.get(w+0x4a40, "f")[0]
             if "leg" in row:
-                row["copied"] = self.get(row.pop("leg")+32, "fBB")
+                leg = row.pop("leg")
+                row["copied"] = feedback(leg+32)
+                if self.count == 4:
+                    row["writerPoints"] = [self.get(leg+48*j, "3f") for j in range(self.count)]
             start = row.pop("first", end)
-            row["calls"], row["hits"] = self.calls[start:end], self.hits[start:end]
+            row["calls"] = self.calls[start:end]
+            if self.count == 4:
+                row["scene"] = self.spec
+                row["latched"] = self.get(self.cached+56*self.wrappers.index(w)+0x30, "B")[0]
+                row["points"] = [self.get(w+0x4a80+48*j, "3f") for j in range(self.count)]
+                row["normals"] = [self.get(w+0x4a90+48*j, "3f") for j in range(self.count)]
+                row["translation"] = self.get(w+0x4a20, "3f")
+            else:
+                row["hits"] = self.hits[start:end]
             end = start
         assert end == 0
         return dict(enabled=self.enabled, allowed=self.allowed, drivers=self.rows)

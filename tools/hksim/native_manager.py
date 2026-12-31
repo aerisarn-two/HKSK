@@ -143,7 +143,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
     try:
         if "writers" in config:
             from native_scene_foot import LiveFeet
-            feet = LiveFeet(native, wrappers, frame, get, shift)
+            feet = LiveFeet(native, wrappers, frame, get, shift, config)
         elif "feet" in config:
             from native_scene_foot import SceneFeet
             feet = SceneFeet(native, wrappers, frame, get)
@@ -181,7 +181,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 put(w+0x243, "B", (muted >> i) & 1)
                 if step % 3 != 1 and not config.get("carry"):
                     track = transform(.75*step+i, .11*step+.25*i, (step//4+i)%3)
-                    scale = (.5, .875, 1.25, 2)[(step+i) % 4] if fade and fade.get("pairs") else 1
+                    scaled = config.get("quadruped") or fade and fade.get("pairs")
+                    scale = (.5, .875, 1.25, 2)[(step+i) % 4] if scaled else 1
                     track[8:11] = [scale]*3
                     put(w+0x900, "12f", *track)
                     inputs.append(get(w+0x900, "12f"))
@@ -207,7 +208,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 put(frame+40, "H", 0)
                 put(frame+44, "B", extra["distance"])
             if "bones" in config:
-                extra["limit"] = (step+config["mask"]) % 5
+                extra["limit"] = (step+config["mask"]) % (config["bones"]+1)
                 extra["distance"] = step % 9 in (3, 4, 5)
                 extra["force"] = step in (11, 23, 36) and config["carry"]
                 extra["eye"] = (900, 675, 300, 450, 675.125)[step//3 % 5]
@@ -323,7 +324,8 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native, zero=False, partial=False, feet=False, solve=False):
+def embedded(native, zero=False, partial=False, feet=False, solve=False, quadruped=False):
+    solve |= quadruped
     for k in range(24 if solve else 16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                       shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
@@ -336,7 +338,7 @@ def embedded(native, zero=False, partial=False, feet=False, solve=False):
             config["feet"] = k
         if solve:
             from native_scene_foot import live_config
-            config.update(live_config(k))
+            config.update(live_config(k, quadruped))
             if k >= 16:
                 # Cut while a predicted pose is buffered. Cross between
                 # active and empty track 11 without waiting for clip cues.
