@@ -1,6 +1,10 @@
 """BSLookAtModifier activation, mapped updates and generation on dense outputs."""
 import itertools
 import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_damping import DampingProbe, JOB
+from native_machine import graph_steps
 from native_tracks import CHARACTER, CHILDREN, CONTEXT, IDENTITY, NODE, OUTPUT, Tracks, transform
 from native_twist import skeleton
 
@@ -115,3 +119,76 @@ def vectors(native, archive):
                 yield sample(native, *case)
     finally:
         native.u.mem_write(0x121008, arena)
+
+
+class LookProbe(DampingProbe):
+    kinds = [0, 7, 4, 0, 0]
+    initial_words = ("iifii", 0, 2, .2, 0, 1)
+    vtable, flags = 0x1a04898, 0
+    generates_events = True
+
+    def fields(self, put, node, spec, i):
+        bone = node+560
+        put(node+88, "Qii", bone, 1, 1)
+        put(bone, "h14x4f3f?", 0, 0, 1, 0, 0, 45, .2, .4, True)
+        put(node+120, "ff?3xff?", 50+i*5, 10, spec["look"], .2, .3, spec["bone"] == 4)
+        put(node+168, "i", 70+i)
+        fields = list(enumerate(("lookAtTarget", "targetLocation", "enabled" if spec["bone"] in (0, 3) else "onGain",
+                                 "targetOutsideLimits", "enable")))
+        return fields if spec["enableLeaf"] else fields[:-1]
+
+    def bind(self, native, node, bindings, fields):
+        super().bind(native, node, bindings, fields)
+        if self.bone != -1:
+            # 60017: array member offset + 1 and resolved element field offset + 1.
+            put = native.movement.put
+            put(bindings+64+40*2+16, "ii", 89, (36 if self.bone == 4 else 44)+1)
+
+    def __init__(self, native, graph, states, spec, clips):
+        self.bone = spec["bone"]
+        self.kinds = [0, 7, self.bone if self.bone >= 0 else 4, 0, 0]
+        super().__init__(native, graph, states, spec, clips)
+        put = native.movement.put
+        skeleton(put, [-1], JOB+3904)
+        # Deliberately separate the word slot, quad index and data address.
+        put(self.inputs-256+32, "Qii", JOB+512, 3, 3)
+        put(JOB+512, "12f", -10, -20, -30, -40, 12, 21, 33, 44, 4, 5, 6, 7)
+        at = native.base+0xbba0c0
+        self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.observe_look, begin=at, end=at))
+
+    def observe_look(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        self.samples.append([self.names[node], *struct.unpack("<f", u.mem_read(node+200, 4)),
+                             *struct.unpack("<4f", u.mem_read(node+144, 16))])
+
+    def set_inputs(self, values):
+        put = self.native.movement.put
+        put(self.inputs, "i", values[0])
+        put(JOB+544, "4f", *values[1])
+        put(self.inputs+8, "i" if self.bone in (0, 3) else "f", values[2])
+        put(self.inputs+16, "i", values[3])
+        self.offset = values[4]
+
+    def snapshot(self):
+        result = super().snapshot()
+        return [*result, struct.unpack("<4f", self.native.u.mem_read(JOB+256+192, 16))]
+
+
+def machines(native):
+    native.u.mem_map(JOB, 4096)
+    Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
+    for clone, outside, enabled, fade, gated, mode in itertools.product(
+            (False, True), (False, True), (False, True), (0, .25), (False, True), (1, 2, 3)):
+        if not fade and mode != 1:
+            continue
+        bone = (-1, 0, 3, 4)[int(outside)*2+int(gated)]
+        spec = dict(look=outside, clone=clone, enableLeaf=enabled, bone=bone)
+        if gated:
+            spec["gate"] = [7, 8, True]
+        events = {3: [1], 5: [1], 7: [8], 9: [7], 12: [1], 17: [1]}
+        frames = [(events.get(i, []), .0625, [int(i not in (6, 15)),
+                   [45-i, 90 if i%5 < 3 else -50, 8+i, -2*i],
+                   [0, 1, -2, 256][i%4] if bone in (0, 3) else .1*(i%4+1),
+                   int(i not in (1, 10)), -1 if i in (4, 14) else 0]) for i in range(22)]
+        yield graph_steps(native, [], frames, [0, .2, .125, .25], seconds=fade, mode=mode, modifiers=spec)
+    native.u.mem_unmap(JOB, 4096)

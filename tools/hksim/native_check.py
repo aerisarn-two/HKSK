@@ -558,6 +558,7 @@ if __name__ == "__main__":
     import native_twist
     result["twists"] = list(native_twist.vectors(native, args.stock))
     result["machineTwists"] = list(native_twist.machines(native))
+    result["machineLook"] = list(native_look.machines(native))
     from native_matching import vectors as matching
     result["matching"] = list(matching(native, args.stock))
     from native_mapper import vectors as mappings

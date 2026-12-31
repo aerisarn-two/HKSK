@@ -1559,6 +1559,67 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void LookAtUsesQuadTargetsAndQueuesItsThresholdCrossingAfterGeneration()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("head", -1, BoneTransform.Identity)] };
+        var machine = Machine();
+        var saved = new BSLookAtModifier
+        {
+            m_name = "gaze", m_enable = true, m_lookAtTarget = true,
+            m_bones = [new() { m_index = 0, m_enabled = true, m_fwdAxisLS = Vector4.UnitY, m_limitAngleDegrees = 90 }],
+            m_limitAngleDegrees = 50, m_limitAngleThresholdDegrees = 20,
+            m_onGain = 1, m_offGain = 1, m_targetOutOfLimitEvent = new() { m_id = 42 },
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "targetLocation", m_variableIndex = 0, m_bitIndex = -1 },
+                    new() { m_memberPath = "targetOutsideLimits", m_variableIndex = 1, m_bitIndex = -1 }]
+            }
+        };
+        machine.m_states[0].m_generator = new hkbModifierGenerator
+            { m_generator = new hkbClipGenerator { m_name = "idle" }, m_modifier = saved };
+        var graph = new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_variableInfos = [new() { m_type = 7 }, new() { m_type = 0 }],
+                m_variableInitialValues = new()
+                {
+                    m_wordVariableValues = [new() { m_value = 1 }, new()],
+                    m_quadVariableValues = [Vector4.UnitX, new(1, 1, 0, 5)]
+                }
+            }
+        };
+        var words = Variables.Of(graph);
+        var player = new MachinePlayer(machine, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        var first = player.Step(1f / 30, []);
+        Assert.False(words.Bool(1));
+        Assert.True(Vector3.Distance(Vector3.Normalize(new Vector3(1, 1, 0)),
+            Vector3.Transform(Vector3.UnitY, first.Pose.Local[0].Rotation)) < 1e-6f);
+        words.SetVector(0, -Vector4.UnitY);
+        Assert.Equal(first.Pose.Local, player.Snapshot().Local);
+        Assert.Empty(player.Step(1f / 30, [], generateModifiers: false).Looks);
+        Assert.False(words.Bool(1));
+        var outside = player.Step(1f / 30, []);
+        Assert.True(words.Bool(1));
+        Assert.Contains(42, outside.Queued);
+        Assert.DoesNotContain(outside.After, e => e.EventId == 42);
+        words.SetVector(0, new(2, 1, 0, 0));
+        var band = player.Step(1f / 30, []);
+        Assert.Contains(band.Before, e => e.EventId == 42);
+        Assert.True(Assert.Single(band.Looks).Outside);
+        Assert.DoesNotContain(42, band.Queued);
+        words.SetVector(0, Vector4.UnitY);
+        Assert.False(Assert.Single(player.Step(1f / 30, []).Looks).Outside);
+        Assert.Equal(new Vector4(1, 1, 0, 5), Variables.Of(graph).Vector(0));
+        Assert.Equal(Vector4.Zero, saved.m_targetLocation);
+    }
+
+    [Fact]
     public void ModelTwistTurnsTheHeadAroundWorldUpInAnIdentityModelWithoutAccumulatingSnapshots()
     {
         var rig = new Skeleton { Name = "test", Bones = [

@@ -84,6 +84,9 @@ try
         throw new InvalidDataException("randomState requires machine event replay.");
     if (plan.FootPlaneZ.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("footPlaneZ requires machine event replay.");
+    if (plan.VectorFrames != null && (plan.Events == null || plan.Subtree ||
+        plan.VectorFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null)))
+        throw new InvalidDataException("vectorFrames requires in-range steps in a saved machine replay.");
     if (plan.FootDriver != null && (plan.Events == null || plan.Subtree ||
         plan.FootDriver.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null)))
         throw new InvalidDataException("footDriver requires in-range steps in a saved machine replay.");
@@ -117,6 +120,12 @@ try
         }
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
             plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null);
+        if (plan.VectorFrames != null)
+            foreach (var values in plan.VectorFrames.Values)
+                foreach (var (name, value) in values)
+                    if (words.IndexOf(name) < 0 || words.TypeOf(words.IndexOf(name)) != HKX2.VariableType.VARIABLE_TYPE_VECTOR4 ||
+                        value is not { Length: 4 } || !value.All(float.IsFinite))
+                        throw new InvalidDataException($"Expected a graph VECTOR4 and four finite components for {name}.");
         if (plan.Initial != machine.InitialGenerator)
             throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
         if (plan.VariableFrames != null)
@@ -228,7 +237,7 @@ try
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine chain with direct clips or blender/selector trees");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
-        coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping and dense bone twists");
+        coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping, twists and Bethesda look-at");
         coverage.assumptions.Add("Ragdoll tracks per wrapper and after transitions; reference character pose without scene writeback");
         coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
         if (plan.FootPlaneZ.HasValue)
@@ -365,6 +374,12 @@ try
                         dampingWritesBeforeGenerate = step?.DampingWritesBeforeGenerate,
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
+                        looks = (step?.Looks ?? []).Select(l => new
+                        {
+                            l.Modifier, l.Delta, l.Tracking, l.Valid, l.Outside, l.Raised,
+                            target = new[] { l.Target.X, l.Target.Y, l.Target.Z, l.Target.W },
+                            camera = l.Camera is { } camera ? XYZ(camera) : null
+                        }),
                         feet = (step?.Feet ?? []).Select(f => new
                         {
                             f.Modifier, f.Delta, f.Offset, f.Limits, f.InputTrack, f.Result.Error, f.Result.Legs,
@@ -411,6 +426,8 @@ try
                 ragdoll.Sample = sampleRow;
             if (plan.VariableFrames?.TryGetValue(frame, out var writes) == true)
                 foreach (var (key, value) in writes) SkyrimProject.SetInput(words!, key, value);
+            if (plan.VectorFrames?.TryGetValue(frame, out var vectors) == true)
+                foreach (var (key, v) in vectors) words!.SetVector(words.IndexOf(key), new(v[0], v[1], v[2], v[3]));
             if (machine != null)
             {
                 float dt = 1f / plan.Hz;
@@ -535,6 +552,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public string? SpeedCache { get; init; }
     public bool PassThroughSpeed { get; init; }
     public Dictionary<int, Dictionary<string, double>>? VariableFrames { get; init; }
+    public Dictionary<int, Dictionary<string, float[]>>? VectorFrames { get; init; }
     public Dictionary<string, double> Variables { get; init; } = [];
     public bool? NativeClocks { get; init; }
     public double? InitialTime { get; init; }

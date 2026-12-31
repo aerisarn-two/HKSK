@@ -182,6 +182,39 @@ internal sealed class StateModifiers
                     };
                     break;
                 }
+                case BSLookAtModifier look when context != null && rig != null &&
+                    !context.SkipGenerate(node) && !context.SkipUpdate(node):
+                {
+                    NeedsWorld = true;
+                    int LookBinding(string path, VariableType type)
+                    {
+                        if (path.EndsWith("/enabled", StringComparison.Ordinal) &&
+                            bindings.TryGetValue(path, out int index) && words.TypeOf(index) == VariableType.VARIABLE_TYPE_INT32)
+                            type = VariableType.VARIABLE_TYPE_INT32;
+                        return Binding(path, type);
+                    }
+                    var operation = new LookRuntime(look, rig, words, LookBinding);
+                    actions += (pass, delta, _, publish) =>
+                    {
+                        if (pass == ModifierPass.Activate) operation.Activate();
+                        if (pass == ModifierPass.Deactivate) operation.Deactivate();
+                        if (pass == ModifierPass.Update) operation.Update(delta);
+                        if (pass == ModifierPass.Generate)
+                        {
+                            var pose = childPose!.ToArray();
+                            Modify(pose);
+                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld);
+                            solvedPose = pose;
+                            twists.Clear();
+                            context.Looks.Add(sample);
+                            if (sample.Raised is int id) events.Enqueue(id);
+                        }
+                        if (!publish || operation.Output < 0) return;
+                        words.Set(operation.Output, operation.Outside ? 1 : 0);
+                        writes.Add(new(node.m_name, pass, words.NameOf(operation.Output), operation.Outside));
+                    };
+                    break;
+                }
                 case hkbFootIkModifier foot:
                 {
                     if (context?.CastFootRay is not { } cast || rig == null || !context.Cloned)
@@ -536,7 +569,7 @@ internal sealed class StateModifiers
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.Concat(gainProperties.Keys).First()}.");
             bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbKeyframeBonesModifier
                 or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier
-                or hkbFootIkControlsModifier;
+                or hkbFootIkControlsModifier or BSLookAtModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));

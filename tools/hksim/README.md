@@ -227,7 +227,7 @@ a direct clip, a supported blender/selector tree or a child machine.
 Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`,
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`, `BSLookAtModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
 or a list of these, with zero destination start fraction. Use distinct nodes
@@ -303,6 +303,17 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   bone indices, and a dense pose. The same container restrictions as
   damping apply. The trace's model transforms include the twist. The
   root trajectory and movement request do not inherit bone rotations.
+* `machine.looks` records [Bethesda look-at](../../docs/behavior-engine.md#bethesda-look-at)
+  generation calls, including the mapped update delta, raw target, optional
+  camera override, tracking request, rig validity, outside latch and event.
+  For a saved graph with a `TargetLocation` VECTOR4, use e.g.
+  `"vectorFrames":{"0":{"TargetLocation":[20,90,12,0]},"9":{"TargetLocation":[-60,80,40,0]}}`.
+  These are zero-based steps, in the same world frame as the incoming
+  pose. Set `bHeadTracking` through `variables` or `variableFrames` if
+  it drives `lookAtTarget`. `machine.writes` includes `targetOutsideLimits`
+  feedback. An out-of-limit event enters the next step's first pass.
+  Use the camera fields on the modifier for a camera override. No scene
+  target or camera is inferred. Vector inputs require a single graph.
 * `machine.feet` records each [foot modifier](../../docs/behavior-engine.md#foot-support-queries)
   in generation order. Set `"footPlaneZ": 0` for an explicit horizontal
   plane in the world-from-identity frame. All filters hit this plane
@@ -848,6 +859,7 @@ also require Python `lz4`. No game code is shipped.
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 63273/77/78 → 63350/51 | [BSLookAtModifier](native_look.py): 96 synthetic schedules and 128 saved configurations with `--stock`. Exact validity, 2,688 outside latches and event decisions, 11,808 local forward axes and 101,760 local transforms. Includes disabled links, camera override, two eyes, both continuation modes and rotated world input. Stock settings run on reference poses, including inactive species variants in shared quadruped graphs; one fails the rig size check. |
+| 58510 → 65198 → 63278 | [Bound look-at](native_look.py): 64 schedules, 1,408 steps, 4,352 BOOL writes, 1,632 mapped deltas and VECTOR4 copies, 400 queued events exact. 1,280 generated rotations within 1.21e−7. Includes interruptions, skipped jobs, clone and in-place lifetimes, gates, BOOL/INT32 bone enables and REAL gains. |
 | 65198 → 59309 → 59918 | 64 schedules, 1,024 pose comparisons (peak error 6.67e−8), 1,472 exact feedback writes, 896 exact angle copies. Damping and twist in either order in lists or separate wrappers, gate changes, prediction and interrupted fades. |
 | 59309 → 59295 `AECA70` | 12 chains of two to five drive writers on distinct outputs. 39 intermediate track sets, 1,043 exact fields, including inherited sparse bone assignments and masks. |
 | `B16640`, `B17090`, `B16DA0`, 65198 | [21 shared-writer schedules](native_shared_drives.py), 357 steps, 609 active writer records, 807 calls on 519 wrapper outputs and 11,314 exact final fields. |

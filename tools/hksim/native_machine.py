@@ -32,6 +32,7 @@ def allocator(native):
             origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
             twist = length == 144 and origin == 0xb196ca
+            look = length == 224 and origin == 0xbba08a
             foot = (length, origin) in ((240, 0xb0d567), (176, 0xb0a6e4))
             # 59575: matching utility, temporary clip clone and dense
             # generator output from 58472 via the AA3A10 header.
@@ -40,7 +41,7 @@ def allocator(native):
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
             pointer_map = length == 2048 and origin == 0xaa6d81
-            if pointer_map or listener or matching or twist or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if pointer_map or listener or matching or twist or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -239,8 +240,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         # all keys, world weights and graph-local REAL bindings.
         slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
         children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
-    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp")):
-        if "speed" in modifiers:
+    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "look")):
+        if "look" in modifiers:
+            from native_look import LookProbe as ScalarProbe
+        elif "speed" in modifiers:
             from native_speed import SpeedProbe as ScalarProbe
         elif "interp" in modifiers:
             from native_interp import InterpProbe as ScalarProbe
@@ -453,6 +456,9 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
         if probe:
             row.append(probe.snapshot())
+            if getattr(probe, "generates_events", False):
+                head, count = word(QUEUE+12), word(QUEUE+20)
+                row[3] = [word(QUEUE+64+((head+i) % 128)*24) for i in range(count)]
         if controls:
             samples = []
             for index, _ in clocks:

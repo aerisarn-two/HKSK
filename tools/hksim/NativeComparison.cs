@@ -31,6 +31,30 @@ internal static class NativeComparison
                 };
             return new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
         }
+        if (spec.TryGetProperty("look", out var continuation))
+        {
+            int bone = spec.GetProperty("bone").GetInt32();
+            bool enabled = spec.GetProperty("enableLeaf").GetBoolean();
+            string[] paths = ["lookAtTarget", "targetLocation", bone switch
+            {
+                0 or 3 => "bones:0/enabled", 4 => "bones:0/onGain", _ => "onGain"
+            }, "targetOutsideLimits", "enable"];
+            return Wrapped(new BSLookAtModifier
+            {
+                m_name = index.ToString(), m_enable = true, m_continueLookOutsideOfLimit = continuation.GetBoolean(),
+                m_bones = [new() { m_index = 0, m_enabled = true, m_fwdAxisLS = Vector4.UnitY,
+                    m_limitAngleDegrees = 45, m_onGain = .2f, m_offGain = .4f }],
+                m_limitAngleDegrees = 50+index*5, m_limitAngleThresholdDegrees = 10,
+                m_onGain = .2f, m_offGain = .3f, m_useBoneGains = bone == 4,
+                m_targetOutOfLimitEvent = new() { m_id = 70+index },
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = enabled ? 4 : -1,
+                    m_bindings = paths.Take(enabled ? 5 : 4).Select((path, j) => new hkbVariableBindingSetBinding
+                        { m_memberPath = path, m_variableIndex = j, m_bitIndex = -1 }).ToList()
+                }
+            });
+        }
         if (spec.TryGetProperty("interp", out var storedValues))
         {
             var bindings = new hkbVariableBindingSet
@@ -319,6 +343,7 @@ internal static class NativeComparison
             bool armModifiers = wrapped && spec.TryGetProperty("arms", out _);
             int armOutput = armModifiers && spec.TryGetProperty("armOutput", out var output) ? output.GetInt32() : -1;
             bool damping = wrapped && spec.TryGetProperty("damping", out _);
+            bool look = wrapped && spec.TryGetProperty("look", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
             bool scalar = speed || damping || interp;
@@ -470,7 +495,24 @@ internal static class NativeComparison
             }
             else if (wrapped)
             {
-                if (scalar)
+                if (look)
+                {
+                    sbyte bone = spec.GetProperty("bone").GetSByte();
+                    sbyte[] types = [0, 7, bone < 0 ? (sbyte)4 : bone, 0, 0];
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new()
+                        {
+                            m_variableInfos = types.Select(t => new hkbVariableInfo { m_type = t }).ToArray(),
+                            m_variableInitialValues = new()
+                            {
+                                m_wordVariableValues = [new(), new() { m_value = 2 }, new(), new(), new() { m_value = 1 }],
+                                m_quadVariableValues = [new(-10, -20, -30, -40), new(12, 21, 33, 44), new(4, 5, 6, 7)]
+                            }
+                        }
+                    });
+                }
+                else if (scalar)
                 {
                     sbyte[] types = speed ? [3, 4, 4, 4, 0] : [4, 4, 4, 4, 0];
                     variables = Variables.Of(new hkbBehaviorGraph
@@ -705,7 +747,15 @@ internal static class NativeComparison
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
-                if (damping)
+                if (look)
+                {
+                    var v = frame[2][1];
+                    variables.Set(0, frame[2][0].GetInt32());
+                    variables.SetVector(1, new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle()));
+                    variables.Set(2, frame[2][2].GetSingle());
+                    variables.Set(4, frame[2][3].GetInt32());
+                }
+                else if (damping)
                 {
                     variables.Set(0, frame[2][0].GetSingle());
                     variables.Set(1, frame[2][1].GetSingle());
@@ -736,7 +786,7 @@ internal static class NativeComparison
                 }
                 else if (wrapped && !nested && !signals && !contacts && !sharedDrives) variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
-                    generateModifiers: !damping || frame[2][3].GetSingle() == 0,
+                    generateModifiers: look ? frame[2][4].GetSingle() == 0 : !damping || frame[2][3].GetSingle() == 0,
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
                         new RagdollContact(c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle())).ToArray() : null);
                 var row = test.GetProperty("rows")[i++];
@@ -819,6 +869,36 @@ internal static class NativeComparison
                         check("59336 nested dispatch", delivery.First.EventId, delivery.Second[1].GetInt32(), 0);
                     for (int j = 0; j < result.NestedUpdates.Length; j++)
                         check("59335 child delta", result.NestedUpdates[j].Delta, observed[2][j][1].GetSingle(), 0);
+                }
+                if (look)
+                {
+                    var observed = row[13];
+                    var expected = observed[1].Deserialize<int[]>()!;
+                    if (result.Looks.Length != observed[0].GetArrayLength() ||
+                        !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected) ||
+                        (i == 1 && !player.InitialWrites.Select(w => w.Value ? 1 : 0).SequenceEqual(observed[2].Deserialize<int[]>()!)) ||
+                        variables.Word(3) != observed[3].GetInt32() ||
+                        result.Writes.Count(w => w.Pass != ModifierPass.Generate) != observed[4].GetInt32())
+                        throw new InvalidDataException($"Look frame {i}, {spec}, {frame}: native {observed}, managed " +
+                            JsonSerializer.Serialize(new { player.InitialWrites, result.Writes, result.Looks }));
+                    check("58510 look graph", result.Looks.Length, observed[0].GetArrayLength(), 0);
+                    for (int j = 0; j < expected.Length; j++)
+                        check("60022 outside writes", result.Writes[j].Value ? 1 : 0, expected[j], 0);
+                    for (int j = 0; j < result.Looks.Length; j++)
+                    {
+                        var v = observed[0][j];
+                        var sample = result.Looks[j];
+                        if (sample.Modifier != v[0].GetString() || sample.Target !=
+                            new Vector4(v[2].GetSingle(), v[3].GetSingle(), v[4].GetSingle(), v[5].GetSingle()))
+                            throw new InvalidDataException($"Look target mismatch: {v} vs {sample}");
+                        check("63277 look delta", sample.Delta, v[1].GetSingle(), 0);
+                    }
+                    if (frame[2][4].GetSingle() == 0)
+                    {
+                        var q = observed[6].Deserialize<float[]>()!;
+                        check("65198 look pose", (result.Pose.Local[0].Rotation - new Quaternion(q[0], q[1], q[2], q[3])).Length(), 0, 0);
+                    }
+                    continue;
                 }
                 if (damping)
                 {
@@ -2057,6 +2137,7 @@ internal static class NativeComparison
         Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
         Graphs(data.GetProperty("machineDamping"), rig, Check);
         Graphs(data.GetProperty("machineTwists"), rig, Check);
+        Graphs(data.GetProperty("machineLook"), rig, Check);
         Matching(data.GetProperty("matching"), Check);
         Recovery(data.GetProperty("recoveries"), Check);
         Drives(data.GetProperty("drives"), Check);
@@ -2638,7 +2719,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 319 : 309) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 323 : 313) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

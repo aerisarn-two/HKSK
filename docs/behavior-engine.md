@@ -603,6 +603,18 @@ the result back in local coordinates. Gains use `clamp(gain × dt × 30,
 0, 1)` even for a gain of one. Disabled bones still filter toward their
 authored axes. Turns below .001 radians do not rotate the pose.
 
+`Variables.Vector` and `SetVector` follow `B1F0A8`: the word contains
+the index into the graph's quad array. `B1F0C2` copies all four floats
+into `targetLocation` even though aiming only uses XYZ. The replay
+accepts local VECTOR4 slots; shared variable spaces require separate
+quad remapping. `B1F120` resolves array offsets for `bones:N/enabled`
+(BOOL or INT32, nonzero is true) and per-bone REAL gains. The generated
+outside event is queued at `BBEF36` after both dispatch passes. It can
+come from an outgoing branch even when that branch suppresses clip cues.
+`targetOutsideLimits` writes immediately on the modifier's output pass.
+The next update sees the previous generation's latch. Skipping generation
+advances neither the filter nor the latch.
+
 #### Control tracks through blenders
 
 `ModifierTracks.Blend` accepts normal children in active order, including

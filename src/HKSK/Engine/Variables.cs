@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKX2;
 
 namespace HKSK.Engine;
@@ -26,11 +27,12 @@ public sealed class Variables
     private readonly VariableType[] _propertyTypes;
     private readonly string[] _eventNames;
     private readonly int[] _minimum, _maximum;
+    private readonly Vector4[] _quads;
 
     private Variables(int[] words, VariableType[] types, string[] names,
                       VariableSpace? space = null, string[]? propertyNames = null,
                       string[]? eventNames = null, int[]? minimum = null, int[]? maximum = null,
-                      VariableType[]? propertyTypes = null)
+                      VariableType[]? propertyTypes = null, Vector4[]? quads = null)
     {
         _names = names;
         _propertyNames = propertyNames ?? [];
@@ -39,6 +41,7 @@ public sealed class Variables
         _minimum = minimum ?? [];
         _maximum = maximum ?? [];
         _space = space ?? new VariableSpace();
+        _quads = quads ?? [];
 
         _byName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < names.Length; i++) _byName.TryAdd(names[i], i);
@@ -80,7 +83,8 @@ public sealed class Variables
             [.. data?.m_stringData?.m_eventNames ?? []],
             data?.m_wordMinVariableValues.Select(v => v.m_value).ToArray(),
             data?.m_wordMaxVariableValues.Select(v => v.m_value).ToArray(),
-            data?.m_characterPropertyInfos.Select(v => (VariableType)v.m_type).ToArray());
+            data?.m_characterPropertyInfos.Select(v => (VariableType)v.m_type).ToArray(),
+            space == null ? data?.m_variableInitialValues?.m_quadVariableValues.ToArray() : null);
     }
 
     /// <summary>A table built directly, for a graph assembled rather than read.</summary>
@@ -123,6 +127,23 @@ public sealed class Variables
 
     /// <summary>The slot as a bool.</summary>
     public bool Bool(int index) => Word(index) != 0;
+
+    // B1F0A8: the word indexes the quad array, not the first coordinate.
+    private int QuadIndex(int index)
+    {
+        int slot = Word(index);
+        if (TypeOf(index) != VariableType.VARIABLE_TYPE_VECTOR4 || (uint)slot >= _quads.Length)
+            throw new NotSupportedException($"Expected a graph-local VECTOR4 slot for {NameOf(index)}.");
+        return slot;
+    }
+
+    public Vector4 Vector(int index) => _quads[QuadIndex(index)];
+
+    public void SetVector(int index, Vector4 value)
+    {
+        int slot = QuadIndex(index);
+        if (!_space.Pinned(_names[index])) _quads[slot] = value;
+    }
 
     /// <summary>
     /// The slot as a real whatever it is declared as, which is what a member of

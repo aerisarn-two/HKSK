@@ -38,6 +38,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
+    public LookSample[] Looks { get; init; } = [];
     public FootSample[] Feet { get; init; } = [];
     public FootControlSample[] FootWriters { get; init; } = [];
     public FootControlTrack? FinalFootTrack { get; init; }
@@ -379,6 +380,7 @@ public sealed class MachinePlayer
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
         modifierContext.Twists.Clear();
+        modifierContext.Looks.Clear();
         modifierContext.Feet.Clear();
         modifierContext.FootWriters.Clear();
         modifierContext.FootDriver = footDriver?.ToArray();
@@ -417,7 +419,7 @@ public sealed class MachinePlayer
         int beforeGenerate = modifierContext.DampingWrites.Count;
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
-            modifierContext.Feet.Count != 0 || initiated != null ||
+            modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
@@ -430,6 +432,7 @@ public sealed class MachinePlayer
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
+            Looks = modifierContext.Looks.ToArray(),
             Feet = modifierContext.Feet.ToArray(),
             FootWriters = modifierContext.FootWriters.ToArray(), FinalFootTrack = tracks.Foot,
             Drives = modifierContext.Drives.ToArray(), FinalDrives = tracks.Drives,

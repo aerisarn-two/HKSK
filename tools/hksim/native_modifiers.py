@@ -21,6 +21,18 @@ def member_roles(native, pe):
                (0x19cb2b0, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcd50, "alarmTimeSeconds", 0x50, 11, 0),
                (0x19fcda0, "resetAlarm", 0x68, 1, 0)]
+    fields.extend([(0x19fbec8, "onGain", 36, 11, 0), (0x19fbef0, "offGain", 40, 11, 0),
+                   (0x19fbf18, "enabled", 44, 1, 0)])
+    fields.extend((0x19fdab0 + 40*i, name, offset, kind, output)
+                  for i, name, offset, kind, output in (
+                      (0, "lookAtTarget", 80, 1, 0), (3, "limitAngleDegrees", 120, 11, 0),
+                      (4, "limitAngleThresholdDegrees", 124, 11, 0),
+                      (5, "continueLookOutsideOfLimit", 128, 1, 0),
+                      (6, "onGain", 132, 11, 0), (7, "offGain", 136, 11, 0),
+                      (8, "useBoneGains", 140, 1, 0), (9, "targetLocation", 144, 12, 0),
+                      (10, "targetOutsideLimits", 160, 1, 1), (12, "lookAtCamera", 184, 1, 0),
+                      (13, "lookAtCameraX", 188, 11, 0), (14, "lookAtCameraY", 192, 11, 0),
+                      (15, "lookAtCameraZ", 196, 11, 0)))
     fields.extend((0x19cfd20 + 40*i, name, offset, kind, output)
                   for i, (name, offset, kind, output) in enumerate([
                       ("kP", 80, 11, 0), ("kI", 84, 11, 0), ("kD", 88, 11, 0),
