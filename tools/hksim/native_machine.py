@@ -75,7 +75,7 @@ def allocator(native):
 
 
 def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, change=99, sync_start=None,
-            tracks=None):
+            tracks=None, choice=None):
     t = tracks or Tracks(native, [IDENTITY])
     put, u = t.put, native.u
     t.graph([SM, *CLONES])
@@ -94,16 +94,30 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
     template = 0x13bd00
     put(template, "Q", native.base + 0x19e2d88)
     put(template + 0x50, "f", seconds)
-    put(SM + 0x90, "QII", STATES, 4, 4)
+    states = choice["states"] if choice else [(i, 1) for i in range(4)]
+    if choice:
+        put(SM+0x70, "i", choice["event"])
+        put(SM+0x86, "B", 2 if choice["randomStart"] else 0)
+        put(0x131078, "Q", 0x131560)
+        put(0x131560, "II", choice["seed"], choice["seed"])
+    count = len(states)
+    assert 0 < count <= 32
+    put(SM + 0x90, "QII", STATES, count, count)
     put(SM + 0xa8, "Q", TABLE)
-    put(TABLE, "QII", TABLE + 32, 4, 7)
-    u.mem_write(TABLE + 32, b"\xff"*128)
-    for i in range(4):
-        state = 0x138500 + 128*i
+    entries, mask, records = (0x133000, 63, 0x134000) if choice else (TABLE+32, 7, 0x138500)
+    put(TABLE, "QII", entries, count, mask)
+    u.mem_write(entries, b"\xff"*(16*(mask+1)))
+    for i, (state_id, weight) in enumerate(states):
+        state = records + 128*i
+        u.mem_write(state, bytes(128))
         put(STATES + i*8, "Q", state)
-        put(TABLE + 32 + 16*i, "QQ", i, i)
+        # AA6960 probes linearly from the shifted ID hash.
+        slot = ((state_id >> 4) * 0x9e3779b1) & mask
+        while u.mem_read(entries + 16*slot, 8) != b"\xff"*8:
+            slot = (slot+1) & mask
+        put(entries + 16*slot, "QQ", state_id, i)
         put(state + 0x58, "Q", 0x13c000 + 0x210*i)
-        put(state + 0x68, "ifB", i, 1, i != disabled)
+        put(state + 0x68, "ifB", state_id, weight, state_id != disabled)
         for side in range(2):
             events = NOTIFY + 128*i + 64*side
             put(state + 0x40 + 8*side, "Q", events)
@@ -112,13 +126,13 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
     put(SM + 0xfc, "i", -1)
     for i in range(4):
         put(SM + 0xb0 + i*16, "QII", 0x13b000 + i*512, 0, 12)
-    for i in range(-1, 4):
-        group = [e for e in edges if e[0] == i]
+    for i in range(-1, count):
+        group = [e for e in edges if e[0] == (-1 if i < 0 else states[i][0])]
         if not group:
             continue
-        assert len(group) <= 12
+        assert len(group) <= 12 and i < 5
         array = 0x139000 + (i+1)*0x500
-        put(SM + 0xa0 if i < 0 else 0x138550 + 128*i, "Q", array)
+        put(SM + 0xa0 if i < 0 else records + 80 + 128*i, "Q", array)
         put(array + 16, "QII", array + 32, len(group), len(group))
         for j, (_, target, event, priority, flags, enter, leave, begin, end, condition) in enumerate(group):
             addr = array + 32 + 72*j
@@ -142,7 +156,10 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
         targets = [struct.unpack("<i", u.mem_read(0x13b020 + i*40, 4))[0] for i in range(active)]
         sync, = struct.unpack("<i", u.mem_read(0x131500, 4))
         waiting = [struct.unpack("<i", u.mem_read(0x13b60c + i*24, 4))[0] for i in range(pending)]
-        return [state, previous, time, waiting, targets, emitted, sync]
+        row = [state, previous, time, waiting, targets, emitted, sync]
+        if choice:
+            row.append(struct.unpack("<I", u.mem_read(0x131564, 4))[0])
+        return row
     native.call(0xaf2340, SM, CONTEXT)
     rows = [snapshot()]
     def effects():
@@ -170,7 +187,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
         retain()
         rows.append(snapshot())
     return dict(edges=edges, disabled=disabled, frames=frames, rows=rows, seconds=seconds,
-                capacity=capacity, start=start, change=change, syncStart=sync_start)
+                capacity=capacity, start=start, change=change, syncStart=sync_start, choice=choice)
 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,

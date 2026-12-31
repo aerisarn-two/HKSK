@@ -1,0 +1,19 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "noncombatidle.hkx",
+  "machine": "BHR_Idle_TailWag",
+  "initial": "CLIP_Idle_TailWag3",
+  "randomState": 37,
+  "events": {
+    "2": ["PickNewTailWag"],
+    "12": ["PickNewTailWag"],
+    "22": ["PickNewTailWag"],
+    "32": ["PickNewTailWag"],
+    "42": ["PickNewTailWag"],
+    "52": ["PickNewTailWag"]
+  },
+  "frames": 60,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

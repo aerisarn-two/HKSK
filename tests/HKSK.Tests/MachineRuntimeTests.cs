@@ -28,6 +28,28 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void RandomEntryAndDispatchShareTheGraphDrawAndKeepFileOrder()
+    {
+        var graph = Machine();
+        graph.m_startStateMode = 2;
+        graph.m_randomTransitionEventId = 16;
+        graph.m_states[0].m_stateId = 3;
+        foreach (var state in graph.m_states) state.m_probability = 1;
+        graph.m_wildcardTransitions = new() { m_transitions = new[] { 1, 2, 3 }.Select(id =>
+            new Edge { m_eventId = 17, m_toStateId = id, m_flags = 2816 }).ToArray() };
+        var words = Variables.Of();
+        Assert.Throws<NotSupportedException>(() => new MachineRuntime(graph, words));
+        words.Space.RandomState = 37;
+        var runtime = new MachineRuntime(graph, words);
+        Assert.Equal(3, runtime.Current.m_stateId);
+        Assert.Null(runtime.Dispatch(15));
+        Assert.Equal(1075491648u, words.Space.RandomState);
+        Assert.Equal(new[] { 2, 1, 1, 1, 1, 1 },
+            Enumerable.Range(0, 6).Select(_ => runtime.Dispatch(16)!.m_toStateId));
+        Assert.Equal(1254543302u, words.Space.RandomState);
+    }
+
+    [Fact]
     public void ReadinessBeatsPriorityOnlyAcrossLists()
     {
         var waiting = new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 5, m_flags = 2,

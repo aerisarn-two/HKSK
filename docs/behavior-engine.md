@@ -334,11 +334,27 @@ The distinction matters on Skyrim SE 1.7.104:
   written at initiation, even when flag 16 defers state entry until retirement.
   Exit and entry notifications retain array order. The change event is
   coalesced per update and also fires on retirement.
+* A forced nested entry precedes random start mode 2 (`AF8D30`). Otherwise
+  draw among enabled states in file order. A random transition event uses
+  `AF5610` instead of ordinary priority ranking: append eligible local edges,
+  then local wildcards, retaining duplicate targets. Flag 128 excludes an
+  implicit match, not an explicit event match. The selected edge still has
+  to interrupt the incumbent and can wait for an initiate gate.
+* `AF9070` weights each candidate by its destination's `m_probability`.
+  Sum in float32, multiply each weight by the rounded reciprocal, and take
+  the first cumulative value **at least** the draw, falling back to the last.
+  Zero total selects the first. One candidate still advances the shared
+  `VariableSpace.RandomState`; an empty transition list consumes no draw.
+  [The differential](../tools/hksim/native_random.py) isolates 200 saved
+  random start tables and 32 random event tables (201 machines in all).
+  It substitutes child generators and cuts, testing selection separately
+  from playback, including machines with other self-transition policies.
 
 The [native fixture](../tools/hksim/native_machine.py) runs a flat machine
 with explicit child-first steps. Fixed-time gates are rejected: activation
-at `AF24E4` diagnoses them as unsupported by Bethesda. Global wildcards,
-nested state IDs, abut, listeners, payloads, random and next/previous-number
+at `AF24E4` diagnoses them as unsupported by Bethesda. Global routing
+(dual local/global flags still allow local dispatch), nested state IDs,
+abut, listeners, payloads, nonzero machine self modes and next/previous-number
 events, synchronized effects and dynamic effect bindings are outside this
 path. It requires resolvable expression conditions without assignments or
 event statements. The native machine tests call `hkbExpressionCondition`

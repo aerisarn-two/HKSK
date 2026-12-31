@@ -89,9 +89,9 @@ public sealed class MachineRuntime
     {
         this.machine = machine;
         this.variables = variables;
-        if (machine.m_startStateMode is not (0 or 1) || machine.m_selfTransitionMode != 0 ||
+        if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode != 0 ||
             machine.m_maxSimultaneousTransitions is < 1 or > 32 ||
-            machine.m_randomTransitionEventId != -1 || machine.m_transitionToNextHigherStateEventId != -1 ||
+            machine.m_randomTransitionEventId < -1 || machine.m_transitionToNextHigherStateEventId != -1 ||
             machine.m_transitionToNextLowerStateEventId != -1)
             throw new NotSupportedException($"Unsupported machine settings: {machine.m_name}");
         foreach (var b in machine.m_variableBindingSet?.m_bindings ?? [])
@@ -116,12 +116,46 @@ public sealed class MachineRuntime
         }
         local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested));
         wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested);
-        int? start = entryId ?? ActiveGenerators.StateIdOf(machine, variables);
+        // AF8D6A consumes a forced nested entry before testing the start mode.
+        int? start = entryId ?? (machine.m_startStateMode == 2
+            ? RandomStart() : ActiveGenerators.StateIdOf(machine, variables));
         Current = start is int id && states.TryGetValue(id, out var first) && first.m_enable ? first :
             throw new NotSupportedException("Missing or disabled initial state.");
         PreviousId = Current.m_stateId;
         Enter(Current, false);
         Sync(Current.m_stateId);
+    }
+
+    private int RandomStart()
+    {
+        var enabled = machine.m_states.Where(s => s.m_enable).ToArray();
+        return enabled[Draw(enabled)].m_stateId;
+    }
+
+    // AF9070 normalizes each probability with a rounded reciprocal. AF91C5
+    // consumes one graph draw even for one candidate. COMISS/JBE chooses
+    // the first cumulative boundary >= the draw (also unordered for 0/0).
+    private int Draw(State[] choices)
+    {
+        if (choices.Length == 0) throw new NotSupportedException($"No enabled state on {machine.m_name}.");
+        float total = 0;
+        foreach (var state in choices)
+        {
+            if (!(state.m_probability >= 0 && float.IsFinite(state.m_probability)))
+                throw new NotSupportedException($"Invalid state probability on {state.m_name}.");
+            total += state.m_probability;
+        }
+        if (variables.Space.NextRandom() is not uint word)
+            throw new NotSupportedException($"Set VariableSpace.RandomState for random selection on {machine.m_name}.");
+        if (total == 0) return 0;
+        float sample = word * (1f / 4294967296f);
+        float inverse = 1 / total, cumulative = 0;
+        for (int i = 0; i < choices.Length - 1; i++)
+        {
+            cumulative += choices[i].m_probability * inverse;
+            if (sample <= cumulative) return i;
+        }
+        return choices.Length - 1;
     }
 
     private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested)
@@ -130,7 +164,11 @@ public sealed class MachineRuntime
         return (array?.m_transitions ?? []).Select(edge =>
         {
             if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 || edge.m_flags < 0 ||
-                Has(edge, FLAG_IS_GLOBAL_WILDCARD | FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
+                Has(edge, FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
+                // AF548A accepts a local wildcard even if it is also
+                // registered globally. This runtime dispatches locally.
+                (Has(edge, FLAG_IS_GLOBAL_WILDCARD) &&
+                    (array != machine.m_wildcardTransitions || !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
                     ActiveGenerators.FirstMachine(states[edge.m_toStateId].m_generator) == null) ||
@@ -190,7 +228,7 @@ public sealed class MachineRuntime
 
     // 59380. Within each list priority comes first. Keep equal-priority
     // delayed candidates in file order until a ready one supersedes them.
-    private List<Candidate> Select(Candidate[] list, int id, bool wildcard)
+    private List<Candidate> Select(Candidate[] list, int id, bool wildcard, bool random)
     {
         List<Candidate> best = [];
         foreach (var c in list)
@@ -201,8 +239,10 @@ public sealed class MachineRuntime
                 continue;
             if (wildcard && (!Has(e, FLAG_IS_LOCAL_WILDCARD) || (Current.m_stateId == e.m_toStateId &&
                 !Has(e, FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE)))) continue;
-            if ((e.m_eventId != id && !Returning(e, id)) || !c.Holds(variables)) continue;
-            if (best.Count > 0)
+            if (e.m_eventId != id && !Returning(e, id) && (!random || Has(e, FLAG_DISALLOW_RANDOM_TRANSITION)))
+                continue;
+            if (!c.Holds(variables)) continue;
+            if (!random && best.Count > 0)
             {
                 int order = e.m_priority.CompareTo(best[0].Edge.m_priority);
                 if (order < 0 || (order == 0 && best[0].Ready)) continue;
@@ -223,10 +263,19 @@ public sealed class MachineRuntime
         if ((active.Count > 0 && Has(active[^1].Edge, FLAG_UNINTERRUPTIBLE_WHILE_PLAYING)) ||
             pending.Any(c => Has(c.Edge, FLAG_UNINTERRUPTIBLE_WHILE_DELAYED))) return null;
 
-        var best = Select(here, id, false);
-        var other = Select(wild, id, true);
+        bool random = id == machine.m_randomTransitionEventId;
+        var best = Select(here, id, false, random);
+        var other = Select(wild, id, true, random);
+        if (random)
+        {
+            // AF5610 appends local then wildcard edges, without ranking or
+            // deduplicating targets. AF5C77 selects before interruption.
+            best.AddRange(other);
+            if (best.Count == 0) return null;
+            best = [best[Draw(best.Select(c => states[c.Edge.m_toStateId]).ToArray())]];
+        }
         // 59381 compares readiness before priority *between* lists.
-        if (other.Count > 0 && (best.Count == 0 || (other[0].Ready != best[0].Ready
+        else if (other.Count > 0 && (best.Count == 0 || (other[0].Ready != best[0].Ready
             ? other[0].Ready : other[0].Edge.m_priority > best[0].Edge.m_priority))) best = other;
         if (best.Count == 0) return null;
         var incumbent = pending.Count > 0 ? pending[0].Edge : active.LastOrDefault()?.Edge;

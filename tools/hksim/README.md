@@ -51,9 +51,14 @@ alone. Frame N inputs are appended in order before step N→N+1. Repeats
 are significant. `initial` checks the name of the selected state generator;
 it cannot force entry. `variables` initializes declared graph words.
 Set `randomState` to the graph's unsigned 32-bit RNG word **before**
-activation for randomized event counters or random expressions. Zero
+activation for random starts, random transitions, counters or expressions. Zero
 is valid. `machine.randomState` shows the resulting state at each row.
 The simulator does not infer a seed from an animation or a character.
+For example, run [cow-tail.json](cases/cow-tail.json) on
+`meshes/actors/cow/highlandcowproject.hkx`. Seed 37 selects state 3
+from the saved order 3, 1, 2. Six `PickNewTailWag` events select
+2, 1, 1, 1, 1, 1, ending at RNG word 1254543302. The eligible edges
+name `TailWag`, a different event, and allow self-entry.
 `variableFrames` can change scalar words before the first event pass of a
 step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each

@@ -193,6 +193,8 @@ class Native:
                            (0xb0e5c9, 0xad7f70), (0xb0ddd6, 0xaa46d0), (0xb0ddf4, 0xaa2410),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730), (0xaf2974, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
+                           (0xaf8e4b, 0xaf9070), (0xaf5b56, 0xaf5610), (0xaf5c77, 0xaf9070),
+                           (0xaf568e, 0xaf5390), (0xaf56bd, 0xaf5390),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
                            (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120), (0xaf7ec5, 0xaf83e0),
                            (0xc41864, 0xadae70), (0xadaefc, 0xacd4b0), (0xadaf2f, 0xacd4b0),
@@ -576,6 +578,8 @@ if __name__ == "__main__":
     from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
+    import native_random
+    result["machines"].extend(native_random.vectors(native, args.stock))
     import native_annotations
     result["annotations"] = list(native_annotations.vectors(native))
     for duration in (.5, 1.7):

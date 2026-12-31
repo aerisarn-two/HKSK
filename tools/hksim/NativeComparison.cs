@@ -1581,11 +1581,16 @@ internal static class NativeComparison
             var edges = test.GetProperty("edges").Deserialize<int[][]>()!;
             string[] guards = test.TryGetProperty("guards", out var table) ? table.Deserialize<string[]>()! : ["0", "1"];
             var sync = test.GetProperty("syncStart").Deserialize<int?>();
+            bool random = test.TryGetProperty("choice", out var choice) && choice.ValueKind == JsonValueKind.Object;
+            var states = random ? choice.GetProperty("states").EnumerateArray()
+                .Select(s => (Id: s[0].GetInt32(), Probability: s[1].GetSingle())).ToArray()
+                : Enumerable.Range(0, 4).Select(i => (Id: i, Probability: 1f)).ToArray();
             var variables = Variables.Of(new hkbBehaviorGraph
             {
                 m_data = new() { m_stringData = new() { m_variableNames = ["state"] } }
             });
             variables.Set(0, sync ?? -1);
+            if (random) variables.Space.RandomState = choice.GetProperty("seed").GetUInt32();
             hkbStateMachineTransitionInfoArray? ListFor(int source)
             {
                 var list = edges.Where(a => a[0] == source).Select(a => new hkbStateMachineTransitionInfo
@@ -1600,16 +1605,18 @@ internal static class NativeComparison
             }
             var runtime = new MachineRuntime(new()
             {
-                m_startStateId = test.GetProperty("start").GetInt32(), m_startStateMode = (sbyte)(sync == null ? 0 : 1),
-                m_syncVariableIndex = 0, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
+                m_startStateId = test.GetProperty("start").GetInt32(),
+                m_startStateMode = (sbyte)(random && choice.GetProperty("randomStart").GetBoolean() ? 2 : sync == null ? 0 : 1),
+                m_syncVariableIndex = 0, m_returnToPreviousStateEventId = 11,
+                m_randomTransitionEventId = random ? choice.GetProperty("event").GetInt32() : -1,
                 m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
                 m_eventToSendWhenStateOrTransitionChanges = new() { m_id = test.GetProperty("change").GetInt32() },
                 m_maxSimultaneousTransitions = test.GetProperty("capacity").GetSByte(),
                 m_wildcardTransitions = ListFor(-1),
-                m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
+                m_states = states.Select((s, i) => new hkbStateMachineStateInfo
                 {
-                    m_stateId = i, m_enable = test.GetProperty("disabled").GetInt32() != i,
-                    m_generator = new hkbClipGenerator(), m_transitions = ListFor(i),
+                    m_stateId = s.Id, m_probability = s.Probability, m_enable = test.GetProperty("disabled").GetInt32() != s.Id,
+                    m_generator = new hkbClipGenerator(), m_transitions = ListFor(s.Id),
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             }, variables);
@@ -1632,6 +1639,7 @@ internal static class NativeComparison
                 Exact("effects", runtime.ActiveTargets.SequenceEqual(row[4].Deserialize<int[]>()!));
                 Exact("notifications", emitted.SequenceEqual(row[5].Deserialize<int[]>()!));
                 Exact("sync", variables.Int(0) == row[6].GetInt32());
+                if (random) Exact("choice RNG", variables.Space.RandomState == row[7].GetUInt32());
             }
             Snapshot();
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
@@ -3732,7 +3740,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 401 : 379) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 402 : 380) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
