@@ -7,7 +7,7 @@ from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
 
 
 def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, chains=(), activation=None, schedule=None,
-           starts=None, groups=None):
+           starts=None, groups=None, bindings=None):
     n, m = len(parents), len(target)
     assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
     assert len(pairs) <= 128 and len(missing) <= m and len(chains) <= 32
@@ -46,7 +46,8 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         # fixture. Keep pointer targets (indices, locks and pairs) outside
         # the character and context area.
         clone, poses, bones = activation
-        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts, groups)
+        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule,
+                                         starts, groups, bindings, pose)
     return result
 
 
@@ -71,7 +72,8 @@ def candidate_groups(native, arena, clips, groups):
     assert first == len(clips)
 
 
-def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts, groups):
+def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts, groups,
+             bindings=None, rest=None):
     """Run the entire B04330, including temporary graph creation and disposal."""
     graph, arena = 0x131000, 0x9d0000
     n, m, count = len(parents), len(target), len(poses)
@@ -98,6 +100,12 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
     put(data+168, "f", 1)
     put(rig+24, "QII", arena+3584, n, n)
     put(rig+48, "I", n)
+    if bindings:
+        # ACD437 publishes the temporary graph before B046A2 builds the
+        # source model. Keep the two skeletons' reference poses distinct.
+        put(rig+56, "QII", arena+0x1d000, n, n)
+        for i, t in enumerate(rest):
+            put(arena+0x1d000+48*i, "12f", *t)
     put(arena+3584, f"{n}h", *parents)
     put(CHARACTER+0x22, "h", -1)
     put(CHARACTER+48, "Q", rag+256)
@@ -124,26 +132,36 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
         mapping = arena+10240+256*i
         put(arena+8192+8*i, "Q", desc)
         put(desc+48, "Q8xff", clips[i], 1, 1)
-        put(0x13e100+128*i+32, "QII", mapping, n, n)
-        put(mapping, f"{n}h", *reversed(range(n)))
-        put(0x13e500+128*i+24, "I", n)
-        put(0x13e500+128*i+56, "QII", keys, 2*n, 2*n)
-        for j, t in enumerate(reversed(pose)):
-            put(keys+48*j, "12f", *t)
-            put(keys+48*(j+n), "12f", *IDENTITY)
+        indices, additive, fill = bindings[i] if bindings else (list(reversed(range(n))), False, False)
+        k = len(indices)
+        put(0x13e100+128*i+32, "QII", mapping, k, k)
+        put(0x13e100+128*i+64, "B", additive)
+        put(clips[i]+115, "B", 8 if fill else 0)
+        put(mapping, f"{k}h", *indices)
+        put(0x13e500+128*i+24, "I", k)
+        put(0x13e500+128*i+56, "QII", keys, 2*k, 2*k)
+        for j, bone in enumerate(indices):
+            put(keys+48*j, "12f", *pose[bone])
+            put(keys+48*(j+k), "12f", *IDENTITY)
 
     if groups:
         assert schedule is None
         candidate_groups(native, arena, clips, groups)
         count = len(groups)
         put(NODE+104, "II", count, count)
-    mapped = []
+    mapped, published = [], []
+    def capture(u, addr, size, data):
+        p = u.reg_read(x.UC_X86_REG_R8)
+        published.append(list(struct.iter_unpack("<12f", u.mem_read(p, 48*n))))
     def insert(u, addr, size, data):
         p = u.reg_read(x.UC_X86_REG_RDX)
         mapped.append(list(struct.iter_unpack("<12f", u.mem_read(p, 48*m))))
     at = native.base+0xb0473b
     if schedule is None:
         hook = u.hook_add(UC_HOOK_CODE, insert, begin=at, end=at)
+        if bindings:
+            site = native.base+0xb046a2
+            local_hook = u.hook_add(UC_HOOK_CODE, capture, begin=site, end=site)
     # Large track arrays need a larger continuous TLS scratch span. Keep
     # the profiler cursor above it and check the same balanced start.
     tls = 0x121000
@@ -158,13 +176,39 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
         u.mem_unmap(arena, 0x20000)
         return result
     u.hook_del(hook)
+    if bindings:
+        u.hook_del(local_hook)
+        assert len(published) == count
     utility, = struct.unpack("<Q", u.mem_read(NODE+232, 8))
     start, size = struct.unpack("<QI", u.mem_read(utility, 12))
     assert count == len(mapped) == size
     keys = [struct.unpack("<4f", u.mem_read(start+32*i, 16)) for i in range(count)]
     assert struct.unpack("<Q", u.mem_read(CHARACTER+88, 8))[0] == graph
     u.mem_unmap(arena, 0x20000)
-    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys, starts=starts, groups=groups)
+    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys, starts=starts, groups=groups,
+                bindings=bindings, published=published)
+
+
+def sparse_vectors(native):
+    """Direct sparse inputs, overlapping groups and overlays on a partial base."""
+    for n in (6,33,46):
+        parents = [-1]+[(i-1)//2 for i in range(1,n)]
+        target = [-1,0,1,1,3]
+        rest = [transform(.18*i, .13*i, i%3) for i in range(n)]
+        reference = [transform(-.1*i, i*.18, (i+1)%3) for i in range(5)]
+        pairs = [(a,b,transform(.07*b, .29*b, b%3)) for b,a in enumerate((0,1,3,n-2,n-1))]
+        poses = [[transform(.12*i+.3*j, .13*i+.26*j, (i+j)%3) for i in range(n)] for j in range(1,7)]
+        odd, even = list(range(1,n,2))[::-1], list(range(0,n,2))[::-1]
+        third = list(range(0,n,3))
+        for i in range(16):
+            fill, dense, clone, keep = (bool(i & bit) for bit in (1,2,4,8))
+            bindings = [(odd,False,fill), (even,False,not fill), (third,False,False),
+                        (odd,False,fill), (even,False,False), (list(range(n)) if dense else third,True,fill)]
+            args = parents, rest, target, reference, [0,1,0,0,1], pairs, [], keep
+            item = sample(native, *args, activation=(clone, poses, [0,2,3]),
+                          starts=[0,.25,.375,1,.75,.9], groups=[[],[],[.35,.8],[1,.65]], bindings=bindings)
+            item["getUp"] = []
+            yield item
 
 
 def unpack(data):

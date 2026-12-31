@@ -2927,30 +2927,37 @@ internal static class NativeComparison
                 m_worldFromModelRotation = Quaternion.Identity,
                 m_rootBoneIndex = bones[0], m_otherBoneIndex = bones[1], m_anotherBoneIndex = bones[2]
             };
+            bool sparse = activation.TryGetProperty("bindings", out var bindings) && bindings.ValueKind == JsonValueKind.Array;
             var sourceRig = new Skeleton { Name = "mapper", Bones = row.GetProperty("parents").EnumerateArray()
-                .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), BoneTransform.Identity)).ToArray() };
+                .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), sparse ? local[i] : BoneTransform.Identity)).ToArray() };
             List<MatchPoints> points = [];
             var starts = activation.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
             var groups = activation.TryGetProperty("groups", out var layout) ? layout.Deserialize<float[][]>() : null;
             List<MotionClip> motions = [];
             foreach (var first in activation.GetProperty("poses").EnumerateArray())
             {
+                int id = motions.Count;
+                var map = sparse ? bindings[id][0].Deserialize<short[]>()! :
+                    Enumerable.Range(0, sourceRig.Count).Reverse().Select(i => (short)i).ToArray();
                 motions.Add(new MotionClip("candidate", sourceRig, new()
                 {
-                    Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = sourceRig.Count,
-                    TrackToBone = Enumerable.Range(0, sourceRig.Count).Reverse().Select(i => (short)i).ToArray(),
-                    Transforms = [.. first.EnumerateArray().Select(Read).Reverse(),
-                        .. Enumerable.Repeat(BoneTransform.Identity, sourceRig.Count)]
-                }, loop: false, start: starts?[motions.Count] ?? 0));
+                    Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = map.Length,
+                    TrackToBone = map, Transforms = [.. map.Select(i => Read(first[i])),
+                        .. Enumerable.Repeat(BoneTransform.Identity, map.Length)]
+                }, loop: false, start: starts?[id] ?? 0, additive: sparse && bindings[id][1].GetBoolean(),
+                    fillMissing: sparse && bindings[id][2].GetBoolean()));
             }
             int offset = 0;
             while (offset < motions.Count)
             {
                 var weights = groups?[points.Count];
-                var mapped = weights is not { Length: > 0 } ? mapper.Candidate(motions[offset]) :
-                    mapper.Candidate(weights.Select((w, j) => (motions[offset+j], w)).ToArray());
+                bool direct = weights is not { Length: > 0 };
+                var inputs = direct ? [(motions[offset], 1f)] : weights!.Select((w, j) => (motions[offset+j], w)).ToArray();
+                if (sparse) Mapped("59575 sparse published", activation.GetProperty("published")[points.Count],
+                    mapper.CandidateLocals(inputs));
+                var mapped = direct ? mapper.Candidate(motions[offset]) : mapper.Candidate(inputs);
                 offset += Math.Max(1, weights?.Length ?? 0);
-                Mapped("59575 candidate pose", activation.GetProperty("mapped")[points.Count], mapped);
+                Mapped(sparse ? "59575 sparse mapped" : "59575 candidate pose", activation.GetProperty("mapped")[points.Count], mapped);
                 points.Add(MatchPoints.Read(matcher, mapped.Select(t => t.Translation).ToArray()));
             }
             var search = new PoseMatcher(matcher, Vector3.UnitZ, points, points[0]);
@@ -2959,7 +2966,7 @@ internal static class NativeComparison
                 var q = activation.GetProperty("keys")[i].Deserialize<float[]>()!;
                 var key = new Quaternion(q[0], q[1], q[2], q[3]);
                 if (key != search.Keys[i]) throw new InvalidDataException($"Generated key {i}: {key} vs {search.Keys[i]}");
-                Check("59575 generated key", (key - search.Keys[i]).Length(), 0);
+                Check(sparse ? "59575 sparse key" : "59575 generated key", (key - search.Keys[i]).Length(), 0);
             }
         }
         foreach (var row in data.GetProperty("twists").EnumerateArray())
@@ -3520,7 +3527,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 377 : 355) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 380 : 358) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

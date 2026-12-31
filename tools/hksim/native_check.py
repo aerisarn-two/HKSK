@@ -637,8 +637,9 @@ if __name__ == "__main__":
     result["machineLook"] = list(native_look.machines(native))
     from native_matching import vectors as matching
     result["matching"] = list(matching(native, args.stock))
-    from native_mapper import vectors as mappings
+    from native_mapper import vectors as mappings, sparse_vectors as sparse_candidates
     result["mappings"] = list(mappings(native, args.stock))
+    result["mappings"].extend(sparse_candidates(native))
     from native_recovery import vectors as recoveries
     result["recoveries"] = list(recoveries(native))
     from native_ragdoll import vectors as drives, transitions as drive_transitions, blenders as drive_blenders

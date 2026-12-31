@@ -155,6 +155,26 @@ public sealed class PoseMatchingTests
     }
 
     [Fact]
+    public void RecoveryFillsTheFinalMaskAfterComposingPartialCandidates()
+    {
+        var rest = BoneTransform.Identity with { Translation = new(0, 10, 0) };
+        var rig = new Skeleton { Name = "partial", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, rest)).ToArray() };
+        MotionClip Clip(short[] map, float y, bool additive = false) => new("candidate", rig, new()
+        {
+            Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = map.Length, TrackToBone = map,
+            Transforms = Enumerable.Repeat(rest with { Translation = new(0, y, 0) }, map.Length * 2).ToArray()
+        }, additive: additive);
+        var mapper = IdentityMapper();
+        var body = Clip([1], 6);
+        var dense = Clip([0, 1, 2], 4, true);
+        var sparse = Clip([1, 2], 4, true);
+        Assert.Equal([10f, 6f, 10f], mapper.Candidate(body).Select(b => b.Translation.Y));
+        Assert.Equal([10f, 8f, 10f], mapper.Candidate((body, 1), (dense, .5f)).Select(b => b.Translation.Y));
+        Assert.Equal([10f, 8f, 12f], mapper.Candidate((body, 1), (sparse, .5f)).Select(b => b.Translation.Y));
+    }
+
+    [Fact]
     public void GetUpUsesAccumulatedUpdateTimeAndOnlyAlignsTheWorldTrackOnFirstGeneration()
     {
         var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)

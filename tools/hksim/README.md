@@ -904,6 +904,12 @@ two synthetic frames, using stock skeleton data for 48 of the activations.
 The output pass `ACDD80` normalizes the rotations **again** after clip
 sampling, even at time zero.
 
+Another 48 temporary graph activations use partial bindings on 6, 33
+and 46 bones, with and without flag 8. `ACDE51` fills missing bones from
+the **source** skeleton after the final overlay pass. `CandidateLocals`
+exposes these normalized locals before `B046A2` builds the source model.
+All 5,440 source locals, 960 mapped transforms and 192 keys match exactly.
+
 #### Manual selectors
 
 `hkbManualSelectorGenerator` can be a root or a child, including under a
@@ -1105,8 +1111,8 @@ The synthetic checks cover 384 blends and 1,152 effect layers on 4, 33
 and 46 bones. Six runs combine the original Riekling `lip_dst`, `lip_th`
 (bone 75 only) and `mt_bleedout_end` splines with flag 8 clear. All 6,708
 validity decisions and published local transforms match Skyrim exactly.
-Use native clocks for sparse fades. Pose-changing modifiers, drive source
-replacement and recovery candidates still require complete normal inputs.
+Use native clocks for sparse fades. Pose-changing modifiers and drive
+source replacement still require complete normal inputs.
 
 Interleaved clips use `TrackCount` as their frame stride, independently
 of rig size. With an empty binding, track *i* drives bone *i*. `B1D7FF`
@@ -1156,7 +1162,7 @@ and shared-killmove files. Physical playback rejects all 296 affected samples.
 edits. `Animation` lazily materializes an inspection grid only. `AE87D0`
 → `B1D750` scatters raw track samples by binding without normalizing
 rotations. `GeneratorPose.Has` distinguishes absent bones from identity
-deltas. Supply a complete normal base before the sparse additive overlay
+deltas. Supply a contributing normal base before the sparse additive overlay
 in a fixed two-child matcher blender. `PoseFrame.Publish(rig)` normalizes
 the final world and local rotations (`ACDE1C`, `ACDEC2`) and rebuilds model
 transforms. `MachinePlayer` already publishes its result. Keep intermediate

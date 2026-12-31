@@ -106,14 +106,24 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     {
         if (Additive) throw new NotSupportedException("An additive mixer input needs an absolute base.");
         if (rig.Count != Local.Length) throw new ArgumentException("Pose and rig sizes differ.");
-        var local = new BoneTransform[Local.Length];
-        for (int i = 0; i < local.Length; i++)
-            local[i] = Local[i] with { Rotation = MotionClip.Unit(Local[i].Rotation) };
+        var local = Local.ToArray();
+        PublishLocals(rig, local, Valid);
         return MotionPlayer.Frame(rig, Time, local, Root, Clocks, Crossings) with
         {
             WorldFromIdentity = WorldFromIdentity is { } w ? w with { Rotation = MotionClip.Unit(w.Rotation) } : null,
             Extracted = Extracted
         };
+    }
+
+    internal static void PublishLocals(Skeleton rig, BoneTransform[] local, bool[]? valid)
+    {
+        // ACDE51 fills unclaimed bones *after* all passes, including a
+        // dense overlay that may have changed values without setting bits.
+        for (int i = 0; i < local.Length; i++)
+        {
+            var value = valid == null || valid[i] ? local[i] : rig.Bones[i].ReferencePose;
+            local[i] = value with { Rotation = MotionClip.Unit(value.Rotation) };
+        }
     }
 }
 
