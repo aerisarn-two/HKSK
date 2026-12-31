@@ -1,0 +1,19 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "RootBehaviorGraph",
+  "isolateStateGenerator": 0,
+  "initial": "JumpStanding_MG",
+  "variables": { "iRightHandEquipped": 0 },
+  "variableFrames": {
+    "4": { "iRightHandEquipped": 1 },
+    "8": { "iRightHandEquipped": 12 },
+    "18": { "iRightHandEquipped": 0 }
+  },
+  "events": {},
+  "frames": 30,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

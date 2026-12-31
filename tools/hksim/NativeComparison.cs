@@ -398,6 +398,8 @@ internal static class NativeComparison
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
+            bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
+            bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
@@ -852,21 +854,20 @@ internal static class NativeComparison
                                 parent.m_states[0].m_transitions = null;
                             }
                         }
-                        if (switchMachines)
+                        BSBoneSwitchGenerator Overlay(hkbGenerator layer, string key) => new()
                         {
-                            graph.m_states[1].m_generator = new BSBoneSwitchGenerator
-                            {
-                                m_userData = 1, m_pDefaultGenerator = child,
-                                m_ChildrenA = [new() { m_pGenerator = other,
-                                    m_spBoneWeight = new() { m_boneWeights = [config.GetProperty("switch").GetSingle()] } }]
-                            };
-                        }
+                            m_userData = 1, m_pDefaultGenerator = child,
+                            m_ChildrenA = [new() { m_pGenerator = layer,
+                                m_spBoneWeight = new() { m_boneWeights = [config.GetProperty(key).GetSingle()] } }]
+                        };
+                        if (switchMachines) graph.m_states[1].m_generator = Overlay(mixedSwitch ? nodes[3] : other, "switch");
                         else if (selectedMachine)
                         {
                             var selector = (hkbManualSelectorGenerator)states[1];
                             selector.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
+                            hkbGenerator alternative = selectedOverlay ? Overlay(nodes[3], "overlay") : nodes[3];
                             selector.m_generators = mixedMachine
-                                ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? child : g).ToArray()
+                                ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? child : alternative).ToArray()
                                 : [child, other];
                         }
                         else
@@ -1174,7 +1175,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
+                    check(selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
+                        defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
@@ -3331,6 +3333,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
+        Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
@@ -4262,7 +4265,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 454 : 432) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 456 : 434) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

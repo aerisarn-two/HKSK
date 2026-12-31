@@ -37,6 +37,8 @@ try
     }
     if (plan.Changes == null || string.IsNullOrEmpty(plan.Initial))
         throw new InvalidDataException("Specify initial and changes (use [] for event replay).");
+    if (plan.IsolateStateGenerator != null && (plan.Machine == null || plan.Events == null || plan.Subtree))
+        throw new InvalidDataException("isolateStateGenerator requires machine event replay.");
     if (plan.InitialTime.HasValue && (plan.Phases != 1 || plan.Events != null || plan.Blend != null ||
         plan.Mix != null || plan.Subtree))
         throw new InvalidDataException("initialTime requires a single directed source phase.");
@@ -127,7 +129,7 @@ try
             return t is >= 0 and <= 1 ? new(t, System.Numerics.Vector3.UnitZ) : null;
         }
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
-            plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null);
+            plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null, plan.IsolateStateGenerator);
         if (plan.VectorFrames != null)
             foreach (var values in plan.VectorFrames.Values)
                 foreach (var (name, value) in values)
@@ -243,7 +245,8 @@ try
         throw new InvalidDataException("Agent trace requires native clocks, a bank or HKX, positive scale and nonnegative lag.");
     var coverage = new
     {
-        scope = livePlayback ? "blender tree replay" : machine == null ? "directed pre-IK kinematics" : "machine subtree event replay",
+        scope = plan.IsolateStateGenerator != null ? "isolated state generator replay" :
+            livePlayback ? "blender tree replay" : machine == null ? "directed pre-IK kinematics" : "machine subtree event replay",
         fullGraph = false, nativeClocks, savedSubtree = plan.Subtree,
         agentRequest = plan.Agent != null,
         defaultEvents = project?.DefaultEvents ?? TransitionEvents.Default,
@@ -256,6 +259,8 @@ try
     };
     if (machine != null)
     {
+        if (plan.IsolateStateGenerator is int id)
+            coverage.assumptions.Add($"Synthetic one-state host for {plan.Machine}/{id}; saved parent transitions, notifications, listeners and bindings excluded");
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine subtree with direct clips or blender/selector trees");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for damping, twists, character turns and Bethesda look-at");
@@ -585,6 +590,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Blender? Blend { get; init; }
     public MixPlan? Mix { get; init; }
     public bool Subtree { get; init; }
+    public int? IsolateStateGenerator { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public Dictionary<int, ContactInput[]>? Contacts { get; init; }

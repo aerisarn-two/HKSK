@@ -725,6 +725,8 @@ def collect(native, args, output):
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
     result["switchTurns"] = list(parallel_arms(native, switch=True, default_turn=True))
+    result["switchOverlays"] = list(parallel_arms(native, switch=True, mixed=True))
+    result["switchOverlays"].extend(selected_machines(native, mixed=True, overlay=True))
     result["commonChildren"] = list(common_child(native))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))

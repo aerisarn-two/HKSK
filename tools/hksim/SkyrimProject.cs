@@ -108,11 +108,30 @@ internal sealed class SkyrimProject
 
     public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
-        bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null)
+        bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
+        int? isolateStateGenerator = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
+        if (isolateStateGenerator is int id)
+        {
+            var state = machine.m_states.SingleOrDefault(s => s.m_stateId == id);
+            if (state?.m_generator == null || !state.m_enable || state.m_generator is BSiStateTaggingGenerator)
+                throw new InvalidDataException($"Expected an enabled, untagged generator on {name}/{id}.");
+            // A one-state host supplies the usual machine clock traversal.
+            // Do not edit the saved parent or import its policy or callbacks.
+            machine = new hkbStateMachine
+            {
+                m_name = $"Isolated:{name}", m_startStateId = id, m_syncVariableIndex = -1,
+                m_maxSimultaneousTransitions = 1, m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_states = [new() { m_stateId = id, m_name = state.m_name, m_enable = true, m_generator = state.m_generator }]
+            };
+        }
         if (HavokVisitor.Visit(machine).Any(s => s.Node is hkbBehaviorReferenceGenerator))
         {
+            if (isolateStateGenerator != null)
+                throw new NotSupportedException("An isolated state generator must be local to its behavior file.");
             var files = project.Graph;
             links = new(graph.Graph, path => files.Resolve(path)?.File.First<hkbBehaviorGraph>());
         }

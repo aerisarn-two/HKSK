@@ -336,11 +336,18 @@ def install(native, graph, states, spec, tracks):
             put(child+16, "Q", 0)
             if selector:
                 other = states[3] if mixed else GRAND
+                if "overlay" in config:
+                    from native_switch import install as switch_node
+                    other = 0x13b800
+                    native.u.mem_write(other, bytes(512))
+                    switch_node(native, other, [CHILD, states[3]], [[config["overlay"]]])
+                    put(other+0x28, "B", 1)  # fixed mask, initialized empty binding cache
+                    put(other+0x30, "Q", 1)
                 put(child+256, f"{count}Q", *(CHILD if p == clip else other for p in slots))
             elif "switch" in config:
                 from native_switch import install as switch_node
                 native.u.mem_write(child+0x48, bytes(0x240))
-                switch_node(native, child, [CHILD, GRAND], [[config["switch"]]])
+                switch_node(native, child, [CHILD, states[3] if mixed else GRAND], [[config["switch"]]])
                 put(child+0x30, "Q", 1)
             else:
                 put(child+0x58, "h", config["master"])
@@ -745,7 +752,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False):
+def selected_machines(native, mixed=False, overlay=False):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -762,6 +769,10 @@ def selected_machines(native, mixed=False):
         frames = [(events.get(i, []), dt, [initial ^ (5 <= i < 12 or i >= 20)]) for i in range(28)]
         if mixed:
             config["mixed"] = True
+            if overlay:
+                # The default stays active when the selector adds or drops
+                # the switch, including during an inner machine fade.
+                config["overlay"] = .25 if markers else 0
             tree["groups"] = [[1, 3, 3, 1] if not initial else [3, 1, 1, 3]]
             slots = [0]*4 + [3]*2 + [1]*4 + [2]*2 + [0]*4 + [3]*4 + [1]*8
             frames = [(events.get(i, []), dt, [slot]) for i, slot in enumerate(slots)]
@@ -769,7 +780,7 @@ def selected_machines(native, mixed=False):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def parallel_arms(native, shared=False, switch=False, default_turn=False):
+def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False):
     """Two active machines below the same fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -787,7 +798,13 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False):
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2], 5: [16], 14: [4], 15: [2], 16: [16]}
-        if default_turn:
+        if mixed:
+            assert switch and not shared and not default_turn
+            spec["parallel"]["mixed"] = True
+            events = {1: [1], 5: [2], 15: [4]}
+            if simultaneous:
+                events[13] = [2]
+        elif default_turn:
             assert switch and not shared
             spec.update(target=-1, guard=-1, childFade=False)
             spec["parallel"].update(shared=True, defaultTurn=True, event=16)

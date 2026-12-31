@@ -85,17 +85,28 @@ public static class ActiveGenerators
         node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
         !ReferenceEquals(a, b);
 
+    internal static hkbStateMachine? OverlayBasis(hkbGenerator? node) =>
+        node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
+            m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] } ? basis : null;
+
     // AD03A0 stores one machine index per state. A second descriptor
     // writes over the first even when the first is the sync master.
     internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
     {
         if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
             return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
+        if (OverlayBasis(node) is { } basis) return basis;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
         if (node is hkbManualSelectorGenerator selector)
         {
             if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];
+            // JumpStanding_MSG has twelve aliases and one crossbow switch.
+            // The switch's default is the very same machine as the aliases.
+            if (selector.m_generators.OfType<BSBoneSwitchGenerator>().FirstOrDefault() is { } overlay &&
+                OverlayBasis(overlay) is { } common && selector.m_generators.Any(g => ReferenceEquals(g, common)) &&
+                selector.m_generators.All(g => ReferenceEquals(g, common) || ReferenceEquals(g, overlay)))
+                return common;
             // Repeated slots can alias either a single machine or a single clip.
             hkbStateMachine? machine = null;
             hkbClipGenerator? clip = null;

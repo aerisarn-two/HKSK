@@ -449,6 +449,8 @@ public sealed partial class BlenderPlayer
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root);
+        bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
+            manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
@@ -459,6 +461,8 @@ public sealed partial class BlenderPlayer
             // Wrappers and blender descriptors start a new ownership scope.
             if (node is hkbClipGenerator shared && alternatives?.TryGetValue(shared, out var existing) == true)
                 return existing;
+            if (selectedOverlay && ReferenceEquals(node, targetMachine) && machines.Count == 1)
+                return machines[0];
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
             if (node is hkbModifierGenerator wrapper && modifiers != null)
@@ -484,9 +488,10 @@ public sealed partial class BlenderPlayer
             }
             if (node is BSBoneSwitchGenerator bones)
             {
-                if (!(node == root && pair) && (bones.m_pDefaultGenerator is not hkbClipGenerator ||
+                bool overlay = targetMachine != null && ReferenceEquals(ActiveGenerators.OverlayBasis(bones), targetMachine);
+                if (!overlay && !(node == root && pair) && (bones.m_pDefaultGenerator is not hkbClipGenerator ||
                     bones.m_ChildrenA is not { Count: > 0 } || bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator)))
-                    throw new NotSupportedException($"Expected distinct clip arms or a pair of machines on bone switch {bones.m_name}.");
+                    throw new NotSupportedException($"Unsupported bone switch arms on {bones.m_name}.");
                 var controls = new BlenderBindings(bones, variables);
                 int count = bones.m_ChildrenA.Count + 1;
                 var world = new float[count];

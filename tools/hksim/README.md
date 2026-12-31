@@ -68,6 +68,24 @@ effect's `duration` to `defaultBlend`. Inspect `machine.durations` alongside
 and the duration is .05 s; retirement occurs on row 15. Run this case on
 `meshes/actors/dlc02/riekling/rieklingproject.hkx`.
 
+For a local generator that needs machine scheduling, use
+`"isolateStateGenerator": 0` with `machine`, `initial`, `events` and
+`trace`. The number is the saved state **ID**, not its array position.
+This explicitly selects the enabled state's generator and places it under
+a synthetic one-state host. Its own wrappers, nested machines and event
+queues run normally. The parent machine's transitions, listeners, state
+notifications and bindings are absent. The trace labels this scope
+`isolated state generator replay`. Tagged states and references are
+rejected in this mode.
+
+Run [jump-crossbow.json](cases/jump-crossbow.json) on
+`meshes/actors/character/defaultmale.hkx`. The selector in `JumpStanding_MG`
+keeps `MT_Jump_Behavior` alive across slots 0, 1, 12 and 0. Slot 12
+adds `CrossBow_IdleHeld` through a bone switch on row 9; row 19 updates
+the overlay one last time and removes it. Only `MT_Jump` supplies
+movement. It emits `JumpFall` on row 25; the synthetic host does not
+transition. For the falling branch use state ID 2 and `ModifierGenerator00`.
+
 Run [attack release](cases/attack-release.json) on
 `meshes/actors/character/defaultmale.hkx`. The request on step 2 waits
 for `InitiateWinBegin` on row 7. The transition starts on row 8 with
@@ -1304,6 +1322,7 @@ when `/tmp` is a RAM filesystem.
 | `ACE720`, `58510`, `63118`, `65198` | [Bone switches with two machines](native_nested.py): 224 schedules, 5,600 steps, 10,742 clocks, 16,394 deliveries, 29,856 ordered machine writes, 56 forced entries and 1,528 shared turn angles exact. Zero and positive masks, cuts, fades, simultaneous transitions and retiring wrappers. Generated translations within 4.77e−7. |
 | `ACE720`, `58510`, `65237` | [Common child](native_nested.py): 112 schedules, 2,800 steps, 3,944 clocks, 8,946 deliveries, 15,072 ordered writes, 672 lifecycle calls and 28 seeks exact. Both parent lookup tables resolve to descriptor 2; descriptor 2 points back to the first parent. Includes bone switches, independent and master-0 blenders with a zero-motion first path. |
 | `AF175D`, `58510`, `65198` | [Default turn around the override machine](native_nested.py): 148 schedules, 3,700 steps, 5,824 clocks, 9,752 deliveries, 20,328 ordered writes, 2,804 turn angles and 3,700 world rotations exact. Includes 56 pose echoes during interrupted transitions. |
+| `ACE720`, `58510`, `65198` | [Clip overlay on a machine](native_nested.py): 224 schedules, 5,936 steps, 11,976 clocks, 12,608 updates, 11,668 deliveries, 22,232 ordered writes and 112 forced entries exact. Fixed switches and selector paths that share the same default machine, including repeated slots and mask zero. Generated translation error at most 4.77e−7. |
 | `AE843B`, `AE9230`, `65237` | [Returning direct clips](native_machine.py): 192 schedules, 4,992 steps, 10,300 updates, 10,032 controls and 2,196 pose echoes exact. Two- and three-state cycles, capacities two and three, all four re-entry modes and three event masks. Peak visitor weight error 1.20e−7. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
