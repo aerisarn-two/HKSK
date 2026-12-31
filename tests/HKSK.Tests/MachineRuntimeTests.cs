@@ -105,6 +105,44 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void FadingMachinesRebuildDestinationFirstAndBlendDistinctChildPoses()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f, m_eventMode = 1 } });
+        foreach (var (index, name) in new[] { (0, "source"), (1, "destination") })
+        {
+            var inner = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });
+            inner.m_name = name;
+            inner.m_states[0].m_generator!.m_name = name + "0";
+            inner.m_states[1].m_generator!.m_name = name + "1";
+            graph.m_states[index].m_generator = inner;
+        }
+        var player = new MachinePlayer(graph, Variables.Empty, g =>
+        {
+            float z = g.m_name switch { "source1" => 2, "destination1" => 8, _ => 0 };
+            var key = BoneTransform.Identity with { Translation = new(0, 0, z) };
+            return new(g.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1, Transforms = [key, key]
+            });
+        }, int.Parse);
+        player.Step(.125f, [1]);
+        var step = player.Step(.125f, [2]);
+        var delivery = Assert.Single(step.Before).Child!.Value;
+        Assert.Equal("destination", delivery.Machine);
+        Assert.Equal("source", delivery.Sibling!.Value.Machine);
+        Assert.Equal(["destination1", "source1"], step.Activated);
+        Assert.Equal(["destination0", "source0"], step.Deactivated);
+        Assert.Equal(5, step.Pose.Local[0].Translation.Z);
+        Assert.Equal("source", player.Nested!.Sibling!.Machine);
+        var end = player.Step(.25f, []);
+        Assert.Equal(["source1"], end.Deactivated);
+        Assert.Null(player.Nested!.Sibling);
+        Assert.Equal(8, end.Pose.Local[0].Translation.Z);
+    }
+
+    [Fact]
     public void DirectClipVisitorReadsPublishedSpeedWhileTheNextUpdateCopiesLiveWords()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

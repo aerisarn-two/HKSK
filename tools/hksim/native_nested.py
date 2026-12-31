@@ -10,7 +10,7 @@ CHILD = 0x134010
 GRAND = 0x135610
 
 
-def build_table(native, graph, deep):
+def build_table(native, graph, deep, siblings):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -33,11 +33,12 @@ def build_table(native, graph, deep):
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
-    assert count == 2 + deep and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
+    assert count == 2 + (deep or siblings) and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
     by_state = ptr(ptr(descriptors + 0x20))
-    assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, -1, -1)
-    if deep:
+    assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 2 if siblings else -1, -1)
+    if deep or siblings:
         assert ptr(descriptors + 96) == GRAND
+    if deep:
         by_state = ptr(ptr(descriptors + 48 + 0x20))
         assert struct.unpack("<2i", u.mem_read(by_state, 8)) == (2, -1)
 
@@ -150,6 +151,10 @@ def install(native, graph, states, spec):
         if g["target"] >= 0:
             put(CHILD + 0x4dc, "i2xH", g["target"], 0x2000)
     modifier, child, destination = None, CHILD, states[3]
+    sibling = spec.get("sibling")
+    if sibling:
+        machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
+        destination = GRAND
     if "arm" in spec:
         # State 1 owns a blender. Replace the first descriptor's clip with
         # the machine and give that original clip to its first state.
@@ -183,20 +188,21 @@ def install(native, graph, states, spec):
     put(0x138558 + 128, "Q", child)
     put(0x138558 + 256, "Q", destination)
     for i, (event, target, source, dest) in enumerate((
-            (1, 1, -1, spec["target"]), (spec["event"], 2, spec["guard"], -1), (3, 0, -1, -1))):
+            (1, 1, -1, spec["target"]), (spec["event"], 2, spec["guard"], sibling["target"] if sibling else -1),
+            (3, 0, sibling["guard"] if sibling else -1, -1))):
         edge = 0x139000 + (i+1)*0x500 + 32
         flags = (0x1000 if source >= 0 else 0) | (0x2000 if dest >= 0 else 0)
         put(edge + 48, "iiiihh", event, target, source, dest, 0, flags)
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
-    build_table(native, graph, deep)
-    return Probe(native, modifier, deep)
+    build_table(native, graph, deep, bool(sibling))
+    return Probe(native, modifier, deep or bool(sibling))
 
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None):
+             grand=None, sibling=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
@@ -204,8 +210,8 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
               for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
     flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
     starts = [0, .125, .2, .25]
-    if grand:
-        spec["grand"] = grand
+    if grand or sibling:
+        spec["grand" if grand else "sibling"] = grand or sibling
         shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
         starts.append(.3)
     return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
@@ -213,6 +219,7 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
 
 
 def vectors(native):
+    yield from sibling_machines(native)
     yield from machine_arms(native)
     yield from three_levels(native)
     # Non-contiguous child IDs deliberately differ from their array indices.
@@ -297,6 +304,27 @@ def trees(native):
             layouts, range(3), (22, 32), (1/30, .1),
             ([[1, 2], [], [4]], [[1], [2, 4]], [[1], [4], [2]], [[1], [], [], [2], [], [], [], [4]])):
         yield replay(selectors, 17, markers, .25, 1, 2, target, dt, [[], []]+sequence+[[]]*10)
+
+
+def sibling_machines(native):
+    for mode, seconds, dt, markers, target in itertools.product((1, 2, 3), (0, .35), (1/30, .1), (-1, 0, 2), (-1, 32)):
+        if not seconds and (markers != -1 or mode != 1):
+            continue
+        wait = [[]] * (int(seconds/dt) + 2)
+
+        def replay(sequence, trigger=16, guard=-1, event=4, effects=True):
+            second = dict(event=trigger, guard=guard, target=target, fade=effects and bool(seconds))
+            return scenario(native, 22, -1, event, seconds, mode, dt, [[], *sequence, *wait],
+                            effects and bool(seconds), markers=max(0, markers),
+                            outer_sync=markers >= 0, inner_sync=markers >= 0, sibling=second)
+
+        yield replay([[1], *wait, [4], *wait, [16], *wait, [3]])
+        yield replay([[1], *wait, [4], [2], [16], *wait, [3]], guard=22)
+        yield replay([[1], *wait, [4, 2], *wait, [3]], trigger=2)
+        yield replay([[1], *wait, [4], [2], *wait, [3]], trigger=2, effects=False)
+        yield replay([[1], *wait, [2], [16], *wait, [3]], event=2)
+        yield replay([[1], [4], [16], *wait, [3]])
+        yield replay([[1], *wait, [4], [3]])
 
 
 def machine_arms(native):

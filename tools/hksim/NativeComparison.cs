@@ -598,6 +598,15 @@ internal static class NativeComparison
                 var back = graph.m_states[2].m_transitions!.m_transitions[0];
                 back.m_eventId = 3;
                 back.m_toStateId = 0;
+                if (hierarchy.TryGetProperty("sibling", out var sibling))
+                {
+                    graph.m_states[2].m_generator = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
+                        sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    leave.m_toNestedStateId = sibling.GetProperty("target").GetInt32();
+                    if (leave.m_toNestedStateId >= 0) leave.m_flags |= 8192;
+                    back.m_fromNestedStateId = sibling.GetProperty("guard").GetInt32();
+                    if (back.m_fromNestedStateId >= 0) back.m_flags |= 4096;
+                }
             }
             else if (seconds == 0)
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
@@ -684,11 +693,15 @@ internal static class NativeComparison
                 {
                     var observed = row[14];
                     var child = player.Nested;
-                    static int Level(string name) => name switch { "child" => 1, "grand" => 2, _ => throw new InvalidDataException(name) };
+                    bool siblings = hierarchy.TryGetProperty("sibling", out _);
+                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, _ => throw new InvalidDataException(name) };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
-                        if (e.Child?.Child is { } grand) yield return (Level(grand.Machine), e.EventId);
-                        if (e.Child is { } child) yield return (Level(child.Machine), e.EventId);
+                        for (var c = e.Child; c is { } item; c = item.Sibling)
+                        {
+                            if (item.Child is { } grand) yield return (Level(grand.Machine), e.EventId);
+                            yield return (Level(item.Machine), e.EventId);
+                        }
                         yield return (0, e.EventId);
                     }
                     var deliveries = result.Before.Concat(result.After).SelectMany(Delivery);
@@ -696,8 +709,9 @@ internal static class NativeComparison
                         r.ValueKind == JsonValueKind.Array && c.Id == r[0].GetInt32() &&
                         c.TimeInState == r[1].GetSingle() && c.PreviousId == r[2].GetInt32() &&
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
-                    if (!Matches(child, observed[0][0]) ||
-                        (observed[0].GetArrayLength() > 1 && !Matches(child?.Child, observed[0][1])) ||
+                    var second = siblings ? (child?.Machine == "sibling" ? child : null) : child?.Child;
+                    if (!Matches(siblings && second != null ? second.Sibling : child, observed[0][0]) ||
+                        (observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
                             .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle()))) ||
@@ -707,7 +721,7 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
+                    check(siblings ? "58510 sibling machines" : hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
                         observed[0].GetArrayLength() > 1 ? "58510 three levels" :
                         trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
                     for (int j = 0; j < result.Seeks.Length; j++)
@@ -2411,7 +2425,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 284 : 274) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 285 : 275) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

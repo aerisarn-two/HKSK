@@ -107,7 +107,6 @@ public sealed class MotionPlayer
         public readonly BlenderPlayer? Tree = tree;
         public readonly NestedMachine? Nested = nested;
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
-        public bool OwnsMachine => Nested != null || Tree?.HasMachineArm == true;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
@@ -171,7 +170,18 @@ public sealed class MotionPlayer
     internal ClipClock? DestinationClock => layers[^1].Clock;
     private GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);
-    internal NestedMachine? Nested => layers.Find(l => l.Machine != null)?.Machine;
+    internal bool HasMachines => layers.Exists(l => l.Machine != null);
+    internal bool PendingChildren => layers.Exists(l => l.Machine?.PendingRebuild == true);
+    internal NestedState? NestedState
+    {
+        get
+        {
+            NestedState? result = null;
+            foreach (var layer in layers)
+                if (layer.Machine is { } machine) result = machine.State(result);
+            return result;
+        }
+    }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
     internal IEnumerable<(string Clip, float Local)> ActiveClocks
     {
@@ -288,17 +298,21 @@ public sealed class MotionPlayer
                 if (layers[i].Machine is { } child)
                 {
                     changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
-                    received = child.Dispatch(id) with { Child = descendant };
+                    var delivery = child.Dispatch(id) with { Child = descendant };
+                    received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
                 }
                 layers[i].Tree?.Dispatch(id);
                 if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
             }
         return changed;
+
+        static ChildDispatch AppendSibling(ChildDispatch head, ChildDispatch tail) =>
+            head with { Sibling = head.Sibling is { } next ? AppendSibling(next, tail) : tail };
     }
 
     internal void RebuildModifiers(bool transitioned)
     {
-        Nested?.Player.RebuildModifiers(transitioned);
+        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Machine?.Player.RebuildModifiers(transitioned);
         for (int i = layers.Count - 1; i >= 0; i--) layers[i].Modifiers?.Rebuild(true);
         if (!transitioned)
         {
@@ -522,10 +536,11 @@ public sealed class MotionPlayer
 
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers)
     {
-        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || layers.Any(l => l.OwnsMachine) ||
+        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) ||
+            layers.Any(l => ReferenceEquals(l.Machine?.Saved, nested.Saved)) ||
             (nested.Player.DestinationModifiers is { } inner &&
                 (SharesModifiers(inner) || modifiers?.ExclusiveNodes.Overlaps(inner.ExclusiveNodes) == true)))
-            throw new NotSupportedException("Expected one disjoint nested machine on the same rig.");
+            throw new NotSupportedException("Expected disjoint nested machines on the same rig.");
         if (fade == null)
         {
             Deactivate(layers.Count);
@@ -540,8 +555,8 @@ public sealed class MotionPlayer
     {
         if (tree.Rig != Rig || tree.Clips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
-        if (tree.HasMachineArm && layers.Any(l => l.OwnsMachine))
-            throw new NotSupportedException("Expected one child machine per level.");
+        if (tree.HasMachineArm && layers.Any(l => l.Tree?.HasMachineArm == true))
+            throw new NotSupportedException("Expected one machine-bearing blender per level.");
         if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
@@ -585,7 +600,7 @@ public sealed class MotionPlayer
         NotifyInitial(next);
         // A single event can select edges at both levels. AF10B0
         // synchronizes the surviving child first, then the parent once.
-        if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
+        if (nativeClocks && !PendingChildren) RefreshSync([]);
     }
 
     private void NotifyInitial(Layer initial)
@@ -713,8 +728,13 @@ public sealed class MotionPlayer
     private static GraphClock SourceClock(Layer source, IReadOnlyCollection<string>? markers) =>
         source.Fade == null ? source.Published(markers) : source.Sync?.Parent ?? GraphClock.Inactive;
 
-    internal void ChildRebuilt()
+    internal void RebuildChildren(MotionPlayer root)
     {
+        // AF10B0 visits the destination first. Only machines surviving the
+        // parent edge can rebuild. Publish their common parent once.
+        if (!PendingChildren) return;
+        for (int i = layers.Count - 1; i >= 0; i--)
+            if (layers[i].Machine is { PendingRebuild: true } child) child.Rebuild(this, root);
         foreach (var layer in layers) layer.Tree?.Recompose();
         RefreshSync([]);
     }
@@ -972,13 +992,25 @@ public sealed class MotionPlayer
     {
         Weights([]);
         var local = new BoneTransform[Rig.Count];
-        var nestedPose = layers.Find(l => l.Nested != null)?.Nested?.Player.Snapshot();
+        BoneTransform world = default, motion = default;
         List<ClockSample> clocks = [];
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
             l.SourcePose?.CopyTo(local, 0);
-            var pose = l.Tree?.Current.Pose ?? (l.Nested != null ? nestedPose : null);
+            var pose = l.Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
+            if (nativeClocks)
+            {
+                var delta = l.Modifiers?.GeneratedWorld ?? pose?.WorldFromIdentity ?? l.Clock!.Extracted;
+                var extracted = pose?.Extracted ?? l.Clock!.Extracted;
+                world = i == 0 ? delta : l.Fade!.Root switch
+                {
+                    RootSource.From => world,
+                    RootSource.To => delta,
+                    _ => MotionClip.Blend(world, delta, (float)l.Weight)
+                };
+                motion = i == 0 ? extracted : MotionClip.Blend(motion, extracted, (float)l.Weight);
+            }
             if (pose != null || l.Modifiers?.ChangesPose == true)
             {
                 // Modify a private child output before the transition consumes
@@ -1003,22 +1035,6 @@ public sealed class MotionPlayer
         }
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
         if (!nativeClocks) return frame;
-        PoseFrame? Composite(Layer l) => l.Nested != null ? nestedPose : l.Tree?.Current.Pose;
-        BoneTransform World(Layer l) => l.Modifiers?.GeneratedWorld ?? Composite(l)?.WorldFromIdentity ?? l.Clock!.Extracted;
-        BoneTransform Extracted(Layer l) => Composite(l)?.Extracted ?? l.Clock!.Extracted;
-        var world = World(layers[0]);
-        var motion = Extracted(layers[0]);
-        foreach (var l in layers.Skip(1))
-        {
-            var delta = World(l);
-            world = l.Fade!.Root switch
-            {
-                RootSource.From => world,
-                RootSource.To => delta,
-                _ => MotionClip.Blend(world, delta, (float)l.Weight)
-            };
-            motion = MotionClip.Blend(motion, Extracted(l), (float)l.Weight);
-        }
         return frame with { WorldFromIdentity = world, Extracted = motion };
     }
 

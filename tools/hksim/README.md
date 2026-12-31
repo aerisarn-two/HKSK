@@ -102,8 +102,8 @@ on row 66. This tests scheduling and pose generation, not water physics.
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with
-their own modifier chains. Use one live child machine **per level**,
-distinct active generators, immediate state changes and
+their own modifier chains. A fade can keep both child machines active.
+Use distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires cyclic clips, positive rates and compatible
@@ -115,15 +115,18 @@ ordinary supported clips or trees. The machine may run its own synchronized
 effects. An inactive arm consumes a forced entry only when its weight first
 becomes positive. At zero weight its previous membership still updates
 before retirement. The next activation starts normally. Passing ragdoll
-or foot control tracks out of this arm is unsupported.
+or foot control tracks out of this arm is unsupported. Only one such
+blender may own a machine at a given level.
 
 * `machine.nested` reports the child's current and previous IDs, time and
-  effects. Follow `child` for deeper levels. A child can remain live after its parent changes state.
+  effects. Follow `child` for deeper levels, `sibling` for the older
+  branch during a fade. Only the current state's child supplies a source guard.
   `nestedUpdates` records its actual delta and effect steps. `nestedLifetimes`
   records activation, the optional forced entry **index**, and deactivation.
 * In `before` and `after`, `child` identifies a delivery to the child.
   A null child means no delivery, while a null target means no transition.
-  Follow `child` recursively for each delivery, innermost first in execution.
+  Visit `child` recursively before its owner, then `sibling`. Suppressed
+  branches are absent from deliveries but still appear in the live state.
   All levels share the queue. An event that selects a child does not
   also reach that newly activated child.
 * In the native fixture the child starts in ID 32, then event 2 selects
@@ -137,6 +140,13 @@ or `pcPlay` at step 2 at 30 Hz with `footPlaneZ: 0` and project SpeedData.
 The eight runs emit `IdleStop` on rows 102, 177, 127, 198, 227, 189, 136
 and 102 respectively. All return to `Idle_1`. `Idle_2` through `Idle_7`
 and `Act_Play` read the live `pcIdleRate` word.
+
+On that same root and schedule, `pcSitOnce`, `pcNapBelly` and `pcNapSide`
+emit `pcStanding` on rows 169, 263 and 313. `bAnimationDriven` clears five
+rows later in each case. Interrupting `pcSit` with `IdleStop` at step 3
+returns to standing on row 39. In separate sitting and belly-down runs,
+`pcCaress` at step 50 queues the purr on row 56 and `pcPetDone` on 150.
+These runs exercise the animal's branch only.
 
 An offline control isolated the historical 81aw `Standing` and `RestPosture`
 states, substituting `Idle_1` for the standing subtree. It retained the
@@ -719,6 +729,7 @@ also require Python `lz4`. No game code is shipped.
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
+| `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | Nested blenders and selectors | 352 of the schedules use two live trees inside the child. 5,680 exact steps, 11,631 clip deltas and 2,068 seeks. Parameters change on entry, interruption and retirement. |
 | Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
 | 65198 nested outputs | 36 additional drive schedules within that total. 981 wrapper outputs, 20,115 exact final fields. Parent writes preserve the other tracks' partial on-fractions from the child effect. |

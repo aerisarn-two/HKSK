@@ -9,6 +9,7 @@ public sealed record NestedState(string Machine, int Id, string State, int Previ
     int[] Active, float[] Ages)
 {
     public NestedState? Child { get; init; }
+    public NestedState? Sibling { get; init; }
 }
 public readonly record struct NestedUpdate(string Machine, float Delta, float[] EffectSteps);
 public readonly record struct NestedLifetime(string Machine, bool Entering, int? EntryIndex);
@@ -27,12 +28,13 @@ internal sealed class NestedMachine
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
     private readonly Func<hkbStateMachine, int?, NestedMachine> create;
     private Edge? pending;
-    internal bool PendingRebuild => pending != null || Player.Nested?.PendingRebuild == true;
+    internal bool PendingRebuild => pending != null || Player.PendingChildren;
+    internal hkbStateMachine Saved => machine;
     public MachineRuntime Runtime { get; }
     public MotionPlayer Player { get; }
-    public NestedState State => new(machine.m_name, Runtime.Current.m_stateId, Runtime.Current.m_name,
+    public NestedState State(NestedState? sibling) => new(machine.m_name, Runtime.Current.m_stateId, Runtime.Current.m_name,
         Runtime.PreviousId, Runtime.TimeInState, Runtime.ActiveTargets.ToArray(), Runtime.ActiveAges.ToArray())
-        { Child = Player.Nested?.State };
+        { Child = Player.NestedState, Sibling = sibling };
 
     public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, StateClip> clip,
         TreeFactory tree, TransitionEvents mode, Queue<int> queue,
@@ -65,7 +67,7 @@ internal sealed class NestedMachine
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
         Player.DestinationModifiers = activate(Runtime.Current.m_generator, Player);
-        Runtime.Nested = Player.Nested?.Runtime;
+        Runtime.Nested = Player.DestinationMachine?.Runtime;
     }
 
     private void Drain(bool suppressed)
@@ -84,13 +86,10 @@ internal sealed class NestedMachine
 
     public void Rebuild(MotionPlayer parent, MotionPlayer root)
     {
-        if (!PendingRebuild) return;
-        var previous = Player.Nested;
         Player.Seeked = parent.Seeked;
         if (pending != null) Apply(root);
-        if (previous == Player.Nested) previous?.Rebuild(Player, root);
+        Player.RebuildChildren(root);
         Runtime.Nested = Player.DestinationMachine?.Runtime;
-        parent.ChildRebuilt();
         pending = null;
     }
 

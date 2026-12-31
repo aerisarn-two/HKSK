@@ -370,8 +370,11 @@ transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
 the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
-Each machine may have one live child machine. Follow `Nested.Child`
-to inspect a grandchild. The whole chain shares one FIFO and one
+Follow `Nested.Child` to inspect a grandchild and `Nested.Sibling` for
+an older branch of the same parent. `ACE720` builds a separate child
+descriptor for each parent state. During a fade both machines may
+transition on the same event, destination first. The parent tests only
+its current child's ID. All branches share one FIFO and one
 rebuild per event. Entry runs outside in. On a cut the removed machines
 exit inside out during deactivation; on a fade the current descendants
 exit outside in before the destination's entry. A fading descendant

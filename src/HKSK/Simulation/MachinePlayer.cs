@@ -15,9 +15,10 @@ public readonly record struct ChildDispatch(string Machine, int? TargetState, st
     // Keep the single-child value type allocation-free. Only deeper
     // deliveries need indirection to represent the recursive trace.
     private sealed record Link(ChildDispatch Delivery);
-    private readonly Link? next;
+    private readonly Link? next, sibling;
     public ChildDispatch? Child { get => next?.Delivery; init => next = value is { } child ? new(child) : null; }
-    internal bool Transitioned => TargetState.HasValue || Child?.Transitioned == true;
+    public ChildDispatch? Sibling { get => sibling?.Delivery; init => sibling = value is { } other ? new(other) : null; }
+    internal bool Transitioned => TargetState.HasValue || Child?.Transitioned == true || Sibling?.Transitioned == true;
 }
 public readonly record struct ClipUpdate(string Clip, float Delta);
 public readonly record struct ClipSeek(string Clip, float SyncSeconds);
@@ -87,7 +88,7 @@ public sealed class MachinePlayer
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
     private readonly hkbStateMachine root;
-    public NestedState? Nested => player.Nested?.State;
+    public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
@@ -154,7 +155,7 @@ public sealed class MachinePlayer
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
         InitialDampingWrites = modifierContext.DampingWrites.ToArray();
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
-        Runtime.Nested = player.Nested?.Runtime;
+        Runtime.Nested = player.DestinationMachine?.Runtime;
     }
 
     private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
@@ -229,7 +230,7 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
         var generator = ActiveGenerators.Unwrap(state.m_generator);
-        if (player.Nested != null || generator is hkbStateMachine)
+        if (player.HasMachines || generator is hkbStateMachine)
         {
             if (fade is { StartFraction: not 0 } ||
                 (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
@@ -295,21 +296,19 @@ public sealed class MachinePlayer
         for (int i = 0; i < batch.Length; i++)
         {
             int id = queue.Dequeue();
-            var child = player.Nested;
             bool rebuild = player.DispatchModifiers(id, modifierEvents, out var received);
             var edge = Runtime.Dispatch(id);
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received };
             Apply(edge);
-            CommitChild(child);
+            CommitChildren();
             if (rebuild) player.RebuildModifiers(edge != null || received?.Transitioned == true);
         }
         return batch;
     }
 
-    private void CommitChild(NestedMachine? previous)
+    private void CommitChildren()
     {
-        var current = player.Nested;
-        if (previous == current) current?.Rebuild(player, player);
+        player.RebuildChildren(player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
         Runtime.Nested = player.DestinationMachine?.Runtime;
@@ -362,7 +361,6 @@ public sealed class MachinePlayer
         var entries = predictionOffset is float offset ? Collect(offset) : [];
         var effectSteps = new float[Runtime.ActiveCount];
         List<ClipUpdate> updates = [];
-        var oldChild = player.Nested;
         hkbStateMachineTransitionInfo? initiated = null;
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock, updateMachine: () =>
         {
@@ -371,7 +369,7 @@ public sealed class MachinePlayer
         });
         sharedClock = null;
         Apply(initiated);
-        CommitChild(oldChild);
+        CommitChildren();
         var after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
