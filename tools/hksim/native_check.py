@@ -40,6 +40,15 @@ class Native:
                 bytes.fromhex("48 8d 8b 78 05 00 00 48 89 4d 18 48 8d 15 9d e8 5d 01") or
                 pe.d[pe.va2off(base+0x1804388):pe.va2off(base+0x1804392)] != b"bIsSynced\0"):
             raise ValueError("Unexpected bIsSynced string slot")
+        # CRT constructors for the three per-caster flags copied at 54B580.
+        for site, key, slot, name in ((0x9024d, 0x1804388, 0x32047c0, b"bIsSynced"),
+                                      (0x9020d, 0x18e9ad8, 0x32047c8, b"FootIKEnable"),
+                                      (0x9028d, 0x18e9ae8, 0x32047d0, b"bLegCastResults")):
+            offset = pe.va2off(base+site)
+            if (pe.d[offset:offset+14] != struct.pack("<3si3si", b"\x48\x8d\x15", key-site-7,
+                                                      b"\x48\x8d\x0d", slot-site-14) or
+                    not pe.d.startswith(name+b"\0", pe.va2off(base+key))):
+                raise ValueError(f"Unexpected foot registry variable {name}")
         # 224BE0 constructs the string table returned by 1544F0.
         if pe.d[pe.va2off(base+0x225971):pe.va2off(base+0x225983)] != bytes.fromhex(
                 "48 8d 8b 00 05 00 00 48 89 4d 18 48 8d 15 ed e8 5d 01"):
@@ -321,6 +330,11 @@ class Native:
                            (0xc0394f, 0xc03a10), (0x105443f, 0x107c870), (0x105458d, 0xaa7180),
                            (0x54b2f8, 0x675310), (0x1098b9c, 0xb9ddf0), (0xad565d, 0xad7f70),
                            (0x54b48c, 0x1052030), (0x105207d, 0x1052030),
+                           (0x54a395, 0x54baf0), (0x54a4fc, 0x54bcd0), (0x54a659, 0x54b7b0),
+                           (0x54a95e, 0x54b580), (0x54ab13, 0x54b940), (0x54ac33, 0x2f60c0),
+                           (0x54a7e9, 0x54c6f0), (0x54ae22, 0x54c6f0), (0x54ae6f, 0x54b280),
+                           (0x54ae90, 0x54bf10), (0x54bc4b, 0x54bf10), (0x54bc1f, 0x2f60c0),
+                           (0x54c7a0, 0x54c3c0), (0x6e528b, 0x54aba0),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
@@ -635,7 +649,7 @@ class Native:
                        (0x21a4000, 0x21a5000), (0x1a06000, 0x1a07000), (0x1ac3000, 0x1ac4000),
                        (0x6df000, 0x6e3000), (0x66f000, 0x670000), (0x7d7000, 0x7d8000),
                        (0x54f000, 0x551000), (0x21a0000, 0x21a1000), (0x3243000, 0x3244000),
-                       (0x10b000, 0x10c000), (0x700000, 0x701000), (0x191e000, 0x191f000),
+                       (0x10b000, 0x10d000), (0x700000, 0x701000), (0x191e000, 0x191f000),
                        (0x1803000, 0x1804000),
                        (0x6b5000, 0x6b6000), (0x6f3000, 0x6f4000), (0x6ca000, 0x6cb000),
                        (0x41e000, 0x41f000), (0x808000, 0x809000), (0x1937000, 0x1938000),
@@ -714,7 +728,7 @@ class Native:
                        (0xaf0000, 0xafa000), (0xad2000, 0xad4000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
-                       (0x541000, 0x542000), (0x548000, 0x54c000), (0x2fb000, 0x2fc000),
+                       (0x541000, 0x542000), (0x548000, 0x54d000), (0x2fb000, 0x2fc000),
                        (0x107c000, 0x107d000),
                        (0x7aa000, 0x7ac000), (0x18f000, 0x190000), (0x1d6000, 0x1d7000),
                        (0x1230000, 0x1233000), (0x11d6000, 0x11d7000), (0x120e000, 0x120f000),
@@ -1080,10 +1094,11 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
-    from native_foot_cast import casts, rigid_scene, fallback_scene
+    from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["fallbackFootCast"] = list(casts(native, fallback_scene))
+    result["footRegistry"] = list(foot_registry(native))
     result["footRoutes"] = list(solves(native, routes=True))
     assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))

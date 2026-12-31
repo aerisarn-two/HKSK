@@ -87,7 +87,7 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
 public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
 {
     public const ulong LayerMask = 0x10002200e;
-    public bool AnyHit { get; private set; }
+    public bool AnyHit { get; internal set; }
     public FootRay? LastQuery { get; private set; }
     public bool UsedPhantom { get; private set; }
     public bool UsedRigid { get; private set; }

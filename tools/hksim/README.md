@@ -1896,6 +1896,22 @@ installs `BGSFootIkRaycastInterfaceDB` at `54A7F6`; a cached character
 lookup (`54AC90`) still refreshes the actor, race and controller at
 `54B280` on **each** probe. Its scale accessor `54AEF0` returns one.
 
+For multiple characters use one `SkyrimFootRegistry<T>` with stable character
+keys. `Register(handle, characters)` preserves the first owner of a repeated
+key. `Lookup(character)` allocates lazily in the lowest free slot, growing
+the initial 50 slots by 50. `MarkDirty` does not force an existing lookup
+to refresh. The next cast does. After `Remove`, resolve the caster again.
+
+* `CopyGraphFlags` reads `bIsSynced`, `FootIKEnable` and `bLegCastResults`
+  for each allocated character. `FootIKEnable` shares byte `+30` with
+  `AnyHit`. `ClearHits` clears this byte only on occupied slots. Free slots
+  retain all three flags, including across reuse by another handle.
+* `ReadFlags` returns the **last** allocated character in manager order.
+  `PreserveZ(handle)` instead uses the **first** occupied slot for the
+  handle in storage order. A later hit cannot override an earlier miss.
+  A null result means no match; the movement callers initialize it to false.
+  Registration, flag copies and clearing are explicit serial operations.
+
 Use `FootRayScene.FromReference(controller, get3D)` inside the resolver
 when the handle or controller can disappear. A missing handle has neither
 input. A non-Actor reference or an Actor without a controller uses the
@@ -3126,6 +3142,7 @@ when `/tmp` is a RAM filesystem.
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
 | `54B280` → `675310`, `722110`, `1052030` | [Reference fallback](native_foot_cast.py): 720 probes, including 120 missing handles, 120 non-Actors and 360 missing process, middle or controller pointers. Matched 273 fallback world calls, filter groups, target selection and hit history. Handle resolution and scene object accessors supplied. |
+| `54A6E0`, `54A2A0`–`54AC90`, `54BF10`, `54C6F0` | [Foot registry](native_foot_cast.py): 599 operations on 72 character keys and two handles, 261 graph reads, 144 refreshes and 56,550 exact slot records. In 95 snapshots a later matching hit did not preserve Z. Heap, handles, graph getters and manager access supplied. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |

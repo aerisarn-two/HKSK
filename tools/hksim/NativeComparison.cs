@@ -7609,6 +7609,7 @@ internal static class NativeComparison
         FootCastCases(data.GetProperty("footCast"), Check);
         FootCastCases(data.GetProperty("rigidFootCast"), Check);
         FootCastCases(data.GetProperty("fallbackFootCast"), Check);
+        FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
@@ -7636,7 +7637,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 683 : 661) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 684 : 662) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7730,6 +7731,80 @@ internal static class NativeComparison
 
     private static FootControlTrack? FootTrack(JsonElement row) => row.ValueKind == JsonValueKind.Null ? null :
         new(row[1].Deserialize<float[]>()!, row[0].GetSingle());
+
+    private static void FootRegistryCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        List<uint> refresh = [];
+        List<int> reads = [];
+        bool hit = false;
+        SkyrimFootRegistry<int> registry = new(handle =>
+        {
+            refresh.Add(handle);
+            return new(1 << 17, 0, null, _ => hit ? new(.5f, Vector3.UnitZ) : null);
+        });
+        int step = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            refresh.Clear();
+            reads.Clear();
+            uint owner = row.GetProperty("handle").GetUInt32();
+            var ids = row.GetProperty("ids").Deserialize<int[]>()!.Where(id => id >= 0).ToArray();
+            var active = row.GetProperty("attached").GetBoolean() ? ids : Array.Empty<int>();
+            var words = row.GetProperty("words");
+            string kind = row.GetProperty("kind").GetString()!;
+            switch (kind)
+            {
+                case "register": registry.Register(owner, active); break;
+                case "remove": registry.Remove(ids); break;
+                case "clear": registry.ClearHits(); break;
+                case "dirty": registry.MarkDirty(active); break;
+                case "write":
+                    registry.CopyGraphFlags(active, key =>
+                    {
+                        int id = key switch { "bIsSynced" => 0, "FootIKEnable" => 1, "bLegCastResults" => 2,
+                            _ => throw new InvalidDataException(key) };
+                        reads.Add(id);
+                        return words[id].Deserialize<int?>() == 1;
+                    });
+                    break;
+                case "read":
+                    var flags = registry.ReadFlags(active);
+                    // 54BA67..54BA78 return the last two bytes in reverse parameter order.
+                    int[] values = flags is { } f ? [f.IsSynced ? 1 : 0, f.LegCastResults ? 1 : 0,
+                        f.FootIkEnable ? 1 : 0] : [2, 2, 2];
+                    if (!values.SequenceEqual(row.GetProperty("result").Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Foot flags {step}: {flags}.");
+                    break;
+                case "lookup":
+                case "cast":
+                    hit = words[0].GetInt32() != 0;
+                    var caster = registry.Lookup(ids[0]);
+                    int? expected = row.GetProperty("slot").Deserialize<int?>();
+                    if (expected != registry.SlotIndex(ids[0]) || expected.HasValue != (caster != null))
+                        throw new InvalidDataException($"Foot slot {step}: {ids[0]}.");
+                    if (kind == "cast") caster?.Cast(new(Vector3.UnitZ*10, Vector3.UnitZ*-10, null));
+                    break;
+                default: throw new InvalidDataException(kind);
+            }
+            if (!refresh.SequenceEqual(row.GetProperty("refresh").Deserialize<uint[]>()!) ||
+                !reads.SequenceEqual(row.GetProperty("reads").Deserialize<int[]>()!) ||
+                registry.Registered != row.GetProperty("active").GetInt32() ||
+                registry.PreserveZ(owner) != (row.GetProperty("preserve").Deserialize<int?>() is int z ? z != 0 : (bool?)null))
+                throw new InvalidDataException($"Foot registration {step}: {kind}, {registry.Registered}, {registry.PreserveZ(owner)}.");
+            var slots = row.GetProperty("slots");
+            if (registry.Capacity != slots.GetArrayLength()) throw new InvalidDataException($"Foot storage {step}.");
+            for (int i = 0; i < registry.Capacity; i++)
+            {
+                var s = slots[i];
+                FootRaySlot target = new(s[0].Deserialize<uint?>(), s[1].GetInt32() != 0,
+                    new(s[2].GetInt32() != 0, s[3].GetInt32() != 0, s[4].GetInt32() != 0));
+                if (registry[i] != target)
+                    throw new InvalidDataException($"Foot registry {step}:{i}: {registry[i]} vs {target}.");
+                check("54AC90 caster slots", registry[i].Handle ?? 0, target.Handle ?? 0, 0);
+            }
+            step++;
+        }
+    }
 
     private static FootRayScene RayScene(JsonElement row, Action<int, FootRay> visit)
     {

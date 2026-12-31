@@ -1,7 +1,7 @@
 """1.7.104 BGSFootIkRaycastInterfaceDB and CachedRaycastData on NPC proxies."""
 from contextlib import contextmanager, ExitStack
 import struct
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_PROT_WRITE
 from unicorn import x86_const as x
 from native_tracks import CHARACTER
 
@@ -65,7 +65,7 @@ def provider(native, characters=(CHARACTER,)):
             rcx = u.reg_read(x.UC_X86_REG_RCX)
             rdx = u.reg_read(x.UC_X86_REG_RDX)
             if r == 0x54b2ad:
-                assert read(rcx, "I")[0] == 42
+                assert read(rcx, "I")[0] in (42, 43)
                 put(actor+0x28, "I", 2)
                 put(rdx, "Q", 0 if current.get("source") == "missing" else actor)
             elif r in (0x1096df3, 0x1054529):
@@ -229,3 +229,173 @@ def casts(native, cases=scene):
                        latched=read(cached+0x30, "B")[0])
             if k%4 == 3:
                 native.call(0x54b530, cached)
+
+
+def registry(native):
+    """Run the real database constructor, registration, lookup, reset and
+    removal with two reference handles. Each manager may have several graphs."""
+    u, put, base = native.u, native.movement.put, native.base
+    with ExitStack() as stack:
+        prepare, _, _, read = stack.enter_context(provider(native))
+        arena = read(base+0x325bb88, "Q")[0]
+        actor, stub, tables = arena+0x400, arena+0x300, arena+0x5000
+        manager, array, out = arena+0x5400, arena+0x5600, arena+0x5900
+        db = base+0x32047e0
+        for r in (0x369a000, 0xcde000):
+            page = base+r
+            if not any(lo <= page <= hi for lo, hi, _ in u.mem_regions()):
+                u.mem_map(page, 4096)
+                stack.callback(u.mem_unmap, page, 4096)
+                if r == 0x369a000:
+                    put(page+0xc98, "I", 2)
+        assert read(base+0x369ac98, "I")[0] == 2 and not read(base+0x369a278, "I")[0]
+        for page in (base+0x31df000, base+0x325b000):
+            old = next(p for lo, hi, p in u.mem_regions() if lo <= page <= hi)
+            stack.callback(u.mem_protect, page, 4096, old)
+            u.mem_protect(page, 4096, old | UC_PROT_WRITE)
+        stack.callback(put, base+0x31df418, "Q", read(base+0x31df418, "Q")[0])
+        put(base+0x31df418, "Q", 0)
+        stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE, arena+0x6000)
+        put(arena+0x6058, "Q", arena+0x6100)
+        put(arena+0x6100, "Q", arena+0x6200)
+        put(actor+0x38, "Q", tables)
+        put(actor+0x28, "I", 2)
+        put(tables+0x10, "Q", stub+64)
+        put(tables+0x90, "Q", stub+80)
+        put(manager+0x40, "I4xQ", 72, array)
+        put(manager+8, "I", 2)
+        put(out+16, "Q", manager)
+        u.mem_write(stub+64, b"\xc3")
+        u.mem_write(stub+80, b"\xc3")
+        heap = 0x1e10000
+        u.mem_map(heap, 0x10000)
+        stack.callback(u.mem_unmap, heap, 0x10000)
+        cursor = heap
+        allocations = {}
+        reads, refreshes = [], []
+
+        def service(u, at, size, _):
+            nonlocal cursor
+            rcx = u.reg_read(x.UC_X86_REG_RCX)
+            rdx = u.reg_read(x.UC_X86_REG_RDX)
+            result = 0
+            if at == base+0xcde250:
+                assert 0 < rdx <= 11200 and cursor+rdx <= heap+0x10000
+                allocations[cursor] = rdx
+                result = cursor
+                cursor += (rdx+15) & ~15
+            elif at == base+0xcde6a0:
+                del allocations[rdx]
+            elif at == base+0x17e640:
+                assert rdx == actor
+                put(rcx, "I", handle)
+                result = rcx
+            elif at == base+0x54b280:
+                refreshes.append(read(rdx, "I")[0])
+                return
+            elif at == stub+64:
+                assert rcx == actor+0x38
+                if attached:
+                    put(manager+8, "I", read(manager+8, "I")[0]+1)
+                    put(rdx, "Q", manager)
+                    result = 1
+            else:
+                assert rcx == actor+0x38
+                key = (rdx-base-0x32047c0)//8
+                reads.append(key)
+                if words[key] is not None:
+                    put(u.reg_read(x.UC_X86_REG_R8), "B", words[key])
+                    result = 1
+            u.reg_write(x.UC_X86_REG_RAX, result)
+            u.reg_write(x.UC_X86_REG_RIP, stub+14)
+
+        for at in (stub+64, stub+80, base+0x17e640, base+0x54b280, base+0xcde250, base+0xcde6a0):
+            hook = u.hook_add(UC_HOOK_CODE, service, begin=at, end=at)
+            stack.callback(u.hook_del, hook)
+        native.call(0x54a6e0)
+        assert read(base+0x325bb88, "Q")[0] == db
+        assert read(db+0x1c, "I")[0] == 64 and read(db+0x50, "I")[0] == 50
+        graphs = [0x1e30000+0x300*i for i in range(72)]
+        for kind, handle, ids, words, attached in registration_steps():
+            reads.clear()
+            refreshes.clear()
+            put(manager+0x50, "I", len(ids))
+            for j, index in enumerate(ids):
+                put(array+8*j, "Q", 0 if index < 0 else graphs[index])
+            extra = {}
+            if kind in ("register", "dirty", "write", "read"):
+                if kind == "read":
+                    put(out, "3B", 2, 2, 2)
+                    put(native.stack+40, "Q", out+2)
+                    native.call(0x54a9f0, db, actor, out, out+1)
+                    extra["result"] = read(out, "3B")
+                else:
+                    native.call({"register": 0x54a2a0, "dirty": 0x54a560, "write": 0x54a860}[kind],
+                                db, actor, limit=500000)
+            elif kind == "remove":
+                native.call(0x54a420, db, out+16, limit=500000)
+            elif kind == "clear":
+                native.call(0x54aba0, db)
+            elif kind in ("lookup", "cast"):
+                native.call(0x54ac90, db, graphs[ids[0]]+0xc0)
+                caster = u.reg_read(x.UC_X86_REG_RAX)
+                extra["slot"] = (caster-read(db+0x40, "Q")[0])//56 if caster else None
+                if kind == "cast" and caster:
+                    prepare(dict(scene(0), race=0x20000, worldHit=(.5, (0, 0, 1)) if words[0] else None))
+                    put(out+64, "8f", 0, 0, 10, 0, 0, 0, -10, 0)
+                    put(native.stack+40, "QQ", out+112, out+128)
+                    native.call(0x54af00, caster, out+96, out+64, out+80)
+                    assert read(out+96, "B")[0] == words[0]
+            else:
+                raise ValueError(kind)
+            count = read(db+0x50, "I")[0]
+            slots = read(db+0x40, "Q")[0]
+            assert read(manager+8, "I")[0] == 2
+            put(out, "B", 2)
+            native.call(0x54abe0, db, actor, out)
+            found = u.reg_read(x.UC_X86_REG_AL)
+            assert found or read(out, "B")[0] == 2
+            def slot(i):
+                owner, dirty, free, *flags = read(slots+56*i+8, "I33x5B")
+                return [None if free else owner, dirty, *flags]
+
+            yield dict(kind=kind, handle=handle, ids=ids, words=words, attached=attached,
+                       active=read(db+0x1c, "I")[0]-read(db+0x20, "I")[0],
+                       slots=[slot(i) for i in range(count)],
+                       preserve=read(out, "B")[0] if found else None, reads=reads.copy(),
+                       refresh=refreshes.copy(), **extra)
+
+
+def registration_steps():
+    def op(name, ids=(), handle=42, flags=(0, 0, 0), attached=True):
+        return name, handle, ids, flags, attached
+    yield op("register", [0, -1, 1], attached=False)
+    yield op("lookup", [0])
+    yield op("register", [0, -1, 1, 0, 2])
+    yield op("register", [0, 2], 43)
+    yield op("write", [0, 1], flags=(1, 1, 1))
+    yield op("cast", [1], flags=(1, 0, 0))
+    yield op("lookup", [0])
+    yield op("cast", [0])
+    yield op("read", [1, 0])
+    yield op("read", [0, 1])
+    yield op("dirty", [0, 2])
+    yield op("lookup", [0])
+    yield op("remove", [1, 2])
+    yield op("clear")
+    yield op("register", [3], 43)
+    yield op("lookup", [3], 43)
+    yield op("read", [3], 43)
+    yield op("write", [0, 3], flags=(1, 0, 1))
+    yield op("register", list(range(4, 72)))
+    for i in range(71, 3, -1):
+        yield op("lookup", [i])
+    import random
+    rnd = random.Random(32742)
+    for i in range(512):
+        name = rnd.choice(("cast", "lookup", "register", "remove", "write", "read", "dirty", "clear"))
+        count = 1 if name in ("cast", "lookup") else rnd.randrange(1, 7)
+        ids = [rnd.randrange(72) for _ in range(count)]
+        words = [rnd.choice((0, 1, None)) for _ in range(3)] if name == "write" else [i%2, 0, 0]
+        yield op(name, ids, 42+i%2, words, i%11 != 0)
