@@ -2496,6 +2496,7 @@ when `/tmp` is a RAM filesystem.
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
+| `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
@@ -2754,7 +2755,7 @@ before suppression: 194 of 1,035 were not delivered. The fixture compares
 both FIFO passes as well as the raw results, ordered writes and final words.
 These are isolated graph tests, not playback of the original owning graphs.
 
-`MachinePlayer` follows the single-character path in 58510. Each pass takes
+`MachinePlayer.Step` follows the single-character path in 58510. Each pass takes
 the queue length once. Events generated during the first pass wait until the
 second, ahead of the clip triggers and machine notifications from update.
 Events produced during the second wait until the next step. The graph fixture
@@ -2763,7 +2764,25 @@ animation bindings. It executes native control construction, triggering, cuts,
 active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. The separate
-game-side drain at `BCCF26` (up to five passes) is outside the fixture.
+game-side drain at `BCCF26` has its own [wrapper fixture](native_pump.py).
+
+`MachinePlayer.StepWrapper` follows the synchronous `BCEDB0` branch. It
+updates the active graph **before** dispatching any queued notifications.
+`BCCEA0` then runs up to five nonempty FIFO passes. Each pass sees the
+membership left by the preceding one. `WrapperPasses` retains batch
+boundaries, `After` flattens them in order and `DiscardedEvents` contains
+the tail cleared by `BCCF69`. Generation sees the final active state.
+The change notification emitted on the next update is distinct from the
+entry and exit events consumed in the current pump.
+
+Use `DirectHorizon.Deadline()` before `GraphCadence.Step`, and call
+`StepWrapper` only inside the generation callback, including on a forced
+zero-second update. This path supports direct unbound clip states and
+cuts. The fixture runs the live graph update, state machine, controls,
+trigger dispatch, pose generation and interpolation with one bone, an
+identity world frame and no event export to a manager. It does not supply
+external events. The generated track for a moving character must still
+use an absolute world frame.
 
 `native_nested.linked_vectors` installs two prelinked graphs with separate
 event maps. Half also use permuted variable maps and changing playback

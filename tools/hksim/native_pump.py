@@ -1,0 +1,117 @@
+"""Synchronous wrapper event pump with a live state machine (1.7.104)."""
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import graph_steps, SM, QUEUE
+from native_tracks import Tracks, IDENTITY, CHARACTER, transform
+
+
+def schedule(native, distance, dt, trigger, cycle, forced):
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1850000
+    u.mem_map(arena, 0x9000)
+    graph = 0x131000
+    wrapper, setup, skeleton, frame, node, viewer, world, pose, stub = (
+        arena+i for i in (0, 0x300, 0x400, 0x500, 0x600, 0x800, 0x900, 0xa00, 0xf00))
+    first, second, temp, tls = (arena+i for i in (0x1000, 0x2000, 0x3000, 0x6000))
+    gs = u.reg_read(x.UC_X86_REG_GS_BASE)
+    u.mem_map(base+0x369a000, 4096)
+    u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+    put(tls+0x58, "Q", tls+0x100)
+    put(tls+0x100, "Q", tls+0x200)
+    u.mem_write(stub, b"\xc3")
+    tracks = Tracks(native, [IDENTITY])
+    passes, steps, events, discarded, updates = [], [], [], [], []
+
+    def get(at, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    def service(u, at, size, _):
+        r = at-base
+        if r == 0xacd4b0:
+            passes.append([])
+        elif r == 0xaf2940:
+            passes[-1].append(get(u.reg_read(x.UC_X86_REG_R8), "i")[0])
+        elif r == 0xae8210:
+            steps.append((u.reg_read(x.UC_X86_REG_RCX)-0x13c010)//0x210)
+        elif r == 0xacbc60:
+            updates.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0])
+        elif r == 0xbccf69:
+            head, _, count = get(QUEUE+12, "III")
+            discarded.extend(get(QUEUE+64+24*((head+i) % 128), "i")[0] for i in range(count))
+        else:
+            if r == 0xbd72c0:
+                tracks.output(temp, [IDENTITY]*3)
+                put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, 0)
+            elif r == 0xbda400:
+                events.append(get(u.reg_read(x.UC_X86_REG_RDX), "12f"))
+            u.reg_write(x.UC_X86_REG_RIP, stub)
+
+    hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r) for r in
+             (0xacd4b0, 0xaf2940, 0xae8210, 0xacbc60, 0xbccf69, 0xbd72c0, 0xbd9090, 0xbda400)]
+    try:
+        graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4)
+        if cycle:
+            for i in range(4):
+                put(0x139000+(i+1)*0x500+80, "i", 20+i)
+            put(0x139a00+24, "I", 1)
+        u.mem_write(wrapper+0xc0, bytes(u.mem_read(CHARACTER, 0xa0)))
+        put(wrapper+0xe2, "h", -1)
+        put(wrapper+0x110, "Q", setup)
+        put(setup+0x20, "Q", skeleton)
+        put(setup+0x40, "Q", arena+0xb00)
+        put(arena+0xba8, "f", 1)
+        put(skeleton+0x30, "I", 1)
+        put(skeleton+0x38, "Q", CHARACTER+0x200)
+        put(wrapper+0x148, "QQ", world, pose)
+        put(wrapper+0x160, "Q8xI", arena+0x8000, 1)
+        put(wrapper+0x218, "Q", node)
+        put(wrapper+0x220, "QQ", first, second)
+        put(node+0x78, "f", 1)
+        put(node+0xa0, "f", distance)
+        put(node+0xf0, "f", 80)
+        put(frame+0x18, "Q", viewer)
+        put(frame+0x28, "HBBB", 1, 0, 1, 1)
+        put(world, "12f", *IDENTITY)
+        put(wrapper+0x208, "Q", graph)
+        for i in range(4):
+            data = arena+0x4000+0x100*i
+            put(0x13e100+128*i+0x20, "QII", data+128, 1, 1)
+            put(0x13e500+128*i+0x38, "QII", data, 2, 2)
+            for j in range(2):
+                put(data+48*j, "12f", *transform(i+j, 0))
+        for out in (first, second):
+            tracks.output(out, [IDENTITY]*3)
+        native.call(0xbcd150, wrapper)
+        for step in range(40):
+            passes.clear()
+            steps.clear()
+            events.clear()
+            updates.clear()
+            discarded.clear()
+            put(frame, "f", dt)
+            put(frame+0x2a, "B", forced and step in (4, 8, 15, 23, 28, 35))
+            native.call(0xbcedb0, wrapper, frame, 0, limit=300000)
+            native.call(0xbcf480, wrapper, stub+8, limit=300000)
+            state = get(SM+0x80, "i")[0]
+            assert len(events) == 1 and not get(QUEUE+20, "I")[0]
+            assert events[0] == (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+            assert len(updates) == len(steps) <= 1
+            yield dict(state=state, force=bool(get(frame+0x2a, "B")[0]),
+                       passes=passes.copy(), steps=steps.copy(), updates=updates.copy(),
+                       pose=get(pose, "12f"), discarded=discarded.copy(), local=get(0x13c010+state*0x210+0xf0, "f")[0])
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        u.mem_unmap(base+0x369a000, 4096)
+        u.mem_unmap(arena, 0x9000)
+
+
+def pump(native):
+    for distance in (0, 530, 900):
+        for dt in (.03125, 1/30, .055):
+            for trigger, cycle, forced in ((.125, False, False), (.35, False, False),
+                                            (.125, True, False), (.35, False, True)):
+                yield dict(distance=distance, dt=dt, trigger=trigger, cycle=cycle,
+                           rows=list(schedule(native, distance, dt, trigger, cycle, forced)))

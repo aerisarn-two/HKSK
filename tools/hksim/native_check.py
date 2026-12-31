@@ -427,6 +427,7 @@ class Native:
                            (0xbceee4, 0xbcc2c0), (0xbcf043, 0xbe03d0), (0xbcf207, 0xbcc2c0),
                            (0xbcf2b3, 0xbccea0), (0xbcf4fc, 0xbcb290), (0xbcf50a, 0xbcc7e0),
                            (0xbcb5ac, 0xacd1d0), (0xbcb5db, 0xbcc7e0),
+                           (0xbccf2f, 0xaf0470), (0xbccf52, 0xacd4b0),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -801,6 +802,8 @@ def collect(native, args, output):
     from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
+    from native_pump import pump
+    result["pump"] = list(pump(native))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))

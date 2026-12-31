@@ -28,6 +28,32 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void WrapperUpdatesBeforeEntryEventsAndDropsOnlyTheSixthBatch()
+    {
+        var root = Machine();
+        for (int i = 0; i < root.m_states.Count; i++)
+        {
+            var state = root.m_states[i];
+            state.m_generator.m_name = i.ToString();
+            state.m_transitions = new() { m_transitions = [new() { m_eventId = 20+i, m_toStateId = (i+1)%3 }] };
+        }
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Empty, g => new(g.m_name, rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse);
+        var entry = player.StepWrapper(.0625f);
+        Assert.Equal("0", Assert.Single(entry.ClipUpdates).Clip);
+        Assert.Equal(5, entry.WrapperPasses.Length);
+        Assert.Equal([31, 22], entry.DiscardedEvents.Select(e => e.EventId));
+        Assert.Empty(entry.Queued);
+        Assert.Equal(2, player.Runtime.Current.m_stateId);
+        var next = player.StepWrapper(0);
+        Assert.Equal(90, Assert.Single(next.After).EventId);
+        Assert.Equal("2", Assert.Single(next.ClipUpdates).Clip);
+        Assert.Equal(0, player.DirectHorizon.Local);
+    }
+
+    [Fact]
     public void DormantGlobalWinnerForcesEntryOnlyOnceAndKeepsItsOwnEffectOnATie()
     {
         var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1,

@@ -37,6 +37,9 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     int? InitiatedOnUpdate, DispatchResult[] After, int[] Queued, int PeakDepth)
 {
     public GraphEvent[] PendingEvents { get; init; } = [];
+    /// <summary>Nonempty post-update batches on the synchronous wrapper path.</summary>
+    public DispatchResult[][] WrapperPasses { get; init; } = [];
+    public GraphEvent[] DiscardedEvents { get; init; } = [];
     /// <summary>Actual update order, including children retired before the final snapshot.</summary>
     public ClipUpdate[] ClipUpdates { get; init; } = [];
     public ClipSeek[] Seeks { get; init; } = [];
@@ -137,6 +140,12 @@ public sealed class MachinePlayer
     public MachineRuntime Runtime { get; }
     public string InitialGenerator { get; }
     public PoseFrame Snapshot() => player.Snapshot().Publish(player.Rig);
+
+    /// <summary>BE03D0 input for a single direct, unbound clip.</summary>
+    public ClipHorizon DirectHorizon => player.ActiveTransitions == 0 &&
+        Runtime.Current.m_generator is hkbClipGenerator { m_variableBindingSet: null } &&
+        player.DestinationClock is { } clock ? clock.Horizon() :
+        throw new NotSupportedException("Expected one direct unbound clip.");
 
     /// <summary>Use Skyrim's modifier clone semantics by default. Set <c>cloneModifiers</c>
     /// to false only to replay an in-place graph without clone maps. Supply the
@@ -564,8 +573,25 @@ public sealed class MachinePlayer
     public MachineFrame Step(float dt, IEnumerable<int> external, float? predictionOffset = null,
         bool generateModifiers = true, IReadOnlyList<RagdollContact>? contacts = null,
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
+        => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
+
+    /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
+    /// current-pose generation. Direct clip states with cuts only; no
+    /// external event injection, linked graphs or output suppression.</summary>
+    public MachineFrame StepWrapper(float dt)
     {
-        if (!(dt > 0 && float.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
+            states.Values.Any(s => s.m_generator is not hkbClipGenerator { m_variableBindingSet: null } ||
+                s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
+            throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
+        return StepCore(dt, [], null, true, null, default, null, true);
+    }
+
+    private MachineFrame StepCore(float dt, IEnumerable<int> external, float? predictionOffset,
+        bool generateModifiers, IReadOnlyList<RagdollContact>? contacts,
+        ReadOnlySpan<BoneTransform> characterPose, IReadOnlyList<LegFeedback>? footDriver, bool wrapper)
+    {
+        if (!float.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
             throw new ArgumentException("Expected a complete local animation pose.", nameof(characterPose));
         peak = Runtime.ActiveCount;
@@ -601,7 +627,7 @@ public sealed class MachinePlayer
             ArgumentOutOfRangeException.ThrowIfNegative(id);
             queue.Enqueue(new(id));
         }
-        var before = DispatchBatch();
+        var before = wrapper ? [] : DispatchBatch();
         player.CaptureSourcePoses(characterPose);
         var entries = predictionOffset is float offset ? Collect(offset) : [];
         var effectSteps = new float[Runtime.ActiveCount];
@@ -610,9 +636,9 @@ public sealed class MachinePlayer
         updating.UnionWith(live);
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock, updateMachine: () =>
         {
-            initiated = Runtime.Update(dt, effectSteps);
+            initiated = Runtime.Update(dt, effectSteps, wrapper: wrapper);
             EnqueueNotifications();
-        });
+        }, wrapper: wrapper);
         updating.Clear();
         sharedClock = null;
         bool childInitiated = player.PendingChildren;
@@ -621,7 +647,21 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Delayed child initiation requires a stable parent.");
         Apply(initiated);
         CommitChildren();
-        var after = DispatchBatch();
+        DispatchResult[] after;
+        DispatchResult[][] passes = [];
+        GraphEvent[] discarded = [];
+        if (wrapper)
+        {
+            // BCCF26 tests the limit before each drain. Notifications
+            // appended during pass five are cleared at BCCF69.
+            List<DispatchResult[]> batches = [];
+            while (queue.Count != 0 && batches.Count < 5) batches.Add(DispatchBatch());
+            passes = batches.ToArray();
+            after = batches.SelectMany(batch => batch).ToArray();
+            discarded = queue.ToArray();
+            queue.Clear();
+        }
+        else after = DispatchBatch();
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
@@ -637,6 +677,7 @@ public sealed class MachinePlayer
             Array.ConvertAll(pending, e => e.EventId), peak)
         {
             PendingEvents = pending,
+            WrapperPasses = passes, DiscardedEvents = discarded,
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             MachineWrites = machineWrites.ToArray(),

@@ -1300,9 +1300,9 @@ public sealed class MotionPlayer
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
         bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false,
-        bool? overlaySuppressed = null)
+        bool? overlaySuppressed = null, bool wrapper = false)
     {
-        if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (!double.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
         // different deltas to its destination and the entire previous stack.
         Span<float> clipSteps = stackalloc float[layers.Count];
@@ -1481,7 +1481,7 @@ public sealed class MotionPlayer
             }
             var clip = l.Clip;
             long wraps = (l.Clock?.Cycles ?? 0) - l.BeforeCycles;
-            l.Speed = (wraps * (double)clip.PlayDuration + l.Time - l.Before) / (frameTime ?? dt);
+            l.Speed = dt == 0 ? 0 : (wraps * (double)clip.PlayDuration + l.Time - l.Before) / (frameTime ?? dt);
             if (l.Clock == null && clip.Cues.Count > 0)
             {
                 double a = Math.Floor(l.Before / clip.Duration);

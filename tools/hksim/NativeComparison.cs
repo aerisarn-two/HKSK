@@ -3863,6 +3863,73 @@ internal static class NativeComparison
         }
     }
 
+    private static void PumpCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var id = BoneTransform.Identity;
+        Skeleton rig = new() { Name = "wrapper", Bones = [new Bone("root", -1, id)] };
+        static BoneTransform Key(float x) => new(new(x, 1-x, x*.25f), Quaternion.Identity, new(1+x*.01f, 1, 1-x*.02f));
+        int index = 0;
+        foreach (var test in cases.EnumerateArray())
+        {
+            bool cycle = test.GetProperty("cycle").GetBoolean();
+            float trigger = test.GetProperty("trigger").GetSingle();
+            hkbStateMachine machine = new()
+            {
+                m_syncVariableIndex = -1, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 99 }, m_maxSimultaneousTransitions = 3,
+                m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
+                {
+                    m_stateId = i, m_enable = true, m_generator = new hkbClipGenerator { m_name = i.ToString(), m_mode = 1 },
+                    m_transitions = new() { m_transitions = [new() { m_toStateId = (i+1)%4, m_eventId = cycle ? 20+i : 1 }] },
+                    m_enterNotifyEvents = Notify(20+i), m_exitNotifyEvents = Notify(30+i)
+                }).ToArray()
+            };
+            if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+            MotionClip Resolve(hkbClipGenerator node)
+            {
+                int i = int.Parse(node.m_name);
+                return new(node.m_name, rig, new() { Duration = 1, TrackCount = 1, FrameCount = 2,
+                    FrameDuration = 1, Transforms = [Key(i), Key(i+1)] }, cues: [new("1", trigger), new("6", .0625)]);
+            }
+            MachinePlayer player = new(machine, Variables.Empty, Resolve, int.Parse);
+            GraphCadence cadence = new(id, 1);
+            GraphFrame frame = new(test.GetProperty("dt").GetSingle(), new Vector3(test.GetProperty("distance").GetSingle(), 0, 0), 80);
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                MachineFrame? update = null;
+                var p = cadence.Step(frame with { Force = row.GetProperty("force").GetBoolean() },
+                    player.DirectHorizon.Deadline(), (dt, _) =>
+                {
+                    update = player.StepWrapper(dt);
+                    return new(id, id, update.Pose.Local);
+                });
+                var steps = row.GetProperty("updates");
+                var batches = row.GetProperty("passes");
+                if (steps.GetArrayLength() != (update == null ? 0 : 1) ||
+                    (update != null && steps[0].GetSingle() != p.Update) ||
+                    player.Runtime.Current.m_stateId != row.GetProperty("state").GetInt32() ||
+                    player.DirectHorizon.Local != row.GetProperty("local").GetSingle() ||
+                    !(update?.ClipUpdates ?? []).Select(u => int.Parse(u.Clip)).SequenceEqual(row.GetProperty("steps").Deserialize<int[]>()!) ||
+                    !(update?.DiscardedEvents ?? []).Select(e => e.EventId).SequenceEqual(row.GetProperty("discarded").Deserialize<int[]>()!) ||
+                    (update?.WrapperPasses.Length ?? 0) != batches.GetArrayLength())
+                    throw new InvalidDataException($"Wrapper update {index}: {row}.");
+                for (int j = 0; j < batches.GetArrayLength(); j++)
+                {
+                    var ids = update!.WrapperPasses[j].Select(e => e.EventId).ToArray();
+                    if (!ids.SequenceEqual(batches[j].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Wrapper pass {index}:{j}: {string.Join(",", ids)} vs {batches[j]}.");
+                    for (int k = 0; k < ids.Length; k++) check("BCCF52 delivery", ids[k], batches[j][k].GetInt32(), 0);
+                }
+                var actual = p.Output.Pose.Local[0];
+                var expected = Read(row.GetProperty("pose"));
+                if (expected != actual) throw new InvalidDataException($"Wrapper local {index}: {actual} vs {expected}.");
+                check("BCF480 live pose", actual.Translation.X, expected.Translation.X, 0);
+                index++;
+            }
+        }
+    }
+
     private static void CadenceCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphCadence? graph = null;
@@ -5692,6 +5759,7 @@ internal static class NativeComparison
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
+        PumpCases(data.GetProperty("pump"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -6062,7 +6130,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 612 : 590) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 614 : 592) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
