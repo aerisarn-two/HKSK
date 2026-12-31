@@ -207,8 +207,9 @@ internal sealed class StateModifiers
             ModifierAction? actions = null;
             void Timer(float alarm, hkbEventProperty signal, bool reset)
             {
-                if (signal.m_payload != null || signal.m_id < -1)
+                if (signal.m_id < -1)
                     throw new NotSupportedException($"Unsupported timer signal on {node.m_name}.");
+                string? payload = GraphEvents.Payload(signal);
                 int threshold = Binding("alarmTimeSeconds", VariableType.VARIABLE_TYPE_REAL);
                 int repeat = node is BSTimerModifier ? Binding("resetAlarm", VariableType.VARIABLE_TYPE_BOOL) : -1;
                 float elapsed = 0;
@@ -228,7 +229,7 @@ internal sealed class StateModifiers
                         if (signal.m_id != -1)
                         {
                             raised = signal.m_id;
-                            if (!suppressed) events.Enqueue(signal.m_id);
+                            if (!suppressed) events.Enqueue(signal.m_id, payload);
                         }
                         if (repeating) elapsed -= at;
                     }
@@ -283,7 +284,7 @@ internal sealed class StateModifiers
                                 twists.Clear();
                             }
                             context.Looks.Add(sample);
-                            if (sample.Raised is int id) events.Enqueue(id);
+                            if (sample.Raised is int id) events.Enqueue(id, operation.Payload);
                         }
                         if (!publish || operation.Output < 0) return;
                         words.Set(operation.Output, operation.Outside ? 1 : 0);
@@ -540,8 +541,9 @@ internal sealed class StateModifiers
                     });
                     void Slot(int slot, bool enabled, bool value, hkbEventProperty signal)
                     {
-                        if (signal.m_payload != null || signal.m_id < -1)
+                        if (signal.m_id < -1)
                             throw new NotSupportedException($"Invalid edge event on {node.m_name}, slot {slot}.");
+                        string? payload = GraphEvents.Payload(signal);
                         int gateIndex = Binding($"bEnableEvent{slot}", VariableType.VARIABLE_TYPE_BOOL);
                         int testIndex = Binding($"bVariableToTest{slot}", VariableType.VARIABLE_TYPE_BOOL);
                         actions += (pass, _, suppressed, _) =>
@@ -552,7 +554,7 @@ internal sealed class StateModifiers
                             bool was = previous[slot - 1];
                             bool current = open && test;
                             int? raised = !was && current && signal.m_id != -1 ? signal.m_id : null;
-                            if (raised.HasValue && !suppressed) events.Enqueue(raised.Value);
+                            if (raised.HasValue && !suppressed) events.Enqueue(raised.Value, payload);
                             previous[slot - 1] = current;
                             context.Edges.Add(new(node.m_name, slot, open, test, was, current, raised, suppressed));
                         };

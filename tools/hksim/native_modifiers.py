@@ -564,6 +564,23 @@ def arm_vectors(native):
                               sync=shapes, tree=tree, modifiers=spec | dict(armOutput=len(groups)))
 
 
+def payload_vectors(native):
+    from native_edges import vectors as edges
+    from native_contacts import vectors as contacts
+    from native_look import machines as look
+    for mode, alarm, gate, reverse in itertools.product(range(4), (0, .0625, .125), (False, True), (False, True)):
+        spec = dict(alarm=alarm, event=60, slot=2, reverse=reverse, strings=["alarm", "", "repeat", "last"])
+        if gate:
+            spec["gate"] = [7, 8, True]
+        schedule = {2: [1], 4: [8, 7], 6: [1], 9: [1], 13: [8], 14: [7]}
+        frames = [(schedule.get(i, []), .0625, i % 2) for i in range(18)]
+        yield graph_steps(native, [(0, 5), (.125, 10)], frames, [0, .2, .125, .25],
+                          seconds=.25 if mode else 0, mode=mode or 1, modifiers=spec)
+    yield from edges(native, strings=True)
+    yield from contacts(native, strings=True)
+    yield from look(native, strings=True)
+
+
 def vectors(native):
     yield from arm_vectors(native)
     yield from wrapper_vectors(native)

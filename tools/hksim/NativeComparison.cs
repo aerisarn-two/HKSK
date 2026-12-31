@@ -30,6 +30,14 @@ internal static class NativeComparison
 
     private static hkbGenerator Wrap(hkbGenerator child, JsonElement spec, int index)
     {
+        hkbEventProperty Signal(int id, int? slot = null)
+        {
+            var signal = new hkbEventProperty { m_id = id };
+            if (spec.TryGetProperty("strings", out var strings) &&
+                strings[slot.HasValue ? 3*index + slot.Value : index].GetString() is string text)
+                signal.m_payload = new hkbStringEventPayload { m_data = text };
+            return signal;
+        }
         static hkbVariableBindingSet Binding(string path) => new()
         {
             m_indexOfBindingToEnable = -1,
@@ -84,7 +92,7 @@ internal static class NativeComparison
                     m_limitAngleDegrees = 45, m_onGain = .2f, m_offGain = .4f }],
                 m_limitAngleDegrees = 50+index*5, m_limitAngleThresholdDegrees = 10,
                 m_onGain = .2f, m_offGain = .3f, m_useBoneGains = bone == 4,
-                m_targetOutOfLimitEvent = new() { m_id = 70+index },
+                m_targetOutOfLimitEvent = Signal(70+index),
                 m_variableBindingSet = new()
                 {
                     m_indexOfBindingToEnable = enabled ? 4 : -1,
@@ -197,7 +205,7 @@ internal static class NativeComparison
             {
                 m_enable = true, m_name = index.ToString(),
                 m_bones = new() { m_boneIndices = indices.Deserialize<short[]>()! },
-                m_contactEvent = new() { m_id = id < 0 ? -1 : id + index }
+                m_contactEvent = Signal(id < 0 ? -1 : id + index)
             });
         }
         if (spec.TryGetProperty("edgeSlots", out var slots))
@@ -219,9 +227,9 @@ internal static class NativeComparison
             return Wrapped(new BSEventOnFalseToTrueModifier
             {
                 m_enable = true, m_name = index.ToString(), m_variableBindingSet = set,
-                m_bEnableEvent1 = true, m_EventToSend1 = new() { m_id = Id(0) },
-                m_bEnableEvent2 = slots.GetArrayLength() > 1, m_EventToSend2 = new() { m_id = Id(1) },
-                m_bEnableEvent3 = slots.GetArrayLength() > 2, m_EventToSend3 = new() { m_id = Id(2) }
+                m_bEnableEvent1 = true, m_EventToSend1 = Signal(Id(0), 0),
+                m_bEnableEvent2 = slots.GetArrayLength() > 1, m_EventToSend2 = Signal(Id(1), 1),
+                m_bEnableEvent3 = slots.GetArrayLength() > 2, m_EventToSend3 = Signal(Id(2), 2)
             });
         }
         if (spec.TryGetProperty("counter", out var counter))
@@ -276,10 +284,10 @@ internal static class NativeComparison
         if (spec.TryGetProperty("latch", out var only) && only.GetBoolean()) return Wrapped(latch);
         hkbModifier timer = index == 0 ? new hkbTimerModifier
         {
-            m_alarmTimeSeconds = at, m_alarmEvent = new() { m_id = signal }
+            m_alarmTimeSeconds = at, m_alarmEvent = Signal(signal)
         } : new BSTimerModifier
         {
-            m_alarmTimeSeconds = at, m_alarmEvent = new() { m_id = signal },
+            m_alarmTimeSeconds = at, m_alarmEvent = Signal(signal),
             m_variableBindingSet = Binding("resetAlarm")
         };
         timer.m_enable = true;
@@ -542,6 +550,7 @@ internal static class NativeComparison
             bool container = wrapped && spec.TryGetProperty("container", out _);
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
             bool stanceCounter = signals && spec.TryGetProperty("stance", out _);
+            bool modifierStrings = wrapped && spec.TryGetProperty("strings", out _);
             bool edges = wrapped && spec.TryGetProperty("edgeSlots", out _);
             bool contacts = wrapped && spec.TryGetProperty("contactBones", out _);
             bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
@@ -1139,9 +1148,10 @@ internal static class NativeComparison
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
                 bool after = result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!);
-                if (notifications || linkedNotifications || stanceCounter)
+                if (notifications || linkedNotifications || stanceCounter || modifierStrings)
                 {
-                    var observed = linkedNotifications ? row[14][5] : stanceCounter ? row[13][4] : row[13];
+                    var observed = linkedNotifications ? row[14][5] : stanceCounter ? row[13][4] :
+                        modifierStrings ? row[13][row[13].GetArrayLength()-1] : row[13];
                     var delivered = result.Before.Concat(result.After).SelectMany(e =>
                         Enumerable.Repeat(e.Payload, (e.SkippedRoot ? 0 : 1) + (e.Child.HasValue ? 1 : 0))).ToArray();
                     if (!delivered.SequenceEqual(observed[0].Deserialize<string?[]>()!) ||
@@ -1149,6 +1159,8 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Notification step {i}: native {observed}, managed " +
                             JsonSerializer.Serialize(new { delivered, result.PendingEvents }));
                     check(linkedNotifications ? "AF2940 linked payloads" : stanceCounter ? "BB71B8 counter and exit payloads" :
+                        modifierStrings ? (look ? "BBEF36 look payloads" : contacts ? "BB2433 contact payloads" :
+                            edges ? "BB7A6E edge payloads" : "B1908D alarm payloads") :
                         "AF2940 notification payloads", delivered.Length,
                         observed[0].GetArrayLength(), 0);
                 }
@@ -3480,6 +3492,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("modifierPayloads"), rig, Check);
         Graphs(data.GetProperty("machineBranches"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
         Graphs(data.GetProperty("machineContainers"), rig, Check);
@@ -4411,7 +4424,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 470 : 448) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 474 : 452) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -155,7 +155,8 @@ Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
 `pending` alongside the clip crossings. `activated` and `deactivated`
 include even the clips that entered and left within a single frame.
-State notifications, authored clip triggers, counter sends and modifier exits retain
+State notifications, authored clip triggers, timers, rising edges, counters,
+modifier exits, ragdoll contacts and look-at limit events retain
 `hkbStringEventPayload` through both passes. `payload` on a crossing or
 delivery distinguishes no payload (`null`) from an empty string (`""`).
 `pendingEvents` preserves the FIFO records for the next step; `queued`
@@ -595,7 +596,7 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   Points reach the listeners registered before the first event pass and
   expire after the step. The output lists registered **body IDs**, the
   hit latch, the local event request and its suppression. Only cloned,
-  fixed-enabled listeners with fixed indices and no payload are supported.
+  fixed-enabled listeners with fixed indices and optional string payloads are supported.
   This assumes synchronous registration, not a live scene or physics pump.
 * `machine.writes` shows graph BOOL writes from `bIsActive0` through
   `bIsActive4`, including initial activation on row zero. A later modifier
@@ -1466,6 +1467,7 @@ when `/tmp` is a RAM filesystem.
 | 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 64 in-place controls and 99 cloned stock list bindings, 1,956 steps, 2,484 remapped copies and 2,106 lifecycle calls exact. |
 | 63207 `BB7020`, 63209 `BB7090`, 63210 `BB70C0`, 63213 `BB72F0`, 63218 `BB75C0` | [Counter and exit events](native_signals.py) with `--stock`: 324 sequences, 4,968 exact steps, 1,128 initial thresholds, 5,042 matching events, 1,943 counter sends and 838 exit sends. |
 | `B1F43E`, `B1F453`, `BB71B8`, `BB7673`, `AF2940` | 144 additional schedules, 4,608 exact steps, 1,104 INT32-to-BOOL copies, 28,793 ordered deliveries (5,123 counter strings, 666 exit strings) and 464 pending records. |
+| `B1908D`, `BBBE11`, `BB7A6E`/`BB7B4A`/`BB7C35`, `BB2433`, `BBEF36` | [Modifier payloads](native_modifiers.py): 48 timer, 72 rising-edge, 36 contact and 64 look-at schedules. 4,180 exact steps, 8,353 deliveries (1,722 strings) and 960 pending records. Includes equal event IDs with different strings in different slots. All 400 look-at strings enter the FIFO during generation and wait for the next step. |
 | 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
 | 63306 `BBBA20` → 63823 `BDD870` → 63831 `BDDEC0` | [Speed sampler](native_speed.py): 233 synthetic queries; `--stock` adds 40,410 across 49 projects. Compared as raw float bits. |
 | 58510 → 59311 → 63306, 65237 | 136 schedules, 2,640 steps, 2,942 sampler updates and 4,446 ordered graph writes including activation. 380 ladder playing entries, maximum weight error 5.97e−8. |

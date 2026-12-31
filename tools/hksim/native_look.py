@@ -190,7 +190,7 @@ class LookProbe(DampingProbe):
         return [*result, struct.unpack("<4f", self.native.u.mem_read(JOB+256+192, 16))]
 
 
-def machines(native):
+def machines(native, *, strings=False):
     native.u.mem_map(JOB, 4096)
     Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
     for clone, outside, enabled, fade, gated, mode in itertools.product(
@@ -199,6 +199,8 @@ def machines(native):
             continue
         bone = (-1, 0, 3, 4)[int(outside)*2+int(gated)]
         spec = dict(look=outside, clone=clone, enableLeaf=enabled, bone=bone)
+        if strings:
+            spec["strings"] = ["outside", "", "turn", "head"]
         if gated:
             spec["gate"] = [7, 8, True]
         events = {3: [1], 5: [1], 7: [8], 9: [7], 12: [1], 17: [1]}

@@ -17,14 +17,16 @@ internal sealed class LookRuntime
     private LookAt? solver;
     private float delta;
     public int Output { get; }
+    public string? Payload { get; }
     public bool Outside => solver?.Outside == true;
 
     public LookRuntime(BSLookAtModifier saved, Skeleton rig, Variables words,
         Func<string, VariableType, int> bind)
     {
         this.rig = rig;
-        if (saved.m_targetOutOfLimitEvent.m_payload != null || saved.m_targetOutOfLimitEvent.m_id < -1)
+        if (saved.m_targetOutOfLimitEvent.m_id < -1)
             throw new NotSupportedException($"Unsupported look-at event on {saved.m_name}.");
+        Payload = GraphEvents.Payload(saved.m_targetOutOfLimitEvent);
         copy = new()
         {
             m_name = saved.m_name, m_targetOutOfLimitEvent = saved.m_targetOutOfLimitEvent,

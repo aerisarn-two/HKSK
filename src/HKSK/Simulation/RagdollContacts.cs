@@ -33,10 +33,11 @@ internal sealed class RagdollContacts
     public ModifierAction Bind(BSRagdollContactListenerModifier node, GraphEvents events)
     {
         var signal = node.m_contactEvent;
-        if (map == null || signal.m_id < -1 || signal.m_payload != null ||
+        if (map == null || signal.m_id < -1 ||
             node.m_bones?.m_variableBindingSet?.m_bindings.Count > 0 ||
             node.m_bones?.m_boneIndices.Any(i => (uint)i >= map.Length) == true)
-            throw new NotSupportedException($"Expected a body map, fixed listener bones and a payload-free event on {node.m_name}.");
+            throw new NotSupportedException($"Expected a body map, fixed listener bones and a valid event on {node.m_name}.");
+        string? payload = GraphEvents.Payload(signal);
         // BB25D9 resolves the body map in list order, skipping missing bodies.
         var listener = new Listener((node.m_bones?.m_boneIndices ?? [])
             .Select(i => map[i]).Where(i => i >= 0).ToArray());
@@ -52,7 +53,7 @@ internal sealed class RagdollContacts
             {
                 // BB2370 coalesces all callbacks since the previous update.
                 int? raised = listener.Hit && signal.m_id != -1 ? signal.m_id : null;
-                if (!suppressed && raised.HasValue) events.Enqueue(raised.Value);
+                if (!suppressed && raised.HasValue) events.Enqueue(raised.Value, payload);
                 Updates.Add(new(node.m_name, listener.Bodies, listener.Hit, raised, suppressed));
                 listener.Hit = false;
             }

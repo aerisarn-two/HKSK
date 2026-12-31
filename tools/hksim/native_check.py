@@ -693,7 +693,8 @@ def collect(native, args, output):
     result["clips"].extend(native_sparse.interleaved(native))
     write_groups(output, result, ("graphs",))
     result["machineTrees"] = list(tree_machine_vectors(native))
-    from native_modifiers import vectors as modifiers
+    from native_modifiers import vectors as modifiers, payload_vectors
+    result["modifierPayloads"] = list(payload_vectors(native))
     result["machineModifiers"] = list(modifiers(native))
     from native_modifiers import latch_vectors
     result["machineModifiers"].extend(latch_vectors(native))

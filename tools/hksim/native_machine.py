@@ -389,6 +389,19 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if overlays:
         from native_sparse import EffectProbe
         probe = EffectProbe(tracks, graph, clips, overlays)
+    strings = None
+    if modifiers and "strings" in modifiers:
+        # Inspect the saved event properties before the scheduler clones any
+        # modifier. Keep the fixture's IDs, including repeated slots.
+        if "alarm" in modifiers:
+            slots = [node+88 for node in probe.timers]
+        else:
+            offsets = (88, 112, 136) if "edgeSlots" in modifiers else (168,) if "look" in modifiers else (88,)
+            slots = [node+offset for node in probe.names for offset in offsets]
+        values = [(struct.unpack("<i", u.mem_read(slot, 4))[0], text)
+                  for slot, text in zip(slots, modifiers["strings"], strict=True)]
+        strings = NotificationProbe(native, values)
+        strings.install_slots(slots)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         if direct:
@@ -401,7 +414,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     put(CONTEXT + 8, "Q", 0)
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                             probe if modifiers or nested or overlays or payloads else None,
-                            trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4)
+                            trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4,
+                            strings=strings)
     if bound_effect:
         u.hook_del(hook)
     if payloads:
@@ -547,7 +561,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
 
 
 def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False,
-                   bound_effect=False, collect=False):
+                   bound_effect=False, collect=False, strings=None):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -578,6 +592,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
     for events, dt, *inputs in frames:
+        if strings:
+            strings.begin()
         if probe:
             probe.begin(*inputs)
         if words:
@@ -636,6 +652,9 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
         if probe:
             row.append(probe.snapshot())
+            if strings:
+                # Generation (look-at) can append after both FIFO passes.
+                row[-1].append(strings.snapshot())
             if getattr(probe, "generates_events", False):
                 head, count = word(QUEUE+12), word(QUEUE+20)
                 row[3] = [word(QUEUE+64+((head+i) % 128)*24) for i in range(count)]
@@ -657,6 +676,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         u.hook_del(hook)
     if probe:
         probe.close()
+    if strings:
+        strings.close()
     return dict(rows=rows)
 
 

@@ -149,11 +149,13 @@ def saved(archive):
                 yield path, bones, event, mapping
 
 
-def vectors(native, archive=None):
+def vectors(native, archive=None, *, strings=False):
     native.u.mem_map(ARENA, 0x10000)
     try:
         for gate, mode, event in itertools.product((None, True, False), range(4), (40, -1, 1)):
             spec = dict(contactBones=[0, 2, 4, 5], contactEvent=event, bodyMap=[3, 0, 1, 3, -1, 2], clone=True)
+            if strings:
+                spec["strings"] = ["paw", "", "chest", None]
             if gate is not None:
                 spec["gate"] = [7, 8, gate]
             contact = (0, -1, -.125)

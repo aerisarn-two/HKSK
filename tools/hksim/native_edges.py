@@ -135,11 +135,15 @@ def stock_slots(archive):
                            path=path, sources=sources)
 
 
-def vectors(native, archive=None):
+def vectors(native, archive=None, *, strings=False):
     for clone, gate, dynamic, enable, fade, slots in itertools.product(
             (False, True), (None, True, False), (False, True), (False, True),
             (0, 1, 2, 3), ([40, 41, 42], [40, -1, 40], [1, 41, -1])):
         spec = dict(edgeSlots=slots, clone=clone, dynamic=dynamic, enableLeaf=enable, initial=[1]*7)
+        if strings:
+            if not dynamic or not enable:
+                continue
+            spec["strings"] = [s for i in range(4) for s in (f"first{i}", "", f"last{i}")]
         if gate is not None:
             spec["gate"] = [7, 8, gate]
         schedule = {0: [7], 2: [8, 7], 4: [1, 7], 6: [1, 7], 8: [8], 9: [7], 14: [1, 7]}

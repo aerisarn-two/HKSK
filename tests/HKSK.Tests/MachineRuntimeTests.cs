@@ -2142,7 +2142,8 @@ public sealed class MachineRuntimeTests
             m_name = "gaze", m_enable = true, m_lookAtTarget = true,
             m_bones = [new() { m_index = 0, m_enabled = true, m_fwdAxisLS = Vector4.UnitY, m_limitAngleDegrees = 90 }],
             m_limitAngleDegrees = 50, m_limitAngleThresholdDegrees = 20,
-            m_onGain = 1, m_offGain = 1, m_targetOutOfLimitEvent = new() { m_id = 42 },
+            m_onGain = 1, m_offGain = 1, m_targetOutOfLimitEvent = new()
+                { m_id = 42, m_payload = new hkbStringEventPayload { m_data = "turn" } },
             m_variableBindingSet = new()
             {
                 m_indexOfBindingToEnable = -1,
@@ -2180,11 +2181,11 @@ public sealed class MachineRuntimeTests
         Assert.False(words.Bool(1));
         var outside = player.Step(1f / 30, []);
         Assert.True(words.Bool(1));
-        Assert.Contains(42, outside.Queued);
+        Assert.Contains(new GraphEvent(42, "turn"), outside.PendingEvents);
         Assert.DoesNotContain(outside.After, e => e.EventId == 42);
         words.SetVector(0, new(2, 1, 0, 0));
         var band = player.Step(1f / 30, []);
-        Assert.Contains(band.Before, e => e.EventId == 42);
+        Assert.Contains(band.Before, e => e.EventId == 42 && e.Payload == "turn");
         Assert.True(Assert.Single(band.Looks).Outside);
         Assert.DoesNotContain(42, band.Queued);
         words.SetVector(0, Vector4.UnitY);
