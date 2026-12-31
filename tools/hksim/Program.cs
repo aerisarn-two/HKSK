@@ -299,10 +299,10 @@ try
     for (int phase = 0; phase < plan.Phases; phase++)
     for (int target = 0; target < plan.DestinationPhases; target++)
     {
-        double? initialTime = plan.Phases == 1 ? plan.InitialTime : phase * first.Duration / plan.Phases;
-        double start = initialTime ?? (nativeClocks && (first.CropStart != 0 || first.CropEnd != 0)
-            ? new ClipClock(first).Local : first.Start);
-        double? entry = plan.DestinationPhases == 1 ? null : target * clips[changes[0].To].Duration / plan.DestinationPhases;
+        static double Phase(MotionClip c, int i, int count) => c.CropStart + i * (double)c.PlayDuration / count;
+        double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(first, phase, plan.Phases);
+        double start = initialTime ?? (nativeClocks && first.Cropped ? new ClipClock(first).Local : first.Start);
+        double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
             : new MotionPlayer(first, initialTime, capacity, nativeClocks)

@@ -129,6 +129,7 @@ public sealed class MotionPlayer
             SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
+        public long BeforeCycles;
         public float Start = (float)(clip?.Start ?? 0);
         public float? Fraction;
         public BlenderBindings? Inputs;
@@ -407,8 +408,8 @@ public sealed class MotionPlayer
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
         if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
-        if (clip.Cropped && (!nativeClocks || inputs != null))
-            throw new NotSupportedException($"Cropped controls require fixed native clocks: {clip.Name}.");
+        if (clip.Cropped && !nativeClocks)
+            throw new NotSupportedException($"Cropped controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
@@ -416,7 +417,7 @@ public sealed class MotionPlayer
             {
                 layer.CopyInputs();
                 start ??= layer.Fraction is float fraction ? ClipClock.ControlledStart(clip, fraction)
-                    : layer.Start == clip.AssetDuration ? 0 : layer.Start;
+                    : ClipClock.FreshStart(clip, layer.Start);
             }
             layer.Clock = new(clip, start);
             layer.Time = layer.Clock.Local;
@@ -497,8 +498,6 @@ public sealed class MotionPlayer
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
         if (fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
             throw new NotSupportedException("Sparse normal clips require isolated playback or a cut.");
-        if (destination.Cropped && fade is { StartFraction: not 0 })
-            throw new NotSupportedException("Cropped destinations require a zero start fraction.");
         if (inputs != null && fade is { StartFraction: not 0 })
             throw new NotSupportedException("Bound destinations require a zero start fraction.");
         if (markers != null && fade?.Timing != Timing.Markers)
@@ -526,7 +525,7 @@ public sealed class MotionPlayer
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
             previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds);
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, true);
-            previous.Time = previous.Clock.Cycles * destination.Duration + previous.Clock.Local;
+            previous.Time = previous.Clock.Local;
             return;
         }
         if (entry == null && fade.StartFraction != 0)
@@ -554,7 +553,7 @@ public sealed class MotionPlayer
                 throw new NotSupportedException("Sync requires two cyclic clips.");
             IEnumerable<SyncPoint> Points(MotionClip c) => fade.Timing == Timing.Markers
                 ? c.Points.Where(p => markers == null || markers.Contains(p.Name)) : [];
-            var link = new PhaseMap(previous.Clip.Duration, Points(previous.Clip), destination.Duration, Points(destination));
+            var link = new PhaseMap(previous.Clip.PlayDuration, Points(previous.Clip), destination.PlayDuration, Points(destination));
             if (markers != null && link.Shared.Count != markers.Count)
                 throw new ArgumentException("Expected distinct markers present in both clips.");
             if (nativeClocks)
@@ -656,7 +655,7 @@ public sealed class MotionPlayer
             {
                 if (!a.Loop || !b.Loop || a.Rate < .001 || b.Rate < .001)
                     throw new NotSupportedException("Expected cyclic leaves with positive sync rates.");
-                _ = new PhaseMap(a.Duration, a.Points, b.Duration, b.Points);
+                _ = new PhaseMap(a.PlayDuration, a.Points, b.PlayDuration, b.Points);
             }
         to.Sync = new();
     }
@@ -1013,9 +1012,10 @@ public sealed class MotionPlayer
                 // AD0EA0 has already mapped the delta with the previous
                 // publication. The local advance consumes this pass's inputs.
                 layer.CopyInputs();
+                layer.BeforeCycles = clock.Cycles;
                 if (layer.Fraction is float fraction) clock.SetFraction(fraction, events);
                 else clock.Advance(step, (float)layer.Rate, events);
-                layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
+                layer.Time = clock.Local;
             }
             if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);
             layer.OwnModifiers?.Run(ModifierPass.Update, suppressed[i]);
@@ -1054,7 +1054,8 @@ public sealed class MotionPlayer
                 continue;
             }
             var clip = l.Clip;
-            l.Speed = (l.Time - l.Before) / (frameTime ?? dt);
+            long wraps = (l.Clock?.Cycles ?? 0) - l.BeforeCycles;
+            l.Speed = (wraps * (double)clip.PlayDuration + l.Time - l.Before) / (frameTime ?? dt);
             if (l.Clock == null && clip.Cues.Count > 0)
             {
                 double a = Math.Floor(l.Before / clip.Duration);
@@ -1068,7 +1069,8 @@ public sealed class MotionPlayer
                         if (t > l.Before && t <= l.Time) events.Add(new(clip.Name, cue.Name, cue.Time, suppressed[i]));
                     }
             }
-            delta = MotionClip.Blend(delta, clip.Delta(l.Before, l.Time), (float)l.Weight);
+            var travel = l.Clock == null ? clip.Delta(l.Before, l.Time) : clip.Travel(l.Before, l.Time, wraps);
+            delta = MotionClip.Blend(delta, travel, (float)l.Weight);
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;

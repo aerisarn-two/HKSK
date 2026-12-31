@@ -13,10 +13,10 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     // The effect supplies sync seconds, not an absolute animation time.
     public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
     {
-        float duration = clip.AssetDuration;
-        float local = (rate ?? (float)clip.Rate) * seconds + (start ?? (float)clip.Start);
+        float duration = clip.PlayDuration;
+        float local = Math.Max(.001f, rate ?? (float)clip.Rate) * seconds + Math.Min(start ?? (float)clip.Start, duration);
         if (local > duration) local -= MathF.Floor(local / duration) * duration;
-        return Math.Max(0, local);
+        return Math.Max(0, local) + clip.CropStart;
     }
 
     public static GraphClock From(MotionClip clip, float time, IReadOnlyCollection<string>? markers = null,

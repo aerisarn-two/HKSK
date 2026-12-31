@@ -485,8 +485,6 @@ public sealed class BlenderPlayer
             b.Validate(needsSync);
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.SparseNormal))
                 throw new NotSupportedException($"Sparse normal clips require isolated playback: {b.Name}.");
-            if (!b.CandidateGroup && b.Matching == null && b.Children.OfType<Leaf>().Any(l => l.Clip.Cropped))
-                throw new NotSupportedException($"Cropped controls require fixed matcher candidates: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive) &&
                 !(b.CandidateGroup && b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
                   b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
@@ -503,7 +501,7 @@ public sealed class BlenderPlayer
                     {
                         var a = list[i].Clip;
                         var other = list[j].Clip;
-                        _ = new PhaseMap(a.Duration, a.Points, other.Duration, other.Points);
+                        _ = new PhaseMap(a.PlayDuration, a.Points, other.PlayDuration, other.Points);
                     }
             return list;
         }
@@ -1017,9 +1015,9 @@ public sealed class BlenderPlayer
             // The next sibling may immediately read a word written here.
             MotionPlayer.Emit(events, first, c.CueSuppressed, cue);
             c.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
-            double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
-            c.Delta = c.Clip.Delta(before, after);
-            c.Speed = (after - before) / frameTime;
+            long wraps = c.Clock.Cycles - cycles;
+            c.Delta = c.Clip.Travel(before, c.Clock.Local, wraps);
+            c.Speed = (wraps * (double)c.Clip.PlayDuration + c.Clock.Local - before) / frameTime;
         }
         graphEvents?.AddRange(events);
         return (order, events);

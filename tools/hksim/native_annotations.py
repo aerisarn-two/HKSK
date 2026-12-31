@@ -25,7 +25,8 @@ def vectors(native):
         return struct.unpack("<"+fmt, u.mem_read(address, struct.calcsize("<"+fmt)))
 
     for (head, tail, loop), flags, authored, start, rate in itertools.product(
-            ((0, 0, False), (.125, .25, False), (.16666670143604279, 0, False), (0, 0, True)),
+            ((0, 0, False), (.125, .25, False), (.16666670143604279, 0, False), (0, 0, True),
+             (.125, .25, True), (.16666670143604279, 0, True), (.5, .2, True), (.2, .4, True)),
             (0, 16), (False, True),
             (0, .125), (.5, 1, 1.5)):
         clips = [(.5, 50), (.125, 51), (.125, 52), (.25, 53), (-.125, 54), (.25, 55)] if authored else []

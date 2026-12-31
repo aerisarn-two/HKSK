@@ -361,6 +361,24 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void TrimmedLoopSplitsCuesAtPlayDurationButTransportsOnlyTheTrimmedPath()
+    {
+        var clip = Clip("stride", cues: [new("head", 0), new("late", .5), new("tail", .625)],
+            motion: new() { Duration = 1, Translations = [new(0, Vector3.Zero), new(1, new(8, 0, 0))] })
+            .WithCrop(.125f, .25f);
+        var player = new MotionPlayer(clip, .625, nativeClocks: true);
+        var end = player.Step(.125);
+        Assert.Equal(.75, end.Clocks.Single().Local);
+        Assert.Equal(["late"], end.Crossings.Select(c => c.Event));
+        var next = player.Step(.125);
+        Assert.Equal(.25, next.Clocks.Single().Local);
+        Assert.Equal(["late", "tail", "head"], next.Crossings.Select(c => c.Event));
+        Assert.Equal(2, next.World(0).X);
+        Assert.Equal(1, next.Clocks.Single().Rate);
+        Assert.Equal(7, player.Step(.625).World(0).X);
+    }
+
+    [Fact]
     public void SinglePlayReentryFadesTheOldPoseButCollectsOneNewClock()
     {
         var keys = Clip("a", keys: [BoneTransform.Identity, new(new(8, 0, 0), Quaternion.Identity, Vector3.One)]);

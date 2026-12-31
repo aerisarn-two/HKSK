@@ -29,8 +29,8 @@ limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play/looping
 animations without enforced duration. Supported flag bits: 1 (continue
 extraction), 8 (fill missing bones), 16 (ignore slot annotations) and 32
-(disable extraction). Trimming is supported for fixed single-play native
-clocks, including matcher controls (see below). Check `bindingsNotEvaluated`:
+(disable extraction). Native clocks support head and tail trims, including
+loops, seeks and re-entry. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
 <a id="single-machine-event-replay"></a>
@@ -735,8 +735,27 @@ and `startTime` are relative to that interval; sampling, control clocks and
 the movement visitor use absolute asset seconds. `AE9F6E` subtracts the
 head from both trigger endpoints. The 24 cropped schedules include nonzero
 starts and tails, 1,248 snapshots, 184 seeks and 440 event deliveries.
-Use unbound single-play clips without sync markers for this path. Embedded
-motion is supported on directed controls, not on matcher candidates.
+Use unbound single-play clips without sync markers for the matcher path.
+Embedded motion is supported on directed controls, not on matcher candidates.
+
+For general playback `BF61F0` computes `(Duration − tail) − head`, which
+can differ by one float step from `PlayDuration`. A loop draws the end
+before wrapping. `AE9C37` and `AE9CE0` split the regular trigger pass into
+`[old, PlayDuration]` and `[0, new)` **before** sorting each segment's
+endpoints and subtracting the head. This can deliver a late event twice
+across consecutive updates. Mode 2 maps fractions over `PlayDuration`
+and adds the head. `AE9298` adds the full asset duration to a negative
+re-entry offset; `AE94B1` shifts existing echoes by the trimmed length.
+`C5149C` expresses the cycle end relative to the head for embedded motion.
+The projected path transports the authored root across that seam separately.
+
+The trimmed graph comparison covers 150 schedules, 4,512 exact steps,
+6,828 clip updates, 1,875 effect updates and 196 seeks, including markers,
+interrupted fades, fractional starts, live blenders and mode 2. On the stock
+Falmer `MagicFFChargeLeftHold`, `startTime` is −5.9604645e−8 s. The CLI
+and native control start at 0.49999994 s and agree on all 180 updates at
+30 Hz. Predictions still below the head require reverse wrapping and
+are rejected.
 
 `ClipTriggers.Resolve` takes annotation IDs already mapped into the graph.
 Flag 16 skips slot annotations, retaining authored triggers. On a fresh
@@ -884,9 +903,9 @@ also require Python `lz4`. No game code is shipped.
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
-| 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [96 fresh activations](native_annotations.py), 648 merged triggers, 1,824 clock/completion and queue snapshots, 878 deliveries exact. Includes loops, trims, relative-to-end and acyclic events, duplicate IDs and flag 16. |
-| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | Clip clocks, trigger order, embedded reference deltas and dense pose generation. |
-| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 896 reentry steps starting with a pending effect; 208 echo records. |
+| 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [192 fresh activations](native_annotations.py), 1,188 merged triggers, 3,648 clock/completion and queue snapshots, 3,534 deliveries exact. Includes loops, trims, relative-to-end and acyclic events, duplicate IDs and flag 16. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 247 activation times and 5,772 exact clock, event and embedded-motion comparisons, including 1,260 trimmed steps. |
+| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 1,920 re-entry steps starting with a pending effect; 576 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |

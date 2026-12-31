@@ -48,7 +48,10 @@ public sealed class AnimatedReference
         return 2 * (Vector3.Cross(u, v) * q.W + ((q.W*q.W - .5f) * v + dot * u));
     }
 
-    public BoneTransform Delta(float from, float to, int wraps, float scale = 1)
+    public BoneTransform Delta(float from, float to, int wraps, float scale = 1) =>
+        Delta(from, to, wraps, scale, 0, 0);
+
+    internal BoneTransform Delta(float from, float to, int wraps, float scale, float head, float tail)
     {
         if (wraps is < 0 or > 10000 || !(scale > 0 && float.IsFinite(scale)))
             throw new ArgumentOutOfRangeException();
@@ -56,7 +59,15 @@ public sealed class AnimatedReference
         var b = Sample(to);
         if (wraps > 0)
         {
-            var cycle = Sample(Duration);
+            var cycle = Sample(Duration - tail);
+            // C5149C–C51665: express the tail in the cropped head's frame.
+            if (head != 0)
+            {
+                var origin = Sample(head);
+                var inverse = Quaternion.Conjugate(origin.Rotation);
+                cycle = new(Rotate(inverse, cycle.Translation) - Rotate(inverse, origin.Translation),
+                    inverse * cycle.Rotation, Vector3.One);
+            }
             var diff = cycle.Rotation - b.Rotation;
             bool hold = MathF.Abs(diff.X) <= .001f && MathF.Abs(diff.Y) <= .001f &&
                 MathF.Abs(diff.Z) <= .001f && MathF.Abs(diff.W) <= .001f;

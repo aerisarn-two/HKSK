@@ -174,7 +174,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None, nested=None, direct=None):
+                modifiers=None, nested=None, direct=None, trims=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
@@ -302,6 +302,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
                 [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
+    if trims:
+        for node, trim in zip(clips, trims, strict=True):
+            put(node+0x58, "ff", *trim)
     if (tree or direct or {}).get("controlled"):
         for node in clips[1:3] if tree else clips:
             put(node+0x72, "B", 2)
@@ -323,7 +326,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                           probe if modifiers or nested else None, tree and tree.get("returning")) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
-        tree=tree, modifiers=modifiers, nested=nested, direct=direct)
+        tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -625,7 +628,28 @@ def tree_machine_vectors(native):
             yield from controls[1:]
 
 
-def controlled_vectors(native):
+def trimmed_vectors(native):
+    trims = [(.125, .25), (.16666670143604279, 0), (.2, .4), (0, .2)]
+    cues = [(0, 5), (.08, 12), (.37, 18), (.7, 24)]
+    for dt, schedule, loop, fraction, markers in itertools.product(
+            (1/30, .1, .125), ((2, 13), (1, 3, 5)), (False, True), (0, .25, 1, None), (0, 2)):
+        if fraction is None and not loop:
+            continue
+        shapes = [(d, r, [(0, .08), (1, .31)][:markers]) for d, r in
+                  ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        for tree in (False, True):
+            if tree and (fraction or len(schedule) > 2):
+                continue
+            frames = [([1] if i in schedule else [], dt, [[0, .35, 1, .75, .5][(i//2) % 5]]) for i in range(32)]
+            yield graph_steps(native, cues, frames if tree else [f[:2] for f in frames],
+                              [0, .125, .2, 0], loop=loop, seconds=.35, mode=1, sync=shapes,
+                              fraction=fraction or 0, flags=[2 if fraction is None else 0]*4, trims=trims,
+                              tree=dict(groups=[[1, 2]], states=[0, -1, 3, 0], blendFlags=17 if fraction is None else 16,
+                                        initial=[.25]) if tree else None)
+    yield from controlled_vectors(native, trims)
+
+
+def controlled_vectors(native, trims=None):
     """Mode 2: activation takes the current input, later updates can run backwards."""
     for tree, dt, mode, seconds, initial in itertools.product(
             (False, True), (.1, 1/30), (1, 2, 3), (0, .25), (0, .6, 1)):
@@ -639,7 +663,7 @@ def controlled_vectors(native):
             return [control[(i+j*3) % len(control)] for j in range(4)]
         frames = [([1] if i in (1, 15) else [], dt, values(i)) for i in range(26)]
         yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18), (1, 24)], frames, [0, .125, .2, 0],
-                          loop=False, seconds=seconds, mode=mode, sync=shapes, flags=[0]*4,
+                          loop=False, seconds=seconds, mode=mode, sync=shapes, flags=[0]*4, trims=trims,
                           tree=dict(groups=[[1, 2]], states=[0, -1, 3, 0], blendFlags=16,
                                     initial=[initial, initial], controlled=True) if tree else None,
                           direct=None if tree else dict(start=False, initial=[initial]*4, controlled=True))

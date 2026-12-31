@@ -32,7 +32,7 @@ public sealed class MotionClip
     public float CropStart => asset.CropStart;
     public float CropEnd => asset.CropEnd;
     public float PlayDuration => AssetDuration - (CropStart + CropEnd);
-    internal bool Cropped => CropStart != 0 || CropEnd != 0;
+    public bool Cropped => CropStart != 0 || CropEnd != 0;
     public CacheSampler? Cache { get; }
     public AnimatedReference? Reference { get; }
     public ExtractionMode Extraction => asset.Extraction;
@@ -78,10 +78,10 @@ public sealed class MotionClip
         return new(Name, Rig, asset with { Extraction = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
     }
 
-    /// <summary>Fixed single-play controls. Start is relative to the
+    /// <summary>Start is relative to the
     /// trimmed interval, as are regular cues. Samples and control clocks stay in asset seconds.</summary>
-    public MotionClip WithCrop(float head, float tail) =>
-        new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+    public MotionClip WithCrop(float head, float tail, double? start = null) =>
+        new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, start ?? Start, Rate, Points, Cues, Cache, Reference);
 
     private MotionClip(string name, Skeleton rig, Asset source,
         bool loop, double start, double rate, IEnumerable<SyncPoint>? points, IEnumerable<Cue>? cues,
@@ -95,13 +95,12 @@ public sealed class MotionClip
         Loop = loop;
         Start = start;
         Rate = rate;
-        Points = PhaseMap.Validate(Duration, points ?? []);
-        if (Cropped && (loop || Points.Count != 0 ||
-            !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0)))
-            throw new NotSupportedException($"Expected a fixed single-play crop without markers: {name}.");
+        if (Cropped && !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0 && AssetDuration - CropEnd > CropStart))
+            throw new NotSupportedException($"Expected a positive crop interval: {name}.");
+        Points = PhaseMap.Validate(PlayDuration, points ?? []);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
-        if (!(rate > 0 && double.IsFinite(rate) && start >= 0 && start <= Duration) ||
+        if (!(rate > 0 && double.IsFinite(rate) && start >= -CropStart && start <= Duration) ||
             Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : Duration))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");
         for (int i = 0; i < rig.Count; i++)
@@ -246,18 +245,23 @@ public sealed class MotionClip
     internal BoneTransform Delta(double from, double to)
     {
         if (RootMotion.IsEmpty || from == to) return BoneTransform.Identity;
-        Matrix4x4.Invert(Root(Local(from)), out var inv);
-        var m = Root(Local(to));
-        if (Loop)
+        long wraps = Loop ? checked((long)(Math.Floor(to / Duration) - Math.Floor(from / Duration))) : 0;
+        return Travel(Local(from), Local(to), wraps);
+    }
+
+    // Transport the authored path across the actual control seam. Keep
+    // endpoint samples distinct from the beginning of the next cycle.
+    internal BoneTransform Travel(double from, double to, long wraps)
+    {
+        if (RootMotion.IsEmpty || (from == to && wraps == 0)) return BoneTransform.Identity;
+        Matrix4x4.Invert(Root(from), out var inv);
+        var m = Root(to);
+        if (wraps > 0)
         {
-            long wraps = checked((long)(Math.Floor(to / Duration) - Math.Floor(from / Duration)));
-            if (wraps > 0)
-            {
-                Matrix4x4.Invert(Root(0), out var origin);
-                var cycle = origin * Root(Duration);
-                for (; wraps > 0; wraps >>= 1, cycle *= cycle)
-                    if ((wraps & 1) != 0) m *= cycle;
-            }
+            Matrix4x4.Invert(Root(CropStart), out var origin);
+            var cycle = origin * Root(AssetDuration - CropEnd);
+            for (; wraps > 0; wraps >>= 1, cycle *= cycle)
+                if ((wraps & 1) != 0) m *= cycle;
         }
         m *= inv;
         return new(m.Translation, Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(m)), Vector3.One);

@@ -196,16 +196,17 @@ class Tracks:
             self.native.call((0x53ff70, 0x53ffc0)[i], NODE, r8=OUTPUT + i*16, xmm1=t)
         return [t, *struct.unpack("<3f4x4f", self.u.mem_read(OUTPUT, 32))]
 
-    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None, flags=0):
+    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None, flags=0,
+              crop=(0, 0)):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         self.put(clip, "Q", self.native.base + 0x19e3418)
-        self.put(clip + 0x64, "f", rate)
+        self.put(clip + 0x58, "4f", *crop, start, rate)
         self.put(clip + 0x72, "B", 2 if fractions else loop)
         self.put(clip + 0x73, "B", flags)
         if fractions:
+            self.put(clip + 0x6c, "f", start/duration)
             self.put(clip + 0xf8, "f", start/duration)
         self.put(clip + 0x88, "Q", control)
-        self.put(clip + 0xf0, "f", start)
         self.put(control, "Q", self.native.base + 0x1a09e38)
         self.put(control + 0x38, "Q", binding)
         self.put(control + 0x68, "i", 2)  # AE7CF3 -> BF5D09, maxCycles
@@ -232,6 +233,8 @@ class Tracks:
         self.put(triggers + 0x10, "QII", triggers+64, len(cues), len(cues))
         for i, (t, once) in enumerate(cues):
             self.put(triggers + 64 + i*32, "f4xI13xB", t, i, once)
+        self.native.call(0xaeb420, clip)
+        initial, = struct.unpack("<f", self.u.mem_read(clip + 0xf0, 4))
         result = []
         for i, dt in enumerate(steps):
             if fractions:
@@ -245,7 +248,7 @@ class Tracks:
             motion = struct.unpack("<12f", self.u.mem_read(clip + 0xb0, 48))
             result.append([time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion])
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
-                    reference=reference, scale=scale, fractions=fractions, flags=flags)
+                    reference=reference, scale=scale, fractions=fractions, flags=flags, crop=crop, initial=initial)
 
     def bound_clip(self, binding, time, output=OUTPUT):
         self.put(0x138088, "Q", 0x138200)
@@ -257,7 +260,7 @@ class Tracks:
         self.put(0x1388a8, "f", 1)
         self.output(output)
 
-    def reentry(self, loop, start, rate, at, modes, dt, keys=None, binding=None):
+    def reentry(self, loop, start, rate, at, modes, dt, keys=None, binding=None, crop=(0, 0)):
         clip, control, effect = 0x138000, 0x138200, NODE + 16
         if binding:
             self.bound_clip(binding, at)
@@ -268,11 +271,12 @@ class Tracks:
         self.put(0x13204d, "B", loop)
         self.put(0x132085, "B", 1)
         self.put(clip, "Q", self.native.base + 0x19e3418)
-        self.put(clip + 0x60, "ff", start, rate)
+        self.put(clip + 0x58, "4f", *crop, start, rate)
         self.put(clip + 0x72, "B", loop)
         self.put(clip + 0xe0, "QII", 0x13b000, 0, 2)
         self.put(control, "Q", self.native.base + 0x1a09e38)
         self.put(control + 0x10, "f", at)
+        self.put(control + 0x9c, "ff", *crop)
         self.put(control + 0x68, "i", 2)
         self.put(effect, "Q", self.native.base + 0x19e2d88)
         self.put(effect + 0x60, "QQ", clip, clip)
@@ -293,7 +297,7 @@ class Tracks:
             echoes = [struct.unpack("<fff", self.u.mem_read(0x13b000 + j*16, 12)) for j in range(count)]
             local, elapsed = struct.unpack("<ff", self.u.mem_read(clip + 0xf0, 8))
             rows.append(dict(local=local, elapsed=elapsed, echoes=echoes, pose=self.result()))
-        return dict(loop=loop, start=start, rate=rate, at=at, modes=modes, dt=dt, keys=keys, rows=rows)
+        return dict(loop=loop, start=start, rate=rate, at=at, modes=modes, dt=dt, keys=keys, rows=rows, crop=crop)
 
     def collect(self, children, offset, flags):
         # Enter the recursive graph visitor with preallocated visited and output arrays.
@@ -411,6 +415,25 @@ class Tracks:
         return self.result()
 
 
+def cropped_clocks(native):
+    # Falmer MagicFFChargeLeftHold: the authored start is slightly negative.
+    yield Tracks(native, [IDENTITY]).clock(.5333333611488342, -5.960464477539063e-08, 1, 1,
+        [1/30]*180, crop=(.5, 0))
+    ref = [[0, 0, 0, 0], [.5, .1, 0, .4], [.25, .7, .2, 1.3]]
+    for crop, rate, mode, start in itertools.product(
+            ((.125, .25), (.16666670143604279, 0), (0, .2), (.2, .4), (.5, .2)),
+            (.6, 1.73), (0, 1, 2), (0, .125, 1)):
+        fractions = [.25, .75, .25, 0, 0, 1, 1.25, -.1, .63, .36, .8, .25] if mode == 2 else None
+        yield Tracks(native, [IDENTITY]).clock(1, start, rate, int(mode == 1),
+            [.125, 1/30, .65, .25, 2.25, .05]*2, ref, 1.3, fractions, crop=crop)
+
+
+def cropped_reentries(native, keys):
+    for crop, loop, rate, at, modes in itertools.product(((.125, .25), (.2, .4)), (0, 1),
+            (.6, 1.5), (.22, .58), ([(0, .5)], [(2, .5)], [(3, .5)], [(3, .5), (3, 1), (3, .75)])):
+        yield Tracks(native, [IDENTITY]).reentry(loop, .125, rate, at, modes, .06, keys, crop=crop)
+
+
 def extraction_clocks(native):
     for flags, rate, scale, loop in itertools.product((1, 32, 33), (.5, 1, 1.73), (.7, 1.25), (0, 1)):
         yield Tracks(native, [IDENTITY]).clock(1, .375, rate, loop,
@@ -500,6 +523,7 @@ def track_vectors(native):
                                        ([[0,0,0,0],[.5,-.4,.05,-.8],[.8,-.4,.2,-.8]], 1.3))]
     clocks.extend(controlled_clocks(native))
     clocks.extend(extraction_clocks(native))
+    clocks.extend(cropped_clocks(native))
     collections = [Tracks(native, [IDENTITY]).collect(
         [[.24, 2, .27, .54, 1], [.37, .4, .7, 1, 0], [.6, 1, 0, 1, 0], [.9, .8, 1.2, 0, 1]],
         offset, flags) for offset in (-.05, 0, .04, .2) for flags in (0, 4, 8, 12)]
@@ -508,6 +532,7 @@ def track_vectors(native):
                  for loop in (0, 1) for rate in (.6, 1.5) for at in (.05, .75)
                  for modes in ([(0, .5)], [(1, .5)], [(2, .5)], [(3, .5)], [(3, 0)],
                                [(3, .5), (3, 1), (3, .75), (3, .75)], [(3, .5), (2, .5)])]
+    reentries.extend(cropped_reentries(native, keys))
     stacks = [Tracks(native, [IDENTITY]).effect_entries(
         [(.125*i, 1-.125*i, (curve+i-1) % 4, flags if i == 1 else 0)
          for i in range(depth, 0, -1)], offset)
