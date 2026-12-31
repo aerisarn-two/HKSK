@@ -521,7 +521,9 @@ def install(native, graph, states, spec, tracks):
                     second = 0x134e00
                     native.u.mem_write(second, bytes(native.u.mem_read(wrapped[0], 128)))
                     put(destination+384+48, "Q", second)
-            if config.get("shared"):
+            if config.get("directDefault"):
+                put(CHILD+0x258, "Q", GRAND)
+            elif config.get("shared"):
                 # Either arm can reach the other through a turn modifier.
                 owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
                 wrap = 0x13b800
@@ -1355,7 +1357,7 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False):
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
 
 
-def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False):
+def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1387,6 +1389,8 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             assert switch and not shared
             spec.update(target=-1, guard=-1, childFade=False)
             spec["parallel"].update(shared=True, defaultTurn=True, event=16)
+            if direct:
+                spec["parallel"]["directDefault"] = True
             events = {1: [1], 5: [16], 15: [4]}
             if simultaneous:
                 events[10] = [16]

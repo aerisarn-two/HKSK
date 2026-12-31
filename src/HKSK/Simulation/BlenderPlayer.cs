@@ -187,12 +187,12 @@ public sealed partial class BlenderPlayer
             old.arms[0].Borrowed = true;
             old.Machines = [];
         }
-        public void BorrowTurnTarget(NestedMachine owner)
+        public void BorrowSwitchTarget(NestedMachine owner)
         {
             if (owner.Player.DestinationMachine is not { } target || !ReferenceEquals(saved, target.Saved)) return;
-            if (entry != null || MachineRuntime.Playback(owner.Runtime.Current) is not hkbModifierGenerator
-                { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
-                throw new NotSupportedException($"Expected an unforced turn around bone switch target {Name}.");
+            if (entry != null || MachineRuntime.Playback(owner.Runtime.Current) is not (hkbStateMachine or
+                hkbModifierGenerator { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine }))
+                throw new NotSupportedException($"Expected an unforced direct or turn-wrapped bone switch target {Name}.");
             Live = target;
             Borrowed = true;
         }
@@ -702,9 +702,9 @@ public sealed partial class BlenderPlayer
                 root.Resolve();
             }
             FirstLiveArm.Enter();
-            // The default path may already have activated the override below
-            // its turn wrapper. Keep that path's position in the active list.
-            if (root.Switch) arms[1].BorrowTurnTarget(FirstLiveArm.Live!);
+            // The default may have activated the override directly or under
+            // a turn wrapper. Keep that path's position in the active list.
+            if (root.Switch) arms[1].BorrowSwitchTarget(FirstLiveArm.Live!);
             rig = FirstLiveArm.Live!.Player.Rig;
         }
         else rig = leaves[0].Clip.Rig;

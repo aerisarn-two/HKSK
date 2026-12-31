@@ -768,6 +768,7 @@ def collect(native, args, output):
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
     result["switchTurns"] = list(parallel_arms(native, switch=True, default_turn=True))
+    result["switchDirect"] = list(parallel_arms(native, switch=True, default_turn=True, direct=True))
     result["switchOverlays"] = list(parallel_arms(native, switch=True, mixed=True))
     result["blendOverlays"] = list(parallel_arms(native, mixed=True))
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))

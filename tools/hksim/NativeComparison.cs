@@ -428,6 +428,7 @@ internal static class NativeComparison
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
             bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
             bool defaultTurn = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("defaultTurn", out _);
+            bool directDefault = defaultTurn && hierarchy.GetProperty("parallel").TryGetProperty("directDefault", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -943,7 +944,8 @@ internal static class NativeComparison
                         var other = Inner("sibling", 97, 64, config.GetProperty("event").GetInt32(),
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
-                        if (sharedMachine)
+                        if (directDefault) child.m_states[0].m_generator = other;
+                        else if (sharedMachine)
                             (defaultTurn ? child : other).m_states[0].m_generator = new hkbModifierGenerator
                             {
                                 m_generator = defaultTurn ? other : child, m_modifier = new hkbRotateCharacterModifier
@@ -1554,6 +1556,7 @@ internal static class NativeComparison
                         repeatedMachine ? "58510 repeated machine" :
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
+                        directDefault ? "58510 switch direct default" :
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
@@ -3775,6 +3778,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("repeatedMachines"), rig, Check);
+        Graphs(data.GetProperty("switchDirect"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -4728,7 +4732,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 507 : 485) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 508 : 486) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
