@@ -841,9 +841,11 @@ def collect(native, args, output):
     result["machines"] = list(machines(native))
     from native_pump import pump
     result["pump"] = list(pump(native))
-    from native_manager import managers
+    from native_manager import managers, embedded
     result["managers"] = list(managers(native))
+    result["embeddedManager"] = list(embedded(native))
     result["managedActors"] = list(synced(native, managed=True))
+    result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
     result["selection"] = list(synced(native, selection=True))
     from native_channels import channels
     result["channels"] = list(channels(native))

@@ -61,6 +61,14 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
         put(jobs+320+24, "QQ", stub, stub)
     put(frame+0x2d, "B", config["jobs"])
     for i, w in enumerate(wrappers):
+        if "references" in config:
+            for j, samples in enumerate(config["references"][i]):
+                ref = w+0x4400+256*j
+                put(0x13e520+128*j+i*shift, "Q", ref)
+                put(ref, "Q8x4f4ff4xQII", base+0x1a0c048, 0, 0, 1, 0, 0, 1, 0, 0,
+                    1, ref+128, len(samples), len(samples))
+                for k, sample in enumerate(samples):
+                    put(ref+128+16*k, "4f", *sample)
         project, names, sink = w+0x5000, w+0x5400, w+0x5900
         put(w+0x200, "Q", project)
         put(w+0x210, "Q", config.get("actor", w+0x5a00))
@@ -123,6 +131,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             selected = (config["first"]+step//7) % 3
             mask = (step//4+config["mask"]) % 4
             muted = (step//5)%4 if config["mute"] else 0
+            if config.get("loop"):
+                muted = 3
             inputs = []
             for i, w in enumerate(wrappers):
                 if "actor" in config:
@@ -130,7 +140,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                     put(w+0x5b00, "Q", config["actor"]+0xd0)
                 put(w+0x78, "I", (mask >> i) & 1)
                 put(w+0x243, "B", (muted >> i) & 1)
-                if step % 3 != 1:
+                if step % 3 != 1 and not config.get("carry"):
                     track = transform(.75*step+i, .11*step+.25*i, (step//4+i)%3)
                     track[8:11] = [1]*3
                     put(w+0x900, "12f", *track)
@@ -150,7 +160,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 yield probe.snapshot(updates)
                 continue
-            yield dict(selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
+            extra = {}
+            if "references" in config:
+                extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
+            yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
@@ -175,3 +188,21 @@ def managers(native):
             queued = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
             assert rows == queued
             yield dict(**config, rows=rows)
+
+
+def references(k):
+    def samples(i, j):
+        sign = 1 if i == 0 else -1
+        return [[t*(1+j), (1-t)*sign*3, t*.375, (t-.125)*sign*(k//4)*.45]
+                for t in (0, .35, 1)]
+    return [[samples(i, j) for j in range(4)] for i in range(2)]
+
+
+def embedded(native):
+    for k in range(16):
+        config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
+                      shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
+                      references=references(k))
+        rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
+        assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
+        yield dict(**config, rows=rows)

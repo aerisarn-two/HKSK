@@ -28,6 +28,30 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void EmbeddedMotionComposesWithTheAbsoluteCharacterFrameOnlyOnGeneration()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        AnimatedReference reference = new(1, Vector3.UnitZ, [default, new(8, 0, 0, 0)]);
+        MachinePlayer player = new(Machine(), Variables.Empty, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, reference: reference), int.Parse);
+        GraphManager manager = new(new GraphBinding(player, []));
+        GraphFrame frame = new(.03125f, new Vector3(900, 0, 0), 80);
+        var start = new BoneTransform(new(5, 0, 0), new(0, 0, 1, 0), Vector3.One);
+        var first = manager.Step(0, new GraphInput(frame, start)).Publications[0];
+        Assert.Equal(4.75f, first.Output.World.Character.Translation.X);
+        Assert.Equal(.25f, first.BufferedRoot.Extracted.Translation.X);
+        var predicted = manager.Step(0, new GraphInput(frame)).Publications[0];
+        Assert.Equal(2.75f, predicted.BufferedRoot.World.Translation.X);
+        var reused = manager.Step(0, new GraphInput(frame)).Publications[0];
+        Assert.Null(reused.Update);
+        Assert.Equal(predicted.BufferedRoot, reused.BufferedRoot);
+        Assert.Equal(-.25f, reused.Output.World.Event.Translation.X);
+    }
+
+    [Fact]
     public void ActorChannelRegistrationUsesBothProjectsButOnlyTheAttachedGetterForSeeds()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

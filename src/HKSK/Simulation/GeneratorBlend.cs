@@ -102,8 +102,7 @@ public static class GeneratorBlend
     }
 
     internal static BoneTransform Compose(BoneTransform a, BoneTransform b) =>
-        new(a.Translation + Vector3.Transform(b.Translation, a.Rotation),
-            a.Rotation * b.Rotation, a.Scale * b.Scale);
+        RagdollMapper.Compose(a, b);
 
     // The projected material trajectory is an extra diagnostic channel. It
     // follows the same weights as track 1 but never replaces that track.

@@ -1735,8 +1735,16 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts, full poses and no embedded motion. Reentrant callbacks,
+direct clip cuts and full poses, including embedded reference motion. Reentrant callbacks,
 deferred manager queues and scene IK are outside this comparison.
+
+`GraphPublication.BufferedRoot` exposes both tracks of the current output
+before interpolation. On generation, `AE8881` composes the clip delta with
+the **absolute** character frame. Graph finalization normalizes track 0's
+rotation; track 1 retains the raw extracted delta. Reuse preserves both
+buffered tracks, even when interpolation produces a new character position
+and a nonzero transform event. Pass `GraphInput.Character` only to replace
+the preceding publication. This path does not change AnimationData requests.
 
 #### Actor channels
 
@@ -2617,6 +2625,8 @@ when `/tmp` is a RAM filesystem.
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
+| `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
+| `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 952 synchronized and 168 missing-manager decisions; all 23,520 actor components exact. |
 | `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
 | `BC0732`, `BC0743`, `6F3110`, `BCF570`, `BC07B1` | 480 manager frames, 708 updates, 5,760 channel samples, 570 queued actions and 24,960 graph words before/after the callback, all exact. |
 | `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |

@@ -3882,9 +3882,10 @@ internal static class NativeComparison
             }).ToArray()
         };
         if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
-        if (manager is { } config)
+        if (manager is { } config && config.TryGetProperty("payloads", out var payloads) &&
+            payloads.ValueKind == JsonValueKind.Array)
         {
-            InstallPayloads(machine, config.GetProperty("payloads"));
+            InstallPayloads(machine, payloads);
             if (config.GetProperty("shared").GetBoolean())
                 foreach (var state in machine.m_states)
                     foreach (var events in new[] { state.m_enterNotifyEvents!, state.m_exitNotifyEvents! })
@@ -3894,8 +3895,13 @@ internal static class NativeComparison
         {
             int i = int.Parse(node.m_name);
             float time = slot == 1 && i != 0 ? .125f : trigger;
+            AnimatedReference? reference = null;
+            if (manager is { } source && source.TryGetProperty("references", out var samples))
+                reference = new(1, Vector3.UnitZ, samples[slot][i].EnumerateArray().Select(v =>
+                    new Vector4(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle())));
             return new(node.m_name, rig, new() { Duration = 1, TrackCount = 1, FrameCount = 2,
-                FrameDuration = 1, Transforms = [Key(i), Key(i+1)] }, cues: [new("1", time), new("6", .0625)]);
+                FrameDuration = 1, Transforms = [Key(i), Key(i+1)] }, cues: [new("1", time), new("6", .0625)],
+                reference: reference);
         }
         return new(machine, variables ?? Variables.Empty, Resolve, int.Parse);
     }
@@ -4024,12 +4030,32 @@ internal static class NativeComparison
                 for (int i = 0; i < bindings.Length; i++)
                 {
                     var p = result.Publications[i].Output;
+                    bool embedded = row.TryGetProperty("roots", out var roots);
+                    if (embedded)
+                    {
+                        void Root(BoneTransform value, int track)
+                        {
+                            var expected = roots[i][track];
+                            if (value != Read(expected))
+                                throw new InvalidDataException($"Manager tracks {index}:{i}:{track}: {value} vs {Read(expected)}.");
+                            var t = value.Translation;
+                            var q = value.Rotation;
+                            var s = value.Scale;
+                            float[] fields = [t.X, t.Y, t.Z, q.X, q.Y, q.Z, q.W, s.X, s.Y, s.Z];
+                            for (int j = 0; j < fields.Length; j++)
+                                check("AE8881 manager roots", fields[j], expected[j < 3 ? j : j+1].GetSingle(), 0);
+                        }
+                        var buffered = result.Publications[i].BufferedRoot;
+                        Root(buffered.World, 0);
+                        Root(buffered.Extracted, 1);
+                    }
                     if (bindings[i].Player.Runtime.Current.m_stateId != row.GetProperty("states")[i].GetInt32() ||
                         p.Pose.Local[0] != Read(row.GetProperty("poses")[i]) || p.World.Character != Read(row.GetProperty("worlds")[i]))
                         throw new InvalidDataException($"Manager pose {index}:{i}: {p.Pose.Local[0]}, {p.World.Character} vs {row}.");
                     var d = p.World.Event;
                     float[] delta = [d.M11, d.M21, d.M31, d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43];
-                    for (int j = 0; j < delta.Length; j++) check("BC0999 transform", delta[j], row.GetProperty("events")[i][j].GetSingle(), 0);
+                    for (int j = 0; j < delta.Length; j++) check(embedded ? "BC0999 embedded" : "BC0999 transform",
+                        delta[j], row.GetProperty("events")[i][j].GetSingle(), 0);
                 }
                 index++;
             }
@@ -4304,6 +4330,8 @@ internal static class NativeComparison
     {
         SyncedResult last = default;
         GraphManager? manager = null;
+        Variables? attached = null;
+        ActorGraphWords? getter = null;
         BoneTransform character = BoneTransform.Identity;
         int index = 0;
         foreach (var row in cases.EnumerateArray())
@@ -4327,7 +4355,8 @@ internal static class NativeComparison
                 if (!actual.SequenceEqual(expected))
                     throw new InvalidDataException($"{index} {field}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
                 for (int j = 0; j < actual.Length; j++)
-                    check(manager == null ? group : "BC0680 " + group, actual[j], expected[j], 0);
+                    check(getter != null ? "AE8881 " + group : manager == null ? group : "BC0680 " + group,
+                        actual[j], expected[j], 0);
             }
             void Stored(JsonElement source, SyncedMotion m)
             {
@@ -4340,8 +4369,14 @@ internal static class NativeComparison
             if (row.TryGetProperty("sources", out var sources))
             {
                 if (row.GetProperty("start").GetBoolean())
+                {
+                    int slot = row.TryGetProperty("attached", out var owner) ? owner.GetInt32() : -1;
+                    attached = slot >= 0 ? Variables.Of(("bIsSynced", 0)) : null;
+                    getter = attached == null ? null : new(attached.Space, 1);
                     manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
-                        WrapperPlayer(false, .35f, slot: i), Enumerable.Range(0, 100).Select(j => $"G{i}_{j}").ToArray())).ToArray());
+                        WrapperPlayer(false, .35f, row, i, i == slot ? attached : null),
+                        Enumerable.Range(0, 100).Select(j => $"G{i}_{j}").ToArray())).ToArray());
+                }
                 var frame = manager!.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
                 if (!frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
                     .SequenceEqual(Read("updates"))) throw new InvalidDataException($"Actor graph timing at {index}.");
@@ -4372,8 +4407,19 @@ internal static class NativeComparison
                 motion = motion.Receive(delta, angles, npc, noSim, blocked);
                 Stored(e, motion);
             }
-            last = motion.Step(row.GetProperty("dt").GetSingle(), angles, tilt, process, npc, blocked,
-                row.GetProperty("veto").GetBoolean());
+            float dt = row.GetProperty("dt").GetSingle();
+            bool veto = row.GetProperty("veto").GetBoolean();
+            if (getter != null)
+            {
+                bool active = row.GetProperty("active").GetBoolean();
+                attached!.Space.Set("bIsSynced", active ? 1 : 0);
+                var selection = NpcMovement.Step(dt, angles, tilt, process, motion, getter, false, 1,
+                    _ => throw new InvalidDataException("Unexpected mover."), npc, blocked, veto);
+                if (selection.Route != (active ? MovementRoute.Synced : MovementRoute.MissingManager))
+                    throw new InvalidDataException($"Embedded actor selection at {index}.");
+                last = selection.Output;
+            }
+            else last = motion.Step(dt, angles, tilt, process, npc, blocked, veto);
             Stored(row, last.Next);
             var d = last.Process.Direction;
             var w = last.Process.AngularRate;
@@ -6026,6 +6072,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("synced"), Check);
         SyncedCases(data.GetProperty("published"), Check);
         SyncedCases(data.GetProperty("managedActors"), Check);
+        SyncedCases(data.GetProperty("embeddedActors"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
         ChannelBindingCases(data.GetProperty("channelBindings"), Check);
@@ -6035,6 +6082,7 @@ internal static class NativeComparison
         SceneCases(data.GetProperty("sceneBones"), Check);
         PumpCases(data.GetProperty("pump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
+        ManagerCases(data.GetProperty("embeddedManager"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -6405,7 +6453,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 631 : 609) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 637 : 615) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

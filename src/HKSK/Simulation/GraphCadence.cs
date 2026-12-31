@@ -17,7 +17,12 @@ public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float 
 
 /// <summary>Null Update means reuse; zero means generate with zero elapsed time.</summary>
 public sealed record GraphPublication(float? Update, int Requested, int Buffer, Vector2 Offsets,
-    PosePublication Output);
+    PosePublication Output)
+{
+    /// <summary>Current buffer tracks before interpolation. Reused frames
+    /// keep these even when their published world and motion change.</summary>
+    public (BoneTransform World, BoneTransform Extracted) BufferedRoot { get; init; }
+}
 
 /// <summary>BCEDB0 followed by BCF480 with synchronous generation, dense
 /// normal outputs and no scene IK, ragdoll or post-generation callbacks.</summary>
@@ -103,7 +108,7 @@ public sealed class GraphCadence
         offsets = times;
         weights = result.Weights;
         character = result.World.Character;
-        return new(update, count, buffer, times, result);
+        return new(update, count, buffer, times, result) { BufferedRoot = (next.World, next.Extracted) };
     }
 
     // BCC2C0 uses XY only. Each matching threshold takes the larger

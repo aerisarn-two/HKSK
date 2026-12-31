@@ -88,10 +88,11 @@ public sealed class GraphManager
             GeneratorPose? generated = null;
             if (updates[i] is { } update)
             {
-                if (update.Pose.Extracted != BoneTransform.Identity)
-                    throw new NotSupportedException("Manager generation with embedded motion is not verified.");
-                var world = character with { Rotation = MotionClip.Unit(character.Rotation) };
-                generated = new(world, BoneTransform.Identity, update.Pose.Local);
+                // AE8881 composes the raw clip delta with the character
+                // frame. ACDE1C normalizes track 0 only, not track 1.
+                var delta = update.Pose.Extracted ?? throw new InvalidDataException("Missing clip delta.");
+                var world = GeneratorBlend.Compose(character, delta);
+                generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta, update.Pose.Local);
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character);
         }
