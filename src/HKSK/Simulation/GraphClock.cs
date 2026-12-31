@@ -14,22 +14,26 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
     {
         float duration = clip.PlayDuration;
-        float local = clip.ControlRate(rate ?? (float)clip.Rate) * seconds + clip.ControlStart(start ?? (float)clip.Start);
+        float speed = rate ?? (float)clip.Rate;
+        float local = MathF.Abs(clip.ControlRate(speed)) * seconds + clip.ControlStart(start ?? (float)clip.Start);
         if (local > duration) local -= MathF.Floor(local / duration) * duration;
-        return Math.Max(0, local) + clip.CropStart;
+        local = Math.Max(0, local);
+        return (speed < 0 ? duration - local : local) + clip.CropStart;
     }
 
     public static GraphClock From(MotionClip clip, float time, IReadOnlyCollection<string>? markers = null,
         float? rate = null, float? start = null)
     {
-        float speed = Math.Max(.001f, rate ?? (float)clip.Rate);
-        float scale = 1 / clip.ControlRate(speed);
+        float speed = rate ?? (float)clip.Rate;
+        if (speed == 0) return Inactive;
+        float scale = 1 / MathF.Abs(clip.ControlRate(speed));
         float duration = clip.PlayDuration * scale;
         float local = (time - clip.CropStart - clip.ControlStart(start ?? (float)clip.Start)) * scale;
         if (local < 0) local += duration;
+        if (speed < 0) local = duration - local;
         local = Math.Min(duration, local);
         // AE8F03 uses the saved/bound speed, not AEA5C0's control rate.
-        float markerScale = 1 / speed;
+        float markerScale = 1 / MathF.Abs(speed);
         SyncPoint[] points = clip.Points.Count == 0 ? [] : clip.Points
             .Where(p => markers == null || markers.Contains(p.Name))
             .Select(p => new SyncPoint(p.Name, (float)p.Time * markerScale)).ToArray();

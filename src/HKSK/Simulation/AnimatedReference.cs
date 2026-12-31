@@ -53,11 +53,11 @@ public sealed class AnimatedReference
 
     internal BoneTransform Delta(float from, float to, int wraps, float scale, float head, float tail)
     {
-        if (wraps is < 0 or > 10000 || !(scale > 0 && float.IsFinite(scale)))
+        if (wraps is < -10000 or > 10000 || !(scale > 0 && float.IsFinite(scale)))
             throw new ArgumentOutOfRangeException();
         var a = Sample(from);
         var b = Sample(to);
-        if (wraps > 0)
+        if (wraps != 0)
         {
             var cycle = Sample(Duration - tail);
             // C5149C–C51665: express the tail in the cropped head's frame.
@@ -74,6 +74,11 @@ public sealed class AnimatedReference
             for (int i = 0; i < wraps; i++)
                 b = new(cycle.Translation + Rotate(cycle.Rotation, b.Translation),
                     hold ? cycle.Rotation : cycle.Rotation * b.Rotation, Vector3.One);
+            // C5171A–C518B6 applies the inverse cycle once per underflow.
+            var reverse = Quaternion.Conjugate(cycle.Rotation);
+            for (int i = 0; i > wraps; i--)
+                b = new(Rotate(reverse, b.Translation) - Rotate(reverse, cycle.Translation),
+                    reverse * b.Rotation, Vector3.One);
         }
         var inv = Quaternion.Conjugate(a.Rotation);
         return new((Rotate(inv, b.Translation) - Rotate(inv, a.Translation)) * scale, inv * b.Rotation, Vector3.One);

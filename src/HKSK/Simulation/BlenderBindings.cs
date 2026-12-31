@@ -101,8 +101,8 @@ public sealed class BlenderBindings
             float value = variables.Real(index);
             if (path == "playbackSpeed")
             {
-                if (!(value >= .001f && float.IsFinite(value)))
-                    throw new NotSupportedException($"Expected a bound playback speed >= .001 for child {slot}.");
+                if (!(MathF.Abs(value) >= .001f && float.IsFinite(value)))
+                    throw new NotSupportedException($"Expected a bound playback speed of magnitude >= .001 for child {slot}.");
                 rate = value;
             }
             else if (path == "userControlledTimeFraction") fraction = value;

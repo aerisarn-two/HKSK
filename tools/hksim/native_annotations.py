@@ -1,25 +1,50 @@
 """AE 59252 activation with resolved animation annotations in the character slot."""
 import itertools
+import posixpath
 import struct
 
 from native_machine import STUB, graph_nodes
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, OUTPUT, Tracks
 
 
-def install(put, index, annotations):
+def array(raw, base, pointers, field, stride):
+    count, = struct.unpack_from("<I", raw, base+field+8)
+    return [pointers[field]+i*stride for i in range(count)]
+
+
+def event_ids(behavior, start, objects, links):
+    strings, = (i for i, t in objects.items() if t == "hkbBehaviorGraphStringData")
+    return {behavior[start+links[e]:].split(b"\0", 1)[0]: j
+            for j, e in enumerate(array(behavior, start, links, strings+16, 8))}
+
+
+def annotations(raw, events):
+    from reference_audit import inspect
+    base, types, pointers = inspect(raw)
+    anim, = (i for i, t in types.items() if t == "hkaSplineCompressedAnimation")
+    result = []
+    for track in array(raw, base, pointers, anim+40, 24):
+        for entry in array(raw, base, pointers, track+8, 16):
+            tag = raw[base+pointers[entry+8]:].split(b"\0", 1)[0]
+            if tag in events:
+                result.append((struct.unpack_from("<f", raw, base+entry)[0], events[tag]))
+    return result
+
+
+def install(put, index, annotations, *, single=False):
     # graph_nodes allocates six 64-byte binding slots. An annotation
     # record is 24 bytes, independently of the 32-byte clip triggers.
     slot = 0x13e100-384+64*index
     data = 0x13b000+256*index
-    assert 0 <= index < 6 and len(annotations) <= 10
+    assert 0 <= index < 6 and len(annotations) <= (64 if single and index == 0 else 10)
     put(slot+24, "QII", data, len(annotations), len(annotations))
     for i, (time, event) in enumerate(annotations):
         put(data+24*i, "f4xi4xQ", time, event, 0)
 
 
-def stock_enforced(native, archive):
-    """All actor controls with nonzero enforcedDuration. Replay saved triggers,
-    no slot annotations; feed a repeating scrub to the two mode-2 controls."""
+def stock_timing(native, archive):
+    """All actor controls with enforced duration or nonpositive speed. Replay saved triggers,
+    graph flags and resolved slot annotations; scrub the two mode-2 controls."""
     from reference_audit import inspect, members, payload
     with archive.open("rb") as source:
         files = dict(members(source))
@@ -34,26 +59,32 @@ def stock_enforced(native, archive):
                 if t != "hkbClipGenerator":
                     continue
                 head, tail, start, rate, enforced, fraction, _, mode, flags = struct.unpack_from("<6fhBB", data, base+i+88)
-                if not enforced:
+                if not enforced and rate > 0:
                     continue
                 assert i+16 not in links and mode in (0, 1, 2) and flags in (0, 16)
                 def text(field):
                     return data[base+links[i+field]:].split(b"\0", 1)[0].decode()
                 name = text(56)
-                asset = path.split("/behaviors/")[0]+"/"+text(72).lower().replace("\\", "/")
+                asset = posixpath.normpath(path.split("/behaviors/")[0]+"/"+text(72).lower().replace("\\", "/"))
                 raw = payload(source, *files[asset])
                 origin, animations, offsets = inspect(raw)
                 anim, = (j for j, kind in animations.items() if kind == "hkaSplineCompressedAnimation")
                 assert anim+32 not in offsets
                 duration, = struct.unpack_from("<f", raw, origin+anim+20)
+                ids = event_ids(data, base, objects, links)
+                tags = annotations(raw, ids)
+                gd, = (j for j, kind in objects.items() if kind == "hkbBehaviorGraphData")
+                info = [struct.unpack_from("<I", data, base+j)[0] for j in array(data, base, links, gd+64, 4)]
                 triggers = []
                 if i+80 in links:
-                    array = links[i+80]
-                    count, = struct.unpack_from("<I", data, base+array+24)
-                    for j in range(count):
-                        trigger = links[array+16]+32*j
+                    for trigger in array(data, base, links, links[i+80]+16, 32):
                         assert trigger+16 not in links
                         triggers.append(struct.unpack_from("<f4xi12x3B", data, base+trigger))
+                # The character master graphs exceed the fixture's 4 KiB
+                # event buffer. Keep the original indices through the last ID used.
+                last = max((c[1] for c in triggers + tags), default=0)
+                assert 0 <= last < len(info)
+                info = info[:last+1]
                 f = Tracks(native, [IDENTITY])
                 graph, node, queue = 0x131000, 0x13c010, 0x13a000
                 f.graph([node])
@@ -62,14 +93,19 @@ def stock_enforced(native, archive):
                 f.put(STUB+32, "Q", native.machine_scratch)
                 graph_nodes(native, graph, [node], [node], [start], mode, [(duration, rate, [])],
                             [c[:2] for c in triggers], False)
-                f.put(graph+0x640, "QII", 0x134000, 256, 256)
-                native.u.mem_write(0x134000, bytes(1024))
+                assert len(info) <= 1024
+                f.put(graph+0x640, "QII", 0x134000, len(info), len(info))
+                f.put(0x134000, f"{len(info)}I", *info)
+                install(f.put, 0, tags, single=True)
                 f.put(node+88, "6f", head, tail, start, rate, enforced, fraction)
                 f.put(node+115, "B", flags)
                 for j, c in enumerate(triggers):
                     f.put(0x13e800+64+32*j+24, "3B", *c[2:])
                 native.call(0xae7b20, node, CONTEXT)
                 initial, = struct.unpack("<f", native.u.mem_read(node+240, 4))
+                native.call(0xae8d00, node, CONTEXT, 0x132000)
+                count = native.u.mem_read(0x13204c, 1)[0]
+                markers = list(struct.iter_unpack("<if", native.u.mem_read(0x132000, count*8)))
                 rows = []
                 for k in range(180):
                     if mode == 2:
@@ -84,7 +120,8 @@ def stock_enforced(native, archive):
                     rows.append([*clock, events, *visitor])
                 yield dict(name=name, path=path, duration=duration, head=head, tail=tail, start=start,
                            rate=rate, enforced=enforced, fraction=fraction, mode=mode, flags=flags,
-                           triggers=triggers, initial=initial, rows=rows)
+                           triggers=triggers, initial=initial, rows=rows, annotations=tags, markers=markers,
+                           info=info)
 
 
 def vectors(native, enforced=0):

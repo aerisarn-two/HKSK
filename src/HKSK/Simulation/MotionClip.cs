@@ -104,12 +104,14 @@ public sealed class MotionClip
         Rate = rate;
         if (Cropped && !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0 && AssetDuration - CropEnd > CropStart))
             throw new NotSupportedException($"Expected a positive crop interval: {name}.");
-        Points = PhaseMap.Validate(PlayDuration, points ?? []);
+        // AE8FB4 counts both coincident SyncRight entries on Riekling MT WalkR.
+        // A two-clip PhaseMap still requires unambiguous marker identities.
+        Points = PhaseMap.Validate(PlayDuration, points ?? [], allowCoincidentCopies: true);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
         double bound = Math.Max(Duration, EnforcedDuration);
         if (!(EnforcedDuration >= 0 && float.IsFinite(EnforcedDuration) &&
-              rate > 0 && double.IsFinite(rate) && start >= -CropStart && start <= bound) ||
+              float.IsFinite((float)rate) && start >= -CropStart && start <= bound) ||
             Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : bound))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");
         for (int i = 0; i < rig.Count; i++)
@@ -265,10 +267,15 @@ public sealed class MotionClip
         if (RootMotion.IsEmpty || (from == to && wraps == 0)) return BoneTransform.Identity;
         Matrix4x4.Invert(Root(from), out var inv);
         var m = Root(to);
-        if (wraps > 0)
+        if (wraps != 0)
         {
             Matrix4x4.Invert(Root(CropStart), out var origin);
             var cycle = origin * Root(AssetDuration - CropEnd);
+            if (wraps < 0)
+            {
+                Matrix4x4.Invert(cycle, out cycle);
+                wraps = -wraps;
+            }
             for (; wraps > 0; wraps >>= 1, cycle *= cycle)
                 if ((wraps & 1) != 0) m *= cycle;
         }

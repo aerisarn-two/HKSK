@@ -3023,7 +3023,7 @@ internal static class NativeComparison
             Check("32703 angles", Vector3.Distance(request.Angles, new(a[4], a[5], a[6])), 0);
         }
         bool stock = data.TryGetProperty("stock", out var archive);
-        if (data.TryGetProperty("enforcedActors", out var actors))
+        if (data.TryGetProperty("timedActors", out var actors))
         {
             foreach (var actor in actors.EnumerateArray())
             {
@@ -3041,14 +3041,25 @@ internal static class NativeComparison
                             m_relativeToEndOfClip = c[2].GetInt32() != 0, m_acyclic = c[3].GetInt32() != 0 }).ToArray() }
                 };
                 float rate = actor.GetProperty("rate").GetSingle();
+                var flags = actor.GetProperty("info").Deserialize<uint[]>()!;
+                var merged = ClipTriggers.ResolveWithSync(g, duration, actor.GetProperty("annotations")
+                    .EnumerateArray().Select(c => (c[0].GetSingle(), c[1].GetInt32())));
+                var markers = merged.Where(c => (flags[c.Trigger.EventId] & 2) != 0)
+                    .Select(c => new SyncPoint(c.Trigger.EventId.ToString(), c.SyncTime)).ToArray();
+                if (!markers.Select(p => (p.Name, (float)p.Time * (1 / MathF.Abs(rate))))
+                    .SequenceEqual(actor.GetProperty("markers").EnumerateArray().Select(m => (m[0].ToString(), m[1].GetSingle()))))
+                    throw new InvalidDataException($"Published markers on {name}.");
                 var clip = new MotionClip(name, rig, Clip(name, duration, []).Animation, g.m_mode == 1,
-                    actor.GetProperty("start").GetSingle(), rate, enforcedDuration: g.m_enforcedDuration,
-                    cues: ClipTriggers.Resolve(g, duration, []).Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
+                    actor.GetProperty("start").GetSingle(), rate, markers, enforcedDuration: g.m_enforcedDuration,
+                    cues: merged.Select(c => c.Trigger).Where(c => (flags[c.EventId] & 1) == 0)
+                        .Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
                     .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
+                string kind = rate <= 0 ? "reverse" : "enforced";
+                var player = g.m_mode == 2 ? null : new MotionPlayer(clip, nativeClocks: true);
                 var clock = new ClipClock(clip, g.m_mode == 2
                     ? clip.CropStart + clip.PlayDuration * actor.GetProperty("fraction").GetSingle() : null);
                 if (clock.Local != actor.GetProperty("initial").GetSingle())
-                    throw new InvalidDataException($"Enforced activation time on {name}.");
+                    throw new InvalidDataException($"Activation time on {name}.");
                 int index = 0;
                 foreach (var row in actor.GetProperty("rows").EnumerateArray())
                 {
@@ -3056,11 +3067,13 @@ internal static class NativeComparison
                     if (g.m_mode == 2) clock.SetFraction((index % 31) / 30f, events);
                     else clock.Advance(1f / 30, rate, events);
                     index++;
-                    Check("59253 enforced actor", clock.Local == row[0].GetSingle() && clock.Elapsed == row[1].GetSingle() &&
+                    player?.Step(1f / 30);
+                    var playing = player?.Playing(null, 0) ?? new PlayingMotion(null, clock.Local, rate, 1);
+                    Check($"59253 {kind} actor", clock.Local == row[0].GetSingle() && clock.Elapsed == row[1].GetSingle() &&
                         clock.Finished == (row[2].GetInt32() != 0) ? 1 : 0, 1);
-                    Check("59270 enforced actor queue", events.Select(e => e.Event).SequenceEqual(
+                    Check($"59270 {kind} actor queue", events.Select(e => e.Event).SequenceEqual(
                         row[3].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
-                    Check("65237 enforced actor", rate == row[4].GetSingle() && clock.Local == row[5].GetSingle() ? 1 : 0, 1);
+                    Check($"65237 {kind} actor", playing.Rate == row[4].GetSingle() && playing.LocalTime == row[5].GetSingle() ? 1 : 0, 1);
                 }
             }
         }
@@ -3239,7 +3252,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 342 : 326) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 345 : 326) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

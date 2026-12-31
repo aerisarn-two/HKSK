@@ -201,8 +201,8 @@ public sealed class BlenderPlayer
                 throw new NotSupportedException("Nested masters are not supported.");
             if (needsSync || Synchronized || master >= 0)
                 foreach (var leaf in Children.OfType<Leaf>())
-                    if (!leaf.Clip.Loop || leaf.Clip.Rate < .001)
-                        throw new NotSupportedException("Clock propagation requires cyclic clips with rates >= .001.");
+                    if (!leaf.Clip.Loop || Math.Abs(leaf.Clip.Rate) < .001)
+                        throw new NotSupportedException("Clock propagation requires cyclic clips with absolute rates >= .001.");
             if (Selector != null)
             {
                 if (Children.Length is < 1 or > 128)
@@ -761,7 +761,7 @@ public sealed class BlenderPlayer
             {
                 var leaf = (Leaf)node;
                 leaf.Clock = new(leaf.Clip, leaf.Fraction is float fraction ? ClipClock.ControlledStart(leaf.Clip, fraction)
-                    : ClipClock.FreshStart(leaf.Clip, leaf.Start));
+                    : ClipClock.FreshStart(leaf.Clip, leaf.Start, leaf.Rate));
                 leaf.Delta = BoneTransform.Identity;
                 leaf.Speed = 0;
             }
@@ -929,7 +929,7 @@ public sealed class BlenderPlayer
             // B02500 sets +9C. B02103 consumes it on the next sync pass;
             // the first mapped update still uses the old publication.
             if (node is Branch branch) branch.RestartSync = true;
-            if (node is Leaf { Fraction: null } c) c.Clock.Reenter(mode, (float)fade.Seconds, c.Start);
+            if (node is Leaf { Fraction: null } c) c.Clock.Reenter(mode, (float)fade.Seconds, c.Start, c.Rate);
         }
     }
 
@@ -1010,6 +1010,7 @@ public sealed class BlenderPlayer
             double before = c.Clock.Local;
             long cycles = c.Clock.Cycles;
             int first = events.Count;
+            c.Rate = ClipClock.UpdateRate(c.Rate);
             if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
             else if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.

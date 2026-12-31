@@ -301,7 +301,7 @@ try
     {
         static double Phase(MotionClip c, int i, int count) => c.CropStart + i * (double)c.PlayDuration / count;
         double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(first, phase, plan.Phases);
-        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0)
+        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0 || first.Rate < 0)
             ? new ClipClock(first).Local : first.Start);
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix

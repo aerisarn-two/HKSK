@@ -141,23 +141,9 @@ def wolf(native, assets, stream):
                        points, [.25, 0, 0]])
     left, right, offset = bindings
     start, objects, links = inspect(behavior)
-    def array(raw, base, pointers, field, stride):
-        count, = struct.unpack_from("<I", raw, base+field+8)
-        return [pointers[field]+i*stride for i in range(count)]
-    strings, = (i for i, t in objects.items() if t == "hkbBehaviorGraphStringData")
-    events = {behavior[start+links[e]:].split(b"\0", 1)[0]: j
-              for j, e in enumerate(array(behavior, start, links, strings+16, 8))}
-    def annotations(raw):
-        base, types, pointers = inspect(raw)
-        anim, = (i for i, t in types.items() if t == "hkaSplineCompressedAnimation")
-        result = []
-        for track in array(raw, base, pointers, anim+40, 24):
-            for entry in array(raw, base, pointers, track+8, 16):
-                tag = raw[base+pointers[entry+8]:].split(b"\0", 1)[0]
-                if tag in events:
-                    result.append((struct.unpack_from("<f", raw, base+entry)[0], events[tag]))
-        return result
-    tags = [annotations(raw) for raw in files]
+    from native_annotations import annotations, array, event_ids
+    events = event_ids(behavior, start, objects, links)
+    tags = [annotations(raw, events) for raw in files]
     assert list(map(len, tags)) == [4, 5, 0]
     cues = {}
     for i, t in objects.items():

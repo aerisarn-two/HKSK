@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 public readonly record struct PoseEcho(float Offset, float Weight, float Slope);
 public readonly record struct ControlSample(string Clip, float Local, float Elapsed, PoseEcho[] Echoes);
 
-/// <summary>Ordinary single/loop playback, positive rates. AE 59253 with default animation control.</summary>
+/// <summary>Signed single/loop playback. AE 59253 with default animation control.</summary>
 public sealed class ClipClock
 {
     private readonly MotionClip clip;
@@ -29,17 +29,22 @@ public sealed class ClipClock
 
     // AEB4D5 adds the head before AEB508 subtracts it. AEB524 folds
     // the exact endpoint only for fresh activation.
-    internal static float FreshStart(MotionClip clip, float start)
+    internal static float FreshStart(MotionClip clip, float start, float? rate = null)
     {
         float local = (clip.ControlStart(start) + clip.CropStart) - clip.CropStart;
-        return (local == clip.PlayDuration ? 0 : local) + clip.CropStart;
+        if ((rate ?? (float)clip.Rate) < 0)
+        {
+            if (local == 0) local = clip.PlayDuration;
+        }
+        else if (local == clip.PlayDuration) local = 0;
+        return local + clip.CropStart;
     }
 
     // AE 59490 -> ACE230 -> AE9230. One generator, one event clock.
     // Echoes are offsets sampled by 59278, not extra playing entries.
     public void Reenter(Reentry mode, float seconds) => Reenter(mode, seconds, (float)clip.Start);
 
-    internal void Reenter(Reentry mode, float seconds, float start)
+    internal void Reenter(Reentry mode, float seconds, float start, float? rate = null)
     {
         if (!Enum.IsDefined(mode) || !(seconds >= 0 && float.IsFinite(seconds)))
             throw new ArgumentOutOfRangeException();
@@ -48,7 +53,7 @@ public sealed class ClipClock
         // AE94B1 shifts existing loop echoes by the trimmed duration.
         float offset = Local - (clip.ControlStart(start) + clip.CropStart);
         if (offset < 0) offset += clip.AssetDuration;
-        Local = FreshStart(clip, start);
+        Local = FreshStart(clip, start, rate);
         Elapsed = 0;
         Cycles = 0;
         Finished = false;
@@ -132,7 +137,14 @@ public sealed class ClipClock
     {
         float period = (clip.AssetDuration - clip.CropEnd) - clip.CropStart;
         float relative = (Local - clip.CropStart) + delta;
-        if (relative < 0) throw new NotSupportedException("A control prediction before the trimmed head requires reverse wrapping.");
+        if (relative < 0)
+        {
+            // BF629B truncates then decrements even at a negative integer.
+            // BF62BD returns positive maxCycles on the third underflow.
+            float quotient = relative / period;
+            wraps = quotient <= -2 ? 2 : (int)quotient - 1;
+            return (wraps == 2 ? 0 : relative - wraps * period) + clip.CropStart;
+        }
         wraps = relative > period ? 1 : 0;
         if (wraps != 0) relative = relative / period >= 2 ? period : relative - period;
         return relative + clip.CropStart;
@@ -158,17 +170,21 @@ public sealed class ClipClock
         }
     }
 
+    // AE82BD writes back the signed minimum. Exactly zero takes the
+    // nonpositive branch, after fresh activation has used the stored rate.
+    internal static float UpdateRate(float rate) => MathF.Abs(rate) >= .001f ? rate : rate > 0 ? .001f : -.001f;
+
     public void Advance(float dt, float rate, List<Crossing> events, float scale = 1)
     {
-        if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
+        if (!(dt > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
-        float delta = dt * clip.ControlRate(Math.Max(.001f, rate));
+        float delta = dt * clip.ControlRate(UpdateRate(rate));
         float end = Predict(delta, out int wraps);
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + Local + delta)) throw new ArgumentOutOfRangeException(nameof(dt));
-        // AE8325 -> AEB5FB: a positive-rate control sought to the head
-        // can play again. An interior seek keeps the completion latch.
-        if (Finished && Local <= clip.CropStart) Finished = false;
+        // AEB5FB/AEB610: a completed control resumes when its direction
+        // points into the interval from the head, or backward from above it.
+        if (Finished && (Local <= clip.CropStart) == (rate > 0)) Finished = false;
         // AEA2CC compares absolute seconds to AE9710's independently rounded duration.
         float limit = clip.CropStart + clip.PlayDuration;
         bool done = !clip.Loop && (Local + delta >= limit || Local + delta <= clip.CropStart);
@@ -183,8 +199,11 @@ public sealed class ClipClock
             // the two absolute trim endpoints. Each segment sorts independently.
             if (!Finished)
             {
-                if (wraps != 0) Regular(Local, clip.PlayDuration, true, events);
-                Regular(wraps == 0 ? Local : 0, end, done, events);
+                float first = rate > 0 ? 0 : clip.PlayDuration;
+                float last = rate > 0 ? clip.PlayDuration : 0;
+                if (wraps != 0) Regular(Local, last, true, events);
+                for (int i = 1; i < wraps; i++) Regular(first, last, true, events);
+                Regular(wraps == 0 ? Local : first, end, done, events);
             }
             // 59271 runs after regular triggers on a separate elapsed clock.
             foreach (var cue in clip.Cues)
@@ -196,7 +215,8 @@ public sealed class ClipClock
         if (!Finished) Extracted = Extract(Local, end, wraps, scale);
         else if (clip.Extraction == ExtractionMode.ContinueAtEnd)
         {
-            Extracted = Extract(Math.Max(0, limit - dt), limit, 0, scale);
+            Extracted = rate > 0 ? Extract(Math.Max(0, limit - dt), limit, 0, scale)
+                : Extract(Math.Min(limit, dt), 0, 0, scale);
         }
         else Extracted = BoneTransform.Identity;
         // AE835A and AE83D3 skip the local store and regular trigger

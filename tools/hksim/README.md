@@ -30,7 +30,7 @@ This adapter accepts dense uncompressed or SE spline single-play/looping
 animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
 extraction), 8 (fill missing bones), 16 (ignore slot annotations) and 32
 (disable extraction). Native clocks support head and tail trims, including
-loops, seeks and re-entry. Check `bindingsNotEvaluated`:
+loops, seeks, re-entry and signed playback. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
 <a id="single-machine-event-replay"></a>
@@ -120,7 +120,7 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Synchronization requires cyclic clips, positive rates and compatible
+Synchronization requires cyclic clips, rate magnitudes of at least .001 and compatible
 marker order.
 
 The first arm of an independent parametric blender (flags 16, no master)
@@ -754,8 +754,28 @@ The trimmed graph comparison covers 150 schedules, 4,512 exact steps,
 interrupted fades, fractional starts, live blenders and mode 2. On the stock
 Falmer `MagicFFChargeLeftHold`, `startTime` is −5.9604645e−8 s. The CLI
 and native control start at 0.49999994 s and agree on all 180 updates at
-30 Hz. Predictions still below the head require reverse wrapping and
-are rejected.
+30 Hz.
+
+Reverse activation (`AEB514`) maps a zero local start to the trimmed end.
+On update, `AE82BD` enforces a minimum rate magnitude of .001; exactly
+zero becomes **−.001**, after activation at the head. This matters for
+the dragon's `CLIP_Furniture_Mound`. `BF629B` truncates a negative
+relative time divided by the control period, then decrements even for
+an exact integer. The third underflow hits the max-cycle branch at
+`BF62BD`, returning the head and a **positive** wrap count of two.
+`C5171A` applies the inverse embedded cycle for each negative wrap.
+The elapsed counter is signed, but regular events are visited in sorted
+order within each crossed segment. A completed single play resumes when
+a change of direction points back into the interval.
+
+[Signed playback](native_reverse.py) covers 118 graph schedules, 4,072
+steps, 5,910 clip deltas, 1,562 effect deltas and 168 seeks, including
+rate changes during fades. `--stock` covers all 22 negative and one
+zero-speed actor controls: 4,140 exact clocks, queues and visitor entries,
+166 deliveries. `AE8FB4` publishes both coincident `SyncRight` markers
+on the Riekling's `MT WalkR`. Both fire on update 4 at 30 Hz (134 on
+`MT WalkR slow`). Keep both on the leaf; a two-clip marker map still
+requires unique IDs.
 
 `enforcedDuration` retimes the native control, not the underlying asset.
 For a positive override `D`, `AEA5C0` multiplies speed by `PlayDuration / D`
@@ -770,8 +790,8 @@ advances about 1.3 asset seconds per 30 Hz update while the visitor reports 1.
 The enforced-duration fixtures exercise 108 graph schedules, 3,168 steps,
 4,887 clip updates, 1,470 effect updates, 108 seeks and 2,641 visitor
 entries. `--stock` also checks all ten actor generators with this override,
-using the saved playback fields, asset durations and authored triggers,
-without slot annotations. A supplied fraction sweeps the two mode-2 howls.
+using the saved playback fields, asset durations, triggers, graph flags
+and resolved annotations. A supplied fraction sweeps the two mode-2 howls.
 All 1,800 clock, queue and visitor comparisons match, including 24 deliveries.
 `WW Howl.hkx02` delivers `HowlEnd` on step 85 at 30 Hz.
 
@@ -922,8 +942,8 @@ also require Python `lz4`. No game code is shipped.
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
-| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 355 activation times and 7,068 exact clock, event and embedded-motion comparisons, including 1,260 trimmed steps and 1,296 with enforced duration. |
-| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 1,920 re-entry steps starting with a pending effect; 576 echo records. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 538 activation times and 9,264 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate steps and 1,296 with enforced duration. |
+| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 2,944 re-entry steps starting with a pending effect; 944 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |

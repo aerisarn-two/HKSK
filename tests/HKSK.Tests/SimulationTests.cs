@@ -386,6 +386,38 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ReverseWalkKeepsBothRightMarkersAndTransportsTheRootBackAcrossTheSeam()
+    {
+        SyncPoint[] points = [new("left", .375), new("right", .875), new("right", .875)];
+        var clip = Clip("reverse", cues: points.Select(p => new Cue(p.Name, p.Time)).ToArray(),
+            motion: new() { Duration = 1, Translations = [new(0, Vector3.Zero), new(1, new(8, 0, 0))] })
+            .WithPlayback(0, -1, points);
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(1, player.Playing(null, 0).LocalTime);
+        var first = player.Step(.125);
+        Assert.Equal(["right", "right"], first.Crossings.Select(c => c.Event));
+        Assert.Equal(-1, first.World(0).X);
+        Assert.Equal(0, player.Step(.875).Clocks.Single().Local);
+        var wrapped = player.Step(.125);
+        Assert.Equal(.875, wrapped.Clocks.Single().Local);
+        Assert.Equal(-9, wrapped.World(0).X);
+        Assert.Equal(-1, wrapped.Clocks.Single().Rate);
+        Assert.Throws<InvalidDataException>(() => new PhaseMap(1, clip.Points, 1, points));
+    }
+
+    [Fact]
+    public void ZeroRateActivatesAtTheHeadThenPublishesTheNegativeMinimum()
+    {
+        var clip = new MotionClip("mound", rig, Clip("source").Animation, loop: false, rate: 0);
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(0, player.Playing(null, 0).LocalTime);
+        Assert.Equal(0, player.Step(.25).Clocks.Single().Local);
+        Assert.Equal(-.001f, player.Playing(null, 0).Rate);
+        player.SetRate(clip, 1);
+        Assert.Equal(.25, player.Step(.25).Clocks.Single().Local);
+    }
+
+    [Fact]
     public void TrimmedLoopSplitsCuesAtPlayDurationButTransportsOnlyTheTrimmedPath()
     {
         var clip = Clip("stride", cues: [new("head", 0), new("late", .5), new("tail", .625)],

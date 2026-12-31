@@ -253,6 +253,8 @@ class Native:
                            (0xae9262, 0xaea620), (0xae92af, 0xaeb420), (0xae932b, 0xae9710),
                            (0xaea5c9, 0xae9710), (0xaea235, 0xaea5c0), (0xae8de0, 0xaea5c0),
                            (0xaea6b4, 0xae9710),
+                           (0xaeb50c, 0xae9710), (0xae9c63, 0xaea5c0), (0xae9c8d, 0xae9f10),
+                           (0xae9cb1, 0xaea5c0), (0xaea316, 0xae9710),
                            (0xae7d76, 0xae7370), (0xae7e1c, 0xae9710), (0xae7fe3, 0xae9760),
                            (0xaeb59b, 0xaea660), (0xae8694, 0xbfd590),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
@@ -567,8 +569,9 @@ if __name__ == "__main__":
     for duration in (.5, 1.7):
         result["annotations"].extend(native_annotations.vectors(native, duration))
     if args.stock:
-        result["enforcedActors"] = list(native_annotations.stock_enforced(native, args.stock))
-        assert len(result["enforcedActors"]) == 10
+        result["timedActors"] = list(native_annotations.stock_timing(native, args.stock))
+        assert sum(c["enforced"] > 0 for c in result["timedActors"]) == 10
+        assert sum(c["rate"] <= 0 for c in result["timedActors"]) == 23
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
@@ -588,6 +591,10 @@ if __name__ == "__main__":
     result["graphs"].extend(bound_vectors(native))
     result["graphs"].extend(trimmed_vectors(native))
     result["graphs"].extend(enforced_vectors(native))
+    import native_reverse
+    result["graphs"].extend(native_reverse.graphs(native))
+    result["clocks"].extend(native_reverse.clocks(native))
+    result["reentries"].extend(native_reverse.reentries(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

@@ -52,21 +52,22 @@ public sealed class PhaseMap
         target[^1] = target[0] + otherPeriod;
     }
 
-    internal static SyncPoint[] Validate(double duration, IEnumerable<SyncPoint> markers)
+    internal static SyncPoint[] Validate(double duration, IEnumerable<SyncPoint> markers, bool allowCoincidentCopies = false)
     {
         if (!double.IsFinite(duration) || duration <= 0)
             throw new ArgumentOutOfRangeException(nameof(duration));
         var points = markers.ToArray();
         if (points.Length > 8) throw new InvalidDataException("More than eight sync points.");
         var names = new HashSet<string>();
-        double last = -1;
+        SyncPoint? previous = null;
         foreach (var p in points)
         {
+            if (allowCoincidentCopies && p == previous) continue;
             if (string.IsNullOrWhiteSpace(p.Name) || !names.Add(p.Name))
                 throw new InvalidDataException("Missing or repeated sync name: " + p.Name);
-            if (!(p.Time >= 0 && p.Time < duration && p.Time > last))
+            if (!(p.Time >= 0 && p.Time < duration && p.Time > (previous?.Time ?? -1)))
                 throw new InvalidDataException("Expected increasing sync times in [0, duration).");
-            last = p.Time;
+            previous = p;
         }
         return points;
     }

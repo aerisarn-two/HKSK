@@ -408,8 +408,8 @@ public sealed class MotionPlayer
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
         if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
-        if ((clip.Cropped || clip.EnforcedDuration != 0) && !nativeClocks)
-            throw new NotSupportedException($"Trimmed or retimed controls require native clocks: {clip.Name}.");
+        if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0) && !nativeClocks)
+            throw new NotSupportedException($"Trimmed, retimed or reversed controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
@@ -417,7 +417,7 @@ public sealed class MotionPlayer
             {
                 layer.CopyInputs();
                 start ??= layer.Fraction is float fraction ? ClipClock.ControlledStart(clip, fraction)
-                    : ClipClock.FreshStart(clip, layer.Start);
+                    : ClipClock.FreshStart(clip, layer.Start, (float)layer.Rate);
             }
             layer.Clock = new(clip, start);
             layer.Time = layer.Clock.Local;
@@ -473,7 +473,7 @@ public sealed class MotionPlayer
     public void SetRate(MotionClip clip, double rate)
     {
         if (layers.Any(l => l.Sync != null)) throw new NotSupportedException("Cannot change a synchronized rate during a fade.");
-        if (!(rate > 0 && double.IsFinite(rate))) throw new ArgumentOutOfRangeException(nameof(rate));
+        if (!float.IsFinite((float)rate) || !nativeClocks && rate <= 0) throw new ArgumentOutOfRangeException(nameof(rate));
         if (!layers.Any(l => l.Clip == clip)) throw new ArgumentException("Inactive clip.");
         foreach (var l in layers)
             if (l.Clip == clip) l.Rate = rate;
@@ -523,7 +523,7 @@ public sealed class MotionPlayer
         {
             // B1B875/B1BB43: one child, no destination seek, even with flag 2.
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
-            previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds);
+            previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds, previous.Start, (float)previous.Rate);
             if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, true);
             previous.Time = previous.Clock.Local;
             return;
@@ -559,8 +559,8 @@ public sealed class MotionPlayer
             if (nativeClocks)
             {
                 if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) || fade.StartFraction != 0 ||
-                    previous.Rate < .001 || next.Rate < .001)
-                    throw new NotSupportedException("Native sync requires rates >= .001 and no start fraction.");
+                    Math.Abs(previous.Rate) < .001 || Math.Abs(next.Rate) < .001)
+                    throw new NotSupportedException("Native sync requires absolute rates >= .001 and no start fraction.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
                 next.Sync = new(fade.Timing == Timing.Duration ? [] : markers);
@@ -653,8 +653,8 @@ public sealed class MotionPlayer
         foreach (var a in from.Clips)
             foreach (var b in to.Clips)
             {
-                if (!a.Loop || !b.Loop || a.Rate < .001 || b.Rate < .001)
-                    throw new NotSupportedException("Expected cyclic leaves with positive sync rates.");
+                if (!a.Loop || !b.Loop || Math.Abs(a.Rate) < .001 || Math.Abs(b.Rate) < .001)
+                    throw new NotSupportedException("Expected cyclic leaves with absolute rates >= .001.");
                 _ = new PhaseMap(a.PlayDuration, a.Points, b.PlayDuration, b.Points);
             }
         to.Sync = new();
@@ -1012,6 +1012,7 @@ public sealed class MotionPlayer
                 // AD0EA0 has already mapped the delta with the previous
                 // publication. The local advance consumes this pass's inputs.
                 layer.CopyInputs();
+                layer.Rate = ClipClock.UpdateRate((float)layer.Rate);
                 layer.BeforeCycles = clock.Cycles;
                 if (layer.Fraction is float fraction) clock.SetFraction(fraction, events);
                 else clock.Advance(step, (float)layer.Rate, events);
