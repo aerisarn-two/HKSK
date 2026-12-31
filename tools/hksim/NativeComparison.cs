@@ -7716,6 +7716,7 @@ internal static class NativeComparison
         BoxRayCases(data.GetProperty("boxRays"), Check);
         CollisionFilterCases(data.GetProperty("collisionFilters"), Check);
         TiltRayCases(data.GetProperty("tiltRays"), Check);
+        PhantomContactCases(data.GetProperty("phantomContacts"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7744,7 +7745,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 692 : 670) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 694 : 672) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7913,6 +7914,54 @@ internal static class NativeComparison
         }
     }
 
+    private static void PhantomContactCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            List<(int, FootRay)> visits = [];
+            var input = row.GetProperty("scene");
+            var source = RayScene(input, (id, segment) => visits.Add((id, segment)));
+            var keys = row.GetProperty("keys").Deserialize<uint[]>()!;
+            var cache = new FootPhantomContacts();
+            var scene = source with
+            {
+                Phantom = cache, CollisionFilter = new(), LocalQuery = ray => visits.Add((-2, ray))
+            };
+            SkyrimFootCaster caster = new(() => scene);
+            foreach (var op in row.GetProperty("ops").EnumerateArray())
+            {
+                visits.Clear();
+                int j = op[1].GetInt32();
+                var shape = j == input.GetProperty("missing").GetInt32() ? null : source.Phantom![j];
+                void Match(int actual, int expected) => check("B66850 phantom overlaps", actual, expected, 0);
+                switch (op[0].GetString())
+                {
+                    case "add": case "veto": cache.Add(new(keys[j], shape), op[0].GetString() == "add"); break;
+                    case "remove": Match(cache.Remove(shape) switch { true => 1, false => 0, null => 2 }, op[2].GetInt32()); break;
+                    case "sort": cache.EnsureOrder(); break;
+                    case "foot":
+                        var hit = caster.Cast(new(new(0, 0, 24), new(0, 0, -16), null));
+                        float[]? v = op[2].Deserialize<float[]>();
+                        FootRayHit? expected = v == null ? null : new(v[0], new(v.AsSpan(1)));
+                        if (hit != expected) throw new InvalidDataException($"Phantom ray {index}: {hit} vs {expected}.");
+                        break;
+                    case "tilt":
+                        check("10CA760 tilt height", QuadrupedTilt.SampleHeight(new(0, 0, .75f), scene.LocalTiltFraction),
+                            op[2].GetSingle(), 0);
+                        break;
+                    default: throw new InvalidDataException($"Unexpected phantom operation {op}.");
+                }
+                VerifyCasts(visits, op[6], index++);
+                Match(cache.Contains(shape) ? 1 : 0, op[3].GetInt32());
+                Match(cache.Dirty ? 1 : 0, op[4].GetInt32());
+                Match(cache.Count, op[5].GetArrayLength());
+                for (int i = 0; i < cache.Count; i++)
+                    check("B66660 phantom order", ReferenceEquals(cache[i], source.Phantom![op[5][i].GetInt32()]) ? 1 : 0, 1, 0);
+            }
+        }
+    }
+
     private static void TiltRayCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -7987,7 +8036,7 @@ internal static class NativeComparison
                 m[6], m[7], m[8], 0, m[9], m[10], m[11], 1);
             uint filter = s[0].GetUInt32();
             FootRayShape? box = null;
-            if (row.TryGetProperty("boxes", out _))
+            if (row.TryGetProperty("boxes", out var boxes) && boxes.GetBoolean())
             {
                 var b = s[2].Deserialize<float[]>()!;
                 box = FootRayShape.Box(filter, new(transform, new Vector3(b), b[3]));

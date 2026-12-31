@@ -21,12 +21,34 @@ public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay
     }
 }
 
-/// <summary>One collision agent's opposite collidable. Keep shapeless entries
-/// in the input: Skyrim skips them only after ordering the contacts.</summary>
-public readonly record struct FootRayContact(uint SortKey, FootRayShape? Shape);
+/// <summary>One collidable with its unsigned +24 key. Rigid contact snapshots
+/// keep shapeless entries; phantom overlap insertion rejects them.</summary>
+public readonly record struct FootRayContact(uint SortKey, FootRayShape? Shape)
+{
+    // Both C03A10 and B66D70 exchange equal keys. Their order determines
+    // which normal wins when two faces have the same entry fraction.
+    internal static void Sort(Span<FootRayContact> contacts)
+    {
+        while (contacts.Length > 1)
+        {
+            int i = 0, j = contacts.Length-1;
+            uint pivot = contacts[j/2].SortKey;
+            do
+            {
+                while (contacts[i].SortKey < pivot) i++;
+                while (contacts[j].SortKey > pivot) j--;
+                if (i > j) break;
+                (contacts[i], contacts[j]) = (contacts[j], contacts[i]);
+                i++;
+                j--;
+            } while (i <= j);
+            if (j > 0) Sort(contacts[..(j+1)]);
+            contacts = contacts[i..];
+        }
+    }
+}
 
-/// <summary>Snapshot of a rigid controller's linked contacts in agent order.
-/// SortKey is the unsigned word at the other collidable's +24.</summary>
+/// <summary>Snapshot of a rigid controller's linked contacts in agent order.</summary>
 public sealed class FootRigidContacts
 {
     internal readonly FootRayContact[] Ordered;
@@ -34,29 +56,7 @@ public sealed class FootRigidContacts
     public FootRigidContacts(IEnumerable<FootRayContact> contacts, bool fixedBody)
     {
         Ordered = contacts.ToArray();
-        if (fixedBody && Ordered.Length > 1) Sort(0, Ordered.Length-1);
-    }
-
-    // C03870 copies the array. Only motion type 5 calls C03A10. Its
-    // equal-key swaps determine which equal-distance normal survives.
-    private void Sort(int first, int last)
-    {
-        while (first < last)
-        {
-            int i = first, j = last;
-            uint pivot = Ordered[first + (last-first)/2].SortKey;
-            do
-            {
-                while (Ordered[i].SortKey < pivot) i++;
-                while (Ordered[j].SortKey > pivot) j--;
-                if (i > j) break;
-                (Ordered[i], Ordered[j]) = (Ordered[j], Ordered[i]);
-                i++;
-                j--;
-            } while (i <= j);
-            if (first < j) Sort(first, j);
-            first = i;
-        }
+        if (fixedBody) FootRayContact.Sort(Ordered);
     }
 }
 
@@ -114,6 +114,7 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
         FootRayHit? best = null;
         if (Phantom != null)
         {
+            if (Phantom is FootPhantomContacts cache) cache.EnsureOrder();
             // 1096BD0 iterates backwards, keeping the first tie.
             for (int i = Phantom.Count - 1; i >= 0; i--)
                 Consider(Phantom[i]);

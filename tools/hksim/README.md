@@ -1951,7 +1951,17 @@ never a local cast. A valid controller bypasses `get3D` entirely.
   the type-2 phantom or the type-1 rigid body when available. Supply
   `null` for an unavailable target and an empty collection for a target
   with no candidates. Neither local route retries the world on a miss.
-* Supply candidates in native sorted order. `1096BD0` walks backwards,
+* Supply candidates in native sorted order or use a persistent
+  [`FootPhantomContacts`](../../src/HKSK/Simulation/FootPhantomContacts.cs)
+  as `FootRayScene.Phantom`. Share it between foot and tilt queries.
+  `Add` takes a `FootRayContact` with the unsigned `+24` key and the final
+  listener decision. Use one shape instance per collidable. Additions
+  can repeat. `Remove` replaces the last matching entry with the tail;
+  its result is the listener's `wasAdded`, or null for a shapeless input.
+  Membership and enumeration preserve storage order. The first local
+  query after a mutation calls `EnsureOrder`, even for zero or one entry.
+  Re-sorting every frame would reshuffle equal keys.
+* `1096BD0` walks backwards,
   filters each pair at `107C870`, casts in shape space, keeps the first
   equal fraction and rotates the closest normal back. Bit 14 vetoes a
   candidate even with group zero. Otherwise a zero group on either side
@@ -3212,6 +3222,7 @@ when `/tmp` is a RAM filesystem.
 | `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
 | `B37200`, `1096DF3`, `1054529`, `C038BA` → `AA36F0` | [Box intersections](native_foot_cast.py): 4,096 local segments, 2,085 hits including 255 at zero. [Live box scenes](native_manager.py): 1,920 publications, 1,028 solves, 4,248 phantom and 4,742 rigid traversals, 34,980 shape calls. Includes 492 rigid casts exceeding the 20-entry inline buffer (21, 40 or 41 contacts). Both generation routes agree; all 15,865 published locals exact. |
 | `107CBD0`, `107CAE0`, `107CB70`, `107C570` / `107C6F0` → `107C870` | [Collision filter](native_foot_cast.py): 106 snapshots, 4,982 exact 64-bit rows, 42,145 pair decisions (15,066 accepted). Includes all 47 × 47 initial layer pairs, all 9,216 biped part combinations with the respective layer pairs enabled, and 24 missing-handle foot casts. Reversing the inputs changed 567 decisions in the mutation sweep. |
+| `B66850`, `B66BD0`, `B66A50`, `1096BD0` → `B66660` → `B66D70` | [Caching phantom](native_foot_cast.py): 3,200 operations, 59,790 ordered slots, 402 foot and 337 tilt casts, 12,916 local shape calls. Of 690 removals, 508 found a contact and 99 left another instance present. Supplied listeners, fixed capacity and a null collision-agent factory. |
 | `54B280` → `675310`, `722110`, `1052030` | [Reference fallback](native_foot_cast.py): 720 probes, including 120 missing handles, 120 non-Actors and 360 missing process, middle or controller pointers. Matched 273 fallback world calls, filter groups, target selection and hit history. Handle resolution and scene object accessors supplied. |
 | `54A6E0`, `54A2A0`–`54AC90`, `54BF10`, `54C6F0` | [Foot registry](native_foot_cast.py): 599 operations on 72 character keys and two handles, 261 graph reads, 144 refreshes and 56,550 exact slot records. In 95 snapshots a later matching hit did not preserve Z. Heap, handles, graph getters and manager access supplied. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |

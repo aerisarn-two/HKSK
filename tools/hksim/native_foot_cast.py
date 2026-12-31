@@ -355,6 +355,87 @@ def tilt_rays(native):
                            start=read(p, "3f"), end=read(orient+96, "3f"))
 
 
+def phantom_contacts(native):
+    """Actual hkpCachingShapePhantom overlap mutation, membership, dirty
+    sort and ray dispatch. Supply listener decisions and a null agent factory."""
+    import random
+    rng = random.Random(0xb66660)
+    u, put = native.u, native.movement.put
+    with provider(native) as (prepare, trace, cached, read):
+        db = read(native.base+0x325bb88, "Q")[0]
+        group, phantom, controller, ptr = (db+i for i in (0x2400, 0x1900, 0x1000, 0x2900))
+        world, dispatcher, listener = db+0x6800, db+0x5000, db+0x3800
+        array, objects = db+0x8000, db+0x9800
+        put(phantom, "Q", native.base+0x19f4688)
+        put(phantom+0x10, "Q", world)
+        put(phantom+0x20, "Q", db+0x3200)
+        put(db+0x3218, "I", 5)
+        put(world+0xc8, "Q", db+0x3000)
+        put(db+0x3000, "Q", dispatcher)
+        put(dispatcher+0xab0, "Q", db+0x306)  # factory returns null
+        put(controller+0x218, "I", 1 << 18)
+        put(phantom+0xd0, "QI", listener, 1)
+        put(listener, "QQQQ", listener+8, listener+16, listener+64, listener+80)
+        # Listener records the removal's wasAdded byte or vetoes an add.
+        u.mem_write(listener+64, bytes.fromhex("8b4120 894210 c3"))
+        u.mem_write(listener+80, bytes.fromhex("8a4210 884121 c3"))
+        for seed in range(32):
+            native.call(0x107cbd0, group, limit=120000)
+            spec = tilt_scene(seed, False)
+            spec["shapes"] *= 5
+            spec.update(missing=24, filter=0x1001e)
+            # Equal fractions with different normals expose equal-key swaps.
+            if seed%2:
+                spec["boxes"] = False
+                spec["shapes"] = [(1, t, (.375, (j+1, 0, 1))) for j, (_, t, _) in enumerate(spec["shapes"])]
+            prepare(spec)
+            keys = [rng.choice((0, 0xffffffff, 7, 7, 0x80000000, 3)) for _ in spec["shapes"]]
+            for j, key in enumerate(keys):
+                put(objects+256*j+32+0x24, "I", key)
+            put(phantom+0x1a0, "QiiB", array, 0, 64, 0)
+            ops = []
+            for step in range(-4, 96):
+                trace.clear()
+                if step < 0:
+                    op, j = ("add", "tilt", "remove", "foot")[step+4], 0
+                elif step < 26:
+                    op, j = "add", step%25
+                elif step < 32:
+                    op, j = ("foot", "foot", "remove", "veto", "tilt", "remove")[step-26], 0
+                else:
+                    j = rng.randrange(25)
+                    op = rng.choice(("add", "remove", "remove", "foot", "tilt", "sort", "add"))
+                    if op == "add" and step%3 == 0:
+                        op = "veto"
+                collidable = objects+256*j+32
+                put(listener+40, "I", int(op == "veto"))
+                put(listener+41, "B", 2 if op == "remove" else 0)
+                hit = None
+                if op in ("add", "veto"):
+                    native.call(0xb66850, phantom, collidable)
+                elif op == "remove":
+                    native.call(0xb66a50, phantom, collidable)
+                    hit = read(listener+41, "B")[0]
+                elif op == "sort":
+                    native.call(0xb66660, phantom)
+                elif op == "foot":
+                    put(ptr, "8f", 0, 0, 24, 0, 0, 0, -16, 0)
+                    put(native.stack+40, "QQ", ptr+48, ptr+64)
+                    native.call(0x54af00, cached, ptr+32, ptr, ptr+16, limit=200000)
+                    if read(ptr+32, "B")[0]:
+                        hit = read(ptr+48, "f12x3f")
+                else:
+                    put(ptr+16, "4f", 0, 0, .75, 0)
+                    native.call(0x10ca760, ptr, controller, 0, ptr+96, limit=200000)
+                    hit = read(ptr+104, "f")[0]
+                native.call(0xb66bd0, phantom, ptr+112, collidable)
+                n = read(phantom+0x1a8, "i")[0]
+                assert 0 <= n <= 64
+                order = [(read(array+16*i+8, "Q")[0]-objects-32)//256 for i in range(n)]
+                ops.append([op, j, hit, read(ptr+112, "B")[0], read(phantom+0x1b0, "B")[0], order, trace.copy()])
+            yield dict(scene=spec, keys=keys, ops=ops)
+
+
 def box_rays(native):
     """Direct local B37200 segments. Include coincident faces, starts and
     ends on the shell, zero length, and corner entries of mixed sign."""

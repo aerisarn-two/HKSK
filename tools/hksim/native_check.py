@@ -118,6 +118,11 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89540, 1, 0x10976a0),
                                             ("ahkpCharacterProxy", 0x1a96970, 4, 0xba04d0),
                                             ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 6, 0xb661c0),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 8, 0xb66850),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 9, 0xb66bd0),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 10, 0xb66a50),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 11, 0xb66660),
                                             ("bhkCollisionFilter", 0x1a82618, 1, 0x107c570),
                                             ("bhkCollisionFilter", 0x1a82670, 1, 0x107c6f0),
                                             ("bhkQuadOrientationController", 0x1a92d08, 4, 0x10c9fb0),
@@ -328,6 +333,7 @@ class Native:
                            (0x2b050b, 0x30de30), (0x2af0d8, 0x2ad1c0), (0x2af0f2, 0x2ad160),
                            (0x6770cc, 0x2f0ef0), (0x67710a, 0x722110), (0x67711d, 0x6c2c50),
                            (0x1096cf8, 0x107c870), (0x1096e86, 0xaa7180),
+                           (0xb66877, 0xb4f280), (0xb66691, 0xb66d70), (0xb66e7b, 0xb66d70),
                            (0x107c545, 0x107cbd0), (0x107c587, 0x107c870), (0x107c707, 0x107c870),
                            (0x107d97b, 0x107cae0), (0x107f237, 0x107cb70),
                            (0x54ad64, 0xce25f0), (0x54af42, 0x54b280), (0x54af67, 0x107cb70),
@@ -677,7 +683,8 @@ class Native:
                        (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
-                       (0xb65000, 0xb66000), (0xb3a000, 0xb3b000), (0x19f5000, 0x19f6000),
+                       (0xb65000, 0xb67000), (0xb3a000, 0xb3b000), (0x19f4000, 0x19f6000),
+                       (0xb4f000, 0xb50000),
                        (0x7e9000, 0x7ea000),
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
                        (0x199000, 0x19b000), (0x6c0000, 0x6c1000), (0x6b2000, 0x6b3000),
@@ -1108,9 +1115,10 @@ def collect(native, args, output):
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
     from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry, box_rays
     result["boxRays"] = list(box_rays(native))
-    from native_foot_cast import collision_filters, tilt_rays
+    from native_foot_cast import collision_filters, tilt_rays, phantom_contacts
     result["collisionFilters"] = list(collision_filters(native))
     result["tiltRays"] = list(tilt_rays(native))
+    result["phantomContacts"] = list(phantom_contacts(native))
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["fallbackFootCast"] = list(casts(native, fallback_scene))
