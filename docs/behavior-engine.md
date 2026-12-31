@@ -540,7 +540,7 @@ for an in-place graph without clone maps. There, `userData` bit 0 can
 start clear. The first enabled default update sets it, and the player
 retains it across re-entry without modifying the saved nodes.
 
-**Scalar damping runs during pose generation.** The `hkbDampingModifier`
+**Damping runs during pose generation.** The `hkbDampingModifier`
 clone also skips update, but `AEEF80` copies inputs again at generation.
 `B07130` clears the output and both error terms on activation. Each
 current-pose call then applies AE 60055 in float32:
@@ -560,6 +560,22 @@ drain unless `generateModifiers: false` is specified. `Snapshot()` and
 the movement visitor never advance the filter. During a fade the
 destination writes first, then the still-active source. `DampingWrites`
 preserves both results even when the bindings target the same word.
+
+The vector channel has its own output, sum and previous error. It can run
+alongside the scalar channel with the same gains. `B27820`–`B27885` operate
+on all four lanes, including W. The grouping differs from scalar damping:
+
+```text
+error = rawVector - dampedVector
+sum = sum + error
+dampedVector = sum*kI + (error*kP + dampedVector) + (error - previous)*kD
+previous = error
+```
+
+`B1F0B8`–`B1F0BC` write the quad addressed by the variable word.
+`VectorDampingWritesBeforeGenerate` marks the actual job boundary. A
+falling `enable` can emit a `Deactivate` write **inside** that job, with
+no filter evaluation. Counting only `Generate` writes misses that case.
 
 **Twist is local to the generated branch.** `Twist` resolves the chain
 from the skeleton's parent indices, not a contiguous range. AE 64132

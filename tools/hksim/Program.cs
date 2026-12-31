@@ -237,7 +237,7 @@ try
     {
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine chain with direct clips or blender/selector trees");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
-        coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping, twists and Bethesda look-at");
+        coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for damping, twists and Bethesda look-at");
         coverage.assumptions.Add("Ragdoll tracks per wrapper and after transitions; reference character pose without scene writeback");
         coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
         if (plan.FootPlaneZ.HasValue)
@@ -372,12 +372,19 @@ try
                         speedWrites = step?.SpeedWrites ?? machine.InitialSpeedWrites,
                         dampingWrites = step?.DampingWrites ?? machine.InitialDampingWrites,
                         dampingWritesBeforeGenerate = step?.DampingWritesBeforeGenerate,
+                        vectorDampingWritesBeforeGenerate = step?.VectorDampingWritesBeforeGenerate,
+                        vectorDampingWrites = (step?.VectorDampingWrites ?? machine.InitialVectorDampingWrites).Select(w => new
+                        {
+                            w.Modifier, w.Pass, w.Variable, value = Quad(w.Value),
+                            rawVector = w.RawVector is { } raw ? Quad(raw) : null,
+                            errorSum = Quad(w.ErrorSum), previousError = Quad(w.PreviousError)
+                        }),
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
                         looks = (step?.Looks ?? []).Select(l => new
                         {
                             l.Modifier, l.Delta, l.Tracking, l.Valid, l.Outside, l.Raised,
-                            target = new[] { l.Target.X, l.Target.Y, l.Target.Z, l.Target.W },
+                            target = Quad(l.Target),
                             camera = l.Camera is { } camera ? XYZ(camera) : null
                         }),
                         feet = (step?.Feet ?? []).Select(f => new
@@ -525,6 +532,7 @@ catch (Exception ex) when (ex is IOException or InvalidOperationException or Not
 
 // Row vectors. Translation follows the three rows of the linear transform.
 static float[] XYZ(System.Numerics.Vector3 v) => [v.X, v.Y, v.Z];
+static float[] Quad(System.Numerics.Vector4 v) => [v.X, v.Y, v.Z, v.W];
 
 static float[] Matrix(System.Numerics.Matrix4x4 m) =>
     [m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33, m.M41, m.M42, m.M43];

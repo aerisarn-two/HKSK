@@ -37,6 +37,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ModifierEdge[] Edges { get; init; } = [];
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
+    public VectorDampingWrite[] VectorDampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
     public LookSample[] Looks { get; init; } = [];
     public FootSample[] Feet { get; init; } = [];
@@ -48,6 +49,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ContactUpdate[] Contacts { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
+    public int VectorDampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
     public ExpressionUpdate[] Expressions { get; init; } = [];
     public NestedUpdate[] NestedUpdates { get; init; } = [];
@@ -98,6 +100,7 @@ public sealed class MachinePlayer
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
     public IReadOnlyList<SpeedWrite> InitialSpeedWrites { get; }
     public IReadOnlyList<DampingWrite> InitialDampingWrites { get; }
+    public IReadOnlyList<VectorDampingWrite> InitialVectorDampingWrites { get; }
     public IReadOnlyList<InterpolationWrite> InitialInterpolationWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
@@ -161,6 +164,7 @@ public sealed class MachinePlayer
         InitialSignals = modifierContext.Signals.ToArray();
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
         InitialDampingWrites = modifierContext.DampingWrites.ToArray();
+        InitialVectorDampingWrites = modifierContext.VectorDampingWrites.ToArray();
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
         Runtime.Nested = player.DestinationMachine?.Runtime;
     }
@@ -379,6 +383,7 @@ public sealed class MachinePlayer
         modifierContext.Edges.Clear();
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
+        modifierContext.VectorDampingWrites.Clear();
         modifierContext.Twists.Clear();
         modifierContext.Looks.Clear();
         modifierContext.Feet.Clear();
@@ -417,6 +422,7 @@ public sealed class MachinePlayer
         if (Runtime.ActiveCount != player.ActiveTransitions + (sharedClock.HasValue ? 1 : 0))
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
+        int vectorsBeforeGenerate = modifierContext.VectorDampingWrites.Count;
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null ||
@@ -431,6 +437,8 @@ public sealed class MachinePlayer
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
+            VectorDampingWrites = modifierContext.VectorDampingWrites.ToArray(),
+            VectorDampingWritesBeforeGenerate = vectorsBeforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
             Looks = modifierContext.Looks.ToArray(),
             Feet = modifierContext.Feet.ToArray(),

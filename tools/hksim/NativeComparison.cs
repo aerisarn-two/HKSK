@@ -89,11 +89,15 @@ internal static class NativeComparison
                 Bind("enable", 4);
             }
             if (spec.GetProperty("dynamic").GetBoolean()) Bind("kP", 1);
-            Bind("rawValue", 0);
-            Bind("dampedValue", 3);
+            bool vector = spec.TryGetProperty("vector", out _);
+            bool scalar = !vector || spec.GetProperty("scalar").GetBoolean();
+            Bind(vector ? "rawVector" : "rawValue", 0);
+            Bind(vector ? "dampedVector" : "dampedValue", 3);
+            if (vector && scalar) Bind("dampedValue", 2);
             var leaf = new hkbDampingModifier
             {
-                m_enable = true, m_enableScalarDamping = true, m_name = index.ToString(),
+                m_enable = true, m_enableScalarDamping = scalar, m_enableVectorDamping = vector, m_name = index.ToString(),
+                m_rawValue = vector ? -2.8125f : 0, m_dampedVector = new(1, 2, 3, 4),
                 m_kP = gains[0].GetSingle(), m_kI = gains[1].GetSingle(), m_kD = gains[2].GetSingle(),
                 m_userData = spec.GetProperty("userData").GetUInt64(), m_variableBindingSet = bindings,
                 m_dampedValue = spec.TryGetProperty("stock", out _) ? 0 : 11
@@ -343,6 +347,7 @@ internal static class NativeComparison
             bool armModifiers = wrapped && spec.TryGetProperty("arms", out _);
             int armOutput = armModifiers && spec.TryGetProperty("armOutput", out var output) ? output.GetInt32() : -1;
             bool damping = wrapped && spec.TryGetProperty("damping", out _);
+            bool vectorDamping = damping && spec.TryGetProperty("vector", out _);
             bool look = wrapped && spec.TryGetProperty("look", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
@@ -495,10 +500,10 @@ internal static class NativeComparison
             }
             else if (wrapped)
             {
-                if (look)
+                if (look || vectorDamping)
                 {
-                    sbyte bone = spec.GetProperty("bone").GetSByte();
-                    sbyte[] types = [0, 7, bone < 0 ? (sbyte)4 : bone, 0, 0];
+                    sbyte bone = look ? spec.GetProperty("bone").GetSByte() : (sbyte)-1;
+                    sbyte[] types = look ? [0, 7, bone < 0 ? (sbyte)4 : bone, 0, 0] : [7, 4, 4, 7, 0];
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
                         m_data = new()
@@ -506,8 +511,11 @@ internal static class NativeComparison
                             m_variableInfos = types.Select(t => new hkbVariableInfo { m_type = t }).ToArray(),
                             m_variableInitialValues = new()
                             {
-                                m_wordVariableValues = [new(), new() { m_value = 2 }, new(), new(), new() { m_value = 1 }],
-                                m_quadVariableValues = [new(-10, -20, -30, -40), new(12, 21, 33, 44), new(4, 5, 6, 7)]
+                                m_wordVariableValues = (look ? new[] { 0, 2, 0, 0, 1 } :
+                                    [2, BitConverter.SingleToInt32Bits(.2f), 0, 1, 1])
+                                    .Select(w => new hkbVariableValue { m_value = w }).ToArray(),
+                                m_quadVariableValues = look ? [new(-10, -20, -30, -40), new(12, 21, 33, 44), new(4, 5, 6, 7)] :
+                                    [new(0, 1, 2, 3), new(4, 5, 6, 7), new(8, 9, 10, 11)]
                             }
                         }
                     });
@@ -757,7 +765,10 @@ internal static class NativeComparison
                 }
                 else if (damping)
                 {
-                    variables.Set(0, frame[2][0].GetSingle());
+                    var raw = frame[2][0];
+                    if (vectorDamping)
+                        variables.SetVector(0, new(raw[0].GetSingle(), raw[1].GetSingle(), raw[2].GetSingle(), raw[3].GetSingle()));
+                    else variables.Set(0, raw.GetSingle());
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
@@ -897,6 +908,43 @@ internal static class NativeComparison
                     {
                         var q = observed[6].Deserialize<float[]>()!;
                         check("65198 look pose", (result.Pose.Local[0].Rotation - new Quaternion(q[0], q[1], q[2], q[3])).Length(), 0, 0);
+                    }
+                    continue;
+                }
+                if (vectorDamping)
+                {
+                    var observed = row[13];
+                    var writes = result.VectorDampingWrites;
+                    var samples = writes.Where(w => w.RawVector.HasValue).ToArray();
+                    var scalars = result.DampingWrites.Where(w => w.RawValue.HasValue).ToArray();
+                    static int[] Bits(Vector4 v) => [BitConverter.SingleToInt32Bits(v.X), BitConverter.SingleToInt32Bits(v.Y),
+                        BitConverter.SingleToInt32Bits(v.Z), BitConverter.SingleToInt32Bits(v.W)];
+                    if (samples.Length != observed[0].GetArrayLength() || writes.Length != observed[1].GetArrayLength() ||
+                        (i == 1 && !player.InitialVectorDampingWrites.SelectMany(w => Bits(w.Value))
+                            .SequenceEqual(observed[2].EnumerateArray().SelectMany(v => v.Deserialize<int[]>()!))) ||
+                        !Bits(variables.Vector(3)).SequenceEqual(observed[3].Deserialize<int[]>()!) ||
+                        result.VectorDampingWritesBeforeGenerate != observed[4].GetInt32() ||
+                        variables.Word(2) != observed[6].GetInt32() ||
+                        scalars.Length != (spec.GetProperty("scalar").GetBoolean() ? samples.Length : 0))
+                        throw new InvalidDataException($"Vector damping frame {i}, {spec}, {frame}: native {observed}");
+                    check("65198 vector damping graph", samples.Length, observed[0].GetArrayLength(), 0);
+                    for (int j = 0; j < writes.Length; j++)
+                    {
+                        var bits = Bits(writes[j].Value);
+                        for (int k = 0; k < bits.Length; k++)
+                            check("60017 vector writes", bits[k], observed[1][j][k].GetInt32(), 0);
+                    }
+                    for (int j = 0; j < samples.Length; j++)
+                    {
+                        var sample = samples[j];
+                        var v = observed[0][j];
+                        if (sample.Modifier != v[0].GetString() ||
+                            scalars.Length > 0 && BitConverter.SingleToInt32Bits(scalars[j].Value) != v[17].GetInt32())
+                            throw new InvalidDataException($"Vector damping order or scalar mismatch: {v}");
+                        int[] bits = [.. Bits(sample.RawVector!.Value), .. Bits(sample.Value),
+                            .. Bits(sample.ErrorSum), .. Bits(sample.PreviousError)];
+                        for (int k = 0; k < bits.Length; k++)
+                            check("60055 vector state", bits[k], v[k+1].GetInt32(), 0);
                     }
                     continue;
                 }
@@ -2753,7 +2801,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 323 : 313) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 326 : 316) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

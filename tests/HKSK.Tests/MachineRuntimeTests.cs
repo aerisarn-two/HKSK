@@ -1718,6 +1718,60 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void VectorDampingPublishesAllLanesAndDeactivatesInsideGeneration()
+    {
+        var graph = Machine();
+        var raw = new Vector4(2, -4, 6, -8);
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new()
+            {
+                m_variableInfos = [new() { m_type = 7 }, new() { m_type = 7 }, new() { m_type = 0 }],
+                m_variableInitialValues = new()
+                {
+                    m_wordVariableValues = [new() { m_value = 2 }, new(), new() { m_value = 1 }],
+                    m_quadVariableValues = [Vector4.One, Vector4.UnitY, raw]
+                }
+            }
+        });
+        var filter = new hkbDampingModifier
+        {
+            m_name = "filter", m_enable = true, m_enableVectorDamping = true, m_kP = .5f,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = 0,
+                m_bindings = [
+                    new() { m_memberPath = "enable", m_variableIndex = 2, m_bitIndex = -1 },
+                    new() { m_memberPath = "rawVector", m_variableIndex = 0, m_bitIndex = -1 },
+                    new() { m_memberPath = "dampedVector", m_variableIndex = 1, m_bitIndex = -1 }
+                ]
+            }
+        };
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+            { m_generator = new hkbClipGenerator { m_name = "idle" }, m_modifier = filter };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Equal(Vector4.Zero, words.Vector(1));
+        player.Step(.1f, []);
+        Assert.Equal(raw * .5f, words.Vector(1));
+        words.Set(2, 0);
+        Assert.Empty(player.Step(.1f, [], generateModifiers: false).VectorDampingWrites);
+        var disabled = player.Step(.1f, []);
+        Assert.Equal(0, disabled.VectorDampingWritesBeforeGenerate);
+        Assert.Equal(ModifierPass.Deactivate, Assert.Single(disabled.VectorDampingWrites).Pass);
+        words.Set(2, 1);
+        words.SetVector(0, -raw);
+        var sample = Assert.Single(player.Step(.01f, []).VectorDampingWrites);
+        Assert.Equal(-raw, sample.ErrorSum);
+        Assert.Equal(-raw * .5f, words.Vector(1));
+        Assert.Equal(-raw, words.Vector(0));
+    }
+
+    [Fact]
     public void SteeringAdvancesPerCurrentPoseAfterUpdateAndResetsOnGateReentry()
     {
         var graph = Machine();

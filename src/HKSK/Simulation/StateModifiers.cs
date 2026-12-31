@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKFBX.Model;
 using HKSK.Engine;
 using HKX2;
@@ -17,6 +18,8 @@ public readonly record struct SpeedWrite(string Modifier, ModifierPass Pass, str
     float Value, SpeedQuery? Query);
 public readonly record struct DampingWrite(string Modifier, ModifierPass Pass, string Variable,
     float Value, float? RawValue, float ErrorSum, float PreviousError);
+public readonly record struct VectorDampingWrite(string Modifier, ModifierPass Pass, string Variable,
+    Vector4 Value, Vector4? RawVector, Vector4 ErrorSum, Vector4 PreviousError);
 public readonly record struct InterpolationInput(float Source, float Target, float Gain, float Delta);
 public readonly record struct InterpolationWrite(string Modifier, ModifierPass Pass, string Variable,
     float Value, InterpolationInput? Input);
@@ -304,11 +307,39 @@ internal sealed class StateModifiers
                 }
                 case hkbDampingModifier damping when context != null:
                 {
-                    if (damping.m_enableVectorDamping || !damping.m_enableScalarDamping ||
-                        context.SkipGenerate(damping))
-                        throw new NotSupportedException($"Expected scalar damping on {node.m_name}.");
-                    int raw = Binding("rawValue", VariableType.VARIABLE_TYPE_REAL);
+                    if (!(damping.m_enableVectorDamping || damping.m_enableScalarDamping) || context.SkipGenerate(damping))
+                        throw new NotSupportedException($"Expected an active damping channel on {node.m_name}.");
                     int gain = Binding("kP", VariableType.VARIABLE_TYPE_REAL);
+                    float Gain() => gain < 0 ? damping.m_kP : words.Real(gain);
+                    if (damping.m_enableVectorDamping)
+                    {
+                        int source = Binding("rawVector", VariableType.VARIABLE_TYPE_VECTOR4);
+                        int target = Binding("dampedVector", VariableType.VARIABLE_TYPE_VECTOR4);
+                        if (target < 0) throw new NotSupportedException($"Expected bound dampedVector on {node.m_name}.");
+                        Vector4 vector = default, integral = default, last = default;
+                        actions += (pass, _, _, publish) =>
+                        {
+                            Vector4? input = null;
+                            if (pass == ModifierPass.Activate) vector = integral = last = default;
+                            if (pass == ModifierPass.Generate)
+                            {
+                                var sample = source < 0 ? damping.m_rawVector : words.Vector(source);
+                                var error = sample - vector;
+                                integral += error;
+                                // B2786A adds the old value to the proportional term first.
+                                vector = integral * damping.m_kI + (error * Gain() + vector) +
+                                    (error - last) * damping.m_kD;
+                                last = error;
+                                input = sample;
+                            }
+                            if (!publish) return;
+                            words.SetVector(target, vector);
+                            context.VectorDampingWrites.Add(new(node.m_name, pass, words.NameOf(target),
+                                vector, input, integral, last));
+                        };
+                    }
+                    if (!damping.m_enableScalarDamping) break;
+                    int raw = Binding("rawValue", VariableType.VARIABLE_TYPE_REAL);
                     int output = Binding("dampedValue", VariableType.VARIABLE_TYPE_REAL);
                     if (output < 0) throw new NotSupportedException($"Expected bound dampedValue on {node.m_name}.");
                     float value = 0, sum = 0, previous = 0;
@@ -320,7 +351,7 @@ internal sealed class StateModifiers
                         {
                             // 60055 is a discrete recurrence per modify call, independent of dt.
                             float sample = raw < 0 ? damping.m_rawValue : words.Real(raw);
-                            float p = gain < 0 ? damping.m_kP : words.Real(gain);
+                            float p = Gain();
                             float error = sample - value;
                             sum = error + sum;
                             value = sum * damping.m_kI + error * p + (error - previous) * damping.m_kD + value;

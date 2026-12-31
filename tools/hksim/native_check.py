@@ -554,8 +554,9 @@ if __name__ == "__main__":
     result["machineEdges"] = list(edges(native, args.stock))
     from native_speed import vectors as speeds
     result["speed"] = speeds(native, args.stock)
-    from native_damping import vectors as damping
+    from native_damping import vectors as damping, vector_graphs
     result["machineDamping"] = list(damping(native, args.stock))
+    result["machineDamping"].extend(vector_graphs(native))
     import native_twist
     result["twists"] = list(native_twist.vectors(native, args.stock))
     result["machineTwists"] = list(native_twist.machines(native))

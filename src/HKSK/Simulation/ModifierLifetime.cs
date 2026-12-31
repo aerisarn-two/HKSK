@@ -15,6 +15,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public SpeedProjectBlock? Speeds { get; } = speeds;
     public List<SpeedWrite> SpeedWrites { get; } = [];
     public List<DampingWrite> DampingWrites { get; } = [];
+    public List<VectorDampingWrite> VectorDampingWrites { get; } = [];
     public List<TwistSample> Twists { get; } = [];
     public List<LookSample> Looks { get; } = [];
     public Func<FootRay, FootRayHit?>? CastFootRay { get; init; }

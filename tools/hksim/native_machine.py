@@ -249,6 +249,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             from native_interp import InterpProbe as ScalarProbe
         elif "twist" in modifiers:
             from native_twist import TwistProbe as ScalarProbe
+        elif "vector" in modifiers:
+            from native_damping import VectorProbe as ScalarProbe
         else:
             from native_damping import DampingProbe as ScalarProbe
         if tree:

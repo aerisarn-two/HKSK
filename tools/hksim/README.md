@@ -227,7 +227,7 @@ a direct clip, a supported blender/selector tree or a child machine.
 Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`, `BSLookAtModifier`,
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, `hkbDampingModifier`, `hkbTwistModifier`, `BSLookAtModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
 or a list of these, with zero destination start fraction. Use distinct nodes
@@ -297,7 +297,12 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   Bind `rawValue` and `kP` to graph REALs or use stored values. `kI` and
   `kD` are fixed. The output must be bound. The replay supports leaf
   `enable`, fixed lists and event gates, but rejects graph-controlled
-  container enables around damping and vector damping.
+  container enables around damping.
+* `machine.vectorDampingWrites` and `vectorDampingWritesBeforeGenerate`
+  trace the independent VECTOR4 channel. Bind `dampedVector` and supply
+  `rawVector` as a stored value or a graph-local VECTOR4 via `vectorFrames`.
+  The input, output and both error terms include W. Both damping channels
+  can run together with the same gains.
 * `machine.twists` lists the `twistAngle` in degrees at each actual
   current-pose call. Use a stored angle or graph REAL, fixed axis and
   bone indices, and a dense pose. The same container restrictions as
@@ -878,6 +883,7 @@ also require Python `lz4`. No game code is shipped.
 | 63243 `BB8310`, 63244 `BB8320` → 63349 `BBEA80` | [Value interpolation](native_interp.py) with `--stock`: 148 schedules, 2,896 steps, 4,512 exact results and deltas, 5,924 ordered writes plus 116 at initialization. 504 ladder entries, maximum weight error 1.20e−7. |
 | 65198 `C41730` → 58343 `ACD1D0` → 58376 `ACF480` → 59566 `B03D40` | [Current-pose generation](native_damping.py) after 58510. With `--stock`: 219 schedules, 4,682 steps, 6,622 ordered writes plus 187 at initialization. |
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
+| `B27820`–`B27885`, `B1F0BC` | 96 additional vector-only and mixed schedules, 1,920 steps. All 32,064 input, output and history components and 12,880 ordered publication components match bit for bit. |
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
 | 63273/77/78 → 63350/51 | [BSLookAtModifier](native_look.py): 96 synthetic schedules and 128 saved configurations with `--stock`. Exact validity, 2,688 outside latches and event decisions, 11,808 local forward axes and 101,760 local transforms. Includes disabled links, camera override, two eyes, both continuation modes and rotated world input. Stock settings run on reference poses, including inactive species variants in shared quadruped graphs; one fails the rig size check. |
 | 58510 → 65198 → 63278 | [Bound look-at](native_look.py): 64 schedules, 1,408 steps, 4,352 BOOL writes, 1,632 mapped deltas and VECTOR4 copies, 400 queued events exact. 1,280 generated rotations within 1.21e−7. Includes interruptions, skipped jobs, clone and in-place lifetimes, gates, BOOL/INT32 bone enables and REAL gains. |
