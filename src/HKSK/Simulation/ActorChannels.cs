@@ -35,17 +35,42 @@ public sealed class ActorChannels
         "TurnDelta", "PitchDelta", "weaponSpeedMult", "leftWeaponSpeedMult", "iWantBlock",
         "bHeadTracking", "TimeDelta"];
     private readonly string[] order;
-    private readonly float scale;
+    public float Scale { get; }
+    public ReadOnlySpan<string> Registered => order;
     public ChannelHistory History { get; private set; }
 
     public ActorChannels(float scale = 1, ChannelHistory initial = default, IEnumerable<string>? registered = null)
     {
         if (!(scale > 0) || !float.IsFinite(scale)) throw new ArgumentOutOfRangeException(nameof(scale));
-        this.scale = scale;
+        Scale = scale;
         History = initial;
         order = registered?.ToArray() ?? Names;
         if (order.Distinct().Count() != order.Length || order.Except(Names).Any())
             throw new NotSupportedException("Expected distinct Actor channels.");
+    }
+
+    // BC0B20 initializes the union of exposed channels via the actor's
+    // attachment. A different wrapper can be the sole reason to bind.
+    internal static ActorChannels Bind(GraphBinding[] graphs, ActorGraphWords? attached,
+        float actorScale, IEnumerable<string>? offered)
+    {
+        string[] bound = (offered ?? Names).Where(name =>
+            graphs.Any(g => g.Player.GraphWords.IndexOf(name) >= 0)).ToArray();
+        ChannelHistory initial = default;
+        float scale = 1;
+        foreach (string name in bound)
+        {
+            if (name is not ("Speed" or "Direction" or "TurnDelta")) continue;
+            float value = BitConverter.Int32BitsToSingle(attached?.Read(name) ?? 0);
+            if (name == "Speed")
+            {
+                initial = initial with { Speed = value };
+                scale = actorScale < 1.1920928955078125e-7f ? 1 : actorScale;
+            }
+            else if (name == "Direction") initial = initial with { Direction = value };
+            else initial = initial with { TurnDelta = value };
+        }
+        return new(scale, initial, bound);
     }
 
     private static float Turns(float yaw)
@@ -65,14 +90,14 @@ public sealed class ActorChannels
         List<int> actions = [];
         float Speed(bool commit)
         {
-            if (input.Freeze) return speed / scale;
+            if (input.Freeze) return speed / Scale;
             if (commit)
             {
                 if (speed < 5 && p.Speed >= 5) actions.Add(97);
                 if (speed >= 5 && p.Speed < 5 && !input.InhibitStop) actions.Add(98);
                 speed = p.Speed;
             }
-            return p.Speed / scale;
+            return p.Speed / Scale;
         }
         float Direction(bool commit)
         {

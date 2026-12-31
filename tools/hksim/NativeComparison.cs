@@ -3900,11 +3900,35 @@ internal static class NativeComparison
         return new(machine, variables ?? Variables.Empty, Resolve, int.Parse);
     }
 
+    private static readonly string[] ChannelNames = ["Speed", "TargetSpeed", "Pitch", "Roll", "Direction",
+        "TurnDelta", "PitchDelta", "weaponSpeedMult", "leftWeaponSpeedMult", "iWantBlock", "bHeadTracking", "TimeDelta"];
+
+    private static GraphManager ChannelManager(Variables[] words) =>
+        new(words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, slot: i, variables: v), [])).ToArray());
+
+    private static void ChannelBindingCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        string Name(JsonElement j) => ChannelNames[j.GetInt32()];
+        foreach (var test in cases.EnumerateArray())
+        {
+            var words = test.GetProperty("layouts").EnumerateArray().Select(layout => Variables.Of(
+                layout.EnumerateObject().Select(e => (ChannelNames[int.Parse(e.Name)], e.Value.GetSingle())).ToArray())).ToArray();
+            ActorGraphWords graph = new(words[test.GetProperty("attached").GetInt32()].Space, test.GetProperty("capacity").GetInt32());
+            var channels = ChannelManager(words).BindActorChannels(graph, test.GetProperty("scale").GetSingle() * .01f,
+                test.GetProperty("order").EnumerateArray().Select(Name));
+            if (!channels.Registered.SequenceEqual(test.GetProperty("bound").EnumerateArray().Select(Name).ToArray()))
+                throw new InvalidDataException($"Channel binding order: {test}.");
+            var (speed, direction, turn) = channels.History;
+            float[] history = [speed, direction, turn];
+            for (int j = 0; j < history.Length; j++)
+                check("BC0B7C channel seed", history[j], test.GetProperty("history")[j].GetSingle(), 0);
+            check("BC0B7C channel seed", channels.Scale, test.GetProperty("divisor").GetSingle(), 0);
+        }
+    }
+
     private static void ChannelCases(JsonElement cases, Action<string, double, double, double> check)
     {
-        string[] names = ["Speed", "TargetSpeed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta",
-            "weaponSpeedMult", "leftWeaponSpeedMult", "iWantBlock", "bHeadTracking", "TimeDelta"];
-        string Name(JsonElement j) => names[j.GetInt32()];
+        string Name(JsonElement j) => ChannelNames[j.GetInt32()];
         int index = 0;
         foreach (var test in cases.EnumerateArray())
         {
@@ -3914,8 +3938,7 @@ internal static class NativeComparison
             var words = test.GetProperty("layouts").EnumerateArray().Select(layout => Variables.Of(
                 layout.EnumerateArray().Select(Name).Concat(Enumerable.Range(0, 13-layout.GetArrayLength())
                     .Select(j => $"Unused{j}")).Select(name => (name, BitConverter.Int32BitsToSingle(-77))).ToArray())).ToArray();
-            GraphManager manager = new(words.Select((v, i) => new GraphBinding(
-                WrapperPlayer(false, .35f, slot: i, variables: v), [])).ToArray());
+            var manager = ChannelManager(words);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
                 bool Flag(string field) => row.GetProperty(field).GetBoolean();
@@ -6005,6 +6028,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("managedActors"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
+        ChannelBindingCases(data.GetProperty("channelBindings"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
@@ -6381,7 +6405,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 630 : 608) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 631 : 609) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

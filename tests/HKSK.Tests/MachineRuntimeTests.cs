@@ -28,6 +28,30 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void ActorChannelRegistrationUsesBothProjectsButOnlyTheAttachedGetterForSeeds()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        GraphBinding Bind(Variables words) => new(new(Machine(), words, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse), []);
+        var a = Variables.Of(("Speed", 8), ("Direction", .5f));
+        var b = Variables.Of(("Speed", 7), ("TurnDelta", 17));
+        GraphManager manager = new(Bind(a), Bind(b));
+        var channels = manager.BindActorChannels(new(a.Space, 1), 2);
+        Assert.Equal(["Speed", "Direction", "TurnDelta"], channels.Registered.ToArray());
+        Assert.Equal(new ChannelHistory(8, .5f, 0), channels.History);
+        var frame = channels.Sample(new(default, 0, .1f, Freeze: true));
+        GraphInput input = new(new(.03125f, null, 0));
+        manager.StepWithChannels(1, frame.Channels, null, input, input);
+        Assert.Equal(4, a.Real(0));
+        Assert.Equal(4, b.Real(0));
+        Assert.Equal(0, b.Real(1));
+        Assert.False(a.Space.Has("TurnDelta"));
+    }
+
+    [Fact]
     public void ManagerExportsTheSelectedQueueByPayloadIdentityToEverySubscriber()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

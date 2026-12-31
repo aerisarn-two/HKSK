@@ -32,6 +32,11 @@ public sealed class GraphManager
         cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount)).ToArray();
     }
 
+    /// <summary>BC0B20, fresh registry. Offer the twelve standard channels
+    /// by default. The attached actor getter supplies initial samples.</summary>
+    public ActorChannels BindActorChannels(ActorGraphWords? attached, float actorScale,
+        IEnumerable<string>? offered = null) => ActorChannels.Bind(graphs, attached, actorScale, offered);
+
     /// <summary>A selected index outside the array collects no animation
     /// events. Transform publication still runs for every wrapper.</summary>
     public ManagerFrame Step(int selected, params GraphInput[] inputs) =>

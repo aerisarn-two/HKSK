@@ -444,6 +444,8 @@ class Native:
                            (0xbccf2f, 0xaf0470), (0xbccf52, 0xacd4b0),
                            (0xbc0797, 0xbcf570), (0xbc0805, 0xbcedb0), (0xbc088f, 0xbcf360),
                            (0xbc0732, 0xbc21e0), (0xbcf5ef, 0xce25f0), (0x6c08b3, 0x7c6a10),
+                           (0xbc0b5a, 0xbc22d0), (0xbc2314, 0xbc3680), (0xbc2366, 0xbcfa30),
+                           (0xbc250d, 0xce0a20), (0x7c6b21, 0x2e6f30), (0x7c6cf0, 0x1544f0),
                            (0x6c0903, 0x7c6b50), (0x6c07c3, 0x7c6b70), (0x6c0863, 0x7c6ba0),
                            (0x6c0723, 0x7c6d60), (0x6c09a3, 0x7c6be0), (0x6c0813, 0x7c6d20),
                            (0x6c09f3, 0x7c6f30), (0x6c0773, 0x7c6f80), (0x6c06e3, 0x7c6fd0),
@@ -505,7 +507,8 @@ class Native:
                        (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
                        (0x17e000, 0x17f000),
                        (0x720000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
-                       (0xbc2000, 0xbc3000), (0x7c6000, 0x7c8000), (0x6af000, 0x6b0000),
+                       (0xbc2000, 0xbc4000), (0x7c6000, 0x7c8000), (0x6af000, 0x6b0000),
+                       (0x3ba000, 0x3bb000),
                        (0x6b5000, 0x6b6000), (0x6f3000, 0x6f4000), (0x6ca000, 0x6cb000),
                        (0x41e000, 0x41f000), (0x808000, 0x809000), (0x1937000, 0x1938000),
                        (0x1824000, 0x1825000), (0x182d000, 0x182e000), (0x20cc000, 0x20cd000),
@@ -844,6 +847,8 @@ def collect(native, args, output):
     result["selection"] = list(synced(native, selection=True))
     from native_channels import channels
     result["channels"] = list(channels(native))
+    from native_channels import bindings
+    result["channelBindings"] = list(bindings(native))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))

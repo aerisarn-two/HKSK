@@ -1740,8 +1740,15 @@ deferred manager queues and scene IK are outside this comparison.
 
 #### Actor channels
 
-Keep one `ActorChannels` per registration. Supply the actual ordered channel
-names, initialized history and resolved scale. `Sample` reads the middle
+Keep one `ActorChannels` per registration. For a fresh registry, call
+`manager.BindActorChannels(attached, actorScale)` with the actor's word
+getter. `BC0B20` retains a channel if **any** project exposes its name.
+Initial Speed, Direction and TurnDelta come only from the attached getter;
+a failed read leaves the constructor's zero. Speed starts with the raw
+graph value and stores the scale separately (below `2^-23` it uses 1).
+Offer a subset or a different order with the optional third argument.
+For an existing registration supply the ordered names, history and scale
+directly. `Sample` reads the middle
 process `MovementCommand`, target speed and actor inputs, including resolved
 weapon data and actor values. `TimeDelta` uses the global timer and NPC
 multiplier, independently of the wrapper's predicted update delta.
@@ -2612,6 +2619,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
 | `BC0732`, `BC0743`, `6F3110`, `BCF570`, `BC07B1` | 480 manager frames, 708 updates, 5,760 channel samples, 570 queued actions and 24,960 graph words before/after the callback, all exact. |
+| `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

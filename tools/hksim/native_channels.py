@@ -155,3 +155,113 @@ def channels(native):
         config = dict(payloads=None, first=i % 3, mask=i % 4, shared=False, mute=False, jobs=i % 2 == 1,
                       limits=[100, 100], channels=cfg)
         yield dict(**cfg, rows=list(schedule(native, 900, .03125, .35, False, False, config)))
+
+
+def bindings(native):
+    """BC0B20 with fresh empty registries. Supply temporary arrays and
+    interned strings, execute filtering, initializers and Actor getters."""
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1850000
+    u.mem_map(arena, 0x10000)
+    manager, offered, actor, process, middle, cache, strings, stub, temp = (
+        arena+j for j in (0, 0x400, 0x800, 0xc00, 0xe00, 0x1400, 0x1800, 0x2000, 0x2200))
+    wrappers = [arena+0x3000, arena+0x5000]
+    saved = bytes(u.mem_read(base+0x17c8440, 8))
+    put(base+0x17c8440, "Q", stub+16)
+    u.mem_write(stub, b"\xc3")
+    u.mem_write(stub+16, b"\xb8\x03\0\0\0\xc3")
+    put(manager+0x40, "I4xQI", 2, manager+0x100, 2)
+    put(manager+0x100, "QQ", *wrappers)
+    put(actor+0x38, "Q", base+0x191bec0)
+    put(actor+0xf8, "Q", process)
+    put(process+8, "Q", middle)
+    put(middle+0x1b0, "Q", cache)
+    keys, nodes = [], []
+    for i, (name, _, _) in enumerate(CHANNELS):
+        key, node = arena+0x7010+i*64, arena+0x8000+i*64
+        keys.append(key)
+        nodes.append(node)
+        put(key-16, "I", 0x7fff)
+        u.mem_write(key, name.encode()+b"\0")
+        put(node, "QI4xQ", base+0x191c240+32*i, 1, key)
+        put(node+(40 if i in (0, 4, 5) else 32), "Q", actor)
+    put(strings+0x508, "QQQ", keys[0], keys[5], keys[4])
+
+    def get(at, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    def service(u, at, size, _):
+        r = at-base
+        if r == 0xce09f0:
+            assert u.reg_read(x.UC_X86_REG_R8) == 2
+            put(get(u.reg_read(x.UC_X86_REG_RDX)+8)[0]+8, "QI", temp, 2)
+            u.reg_write(x.UC_X86_REG_RAX, 1)
+        elif r == 0xce0c10:
+            # Supply the backing storage for BCFA30's list of project keys.
+            index = (u.reg_read(x.UC_X86_REG_RCX)-temp-24)//32
+            assert index in (0, 1)
+            put(temp+index*32+8, "QI", temp+128+index*128, 16)
+            u.reg_write(x.UC_X86_REG_RAX, 1)
+        elif r == 0x1544f0:
+            u.reg_write(x.UC_X86_REG_RAX, strings)
+        u.reg_write(x.UC_X86_REG_RIP, stub)
+
+    hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r)
+             for r in (0xce09f0, 0xce0c10, 0xeb1100, 0xce11f0, 0x1544f0)]
+    try:
+        for k in range(128):
+            attached = (k//8) % 2
+            scale = (0, 73, 100, 145)[k//4 % 4]
+            put(actor+0x98, "H", scale)
+            put(cache, "QI4xI", cache+64, (0, 1, 4, 4)[k % 4], 0)
+            put(cache+0x28, "Q", wrappers[attached])
+            put(manager+0x10, "QI4xI", manager+0x180, 16, 0)
+            order = [(j+k) % 12 for j in range(12)]
+            if k % 5 == 0:
+                order = order[::2]
+            put(offered+8, "Q8xI", offered+64, len(order))
+            put(offered+64, f"{len(order)}Q", *(nodes[i] for i in order))
+            for i, node in enumerate(nodes):
+                put(node+8, "I", 1)
+                if i in (0, 4, 5):
+                    put(node+32, "ff", 0, 1)
+            layouts = []
+            for j, w in enumerate(wrappers):
+                project, graph, slots, table = (w+a for a in (0x300, 0x500, 0x700, 0x800))
+                put(w+0x200, "QQ", project, graph)
+                put(graph+0xd8, "Q", slots)
+                put(slots+16, "QI", slots+64, 12)
+                put(project+0x88, "Q", table+512)
+                put(project+0x98, "Q", table)
+                layout = {}
+                for i in range(12):
+                    if ((k*11+i*7+j*3) % 13) < (k//16+j*2):
+                        layout[i] = (1+i+k)*.125*(1 if j == 0 else -1)
+                layouts.append(layout)
+                # Put the keys in their native CE25F0 buckets. Handle hash
+                # collisions via the next pointer in each occupied entry.
+                u.mem_write(table, bytes(512))
+                put(project+0x7c, "II", 16, 16-len(layout))
+                buckets = {}
+                for i in layout:
+                    native.call(0xce25f0, arena+0x9000, keys[i])
+                    buckets.setdefault(get(arena+0x9000, "I")[0] & 15, []).append(i)
+                free = iter(i for i in range(16) if i not in buckets)
+                for bucket, group in buckets.items():
+                    for n, i in enumerate(group):
+                        tail = next(free) if n+1 < len(group) else None
+                        put(table+24*bucket, "Qi4xQ", keys[i], i, table+512 if tail is None else table+24*tail)
+                        put(slots+64+4*i, "f", layout[i])
+                        bucket = tail
+            native.call(0xbc0b20, manager, offered)
+            assert u.reg_read(x.UC_X86_REG_RAX) & 255 == 1
+            bound = [nodes.index(ptr) for ptr in get(manager+0x180, f"{get(manager+32, 'I')[0]}Q")]
+            assert all(get(node+8, "I")[0] == 1+(i in bound) for i, node in enumerate(nodes))
+            yield dict(order=order, layouts=layouts, attached=attached, capacity=get(cache+8, "I")[0],
+                       scale=scale, bound=bound, history=[get(nodes[i]+32, "f")[0] for i in (0, 4, 5)],
+                       divisor=get(nodes[0]+36, "f")[0])
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(base+0x17c8440, saved)
+        u.mem_unmap(arena, 0x10000)
