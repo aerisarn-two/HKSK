@@ -294,7 +294,7 @@ def modifiers(native, archive=None):
         if archive:
             yield from dragon(native, archive, caster, read, calls, hits)
         for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
-                (1, 2, 4), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
+                (1, 2, 3, 4), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
             if rotated:
@@ -303,6 +303,9 @@ def modifiers(native, archive=None):
                     local[1+j*3][4:8] = [.2, .4, .4, .8]
                     local[2+j*3][4:8] = [0, -.6, 0, .8]
                     local[3+j*3][4:8] = [0, .6, 0, .8]
+            if feedback and (count == 4 or count == 3 and gain != 1):
+                for j in range(count):
+                    local[1+j*3][1] = -5 if j < 2 else 5
             reference = [b.copy() for b in local]
             size = len(local)
             t = Tracks(native, local)
@@ -322,8 +325,9 @@ def modifiers(native, archive=None):
             put(node+2304+48, "4f", 0, 0, 1, 0)
             put(node, "Q", native.base+0x19e0558)
             hip = gain if count == 4 else 0
-            gains = [gain, .75, .3, 1, .5, .15, feedback, .25, 0, hip, 12, gain]
-            control = [.4, .25, .6, .9, .8, .35, .15, .65, 0, hip*.7, 30, .62]
+            align = feedback if count >= 3 else 0
+            gains = [gain, .75, .3, 1, .5, .15, feedback, .25, align, hip, 12, gain]
+            control = [.4, .25, .6, .9, .8, .35, .15, .65, align*.8, hip*.7, 30, .62]
             put(node+0x50, "12fQii3f", *gains, legs, count, count, 16, 12, 0)
             put(node+0xc4, "I", 34)
             put(node+0xd0, "fBBB", 1, tracked, lock, not lock)
@@ -373,6 +377,8 @@ def modifiers(native, archive=None):
                 rows.append([world, [list(b) for b in local], offset, hits.copy(), calls.copy(),
                              read(node+156, "f")[0], [read(legs+136+j*160, "f10xBB") for j in range(count)],
                              [read(p+read(p+20,"h")[0]+48*j, "12f") for j in range(size+2)],
-                             step, limits, fraction, events])
+                             step, limits, fraction, events, read(node+160, "3f"), read(node+176, "4f"),
+                             [read(read(node+216, "Q")[0]+j*32, "3f") for j in range(count)]
+                             if read(node+237, "B")[0] else []])
             yield [count, lock, gains, reference, rows, tracked, control]
         put(STUB+32, "Q", cursor)

@@ -362,6 +362,10 @@ try
                         feet = (step?.Feet ?? []).Select(f => new
                         {
                             f.Modifier, f.Delta, f.Offset, f.Limits, f.Result.Error, f.Result.Legs,
+                            errorTranslation = XYZ(f.Result.ErrorTranslation),
+                            groundRotation = new[] { f.Result.GroundRotation.X, f.Result.GroundRotation.Y,
+                                f.Result.GroundRotation.Z, f.Result.GroundRotation.W },
+                            supportHistory = f.Result.SupportHistory.Select(XYZ),
                             world = Transform(f.Result.World),
                             queries = f.Queries.Select(q => new
                             {

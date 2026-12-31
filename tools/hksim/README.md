@@ -205,7 +205,9 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   the material trajectory. In C# pass `castFootRay` to `MachinePlayer`
   for other scene responses. Each sample contains the mapped delta, root
   offset, ankle limits, rays and responses, private world transform,
-  aggregate error and per-leg feedback. The next update raises an
+  aggregate error and per-leg feedback. `errorTranslation` and
+  `groundRotation` report the modifier's raw output fields. `supportHistory`
+  contains the world points saved for the next alignment. The next update raises an
   ungrounded event for each planted leg reporting a miss. Skipping
   generation retains this feedback. A snapshot never casts new rays.
   Bind `verticalOffset`, `errorOut`, `legs:N/maxAnkleAngleDegrees`,
@@ -707,8 +709,9 @@ also require Python `lz4`. No game code is shipped.
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
-| `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 288 modifier schedules, 4,608 world and aggregate feedback samples, 10,752 leg results, 16,128 rays and 36,864 local transforms exact. Includes one, two and four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
-| `B0B150`–`B0B235` | 4,608 exact update queues, including 1,728 ungrounded requests from the previous generation. |
+| `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
+| `B0B150`–`B0B235` | 6,144 exact update queues, including 2,476 ungrounded requests from the previous generation. |
+| `B0DB30` → `B0EC40`, `BF73A0` | 5,376 exact support points, 6,144 feedback translations and alignment rotations, including 1,177 non-identity plane corrections. Includes collinear controls and zero-delta steps. |
 | `--stock` dragon `FootIKModifier` and `FootIKModifier_TakeOff` | 32 additional generations, 96 rays and leg results, 2,688 exact local transforms. Uses the 84-bone saved rig, reference poses and changed joint rotations and scales. Exercises the intermediate arm bones with stored modifier settings, without resolving the dragon's graph bindings. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 

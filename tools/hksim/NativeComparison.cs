@@ -2365,7 +2365,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 271 : 261) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 274 : 264) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -2386,7 +2386,7 @@ internal static class NativeComparison
                     m_onOffGain = g[0], m_groundAscendingGain = g[1], m_groundDescendingGain = g[2],
                     m_footPlantedGain = g[3], m_footRaisedGain = g[4], m_footUnlockGain = g[5],
                     m_worldFromModelFeedbackGain = g[6], m_errorUpDownBias = g[7], m_maxKneeAngleDifference = g[10],
-                    m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
+                    m_alignWorldFromModelGain = g[8], m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
                 }
             };
             var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
@@ -2443,6 +2443,17 @@ internal static class NativeComparison
                 if (calls != row[4].GetArrayLength() || result.World != Read(row[7][0]) || result.Error != row[5].GetSingle())
                     throw new InvalidDataException($"Foot feedback: {result} vs {row}.");
                 check("B0B670 foot feedback", result.Error, row[5].GetSingle(), 0);
+                if (row.GetArrayLength() > 12)
+                {
+                    var q = row[13];
+                    check("B0BEC1 feedback translation", Vector3.Distance(result.ErrorTranslation, V(row[12])), 0, 0);
+                    check("B0DDD6 alignment rotation", (result.GroundRotation -
+                        new Quaternion(V(q), q[3].GetSingle())).Length(), 0, 0);
+                    if (result.SupportHistory.Length != row[14].GetArrayLength())
+                        throw new InvalidDataException("Foot support history validity mismatch.");
+                    for (int j = 0; j < result.SupportHistory.Length; j++)
+                        check("B0C2E1 support history", Vector3.Distance(result.SupportHistory[j], V(row[14][j])), 0, 0);
+                }
                 for (int j = 0; j < count; j++)
                 {
                     var leg = row[6][j];

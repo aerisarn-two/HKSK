@@ -7,7 +7,12 @@ using static HKSK.Simulation.FootPlacement;
 namespace HKSK.Simulation;
 
 public readonly record struct FootResult(float VerticalError, bool Hit, bool Planted);
-public sealed record FootFrame(BoneTransform World, float Error, FootResult[] Legs);
+public sealed record FootFrame(BoneTransform World, float Error, FootResult[] Legs)
+{
+    public Vector3 ErrorTranslation { get; init; }
+    public Quaternion GroundRotation { get; init; } = Quaternion.Identity;
+    public Vector3[] SupportHistory { get; init; } = [];
+}
 
 /// <summary>One activation of a dense, Z-up hkbFootIkModifier with independent legs.</summary>
 public sealed class FootIk
@@ -19,22 +24,27 @@ public sealed class FootIk
     private readonly int[][] chains;
     private readonly Quaternion[] previous;
     private readonly FootResult[] last;
+    private readonly Vector3[] supports;
     private bool initialized;
+    private bool sampled;
+    private Vector3 errorTranslation;
     private float lastFraction;
 
     public FootIk(Skeleton rig, hkbFootIkModifier node)
     {
         this.rig = rig;
         this.node = node;
+        errorTranslation = Xyz(node.m_errorOutTranslation);
         int n = node.m_legs.Count;
-        if (n < 1 || node.m_gains.m_alignWorldFromModelGain != 0 || rig.Bones.Where((b, i) =>
+        if (n < 1 || rig.Bones.Where((b, i) =>
                 b.ParentIndex >= i || b.ParentIndex < -1).Any())
-            throw new NotSupportedException($"Expected independent legs without world alignment on {node.m_name}.");
+            throw new NotSupportedException($"Expected independent legs and ordered bones on {node.m_name}.");
         var used = new HashSet<int>();
         plants = new FootPlant[n];
         chains = new int[n][];
         previous = new Quaternion[n];
         last = new FootResult[n];
+        supports = new Vector3[n];
         for (int i = 0; i < n; i++)
         {
             var l = node.m_legs[i];
@@ -78,15 +88,14 @@ public sealed class FootIk
         if (node.m_useTrackData && track is { Fraction: > 0 })
         {
             var v = track.Gains;
-            if (v.Length != 12 || v[8] != 0)
-                throw new NotSupportedException("Expected twelve gains without world alignment.");
+            if (v.Length != 12) throw new NotSupportedException("Expected twelve foot gains.");
             fraction = track.Fraction;
             g = new()
             {
                 m_onOffGain = v[0], m_groundAscendingGain = v[1], m_groundDescendingGain = v[2],
                 m_footPlantedGain = v[3], m_footRaisedGain = v[4], m_footUnlockGain = v[5],
                 m_worldFromModelFeedbackGain = v[6], m_errorUpDownBias = v[7],
-                m_hipOrientationGain = v[9], m_ankleOrientationGain = v[11]
+                m_alignWorldFromModelGain = v[8], m_hipOrientationGain = v[9], m_ankleOrientationGain = v[11]
             };
         }
         bool enabled = fraction == 1 || fraction > lastFraction;
@@ -97,8 +106,24 @@ public sealed class FootIk
         float bias = g.m_errorUpDownBias;
         float error = (1 - bias) * last.Max(l => l.VerticalError) + bias * last.Min(l => l.VerticalError);
         var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
-        world = world with { Translation = world.Translation + up * (error * Gain(g.m_worldFromModelFeedbackGain)) };
+        float alignment = Gain(g.m_alignWorldFromModelGain);
+        if (alignment > 0 && plants.Length > 2 && node.m_alignMode != 0)
+            throw new NotSupportedException($"Unsupported alignment mode on {node.m_name}.");
+        float feedback = Gain(g.m_worldFromModelFeedbackGain);
+        if (feedback > 0)
+        {
+            errorTranslation = up * (error * feedback);
+            world = world with { Translation = world.Translation + errorTranslation };
+        }
         local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
+        var correction = Quaternion.Identity;
+        if (alignment > 0 && plants.Length > 2 && sampled)
+        {
+            correction = FootAlignment.Correction(world.Rotation, up, supports, alignment);
+            if (correction != Quaternion.Identity)
+                world = world with { Rotation = Multiply(correction, world.Rotation) };
+            if (node.m_useCharacterUpVector) up = Rotate(Vector3.UnitZ, world.Rotation);
+        }
         var model = new BoneTransform[local.Length];
         BoneTransform Compose(int i, BoneTransform b)
         {
@@ -109,13 +134,13 @@ public sealed class FootIk
                 Multiply(model[parent].Rotation, b.Rotation), model[parent].Scale * b.Scale);
         }
         for (int i = 0; i < model.Length; i++) model[i] = Compose(i, local[i]);
-        var correction = HipCorrection(world.Rotation, up, Gain(g.m_hipOrientationGain));
+        var hipCorrection = HipCorrection(world.Rotation, up, Gain(g.m_hipOrientationGain));
         for (int i = 0; i < plants.Length; i++)
         {
             var l = node.m_legs[i];
             int h = l.m_hipIndex, k = l.m_kneeIndex, a = l.m_ankleIndex;
             var animated = model[a];
-            if (correction is { } tilt)
+            if (hipCorrection is { } tilt)
             {
                 var axis = Rotate(tilt.Axis, Quaternion.Conjugate(Multiply(world.Rotation, model[h].Rotation)));
                 var rotation = new Quaternion(axis * (float)Math.Sin(tilt.Half), (float)Math.Cos(tilt.Half));
@@ -148,13 +173,25 @@ public sealed class FootIk
                 foreach (int p in chains[i]) if (p > h) model[p] = Compose(p, local[p]);
                 local[a] = Relative(model[rig.Bones[a].ParentIndex], model[a] with { Rotation = target.Rotation });
             }
+            if (alignment > 0)
+            {
+                // B0C25F records the solved horizontal position and the raw
+                // ground height, before local ankle interpolation or limiting.
+                var point = world.Translation + Rotate(model[a].Translation, world.Rotation);
+                supports[i] = point - up * Dot(point, up) + up * (Dot(world.Translation, up) + last[i].VerticalError);
+                sampled = true;
+            }
             var q = local[a].Rotation;
             if (initialized) q = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
             previous[i] = Limit(q, rig.Bones[a].ReferencePose.Rotation, ankleLimits[i]);
             local[a] = local[a] with { Rotation = previous[i] };
         }
         initialized = true;
-        return new(world, error, last.ToArray());
+        return new(world, error, last.ToArray())
+        {
+            ErrorTranslation = errorTranslation, GroundRotation = correction,
+            SupportHistory = sampled ? supports.ToArray() : []
+        };
     }
 
     // B0D600 runs after saving the authored ankles and before the first probe.

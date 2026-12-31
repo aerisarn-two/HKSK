@@ -178,6 +178,8 @@ class Native:
                            (0xb0d574, 0xa9dd40), (0xa9e219, 0xaa0a10), (0xa9e2f4, 0x3fa250),
                            (0xb0ba72, 0xb0d360), (0xb0c563, 0xaa4ee0), (0xb0b9ed, 0xaf0820),
                            (0xb0c055, 0xb0d600), (0xb0d781, 0x3fa250), (0xb0da03, 0xaa46d0),
+                           (0xb0bf0a, 0xb0db30), (0xb0dbab, 0xb0de50), (0xb0eae2, 0xb0ec40),
+                           (0xb0ee11, 0xbf8230), (0xb0effc, 0xbf73a0), (0xb0ee49, 0xb0f570),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
@@ -286,7 +288,8 @@ class Native:
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
-                       (0xb07000, 0xb0e000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xb07000, 0xb0f000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
+                       (0xbf7000, 0xbf9000), (0x19f6000, 0x19f7000), (0xcc000, 0xcd000),
                        (0xae2000, 0xae6000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
@@ -350,6 +353,13 @@ class Native:
         u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ)
         if struct.unpack("<12f", u.mem_read(base + 0x325a8b0, 48))[:11] != (0,0,0,0,0,0,0,1,1,1,1):
             raise ValueError("Missing identity transform initialization")
+        # BF76CE selects the unpivoted lanes using the engine's SIMD masks.
+        u.mem_protect(base + 0x325b000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+        self.call(0xcc4a0)
+        u.mem_protect(base + 0x325b000, 4096, UC_PROT_READ)
+        if bytes(u.mem_read(base + 0x325b810, 256)) != b"".join(
+                bytes([255 if m & (1 << lane) else 0])*4 for m in range(16) for lane in range(4)):
+            raise ValueError("Missing SIMD lane mask initialization")
         self.movement = Movement(self)
         from native_modifiers import member_roles
         self.modifier_roles = member_roles(self, pe)

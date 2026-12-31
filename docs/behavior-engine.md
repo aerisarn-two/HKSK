@@ -549,12 +549,28 @@ the angle by the time-adjusted hip gain. The probes follow the corrected
 ankles, but planted state and ankle tilt still use the authored pose.
 The path requires independent leg chains, positive local bone scales,
 a rigid world transform, Z-up character and scene axes, no original
-ankle override and zero world alignment gain. Unlike `FootLeg.Solve`,
+ankle override and plane mode for world alignment. Unlike `FootLeg.Solve`,
 the modifier handles helper bones between the three joints. After the
 knee bends, it rebuilds the lower chain to obtain the hip's aim point.
 After the hip turns it rebuilds both segments before localizing the
 ankle override. AE 56999 multiplies scales but rotates local translations
 without scaling them. The toe probe uses the accumulated ankle scale.
+
+At `B0BEC1` the modifier writes `errorOutTranslation` and adds it to the
+world position only for positive mapped feedback gain. A zero gain
+retains the field without applying it again. `alignWithGroundRotation`
+instead starts at identity on every generation. With positive alignment
+gain, `B0C2E1` stores each solved ankle's lateral position and the world
+origin's height plus the current vertical error, even on a miss. With
+more than two legs `B0DB30` uses the **previous** valid set before hip
+compensation. The next probes use the corrected character up when selected.
+
+Plane mode (`B0EC40`) centers these points, solves a three-column
+least-squares fit via `BF73A0`, and takes the upward-facing normal.
+The pivot selection at `BF7779` compares a magnitude with a lane index.
+Singular fits fall back to the rotated model up. `B0DCAB` leaves the
+world orientation alone if each component differs by at most 0.1.
+Otherwise the time-adjusted angle drives a world-space premultiplication.
 
 #### Ragdoll control tracks
 
