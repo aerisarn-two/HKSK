@@ -129,7 +129,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
     probe = feedback = notify = actions = movt = feet = None
     try:
-        if "feet" in config:
+        if "writers" in config:
+            from native_scene_foot import LiveFeet
+            feet = LiveFeet(native, wrappers, frame, get, shift)
+        elif "feet" in config:
             from native_scene_foot import SceneFeet
             feet = SceneFeet(native, wrappers, frame, get)
         if "feedback" in config:
@@ -189,6 +192,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 extra["distance"] = step % 9 in (3, 4, 5)
                 extra["force"] = step in (11, 23, 36) and config["carry"]
                 extra["eye"] = (900, 675, 300, 450, 675.125)[step//3 % 5]
+                if "writers" in config and config["feet"] >= 8:
+                    extra["distance"] = True
+                    extra["eye"] = 670
                 put(wrappers[0]+0x6a0, "f", extra["eye"])
                 put(frame+40, "H", extra["limit"])
                 put(frame+42, "B", extra["force"])
@@ -231,16 +237,18 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 yield probe.snapshot(updates)
                 continue
+            if "references" in config or "bones" in config:
+                roots = [get(get(w+0x220)[0])[0] for w in wrappers]
             if "references" in config:
-                extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
+                extra["roots"] = [[get(p+get(p+20+j*16, "h")[0], "12f") for j in range(2)] for p in roots]
             if feet:
                 extra["feet"] = feet.snapshot()
             if "bones" in config:
                 extra["requested"] = requested.copy()
                 extra["locals"] = [[get(w+0xa00+48*j, "12f") for j in range(config["bones"])] for w in wrappers]
-                extra["bufferCounts"] = [get(get(w+0x220)[0]+0x42, "H")[0] for w in wrappers]
-                extra["bufferLocals"] = [[get(get(w+0x220)[0]+176+48*j, "12f") for j in range(count)]
-                                         for w, count in zip(wrappers, extra["bufferCounts"])]
+                extra["bufferCounts"] = [get(p+0x32, "H")[0] for p in roots]
+                extra["bufferLocals"] = [[get(p+get(p+52, "h")[0]+48*j, "12f") for j in range(count)]
+                                         for p, count in zip(roots, extra["bufferCounts"])]
             if config.get("zero") or config.get("prepared") or "bones" in config:
                 extra["counts"] = [get(w+0x240, "H")[0] for w in wrappers]
             yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
@@ -286,17 +294,24 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native, zero=False, partial=False, feet=False):
-    for k in range(16):
+def embedded(native, zero=False, partial=False, feet=False, solve=False):
+    for k in range(24 if solve else 16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                       shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
                       references=references(k))
         if zero:
             config["zero"] = True
-        if partial or feet:
+        if partial or feet or solve:
             config["bones"] = 4
-        if feet:
+        if feet or solve:
             config["feet"] = k
+        if solve:
+            from native_scene_foot import live_config
+            config.update(live_config(k))
+            if k >= 16:
+                # Cut while a predicted pose is buffered. Cross between
+                # active and empty track 11 without waiting for clip cues.
+                config["notify"] = dict(seed=k, layouts=[dict(Go=1, Again=21), dict(Other=1, Again=21)])
         rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
         assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
         yield dict(**config, rows=rows)

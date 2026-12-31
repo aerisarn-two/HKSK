@@ -3863,13 +3863,20 @@ internal static class NativeComparison
         }
     }
 
+    private static Skeleton WrapperRig(int bones, JsonElement? manager)
+    {
+        var reference = manager is { } config && config.TryGetProperty("rig", out var rig)
+            ? rig.EnumerateArray().Select(Read).ToArray() : null;
+        return new() { Name = "wrapper", Bones = Enumerable.Range(0, bones)
+            .Select(j => new Bone(j == 0 ? "root" : j.ToString(), j-1, reference?[j] ?? BoneTransform.Identity)).ToArray() };
+    }
+
     private static MachinePlayer WrapperPlayer(bool cycle, float trigger, JsonElement? manager = null, int slot = 0,
         Variables? variables = null)
     {
-        var id = BoneTransform.Identity;
         int bones = manager is { } layout && layout.TryGetProperty("bones", out var n) ? n.GetInt32() : 1;
-        Skeleton rig = new() { Name = "wrapper", Bones = Enumerable.Range(0, bones)
-            .Select(j => new Bone(j == 0 ? "root" : j.ToString(), j-1, id)).ToArray() };
+        Skeleton rig = WrapperRig(bones, manager);
+        bool feet = manager is { } live && live.TryGetProperty("writers", out _);
         static BoneTransform Key(float x) => new(new(x, 1-x, x*.25f), Quaternion.Identity,
             new((float)(1+x*.01), 1, (float)(1-x*.02)));
         hkbStateMachine machine = new()
@@ -3885,6 +3892,27 @@ internal static class NativeComparison
             }).ToArray()
         };
         if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+        if (feet)
+            foreach (var state in machine.m_states)
+            {
+                var gains = manager!.Value.GetProperty("writers")[state.m_stateId];
+                if (gains.ValueKind == JsonValueKind.Null) continue;
+                state.m_generator = new hkbModifierGenerator
+                {
+                    m_name = $"feet{state.m_stateId}", m_generator = state.m_generator,
+                    m_modifier = new hkbFootIkControlsModifier
+                    {
+                        m_enable = true, m_controlData = new() { m_gains = Gains(gains.Deserialize<float[]>()!) },
+                        m_legs = [new() { m_ungroundedEvent = new() { m_id = 77 } }],
+                        // The native fixture supplies this writer field before each manager call.
+                        m_variableBindingSet = new()
+                        {
+                            m_indexOfBindingToEnable = -1,
+                            m_bindings = [new() { m_memberPath = "controlData/gains/onOffGain", m_bitIndex = -1 }]
+                        }
+                    }
+                };
+            }
         if (manager is { } tagged && tagged.TryGetProperty("tags", out var tags))
             foreach (var state in machine.m_states)
             {
@@ -3914,10 +3942,11 @@ internal static class NativeComparison
                     new Vector4(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle())));
             return new(node.m_name, rig, new() { Duration = 1, TrackCount = bones, FrameCount = 2,
                 FrameDuration = 1, Transforms = Enumerable.Range(0, 2*bones)
-                    .Select(j => Key(i+j/bones+5*(j% bones))).ToArray() }, cues: [new("1", time), new("6", .0625)],
+                    .Select(j => feet && j % bones != 0 ? rig.Bones[j % bones].ReferencePose :
+                        Key(i+j/bones+5*(j % bones))).ToArray() }, cues: [new("1", time), new("6", .0625)],
                 reference: reference);
         }
-        return new(machine, variables ?? Variables.Empty, Resolve, int.Parse);
+        return new(machine, variables ?? Variables.Empty, Resolve, int.Parse, cloneModifiers: !feet);
     }
 
     private static readonly string[] ChannelNames = ["Speed", "TargetSpeed", "Pitch", "Roll", "Direction",
@@ -4216,6 +4245,84 @@ internal static class NativeComparison
         }
     }
 
+    private sealed class LiveFeet(JsonElement test)
+    {
+        public readonly Variables Words = Variables.Of(("gain", 0));
+        private readonly SceneFootDriver driver = new(WrapperRig(4, test), new()
+        {
+            m_verticalOffset = 1.125f, m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34,
+            m_legs = [new()
+            {
+                m_hipIndex = 1, m_kneeIndex = 2, m_ankleIndex = 3,
+                m_footEndLS = new(0, 1, -4, 0), m_kneeAxisLS = new(1, 0, 0, 0),
+                m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
+                m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179,
+                m_maxAnkleAngleDegrees = 65
+            }]
+        });
+        public SceneFootBinding Binding => new(driver, Cast);
+        private JsonElement row;
+        private int calls;
+
+        public void Prepare(JsonElement source)
+        {
+            row = source;
+            calls = 0;
+            Words.Set(0, row.GetProperty("gain").GetSingle());
+        }
+
+        private FootRayHit? Cast(FootRay ray)
+        {
+            static Vector3 V(JsonElement v) => new(v.Deserialize<float[]>()!);
+            var args = row.GetProperty("calls")[calls];
+            if (ray.Filter != args[2].GetUInt32() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                throw new InvalidDataException($"Live driver ray {calls}: {ray} vs {args}.");
+            var hit = row.GetProperty("hits")[calls++];
+            return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
+        }
+
+        public void Verify(ManagerFrame frame, int index, int i, Action<string, double, double, double> check)
+        {
+            var p = frame.Publications[i];
+            void Track(FootControlTrack? track, JsonElement expected)
+            {
+                if ((track?.Fraction ?? 0) != expected[0].GetSingle() ||
+                    expected[1].ValueKind != JsonValueKind.Null &&
+                    !track!.Gains.SequenceEqual(expected[1].Deserialize<float[]>()!))
+                    throw new InvalidDataException($"Track 11 {index}:{i} {JsonSerializer.Serialize(track)} vs {expected}.");
+                check("BCCD60 live foot track", track?.Fraction ?? 0, expected[0].GetSingle(), 0);
+            }
+            void Feedback(LegFeedback leg, string field)
+            {
+                var v = row.GetProperty(field);
+                check("B27910 live feedback", leg.VerticalError, v[0].GetSingle(), 0);
+                check("B27910 live feedback", leg.Hit ? 1 : 0, v[1].GetInt32(), 0);
+                check("B27910 live feedback", leg.Planted ? 1 : 0, v[2].GetInt32(), 0);
+            }
+            Track(p.BufferedFoot, row.GetProperty("buffer"));
+            if (row.TryGetProperty("input", out var input))
+            {
+                Track(p.DriverInput, input);
+                if (p.DriverInput == null || p.Output.Interpolated != row.GetProperty("interpolated").GetBoolean() ||
+                    (p.FootResult != null) != (input[0].GetSingle() > 0) ||
+                    (p.FootResult?.World ?? p.Feet?.World) != Read(row.GetProperty("world")))
+                    throw new InvalidDataException($"Live driver world {index}:{i} {p.FootResult} vs {row}.");
+            }
+            else if (p.DriverInput != null || p.FootResult != null) throw new InvalidDataException("Unexpected solve.");
+            var writers = frame.Updates[i]?.FootWriters ?? [];
+            if (row.TryGetProperty("writer", out var writer))
+            {
+                var sample = writers.Single();
+                if (sample.Generator != $"feet{writer.GetInt32()}") throw new InvalidDataException("Wrong foot writer.");
+                Feedback(sample.Legs.Single(), "copied");
+            }
+            else if (writers.Length != 0) throw new InvalidDataException("Unexpected foot writer.");
+            Feedback(driver.Feedback.Span[0], "feedback");
+            check("AD2300 live solve", driver.Error, row.GetProperty("error").GetSingle(), 0);
+            check("AD2300 live solve", calls, row.GetProperty("calls").GetArrayLength(), 0);
+        }
+    }
+
     private static void ManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -4231,9 +4338,11 @@ internal static class NativeComparison
                         m_data = new() { m_stringData = new() { m_variableNames = [e.GetBoolean() ? "iState" : "Other"] } }
                     })).ToArray();
             bool partial = test.TryGetProperty("bones", out var bones);
+            var live = test.TryGetProperty("writers", out _) ? new LiveFeet[] { new(test), new(test) } : null;
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
-                new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))
+                new GraphBinding(WrapperPlayer(false, .35f, test, i, live?[i].Words ?? words?[i]), EventNames(test, i, limit.GetInt32()))
                 {
+                    SceneFeet = live?[i].Binding,
                     BoneLevels = partial ? [new(300*300, 3), new(675*675, 2, false)] : [],
                     MovementNames = movement ? MovementNames(test, i) : []
                 }).ToArray();
@@ -4244,6 +4353,8 @@ internal static class NativeComparison
             void Pending(JsonElement source) => CheckPending(bindings, source, index);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
+                if (live != null)
+                    for (int j = 0; j < live.Length; j++) live[j].Prepare(row.GetProperty("feet").GetProperty("drivers")[j]);
                 if (manager.MovementTypes is { } types)
                 {
                     var m = row.GetProperty("movt");
@@ -4291,7 +4402,8 @@ internal static class NativeComparison
                 for (int i = 0; i < bindings.Length; i++)
                 {
                     var p = result.Publications[i].Output;
-                    if (row.TryGetProperty("feet", out var feet))
+                    if (live != null) live[i].Verify(result, index, i, check);
+                    else if (row.TryGetProperty("feet", out var feet))
                     {
                         var driver = feet.GetProperty("drivers")[i];
                         var pass = result.Publications[i].Feet!.Value;
@@ -6909,6 +7021,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("zeroManager"), Check);
         ManagerCases(data.GetProperty("partialManager"), Check);
         ManagerCases(data.GetProperty("sceneFeet"), Check);
+        ManagerCases(data.GetProperty("liveFeet"), Check);
         ManagerCases(data.GetProperty("movementTypes"), Check);
         ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
@@ -7286,7 +7399,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 664 : 642) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 667 : 645) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

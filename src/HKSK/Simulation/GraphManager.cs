@@ -9,6 +9,7 @@ public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> Ev
     public IReadOnlyList<string?> MovementNames { get; init; } = [];
     /// <summary>Wrapper +190 distance levels, in native table order.</summary>
     public IReadOnlyList<BoneLod> BoneLevels { get; init; } = [];
+    public SceneFootBinding? SceneFeet { get; init; }
 }
 
 /// <summary>Character overrides the absolute frame before update and publication.
@@ -46,6 +47,9 @@ public sealed class GraphManager
     {
         if (graphs.Length == 0 || graphs.Select(g => g.Player).Distinct().Count() != graphs.Length)
             throw new ArgumentException("Expected independent active graph players.");
+        var drivers = graphs.Select(g => g.SceneFeet?.Driver).OfType<SceneFootDriver>().ToArray();
+        if (drivers.Distinct().Count() != drivers.Length)
+            throw new ArgumentException("Each character needs its own foot driver.");
         this.graphs = graphs.ToArray();
         cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
     }
@@ -149,6 +153,9 @@ public sealed class GraphManager
     {
         if (inputs.Length != graphs.Length || inputs.Any(i => i.Frame.Delta != inputs[0].Frame.Delta))
             throw new ArgumentException("Supply one input per wrapper with a common frame delta.");
+        for (int i = 0; i < graphs.Length; i++)
+            if (graphs[i].SceneFeet != null && inputs[i].Frame.SceneFootEnabled == null)
+                throw new ArgumentException("Supply the global foot switch for each attached scene driver.");
         foreach (var binding in graphs)
         {
             var words = binding.Player.GraphWords;
@@ -168,7 +175,8 @@ public sealed class GraphManager
         for (int i = 0; i < graphs.Length; i++)
             if (plans[i].Update is float dt)
                 updates[i] = graphs[i].Player.StepWrapper(dt, inputs[i].SuppressEvents, MovementTypes == null
-                    ? null : () => visits.Add(MovementTypes.Visit(i, selected, graphs)));
+                    ? null : () => visits.Add(MovementTypes.Visit(i, selected, graphs)),
+                    graphs[i].SceneFeet?.Driver.WriterFeedback);
 
         List<AnimationDelivery> deliveries = [];
         if ((uint)selected < graphs.Length && updates[selected] is { } source)
@@ -197,7 +205,8 @@ public sealed class GraphManager
                 generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta,
                     update.Pose.Local[..plans[i].Count]);
             }
-            publications[i] = cadence[i].Publish(plans[i], generated, character);
+            publications[i] = cadence[i].Publish(plans[i], generated, character,
+                updates[i]?.FinalFootTrack, graphs[i].SceneFeet);
         }
         return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };
     }

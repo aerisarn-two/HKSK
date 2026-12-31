@@ -40,15 +40,21 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     /// the last generation, not necessarily this publication's request.</summary>
     public ReadOnlyMemory<BoneTransform> BufferedLocals { get; init; }
     public SceneFootPass? Feet { get; init; }
+    /// <summary>Track 11 in the current prediction buffer, before interpolation.</summary>
+    public FootControlTrack? BufferedFoot { get; init; }
+    /// <summary>Temporary track consumed by AD2300 and the resulting private solve.</summary>
+    public FootControlTrack? DriverInput { get; init; }
+    public FootFrame? FootResult { get; init; }
 }
 
 /// <summary>BCEDB0 followed by BCF480 with synchronous generation, dense
-/// normal outputs and optional foot driver dispatch without track 11.</summary>
+/// normal outputs and optional scene foot driver dispatch.</summary>
 public sealed class GraphCadence
 {
     private readonly int bones;
     private readonly BoneLod[] levels;
-    private GeneratorPose? older, current;
+    internal sealed record Buffered(GeneratorPose Pose, FootControlTrack? Foot);
+    private Buffered? older, current;
     private BoneTransform character;
     private Vector2 offsets = new(float.MinValue);
     private Vector2 weights;
@@ -74,7 +80,7 @@ public sealed class GraphCadence
         return Publish(plan, plan.Update is float dt ? generate(dt, plan.Count) : null, character);
     }
 
-    internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, GeneratorPose? Previous,
+    internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, Buffered? Previous,
         SceneFootPass? Feet);
     internal BoneTransform Character => character;
 
@@ -118,27 +124,48 @@ public sealed class GraphCadence
         return new(update, count, times, previous, feet);
     }
 
-    internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input)
+    private static FootControlTrack? Copy(FootControlTrack? track) =>
+        track == null ? null : new(track.Gains.ToArray(), track.Fraction);
+
+    internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input,
+        FootControlTrack? track = null, SceneFootBinding? scene = null)
     {
         var (update, count, times, previous, feet) = plan;
         if (update.HasValue != (generated != null) || generated != null && generated.Local.Length != count)
             throw new InvalidDataException("Generated pose does not match the scheduled request.");
-        var next = generated ?? current;
-        if (next == null) throw new InvalidOperationException("Missing graph output.");
-        var result = PosePublication.Publish(input, previous ?? next, next, times, count,
+        var output = generated == null ? current : new Buffered(generated, Copy(track));
+        if (output == null) throw new InvalidOperationException("Missing graph output.");
+        var next = output.Pose;
+        var result = PosePublication.Publish(input, previous?.Pose ?? next, next, times, count,
             weights, olderEnabled: previous != null);
         // BCCA33 replaces the interpolated world's temporary copy with
         // the input character frame. BCCC0A copies the current output as-is.
         if (feet is { Flag: true, TimedDelta: not null } pass && result.Pose.Local.Length > 0)
             feet = pass with { World = result.Interpolated ? input : next.World };
+        FootControlTrack? driverInput = null;
+        FootFrame? solve = null;
+        if (scene != null && feet is { } dispatch)
+        {
+            // Twelve-track storage with no active writer has fraction zero,
+            // unlike an output whose track table ends before index 11.
+            if (!dispatch.Reset)
+                driverInput = (result.Interpolated
+                    ? FootControls.Transition(previous!.Foot, output.Foot, result.Weights.X)
+                    : Copy(output.Foot)) ?? new([], 0);
+            solve = scene.Driver.Step(dispatch, result.Pose.Local, driverInput, scene.Cast, scene.Scratch,
+                input.Scale.X);
+        }
         older = previous;
-        current = next;
+        current = output;
         if (update.HasValue) buffer ^= 1;
         offsets = times;
         weights = result.Weights;
         character = result.World.Character;
         return new(update, count, buffer, times, result)
-            { BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet };
+        {
+            BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
+            BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
+        };
     }
 
     // BCC2C0 uses XY only. Each matching threshold takes the larger

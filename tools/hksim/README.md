@@ -1814,15 +1814,30 @@ disabling distance selection clears it on a non-forced frame.
 zero locals. Only entries owning a solver release it and clear leg feedback.
 Otherwise `AD2300` receives the **input character frame** on interpolation
 (`BCCA33`) and the current generated track 0 on direct copy (`BCCC0A`).
-The transform event still uses the saved publication world. The live
-manager comparison uses three tracks: `AD234C` returns before solving.
+The transform event still uses the saved publication world. The three-track
+dispatch fixture reaches `AD234C` and returns before solving.
 
 `SceneFootDriver` takes the character's `hkbFootIkDriverInfo` and skeleton.
-Keep one instance per character. Call `Step` once with the dispatch record,
-a private copy of the published locals, the final temporary track 11 and
-the world ray caster. Use those locals for scene writes; never edit the
-prediction buffer. `Feedback` is the leg array for subsequent control
-writers. The separate [driver comparison](native_scene_foot.py) runs
+Keep one instance per character. Set `GraphBinding.SceneFeet = new(driver,
+cast)` to attach it to the manager with a twelve-track output. A clip may
+sit under one enabled `hkbFootIkControlsModifier` in a modifier generator.
+The writer reads the preceding publication's feedback. A planted leg with
+no hit can enqueue its ungrounded event before the wrapper pump. Generation
+uses the final state after that pump.
+
+`BufferedFoot` holds the generated control track. On interpolation,
+`BCCD60` → `AED200` blends it with the older buffer at the pose weight.
+`DriverInput` is this temporary track or the direct copy. An inactive
+writer in twelve-track storage yields a zero fraction. The manager runs
+the driver once per publication, including prediction reuse. Read corrected
+locals from `Output.Pose.Local` and the temporary world from `FootResult`;
+neither the prediction buffers nor `Output.World` receive IK corrections.
+The live fixture supplies the changing writer gain, world hits and storage.
+It covers one leg per wrapper, unit world scale and dense prefixes.
+
+For standalone replay call `Step` with a private local copy, the dispatch
+record, the temporary track and a world ray caster. `Feedback` is the leg
+array for subsequent writers. The [driver comparison](native_scene_foot.py) runs
 `AD2300` both directly and via `AFEE20` with a sparse character table.
 
 * Missing track 11 preserves history. A present track with zero fraction
@@ -1852,8 +1867,7 @@ writers. The separate [driver comparison](native_scene_foot.py) runs
   the track scale. Pass a writable `valid` span for sparse inputs.
 * These rules differ from `hkbFootIkModifier`. The comparison covers
   Z-up poses, positive uniform world scale, independent legs, vertical
-  offset, hip gain and supplied ray hits. The live manager generating
-  track 11 is outside this run.
+  offset, hip gain and supplied ray hits.
 
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
@@ -3007,6 +3021,7 @@ when `/tmp` is a RAM filesystem.
 | `AFEE20` → `AD2300`, `AD42B0`, `A9DDF0`, `AD6C00` | [Scene foot solve](native_scene_foot.py): 96 schedules, 1,536 frames including 48 missing tracks and 96 zero fractions. Direct and batched calls identical. All 5,600 rays, 3,584 leg records, 1,536 weighted errors and 12,288 local transforms exact. |
 | `AD4A90` → `AD4DA0`, `AD5030`, `AD5AC0`, `AD6220` | [Driver alignment](native_scene_foot.py): 448 schedules, 7,168 frames, 40,000 rays including 1,792 lateral misses (896 occupied slots), 23,552 support points and normals, 77,824 exact locals. Direct and batched calls identical. |
 | `AD262A`, `AD42B0`, `AD8720`, `AD84B0`, `AD3FDD` | [Driver scaling and prefixes](native_scene_foot.py): 80 schedules, 1,280 frames including 960 shortened poses and 800 sparse inputs (200 missing roots). Direct and batched calls identical; 6,400 rays, 3,840 leg records, 6,496 locals and validity bits exact. |
+| `BC0680` → `B0A8D0`, `BCCD60` / `AECA70` → `AD2300` → `B27910` | [Live scene IK](native_manager.py): 24 paired schedules, 1,920 publications, 1,295 updates, 1,112 writer calls, 1,194 driver inputs, 1,005 solves (234 on reuse), 2,010 rays and 70 ungrounded events. Synchronous and job routes identical; 6,219 buffered and 5,711 published locals exact. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
@@ -3287,8 +3302,8 @@ entry and exit events consumed in the current pump.
 
 Use `DirectHorizon.Deadline()` before `GraphCadence.Step`, and call
 `StepWrapper` only inside the generation callback, including on a forced
-zero-second update. This path supports direct unbound clip states and
-cuts. The fixture runs the live graph update, state machine, controls,
+zero-second update. This path supports unbound clip states with cuts,
+including the foot writer described above. The fixture runs the live graph update, state machine, controls,
 trigger dispatch, pose generation and interpolation with one bone, an
 identity world frame and no event export to a manager. It does not supply
 external events. The generated track for a moving character must still

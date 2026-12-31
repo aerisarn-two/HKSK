@@ -28,6 +28,13 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
     bones = manager.get("bones", 1) if manager else 1
     assert 1 <= bones <= 4
     tracks = Tracks(native, [IDENTITY]*bones)
+    writers = manager.get("writers") if manager else None
+
+    def output(address):
+        tracks.output(address, [IDENTITY]*(2+bones))
+        if writers:
+            from native_scene_foot import extend_output
+            extend_output(native, address)
     passes, steps, events, discarded, updates = [], [], [], [], []
 
     def get(at, fmt):
@@ -48,7 +55,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             discarded.extend(get(QUEUE+64+24*((head+i) % 128), "i")[0] for i in range(count))
         else:
             if r == 0xbd72c0:
-                tracks.output(temp, [IDENTITY]*(2+bones))
+                output(temp)
                 put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, 0)
             elif r == 0xbda400:
                 events.append(get(u.reg_read(x.UC_X86_REG_RDX), "12f"))
@@ -60,7 +67,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
              (0xacd4b0, 0xaf2940, 0xae8210, 0xacbc60, 0xbccf69, 0xbd72c0, 0xbd9090, 0xbda400)]
     try:
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
-                    payloads=manager["payloads"] if manager else None)
+                    payloads=manager["payloads"] if manager else None, foot_writers=writers)
         if cycle:
             for i in range(4):
                 put(0x139000+(i+1)*0x500+80, "i", 20+i)
@@ -74,7 +81,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
         put(skeleton+0x30, "I", bones)
         put(skeleton+0x38, "Q", CHARACTER+0x200)
         for j in range(bones):
-            put(CHARACTER+0x200+48*j, "12f", *IDENTITY)
+            put(CHARACTER+0x200+48*j, "12f", *(manager["rig"][j] if writers else IDENTITY))
         put(wrapper+0x148, "QQ", world, pose)
         put(wrapper+0x160, "Q8xI", arena+0x8000, bones)
         put(wrapper+0x218, "Q", node)
@@ -93,9 +100,10 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             put(0x13e500+128*i+0x18, "I", bones)
             put(0x13e500+128*i+0x38, "QII", data, 2*bones, 2*bones)
             for j in range(2*bones):
-                put(data+48*j, "12f", *transform(i+j//bones+5*(j % bones), 0))
+                key = manager["rig"][j % bones] if writers and j % bones else transform(i+j//bones+5*(j % bones), 0)
+                put(data+48*j, "12f", *key)
         for out in (first, second):
-            tracks.output(out, [IDENTITY]*(2+bones))
+            output(out)
         native.call(0xbcd150, wrapper)
         if manager:
             from native_manager import run

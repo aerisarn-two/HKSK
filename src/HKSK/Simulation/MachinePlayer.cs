@@ -143,9 +143,17 @@ public sealed class MachinePlayer
     internal Variables GraphWords => variables;
     public PoseFrame Snapshot() => player.Snapshot().Publish(player.Rig);
 
-    /// <summary>BE03D0 input for a single direct, unbound clip.</summary>
+    private static bool WrapperClip(hkbGenerator? node)
+    {
+        if (node is hkbModifierGenerator { m_variableBindingSet: null,
+            m_modifier: hkbFootIkControlsModifier { m_enable: true } } writer)
+            node = writer.m_generator;
+        return node is hkbClipGenerator { m_variableBindingSet: null };
+    }
+
+    /// <summary>BE03D0 input for a single unbound clip, optionally under a foot writer.</summary>
     public ClipHorizon DirectHorizon => player.ActiveTransitions == 0 &&
-        MachineRuntime.Playback(Runtime.Current) is hkbClipGenerator { m_variableBindingSet: null } &&
+        WrapperClip(MachineRuntime.Playback(Runtime.Current)) &&
         player.DestinationClock is { } clock ? clock.Horizon() :
         throw new NotSupportedException("Expected one direct unbound clip.");
 
@@ -595,7 +603,7 @@ public sealed class MachinePlayer
     private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
-            states.Values.Any(s => MachineRuntime.Playback(s) is not hkbClipGenerator { m_variableBindingSet: null } ||
+            states.Values.Any(s => !WrapperClip(MachineRuntime.Playback(s)) ||
                 s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
             throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
     }
@@ -619,10 +627,11 @@ public sealed class MachinePlayer
     /// +243 clears the queue instead of running the wrapper pump.</summary>
     public MachineFrame StepWrapper(float dt, bool suppressEvents = false) => StepWrapper(dt, suppressEvents, null);
 
-    internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump)
+    internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump,
+        IReadOnlyList<LegFeedback>? footDriver = null)
     {
         CheckWrapper();
-        return StepCore(dt, [], null, true, null, default, null, true, suppressEvents, beforePump);
+        return StepCore(dt, [], null, true, null, default, footDriver, true, suppressEvents, beforePump);
     }
 
     private MachineFrame StepCore(float dt, IEnumerable<int> external, float? predictionOffset,

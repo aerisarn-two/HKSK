@@ -4,6 +4,10 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
+/// <summary>One character's twelve-track output and persistent scene query service.</summary>
+public sealed record SceneFootBinding(SceneFootDriver Driver, Func<FootRay, FootRayHit?> Cast,
+    FootProbeScratch? Scratch = null);
+
 /// <summary>One persistent character foot driver (AD2300). Supply the
 /// temporary output's track 11, not a modifier's private control track.
 /// Z-up, positive uniform world scale and independent legs.</summary>
@@ -19,6 +23,7 @@ public sealed class SceneFootDriver
     private readonly LegFeedback[] feedback;
     private readonly Vector3[] normals;
     public ReadOnlyMemory<LegFeedback> Feedback => feedback;
+    internal IReadOnlyList<LegFeedback> WriterFeedback => feedback;
     /// <summary>AD41C0 preserves +10 normals but invalidates the support history.</summary>
     public ReadOnlySpan<Vector3> Normals => normals;
     public float Error { get; private set; }
