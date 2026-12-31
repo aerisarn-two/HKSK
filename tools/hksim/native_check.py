@@ -251,6 +251,8 @@ class Native:
                            (0xae8325, 0xaeb5c0), (0xaeb5d2, 0xaea5c0),
                            (0xae9c37, 0xae9f10), (0xae9ce0, 0xae9f10), (0xaeb48d, 0xae9710),
                            (0xae9262, 0xaea620), (0xae92af, 0xaeb420), (0xae932b, 0xae9710),
+                           (0xaea5c9, 0xae9710), (0xaea235, 0xaea5c0), (0xae8de0, 0xaea5c0),
+                           (0xaea6b4, 0xae9710),
                            (0xae7d76, 0xae7370), (0xae7e1c, 0xae9710), (0xae7fe3, 0xae9760),
                            (0xaeb59b, 0xaea660), (0xae8694, 0xbfd590),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
@@ -557,10 +559,16 @@ if __name__ == "__main__":
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)
         result["stock"] = stock(native, args.stock)
-    from native_machine import vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors, trimmed_vectors
+    from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
+                                trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
     import native_annotations
     result["annotations"] = list(native_annotations.vectors(native))
+    for duration in (.5, 1.7):
+        result["annotations"].extend(native_annotations.vectors(native, duration))
+    if args.stock:
+        result["enforcedActors"] = list(native_annotations.stock_enforced(native, args.stock))
+        assert len(result["enforcedActors"]) == 10
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
@@ -579,6 +587,7 @@ if __name__ == "__main__":
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
     result["graphs"].extend(trimmed_vectors(native))
+    result["graphs"].extend(enforced_vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

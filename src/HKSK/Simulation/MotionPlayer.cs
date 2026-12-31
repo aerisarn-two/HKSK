@@ -408,8 +408,8 @@ public sealed class MotionPlayer
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
         if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
-        if (clip.Cropped && !nativeClocks)
-            throw new NotSupportedException($"Cropped controls require native clocks: {clip.Name}.");
+        if ((clip.Cropped || clip.EnforcedDuration != 0) && !nativeClocks)
+            throw new NotSupportedException($"Trimmed or retimed controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {

@@ -301,7 +301,8 @@ try
     {
         static double Phase(MotionClip c, int i, int count) => c.CropStart + i * (double)c.PlayDuration / count;
         double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(first, phase, plan.Phases);
-        double start = initialTime ?? (nativeClocks && first.Cropped ? new ClipClock(first).Local : first.Start);
+        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0)
+            ? new ClipClock(first).Local : first.Start);
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
@@ -516,7 +517,7 @@ try
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
         clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.Points,
             c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null, c.Extraction,
-            spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd,
+            spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd, c.EnforcedDuration,
             cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,
             additive = project?.Additive.Contains(c.Name) == true }),
         simulationMs = watch.Elapsed.TotalMilliseconds, runs, trace

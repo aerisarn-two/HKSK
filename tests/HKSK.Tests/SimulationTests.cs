@@ -361,6 +361,31 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void EnforcedDurationRetimesRegularCuesButNotElapsedEventsOrTheVisitorRate()
+    {
+        var saved = new hkbClipGenerator
+        {
+            m_enforcedDuration = .5f,
+            m_triggers = new() { m_triggers = [
+                new() { m_localTime = -.125f, m_relativeToEndOfClip = true, m_event = new() { m_id = 1 } },
+                new() { m_localTime = .375f, m_acyclic = true, m_event = new() { m_id = 2 } }
+            ] }
+        };
+        var merged = ClipTriggers.ResolveWithSync(saved, 1, []);
+        Assert.Equal(.875f, merged[0].SyncTime);
+        var clip = new MotionClip("fast", rig, Clip("source").Animation, start: .125,
+            cues: merged.Select(c => new Cue(c.Trigger.EventId.ToString(), c.Trigger.Time, c.Trigger.Acyclic)),
+            enforcedDuration: saved.m_enforcedDuration);
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(.25, player.Snapshot().Clocks.Single().Local);
+        Assert.Empty(player.Step(.125).Crossings);
+        Assert.Equal("2", Assert.Single(player.Step(.125).Crossings).Event);
+        Assert.Equal("1", Assert.Single(player.Step(.125).Crossings).Event);
+        Assert.Equal(1, player.Playing(null, 0).Rate);
+        Assert.Equal(1, player.Playing(null, 0).LocalTime);
+    }
+
+    [Fact]
     public void TrimmedLoopSplitsCuesAtPlayDurationButTransportsOnlyTheTrimmedPath()
     {
         var clip = Clip("stride", cues: [new("head", 0), new("late", .5), new("tail", .625)],

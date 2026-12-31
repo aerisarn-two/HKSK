@@ -16,7 +16,7 @@ public sealed class MotionClip
     private sealed record Asset(SampledAnimation? Dense, RootMotion Root, SplineSampler? Spline = null,
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
         float CropStart = 0, float CropEnd = 0, bool FillMissing = false,
-        ExtractionMode Extraction = ExtractionMode.Normal);
+        ExtractionMode Extraction = ExtractionMode.Normal, float EnforcedDuration = 0);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -32,6 +32,13 @@ public sealed class MotionClip
     public float CropStart => asset.CropStart;
     public float CropEnd => asset.CropEnd;
     public float PlayDuration => AssetDuration - (CropStart + CropEnd);
+    public float EnforcedDuration => asset.EnforcedDuration;
+    internal float CueDuration => EnforcedDuration > 0 ? EnforcedDuration : PlayDuration;
+    // AEA5C0 and AEA620 use different float operations, not inverse
+    // conversions through a shared reciprocal.
+    internal float ControlRate(float rate) => EnforcedDuration > 0 ? (PlayDuration / EnforcedDuration) * rate : rate;
+    internal float ControlStart(float start) => Math.Min(PlayDuration, EnforcedDuration > 0
+        ? (start / EnforcedDuration) * PlayDuration : start);
     public bool Cropped => CropStart != 0 || CropEnd != 0;
     public CacheSampler? Cache { get; }
     public AnimatedReference? Reference { get; }
@@ -46,8 +53,8 @@ public sealed class MotionClip
     public MotionClip(string name, Skeleton rig, SampledAnimation animation,
         bool loop = true, double start = 0, double rate = 1,
         IEnumerable<SyncPoint>? points = null, IEnumerable<Cue>? cues = null, CacheSampler? cache = null,
-        AnimatedReference? reference = null)
-        : this(name, rig, new Asset(animation, animation.RootMotion),
+        AnimatedReference? reference = null, float enforcedDuration = 0)
+        : this(name, rig, new Asset(animation, animation.RootMotion, EnforcedDuration: enforcedDuration),
             loop, start, rate, points, cues, cache, reference) { }
 
     /// <summary>Sample a Skyrim spline binding directly. A sparse additive binding
@@ -56,7 +63,7 @@ public sealed class MotionClip
     public static MotionClip FromSpline(string name, Skeleton rig, hkaAnimationBinding binding,
         bool loop = true, double start = 0, double rate = 1, IEnumerable<SyncPoint>? points = null,
         IEnumerable<Cue>? cues = null, CacheSampler? cache = null, AnimatedReference? reference = null,
-        RootMotion? rootMotion = null, bool fillMissing = false)
+        RootMotion? rootMotion = null, bool fillMissing = false, float enforcedDuration = 0)
     {
         if (binding.m_animation is not hkaSplineCompressedAnimation animation || binding.m_blendHint is not (0 or 1))
             throw new NotSupportedException($"Expected a normal or additive spline binding on {name}.");
@@ -65,7 +72,7 @@ public sealed class MotionClip
         var root = rootMotion ?? RootMotion.None;
         var annotations = UncompressedAnimation.Annotations(animation);
         return new(name, rig, new Asset(null, root, sampler, map, binding.m_blendHint == 1,
-            new(() => sampler.Grid(map, annotations, root)), FillMissing: fillMissing),
+            new(() => sampler.Grid(map, annotations, root)), FillMissing: fillMissing, EnforcedDuration: enforcedDuration),
             loop, start, rate, points, cues, cache, reference);
     }
 
@@ -100,8 +107,10 @@ public sealed class MotionClip
         Points = PhaseMap.Validate(PlayDuration, points ?? []);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
-        if (!(rate > 0 && double.IsFinite(rate) && start >= -CropStart && start <= Duration) ||
-            Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : Duration))))
+        double bound = Math.Max(Duration, EnforcedDuration);
+        if (!(EnforcedDuration >= 0 && float.IsFinite(EnforcedDuration) &&
+              rate > 0 && double.IsFinite(rate) && start >= -CropStart && start <= bound) ||
+            Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : bound))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");
         for (int i = 0; i < rig.Count; i++)
             if (rig.Bones[i].ParentIndex < -1 || rig.Bones[i].ParentIndex >= i)

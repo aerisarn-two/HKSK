@@ -27,7 +27,7 @@ For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play/looping
-animations without enforced duration. Supported flag bits: 1 (continue
+animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
 extraction), 8 (fill missing bones), 16 (ignore slot annotations) and 32
 (disable extraction). Native clocks support head and tail trims, including
 loops, seeks and re-entry. Check `bindingsNotEvaluated`:
@@ -757,6 +757,24 @@ and native control start at 0.49999994 s and agree on all 180 updates at
 30 Hz. Predictions still below the head require reverse wrapping and
 are rejected.
 
+`enforcedDuration` retimes the native control, not the underlying asset.
+For a positive override `D`, `AEA5C0` multiplies speed by `PlayDuration / D`
+and `AEA620` converts the start as `(startTime / D) × PlayDuration`.
+`AE9F7B` scales regular event endpoints into the enforced interval, while
+acyclic cues still use elapsed animation time. `AE8F8C` resolves sync
+markers against the trimmed asset and `AE8F03` scales them by the reciprocal
+of the published speed. The movement visitor likewise retains `playbackSpeed`.
+These distinctions matter for `FrozenIdle` on the stock Falmer: the control
+advances about 1.3 asset seconds per 30 Hz update while the visitor reports 1.
+
+The enforced-duration fixtures exercise 108 graph schedules, 3,168 steps,
+4,887 clip updates, 1,470 effect updates, 108 seeks and 2,641 visitor
+entries. `--stock` also checks all ten actor generators with this override,
+using the saved playback fields, asset durations and authored triggers,
+without slot annotations. A supplied fraction sweeps the two mode-2 howls.
+All 1,800 clock, queue and visitor comparisons match, including 24 deliveries.
+`WW Howl.hkx02` delivers `HowlEnd` on step 85 at 30 Hz.
+
 `ClipTriggers.Resolve` takes annotation IDs already mapped into the graph.
 Flag 16 skips slot annotations, retaining authored triggers. On a fresh
 control, `AE7E59` subtracts the head before `AEB420` installs the trim.
@@ -903,8 +921,8 @@ also require Python `lz4`. No game code is shipped.
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
-| 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [192 fresh activations](native_annotations.py), 1,188 merged triggers, 3,648 clock/completion and queue snapshots, 3,534 deliveries exact. Includes loops, trims, relative-to-end and acyclic events, duplicate IDs and flag 16. |
-| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 247 activation times and 5,772 exact clock, event and embedded-motion comparisons, including 1,260 trimmed steps. |
+| 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 355 activation times and 7,068 exact clock, event and embedded-motion comparisons, including 1,260 trimmed steps and 1,296 with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 1,920 re-entry steps starting with a pending effect; 576 echo records. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |

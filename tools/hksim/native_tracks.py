@@ -197,10 +197,10 @@ class Tracks:
         return [t, *struct.unpack("<3f4x4f", self.u.mem_read(OUTPUT, 32))]
 
     def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None, flags=0,
-              crop=(0, 0)):
+              crop=(0, 0), enforced=0):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         self.put(clip, "Q", self.native.base + 0x19e3418)
-        self.put(clip + 0x58, "4f", *crop, start, rate)
+        self.put(clip + 0x58, "5f", *crop, start, rate, enforced)
         self.put(clip + 0x72, "B", 2 if fractions else loop)
         self.put(clip + 0x73, "B", flags)
         if fractions:
@@ -248,7 +248,8 @@ class Tracks:
             motion = struct.unpack("<12f", self.u.mem_read(clip + 0xb0, 48))
             result.append([time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion])
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
-                    reference=reference, scale=scale, fractions=fractions, flags=flags, crop=crop, initial=initial)
+                    reference=reference, scale=scale, fractions=fractions, flags=flags, crop=crop, initial=initial,
+                    enforced=enforced)
 
     def bound_clip(self, binding, time, output=OUTPUT):
         self.put(0x138088, "Q", 0x138200)
@@ -415,6 +416,15 @@ class Tracks:
         return self.result()
 
 
+def enforced_clocks(native):
+    ref = [[0, 0, 0, 0], [.5, .1, 0, .4], [.25, .7, .2, 1.3]]
+    for crop, rate, enforced, mode, start in itertools.product(
+            ((0, 0), (.125, .25), (.2, .4)), (.6, 1.73), (.5, 1.7), (0, 1, 2), (0, .125, 1)):
+        fractions = [.25, .75, .25, 0, 0, 1, 1.25, -.1, .63, .36, .8, .25] if mode == 2 else None
+        yield Tracks(native, [IDENTITY]).clock(1, start, rate, int(mode == 1),
+            [.125, 1/30, .65, .25, 2.25, .05]*2, ref, 1.3, fractions, crop=crop, enforced=enforced)
+
+
 def cropped_clocks(native):
     # Falmer MagicFFChargeLeftHold: the authored start is slightly negative.
     yield Tracks(native, [IDENTITY]).clock(.5333333611488342, -5.960464477539063e-08, 1, 1,
@@ -524,6 +534,7 @@ def track_vectors(native):
     clocks.extend(controlled_clocks(native))
     clocks.extend(extraction_clocks(native))
     clocks.extend(cropped_clocks(native))
+    clocks.extend(enforced_clocks(native))
     collections = [Tracks(native, [IDENTITY]).collect(
         [[.24, 2, .27, .54, 1], [.37, .4, .7, 1, 0], [.6, 1, 0, 1, 0], [.9, .8, 1.2, 0, 1]],
         offset, flags) for offset in (-.05, 0, .04, .2) for flags in (0, 4, 8, 12)]

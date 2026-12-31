@@ -306,6 +306,7 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var starts = test.GetProperty("starts").Deserialize<float[]>();
+            var enforced = test.TryGetProperty("enforced", out var lengths) ? lengths.Deserialize<float[]>() : null;
             float seconds = test.GetProperty("seconds").GetSingle();
             var sync = test.GetProperty("sync");
             bool synchronized = sync.ValueKind == JsonValueKind.Array;
@@ -633,7 +634,8 @@ internal static class NativeComparison
                     points: synchronized ? sync[index][2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle()))
                         : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
-                        new Cue((c[1].GetInt32() + (seconds == 0 ? 0 : index)).ToString(), c[0].GetSingle())));
+                        new Cue((c[1].GetInt32() + (seconds == 0 ? 0 : index)).ToString(), c[0].GetSingle())),
+                    enforcedDuration: enforced?[index] ?? 0);
                 return test.TryGetProperty("trims", out var trims) && trims.ValueKind == JsonValueKind.Array
                     ? clip.WithCrop(trims[index][0].GetSingle(), trims[index][1].GetSingle()) : clip;
             }
@@ -809,7 +811,8 @@ internal static class NativeComparison
                 var clocks = trees ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
                     result.Pose.Clocks.Reverse().Select(c => (int.Parse(c.Clip), (float)c.Local)).ToArray();
                 bool clock = clocks.SequenceEqual(row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle())));
-                if (test.TryGetProperty("trims", out var trim) && trim.ValueKind == JsonValueKind.Array)
+                if (enforced != null) check("59253 enforced graph", clock ? 1 : 0, 1, 0);
+                else if (test.TryGetProperty("trims", out var trim) && trim.ValueKind == JsonValueKind.Array)
                     check("59253 trimmed graph", clock ? 1 : 0, 1, 0);
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
@@ -2821,12 +2824,13 @@ internal static class NativeComparison
             {
                 m_cropStartAmountLocalTime = row.GetProperty("head").GetSingle(),
                 m_cropEndAmountLocalTime = row.GetProperty("tail").GetSingle(),
+                m_enforcedDuration = row.TryGetProperty("enforced", out var enforced) ? enforced.GetSingle() : 0,
                 m_flags = row.GetProperty("flags").GetSByte(),
                 m_triggers = new() { m_triggers = row.GetProperty("clips").EnumerateArray().Select(c =>
                     new hkbClipTrigger { m_localTime = c[0].GetSingle(), m_event = new() { m_id = c[1].GetInt32() },
                         m_relativeToEndOfClip = c[2].GetInt32() != 0, m_acyclic = c[3].GetInt32() != 0 }).ToArray() }
             };
-            float duration = 1 - (g.m_cropStartAmountLocalTime + g.m_cropEndAmountLocalTime);
+            float duration = g.m_enforcedDuration > 0 ? g.m_enforcedDuration : 1 - (g.m_cropStartAmountLocalTime + g.m_cropEndAmountLocalTime);
             var merged = ClipTriggers.Resolve(g, 1, row.GetProperty("annotations").EnumerateArray()
                 .Select(a => (a[0].GetSingle(), a[1].GetInt32())));
             var expected = row.GetProperty("merged").EnumerateArray().Select(t =>
@@ -2839,7 +2843,7 @@ internal static class NativeComparison
             Check("59252 trigger order", merged.SequenceEqual(expected) ? 1 : 0, 1);
             var clip = new MotionClip("annotations", rig, Clip("test", 1, []).Animation, row.GetProperty("loop").GetBoolean(),
                 row.GetProperty("start").GetSingle(), row.GetProperty("rate").GetSingle(),
-                cues: merged.Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
+                cues: merged.Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)), enforcedDuration: g.m_enforcedDuration)
                 .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
             var clock = new ClipClock(clip);
             foreach (var step in row.GetProperty("steps").EnumerateArray())
@@ -2862,7 +2866,8 @@ internal static class NativeComparison
             var clip = new MotionClip("native", rig, Clip("test", duration, []).Animation,
                 row.GetProperty("loop").GetInt32() != 0, Math.Max(0, start),
                 row.GetProperty("rate").GetSingle(), cues: cues, reference: samples == null ? null :
-                    new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))));
+                    new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))),
+                enforcedDuration: row.TryGetProperty("enforced", out var enforced) ? enforced.GetSingle() : 0);
             int flags = row.TryGetProperty("flags", out var flag) ? flag.GetInt32() : 0;
             if (row.TryGetProperty("crop", out var trim)) clip = clip.WithCrop(trim[0].GetSingle(), trim[1].GetSingle(), start);
             if (flags != 0) clip = clip.WithExtraction((flags & 32) != 0 ? ExtractionMode.Ignore : ExtractionMode.ContinueAtEnd);
@@ -2877,7 +2882,9 @@ internal static class NativeComparison
                 if (controlled) clock.SetFraction(fractions[i].GetSingle(), events, row.GetProperty("scale").GetSingle());
                 else clock.Advance(dt.GetSingle(), (float)clip.Rate, events, row.GetProperty("scale").GetSingle());
                 var native = row.GetProperty("result")[i++];
-                if (clip.Cropped)
+                if (clip.EnforcedDuration > 0)
+                    Check("59253 enforced clock", clock.Local == native[0].GetSingle() ? 1 : 0, 1);
+                else if (clip.Cropped)
                     Check("59253 trimmed clock", clock.Local == native[0].GetSingle() ? 1 : 0, 1);
                 Check(controlled ? "59253 controlled" : "59253 time", clock.Local, native[0].GetSingle());
                 Check("59253 elapsed", clock.Elapsed, native[1].GetSingle());
@@ -3016,6 +3023,47 @@ internal static class NativeComparison
             Check("32703 angles", Vector3.Distance(request.Angles, new(a[4], a[5], a[6])), 0);
         }
         bool stock = data.TryGetProperty("stock", out var archive);
+        if (data.TryGetProperty("enforcedActors", out var actors))
+        {
+            foreach (var actor in actors.EnumerateArray())
+            {
+                var name = actor.GetProperty("name").GetString()!;
+                float duration = actor.GetProperty("duration").GetSingle();
+                var g = new hkbClipGenerator
+                {
+                    m_name = name, m_mode = actor.GetProperty("mode").GetSByte(),
+                    m_cropStartAmountLocalTime = actor.GetProperty("head").GetSingle(),
+                    m_cropEndAmountLocalTime = actor.GetProperty("tail").GetSingle(),
+                    m_enforcedDuration = actor.GetProperty("enforced").GetSingle(),
+                    m_flags = actor.GetProperty("flags").GetSByte(),
+                    m_triggers = new() { m_triggers = actor.GetProperty("triggers").EnumerateArray().Select(c =>
+                        new hkbClipTrigger { m_localTime = c[0].GetSingle(), m_event = new() { m_id = c[1].GetInt32() },
+                            m_relativeToEndOfClip = c[2].GetInt32() != 0, m_acyclic = c[3].GetInt32() != 0 }).ToArray() }
+                };
+                float rate = actor.GetProperty("rate").GetSingle();
+                var clip = new MotionClip(name, rig, Clip(name, duration, []).Animation, g.m_mode == 1,
+                    actor.GetProperty("start").GetSingle(), rate, enforcedDuration: g.m_enforcedDuration,
+                    cues: ClipTriggers.Resolve(g, duration, []).Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
+                    .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
+                var clock = new ClipClock(clip, g.m_mode == 2
+                    ? clip.CropStart + clip.PlayDuration * actor.GetProperty("fraction").GetSingle() : null);
+                if (clock.Local != actor.GetProperty("initial").GetSingle())
+                    throw new InvalidDataException($"Enforced activation time on {name}.");
+                int index = 0;
+                foreach (var row in actor.GetProperty("rows").EnumerateArray())
+                {
+                    List<Crossing> events = [];
+                    if (g.m_mode == 2) clock.SetFraction((index % 31) / 30f, events);
+                    else clock.Advance(1f / 30, rate, events);
+                    index++;
+                    Check("59253 enforced actor", clock.Local == row[0].GetSingle() && clock.Elapsed == row[1].GetSingle() &&
+                        clock.Finished == (row[2].GetInt32() != 0) ? 1 : 0, 1);
+                    Check("59270 enforced actor queue", events.Select(e => e.Event).SequenceEqual(
+                        row[3].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
+                    Check("65237 enforced actor", rate == row[4].GetSingle() && clock.Local == row[5].GetSingle() ? 1 : 0, 1);
+                }
+            }
+        }
         if (stock) VerifySpeed(speed.GetProperty("stock"), "63823 stock speed");
         if (stock)
         {
@@ -3191,7 +3239,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 337 : 324) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 342 : 326) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -21,7 +21,7 @@ public sealed class ClipClock
     {
         this.clip = clip;
         double time = start ?? FreshStart(clip, (float)clip.Start);
-        float earliest = clip.CropStart + Math.Min((float)clip.Start, 0);
+        float earliest = Math.Max(0, clip.CropStart + Math.Min(clip.ControlStart((float)clip.Start), 0));
         if (!(time >= earliest && time <= Math.Max(clip.CropStart + clip.PlayDuration, clip.AssetDuration - clip.CropEnd)))
             throw new ArgumentOutOfRangeException(nameof(start));
         Local = (float)time;
@@ -31,7 +31,7 @@ public sealed class ClipClock
     // the exact endpoint only for fresh activation.
     internal static float FreshStart(MotionClip clip, float start)
     {
-        float local = (Math.Min(start, clip.PlayDuration) + clip.CropStart) - clip.CropStart;
+        float local = (clip.ControlStart(start) + clip.CropStart) - clip.CropStart;
         return (local == clip.PlayDuration ? 0 : local) + clip.CropStart;
     }
 
@@ -46,7 +46,7 @@ public sealed class ClipClock
         if (mode == Reentry.Continue || (mode == Reentry.Default && clip.Loop)) return;
         // AE9298 uses the full asset when the offset is negative, but
         // AE94B1 shifts existing loop echoes by the trimmed duration.
-        float offset = Local - (Math.Min(start, clip.PlayDuration) + clip.CropStart);
+        float offset = Local - (clip.ControlStart(start) + clip.CropStart);
         if (offset < 0) offset += clip.AssetDuration;
         Local = FreshStart(clip, start);
         Elapsed = 0;
@@ -104,7 +104,7 @@ public sealed class ClipClock
 
     // AE91FA seeks local time; AE920C sets +105, leaving both the
     // completion latch (+104) and acyclic clock (+F4) intact.
-    internal void SeekMatchStart() => Local = Math.Min((float)clip.Start, clip.PlayDuration) + clip.CropStart;
+    internal void SeekMatchStart() => Local = GraphClock.SeekSeconds(clip, 0);
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
     // on update only. Don't extrapolate a pose for invalid activation data.
@@ -143,10 +143,16 @@ public sealed class ClipClock
     private void Regular(float from, float to, bool inclusive, List<Crossing> events)
     {
         float lo = Math.Min(from, to) - clip.CropStart, hi = Math.Max(from, to) - clip.CropStart;
+        if (clip.EnforcedDuration > 0)
+        {
+            float scale = clip.EnforcedDuration / clip.PlayDuration;
+            lo *= scale;
+            hi *= scale;
+        }
         foreach (var cue in clip.Cues)
         {
             if (cue.Once) continue;
-            float t = (clip.CropStart + Math.Min((float)cue.Time, clip.PlayDuration)) - clip.CropStart;
+            float t = (clip.CropStart + Math.Min((float)cue.Time, clip.CueDuration)) - clip.CropStart;
             if (lo <= t && (t < hi || (inclusive && t == hi)))
                 events.Add(new(clip.Name, cue.Name, cue.Time));
         }
@@ -156,7 +162,7 @@ public sealed class ClipClock
     {
         if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
-        float delta = dt * Math.Max(.001f, rate);
+        float delta = dt * clip.ControlRate(Math.Max(.001f, rate));
         float end = Predict(delta, out int wraps);
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + Local + delta)) throw new ArgumentOutOfRangeException(nameof(dt));
