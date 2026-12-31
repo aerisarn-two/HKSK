@@ -52,7 +52,14 @@ public sealed class AnimationTweener
             var (sin, cos) = SinCos(p);
             d = new(d.X, d.Y * cos + sin * d.Z, cos * d.Z - d.Y * sin);
         }
-        var (x, y, z) = (request.Angles.X, request.Angles.Y, request.Angles.Z);
+        var transform = Rotation(request.Angles);
+        transform.Translation = d;
+        return transform;
+    }
+
+    internal static Matrix4x4 Rotation(Vector3 angles)
+    {
+        var (x, y, z) = (angles.X, angles.Y, angles.Z);
         var rotation = Matrix4x4.Identity;
         if (x != 0 || y != 0 || z != 0)
         {
@@ -70,7 +77,6 @@ public sealed class AnimationTweener
                     -cz * sy + sz * b, sz * sy + cz * b, cx * cy, 0, 0, 0, 0, 1);
             }
         }
-        rotation.Translation = d;
         return rotation;
     }
 

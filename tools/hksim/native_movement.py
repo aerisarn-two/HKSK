@@ -113,7 +113,26 @@ class Movement:
         return dict(curves=curves, rows=rows)
 
 
-def tweeners(native, movement):
+def tweener_inputs(native, movement):
+    native.movement.load(movement["curves"])
+    eps = 2**-23
+    patterns = ((1, 1), (eps, 0), (1, eps), (1-eps, 1-eps), (1-eps, 1-2*eps),
+                (eps/2, 0), (1, .5), (0, 1), (.5, eps/2))
+    for i in range(576):
+        pitch = (0, eps/2, -eps, .0001, .0001220703125, -.8, .21, .65)[i % 8]
+        row = movement["rows"][i % len(movement["rows"])]
+        if i < 288:
+            entries = [(j, t, rate, w, w, mirror) for j, t, rate, w, mirror in row["entries"]]
+        else:
+            pose, weight = patterns[i % len(patterns)]
+            entries = [(i//9 % 3, .93, 1, pose, weight, i % 2)]
+            if i % 4 == 0:
+                entries.append((7 if i % 8 else 0, .73, .5, 1, 0, 0))
+        yield dict(start=i % 6 == 0, end=i % 6 == 5, dt=row["dt"], scale=row["scale"],
+                   pitch=pitch if i % 13 else None, enabled=i % 17 != 0, apply=i % 11 != 0, entries=entries)
+
+
+def tweeners(native, inputs, route=None):
     """Run 7AAE50 with native 32703 sampling. Supply handles and the collected
     array, bypassing only construction and destruction of the borrowed entries."""
     u, base, put = native.u, native.base, native.movement.put
@@ -132,7 +151,6 @@ def tweeners(native, movement):
     put(actor+0x28, "I", 10)
     put(actor+0xf8, "Q", process)
     put(process+8, "QQ", middle, high)
-    native.movement.load(movement["curves"])
 
     def service(u, at, size, _):
         rva = at-base
@@ -148,7 +166,7 @@ def tweeners(native, movement):
             u.reg_write(x.UC_X86_REG_RIP, base+0x5487fd)
             return
         if rva == 0x548c92:
-            raw.append((*struct.unpack("<3f", u.mem_read(output, 12)),
+            raw.append((*struct.unpack("<3f", u.mem_read(u.reg_read(x.UC_X86_REG_RDI), 12)),
                         *struct.unpack("<3f", u.mem_read(u.reg_read(x.UC_X86_REG_RSI), 12))))
             retained.append(u.mem_read(u.reg_read(x.UC_X86_REG_R14), 1)[0])
             u.reg_write(x.UC_X86_REG_RIP, base+0x548d00)
@@ -170,45 +188,34 @@ def tweeners(native, movement):
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r)
              for r in (0x1e5860, 0x687400, 0x18ff80, 0x54875e, 0x548c92)]
     try:
-        eps = 2**-23
-        patterns = ((1, 1), (eps, 0), (1, eps), (1-eps, 1-eps), (1-eps, 1-2*eps),
-                    (eps/2, 0), (1, .5), (0, 1), (.5, eps/2))
-        for i in range(576):
-            start = i % 6 == 0
-            if start:
+        for i, row in enumerate(inputs):
+            if row["start"]:
                 native.call(0x7aab80, agent)
                 assert u.mem_read(high+0x46d, 1)[0] == 1
-            pitch = (0, eps/2, -eps, .0001, .0001220703125, -.8, .21, .65)[i % 8]
-            enabled, attached, apply = i % 17 != 0, i % 13 != 0, i % 11 != 0
-            put(actor+0x204, "I", 256 if enabled else 0)
-            put(setting, "B", apply)
-            put(middle+0x250, "Q", controller if attached else 0)
-            put(controller+0x24c, "f", pitch)
-            row = movement["rows"][i % len(movement["rows"])]
+            put(actor+0x204, "I", 256 if row["enabled"] else 0)
+            put(setting, "B", row["apply"])
+            put(middle+0x250, "Q", controller if row["pitch"] is not None or route else 0)
+            put(controller+0x24c, "f", row["pitch"] or 0)
             put(frame+0x1c, "f", row["dt"])
             put(actor+0x98, "H", row["scale"])
-            entries = []
-            if i < 288:
-                entries = [(j, t, rate, w, w, mirror) for j, t, rate, w, mirror in row["entries"]]
-            else:
-                pose, weight = patterns[i % len(patterns)]
-                entries = [(i//9 % 3, .93, 1, pose, weight, i % 2)]
-                if i % 4 == 0:
-                    entries.append((7 if i % 8 else 0, .73, .5, 1, 0, 0))
+            entries = row["entries"]
+            assert len(entries) <= 8
             for j, (index, time, speed, pose, weight, mirror) in enumerate(entries):
                 put(ENTRIES+32*j, "QffffB", CLIPS+index*32, speed, pose, weight, time, mirror)
             raw, retained = [], []
-            native.call(0x7aae50, agent+0x18, frame, output)
-            assert len(raw) == int(enabled)
+            if route:
+                routed = route(i, row, agent, actor, middle, controller, output)
+            else:
+                native.call(0x7aae50, agent+0x18, frame, output)
+            assert len(raw) == int(row["enabled"])
             state, = struct.unpack("<I", u.mem_read(agent+0x20, 4))
             assert u.mem_read(high+0x46d, 1)[0] == (state == 1)
             values = struct.unpack("<12f", u.mem_read(output, 48))
-            if i % 6 == 5:
+            if row["end"]:
                 native.call(0x7aac20, agent)
                 assert u.mem_read(high+0x46d, 1)[0] == 0 and not any(u.mem_read(agent+0x20, 4))
             assert struct.unpack("<I", u.mem_read(actor+0x28, 4)) == (10,)
-            yield dict(entries=entries, scale=row["scale"], dt=row["dt"], pitch=pitch if attached else None,
-                       start=start, enabled=enabled, apply=apply, raw=raw[0] if raw else [0]*6, state=state,
+            yield dict(routed if route else row, raw=raw[0] if raw else [0]*6, state=state,
                        retained=bool(retained and retained[0]), output=values)
     finally:
         for hook in hooks:

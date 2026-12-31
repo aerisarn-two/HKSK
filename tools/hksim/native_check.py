@@ -60,6 +60,12 @@ class Native:
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
+                                            ("Actor", 0x191b548, 0x11a, 0x6b1580),
+                                            ("Actor", 0x191b548, 0xa4, 0x673820),
+                                            ("MovementControllerNPC", 0x192f0e8, 7, 0x1213180),
+                                            ("MovementTweenerArbiter", 0x1ac97f0, 7, 0x1230dd0),
+                                            ("MovementTweenerArbiter", 0x1ac97f0, 8, 0x1230e20),
+                                            ("MovementTweenerAgentAnimationDriven", 0x1932118, 2, 0x7aadc0),
                                             ("MovementTweenerAgentAnimationDriven", 0x19320a8, 6, 0x7aab80),
                                             ("MovementTweenerAgentAnimationDriven", 0x19320a8, 9, 0x7aac20),
                                             ("MovementTweenerAgentAnimationDriven", 0x1932118, 3, 0x7aae50),
@@ -401,6 +407,9 @@ class Native:
                            (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
                            (0xae8bfc, 0xaece40), (0xaecea5, 0xaecd20),
                            (0x7aabe0, 0x6aded0), (0x7aac64, 0x6aded0), (0x7ab0ba, 0x6aded0),
+                           (0x1231a3c, 0x11d66f0), (0x1231e27, 0xedf800), (0x1231fbf, 0x3059a0),
+                           (0x1232422, 0xedbdc0), (0x12325f2, 0x3059a0), (0x123276a, 0x3059a0),
+                           (0x67c6f5, 0x723350), (0x67c77e, 0x120e310), (0x67ce07, 0x6740b0),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -519,6 +528,14 @@ class Native:
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
                        (0x541000, 0x542000), (0x548000, 0x54b000), (0x2fb000, 0x2fc000),
                        (0x7aa000, 0x7ac000), (0x18f000, 0x190000), (0x1d6000, 0x1d7000),
+                       (0x1230000, 0x1233000), (0x11d6000, 0x11d7000), (0x120e000, 0x120f000),
+                       (0x1210000, 0x1211000), (0x1213000, 0x1214000), (0x1216000, 0x1217000),
+                       (0x11d2000, 0x11d3000), (0x1ac9000, 0x1aca000), (0x1932000, 0x1933000),
+                       (0x192f000, 0x1930000), (0x798000, 0x799000), (0xedb000, 0xedc000),
+                       (0x305000, 0x306000), (0xef5000, 0xef6000), (0x67c000, 0x67e000),
+                       (0x673000, 0x675000), (0x6b1000, 0x6b2000), (0x6be000, 0x6bf000),
+                       (0x3230000, 0x3231000), (0x741000, 0x742000),
+                       (0x6ab000, 0x6ac000), (0x20ce000, 0x20cf000), (0x20d4000, 0x20d5000),
                        (0x6ad000, 0x6ae000), (0x701000, 0x702000), (0x20b8000, 0x20b9000),
                        (0x15a8000, 0x15a9000), (0x1b53000, 0x1b54000), (0x3805000, 0x3806000),
                        (0x1e5000, 0x1e6000), (0x687000, 0x688000),
@@ -733,8 +750,10 @@ def write_groups(stream, result, keep=()):
 
 def collect(native, args, output):
     result = vectors(native)
-    from native_movement import tweeners
-    result["tweeners"] = list(tweeners(native, result["movement"]))
+    from native_movement import tweener_inputs, tweeners
+    result["tweeners"] = list(tweeners(native, tweener_inputs(native, result["movement"])))
+    from native_arbiter import routes
+    result["arbiter"] = list(routes(native, tweener_inputs(native, result["movement"])))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

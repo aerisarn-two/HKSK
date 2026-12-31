@@ -62,7 +62,7 @@ public static class AnimationMovement
                 a.Y*b.W + b.Y*a.W + a.Z*b.X - a.X*b.Z,
                 b.Z*a.W + a.Z*b.W + a.X*b.Y - a.Y*b.X,
                 a.W*b.W - b.X*a.X - b.Y*a.Y - a.Z*b.Z);
-            var r = Euler(q);
+            var r = Euler(Matrix4x4.CreateFromQuaternion(q));
             // 548B38..548BAF rounds each product before summing X, Y, Z.
             // TransformNormal can fuse multiply-adds and change the request.
             var m = Matrix4x4.CreateFromQuaternion(a);
@@ -85,10 +85,9 @@ public static class AnimationMovement
     }
 
     // AE 70232 reads a column-vector matrix. System.Numerics stores the transpose.
-    private static Vector3 Euler(Quaternion q)
+    internal static Vector3 Euler(Matrix4x4 m)
     {
-        var m = Matrix4x4.CreateFromQuaternion(q);
-        float pitch = MathF.Asin(Math.Clamp(m.M23, -1, 1));
+        float pitch = (float)Math.Asin(Math.Clamp(m.M23, -1, 1));
         if (MathF.Abs(pitch) >= MathF.PI / 2)
             return new(-pitch, 0, (pitch > 0 ? 1 : -1) * Atan2(m.M31, m.M11));
         return new(-pitch, -Atan2(-m.M13, m.M33), -Atan2(-m.M21, m.M22));

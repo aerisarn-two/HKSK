@@ -48,13 +48,8 @@ def packer(native):
     return pack
 
 
-def parse_cache(native, lines):
+def cache_blocks(lines):
     """Independently parse the clip keys and movement order for the native loader."""
-    native.u.mem_map(0x700000, 0x18000)
-    pack = packer(native)
-    native.movement.load([dict(times=[1], xyz=[[0, 0, 0]], wxyz=[[1, 0, 0, 0]], origin=True)])
-    projects = []
-    dragon = None
     i = 1 + int(lines[0])
     for name in lines[1:i]:
         end = i + 1 + int(lines[i])
@@ -66,12 +61,12 @@ def parse_cache(native, lines):
         j += 1
         slots = []
         while j < len(block):
-            slots.append(int(block[j+1]))
+            slots.append((block[j], int(block[j+1])))
             j += 6 + int(block[j+5])
             if j < len(block) and not block[j]:
                 j += 1
         i += 1 + int(lines[i])
-        movements, requests = {}, []
+        movements = {}
         j = end + 1
         while j < i:
             slot, nt = int(lines[j]), int(lines[j+2])
@@ -81,14 +76,28 @@ def parse_cache(native, lines):
             duration = f32(float(lines[j+1]))
             movements[slot] = dict(origin=True, duration=duration, xyzTimes=[k[0] for k in xyz], xyz=[k[1:] for k in xyz],
                                     wxyzTimes=[k[0] for k in rot], wxyz=[[k[4], *k[1:4]] for k in rot])
-            pack(movements[slot])
+            j += 4 + nt + nr
+            if j < i and not lines[j]:
+                j += 1
+        yield name, block, slots, movements
+
+
+def parse_cache(native, lines):
+    native.u.mem_map(0x700000, 0x18000)
+    pack = packer(native)
+    native.movement.load([dict(times=[1], xyz=[[0, 0, 0]], wxyz=[[1, 0, 0, 0]], origin=True)])
+    projects = []
+    dragon = None
+    for name, block, entries, movements in cache_blocks(lines):
+        requests = []
+        for curve in movements.values():
+            duration = curve["duration"]
+            pack(curve)
             for time in (f32(.37 * duration), duration):
                 result = native.movement.step([[0, time, 1, 1, 0]], 1/30, 100)
                 assert result[0]
                 requests.append([time, *result[1:]])
-            j += 4 + nt + nr
-            if j < i and not lines[j]:
-                j += 1
+        slots = [slot for _, slot in entries]
         projects.append(dict(name=name, dense=remap(native, slots, list(movements)), requests=requests))
         if name == "DragonProject.txt":
             dragon = block, movements

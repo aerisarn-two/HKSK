@@ -30,17 +30,19 @@ public readonly record struct ActorFrameResult(ControllerFrame Input, ProxyFrame
 public readonly record struct ActorFrame(float Delta, Vector3 Displacement, float Yaw, float TiltDelta,
     float MovementSpeed, bool Refresh = true, bool QuickSim = false, float PitchMultiplier = 10)
 {
+    public ControllerFrame Input(bool tryStep, bool player) =>
+        new(Delta, Displacement, Yaw, tryStep, QuickSim, ForceSupport: player || Refresh)
+        {
+            MovementSpeed = RagdollMapper.Dot(Displacement, Displacement) > 0 ? MovementSpeed : 0
+        };
+
     public ActorFrameResult Step(QuadrupedProxy proxy, ProxyScene scene, MoveFinishActor actor,
         CharacterJump? request = null, float acrobatics = 0, Func<float, float>? adjustFallDamage = null)
     {
         float gain = PitchMultiplier * TiltDelta;
         if (!float.IsFinite(gain) || TiltDelta < 0 || !float.IsFinite(MovementSpeed))
             throw new InvalidDataException("Invalid actor frame.");
-        var input = new ControllerFrame(Delta, Displacement, Yaw, proxy.TryStep, QuickSim,
-            ForceSupport: actor.Player || Refresh)
-        {
-            MovementSpeed = RagdollMapper.Dot(Displacement, Displacement) > 0 ? MovementSpeed : 0
-        };
+        var input = Input(proxy.TryStep, actor.Player);
         var prepared = proxy with { Tilt = proxy.Tilt with { Gain = gain } };
         var result = prepared.Step(input, scene, actor, request, acrobatics, adjustFallDamage);
         var action = ActorAirRequest.Resolve(proxy.Controller, request.HasValue || proxy.Pending.HasValue,

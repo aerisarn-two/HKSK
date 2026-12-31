@@ -1202,6 +1202,34 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void NpcMovementVetoPreservesSelectionAndTurnButRemovesControllerSpeed()
+    {
+        var arbiter = new MovementArbiter(default, default);
+        var silent = new AnimationTweener().Step([], .25f);
+        var frame = arbiter.Step(.25f, default, new(default, 24, new(0, 0, -1)), silent, true);
+        Assert.Equal(24, frame.Selected.Speed);
+        Assert.Equal(MathF.Tau - .25f, frame.Angles.Z);
+        Assert.Equal(6, arbiter.Handler.Translation.Y);
+        var input = frame.Frame(.016f).Input(false, false);
+        Assert.Equal(Vector3.Zero, input.Displacement);
+        Assert.Equal(0, input.MovementSpeed);
+        Assert.Equal(frame.Angles.Z, input.Yaw);
+    }
+
+    [Fact]
+    public void NpcMovementRetainsTinyTurnInAgentOnly()
+    {
+        var arbiter = new MovementArbiter(default, default);
+        MovementRequest request = new(Vector3.UnitY, new(0, 0, .00002f), 1);
+        var frame = arbiter.Step(.125f, default, default,
+            new(request, AnimationTweener.Compose(request), false, false));
+        Assert.NotEqual(0, arbiter.Agent.M21);
+        Assert.Equal(0, arbiter.Combined.M21);
+        Assert.Equal(0, frame.Angles.Z);
+        Assert.Equal(Vector3.UnitY, frame.Displacement);
+    }
+
+    [Fact]
     public void AnimationTweenerCanRetainAnUnavailableRequestButCannotRearmAfterRelease()
     {
         var cache = new CacheSampler(new RootMotion

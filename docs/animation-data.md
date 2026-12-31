@@ -264,7 +264,11 @@ flags 1 and 4 select destination and source movement respectively.
 order. Fused multiply-adds change some results. All 13,450 stock requests
 now match exactly. The caller `7AAE50` can then apply controller pitch
 to the YZ displacement. See the [tweener trace](../tools/hksim/README.md#native-checks-skyrim-se-17104)
-for the separate process flag and output rotation.
+for the separate process flag and output rotation. On the ordinary unsynced
+NPC path, [movement arbitration](../tools/hksim/README.md#npc-movement-arbitration)
+combines this result with the handler command before the actor reconstructs
+the displacement and applies its translation veto. Compare `request.actor`
+with the controller input, not with the final position after collision.
 
 `Skyrim - Animations.bsa` has 6,113 null `hkaAnimation.m_extractedMotion`
 pointers and 13 non-null ones, all on dragon animations. `AEA3C0` can read that

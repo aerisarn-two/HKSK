@@ -1503,6 +1503,56 @@ change translation. A separate replay of the 197 collected entries through
 the native tweener and stock cache matched all flags, rotations and
 translations exactly.
 
+#### NPC movement arbitration
+
+To follow a request to the physical controller, replace `agent` in
+`cases/werewolf-directional.json` with:
+
+```json
+{"tweener":{"pitch":-0.37,"arbiter":{
+  "initialAngles":[0.35,0,0.8],
+  "commands":{
+    "24":{"direction":[0,0,-0.62],"speed":18,"angularRate":[0,0,0.37]},
+    "60":{"direction":[0.15,0,2.8],"speed":60,"angularRate":[-0.33,0,0.1]},
+    "87":{}
+  }
+}}}
+```
+
+Commands replace the previous handler input before the numbered step
+(step 0 produces row 1). Missing fields default to zero. Angles are XYZ
+radians, speed is in game units/s, angular rates in radians/s. The trace
+feeds back `request.actor.angles` while controller pitch is supplied
+independently. `actor.displacement` is the input at `689C78`, before
+collision. Use `NpcMotion.Frame(...).Step(...)` with a `QuadrupedProxy`
+and scene to measure accepted travel separately.
+
+`MovementControllerNPC` (`1213180`) dispatches a supplied handler then
+`MovementTweenerArbiter` (`1230E20` → `1231980`). Keep `MovementArbiter`
+alive across steps: the agent, handler and combined transforms have
+separate histories. A rotation below .0001 radians on every axis can
+advance the agent without adding angular rate. `animationVelocity` and
+`animationYawRate` are the intermediate fields at `+C4` and `+D0`.
+The selected direction and speed reconstruct a new displacement. The NPC
+veto (`6B1580`, controller `+31D` and nonzero `+314`) can remove it
+after the process speed store while preserving the turn.
+
+The CLI models one active agent, an ordinary unmounted NPC, `bIsSynced`
+false, no veto, and no collision feedback. The handler, actor queries,
+visitor entries and scene availability are inputs. Replay the trace
+against the unpacked executable and extracted stock cache:
+
+```sh
+python3 native_arbiter.py "$EXE" "$TRACE" "$MESHES/animationdatasinglefile.txt"
+```
+
+This checks native sampling through actor publication, given the listed
+entries (at most eight per step). All 116 steps and 197 entries match.
+The actor displacement differs from the tweener translation on 78 steps,
+including 15 with a zero handler command.
+
+#### Fixed blenders
+
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
 and `variables` to the required scalar bindings. For explicit children use
 `"mix":{"children":[{"clip":"Walk","weight":0.7},{"clip":"Trot","weight":0.3}]}`.
@@ -2325,6 +2375,7 @@ when `/tmp` is a RAM filesystem.
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders, 180 distinct transition stacks of depth 1–3 and 16 shared effects. Peak pose/movement weight error 5.97e−8 over 556 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `7AAB80`, `7AAE50`, `7AAC20`, `15A8050`, `EDF900` | Animation-driven tweener: 96 activations, 576 frames, 5,184 exact rotation components. 42 frames retain motion without positive resolved weight; 195 retain after the process flag has cleared. |
+| `67C65E`, `1213180`, `1231980`, `6B1580`, `689C78` | [NPC arbitration](native_arbiter.py): 576 frames, 20,736 persistent transform components, 2,304 rates, 4,032 command fields and 3,456 actor components exact. 120 positive process speeds with vetoed displacement and zero controller speed. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

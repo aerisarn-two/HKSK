@@ -284,6 +284,12 @@ try
     if (plan.Agent != null)
     {
         coverage.assumptions.Add("Agent requests use pre-step control time plus dt minus lag; not applied to the material trajectory");
+        if (plan.Agent.Tweener?.Arbiter is { } route)
+        {
+            if (route.Commands.Keys.Any(i => i < 0 || i >= plan.Frames))
+                throw new InvalidDataException("Arbiter command outside the simulation.");
+            coverage.assumptions.Add("One active animation tweener on an unsynced, unmounted NPC; supplied handler commands and controller pitch, no translation veto or collision feedback");
+        }
         if (bank != null) coverage.assumptions.Add("Dense candidate movement blocks at every bank key, including time zero");
     }
     if (!nativeClocks) coverage.assumptions.Add("Analytical clock crossings, not native trigger queue order");
@@ -363,6 +369,10 @@ try
             c => bank == null ? c.Cache : new CacheSampler(c.Animation.RootMotion, false, false));
         object? request = null;
         var tweener = plan.Agent?.Tweener == null ? null : new AnimationTweener();
+        var arbitration = plan.Agent?.Tweener?.Arbiter;
+        var actorAngles = arbitration?.Angles() ?? default;
+        var arbiter = arbitration == null ? null : new MovementArbiter(default, actorAngles);
+        MovementCommand command = default;
         var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
         bool publish = machine == null && clips.Values.Any(c => c.Spline != null || c.TrackCount < rig.Count);
         if (publish) pose = pose.Publish(rig);
@@ -507,11 +517,21 @@ try
                     mixer?.CollectClips(c => caches![c], offset) ?? player!.Collect(c => caches![c], offset);
                 var motion = tweener?.Step(stack, dt, agent.Scale, agent.Tweener!.Pitch,
                     agent.Tweener.ApplyPitch, agent.Tweener.AnimationDriven);
+                object? actor = null;
+                if (arbiter != null)
+                {
+                    if (arbitration!.Commands.TryGetValue(frame, out var change)) command = change.Read();
+                    var npc = arbiter.Step(dt, actorAngles, command, motion!.Value);
+                    actorAngles = npc.Angles;
+                    actor = new { angles = XYZ(npc.Angles), displacement = XYZ(npc.Displacement),
+                        direction = XYZ(npc.Selected.Direction), npc.Selected.Speed, angularRate = XYZ(npc.Selected.AngularRate),
+                        animationVelocity = XYZ(arbiter.AnimationVelocity), arbiter.AnimationYawRate };
+                }
                 var r = motion?.Request ?? AnimationMovement.Request(stack.Select(e => e.Motion).ToArray(), dt, agent.Scale);
                 request = new AgentRequest(r.Available, r.TotalWeight, XYZ(r.Translation), XYZ(r.Angles),
                     stack.Select(e => new { e.Clip, e.PoseWeight, e.Motion.LocalTime, e.Motion.Rate,
                         e.Motion.Weight, e.Motion.Mirrored, resolved = e.Motion.Cache != null }),
-                    motion is { } m ? new { transform = Matrix(m.Transform), m.RetainMotion, m.AnimationDrivenMotion } : null);
+                    motion is { } m ? new { transform = Matrix(m.Transform), m.RetainMotion, m.AnimationDrivenMotion } : null, actor);
             }
             pose = (ragdoll != null || blender?.HasCyclicTransition == true) && blender != null ?
                 blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
@@ -642,9 +662,26 @@ internal sealed record Input(double? Start = null, double? Rate = null, SyncPoin
     string[]? Detect = null, bool DetectSkin = false);
 internal sealed record Blender(string Other, double Weight, Timing Timing = Timing.Independent, int Master = -1);
 internal sealed record AgentPlan(float Scale = 1, float Lag = 0, TweenerPlan? Tweener = null);
-internal sealed record TweenerPlan(float? Pitch = null, bool ApplyPitch = true, bool AnimationDriven = true);
+internal sealed record TweenerPlan(float? Pitch = null, bool ApplyPitch = true, bool AnimationDriven = true,
+    ArbiterPlan? Arbiter = null);
+internal sealed record ArbiterPlan(float[]? InitialAngles = null)
+{
+    public Dictionary<int, HandlerPlan> Commands { get; init; } = [];
+    public System.Numerics.Vector3 Angles() => HandlerPlan.Vector(InitialAngles);
+}
+internal sealed record HandlerPlan(float[]? Direction = null, float Speed = 0, float[]? AngularRate = null)
+{
+    public static System.Numerics.Vector3 Vector(float[]? v) => v switch
+    {
+        null => default,
+        [var x, var y, var z] => new(x, y, z),
+        _ => throw new InvalidDataException("Expected three arbiter components.")
+    };
+    public MovementCommand Read() => new(Vector(Direction), Speed, Vector(AngularRate));
+}
 internal sealed record AgentRequest(bool Available, float TotalWeight, float[] Xyz, float[] Angles, object Entries,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Tweener);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Tweener,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Actor);
 internal sealed record LiveBlender(int Flags, float Parameter = 0, int Master = -1, float Minimum = -1, float Maximum = 1);
 internal sealed record MixPlan(MixItem[] Children, float ReferenceThreshold = 0, bool SubtractLast = false,
     LiveBlender? Live = null)
