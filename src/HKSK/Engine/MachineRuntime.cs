@@ -204,7 +204,7 @@ public sealed class MachineRuntime
                     (array != machine.m_wildcardTransitions || !allowNested && !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    ActiveGenerators.FirstMachine(BehaviorLinks.Generator(states[edge.m_toStateId].m_generator, links)) == null) ||
+                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(states[edge.m_toStateId].m_generator, links)) == null) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");

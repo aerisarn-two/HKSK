@@ -53,6 +53,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ParallelMachinesUseTheLastDescriptorForEntryAndTheFirstForTiming()
+    {
+        var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });
+        var upper = Machine();
+        var lower = Machine();
+        upper.m_name = "upper";
+        lower.m_name = "lower";
+        root.m_states[1].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = 0,
+            m_children = [new() { m_generator = upper, m_weight = 1 },
+                          new() { m_generator = lower, m_weight = 1, m_worldFromModelWeight = 1 }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            bool slow = ReferenceEquals(clip, lower.m_states[2].m_generator);
+            float duration = slow ? 2 : 1;
+            return new(slow ? "lower2" : "other", rig, new()
+            {
+                Duration = duration, TrackCount = 1, FrameCount = 2, FrameDuration = duration,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            });
+        }
+        var player = new MachinePlayer(root, Variables.Of(), Resolve, int.Parse);
+        var frame = player.Step(.125f, [7], predictionOffset: 0);
+        Assert.Equal(0, player.Nested!.Id);
+        Assert.Equal(2, player.Nested.Sibling!.Id);
+        Assert.Equal("lower2", Assert.Single(frame.Seeks).Clip);
+        Assert.Equal(new[] { .125f, .25f }, frame.NestedUpdates.Select(u => u.Delta));
+        Assert.Equal(new[] { 0f, 1f }, frame.Entries.Select(e => e.Motion.Weight));
+    }
+
+    [Fact]
     public void CueChangesStateBeforePublishingTheNextMachineOutput()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });

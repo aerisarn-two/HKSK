@@ -180,6 +180,8 @@ public sealed class MotionPlayer
         public readonly MotionClip? Leaf = clip;
         public readonly BlenderPlayer? Tree = tree;
         public readonly NestedMachine? Nested = nested;
+        private readonly NestedMachine[] direct = nested == null ? [] : [nested];
+        public NestedMachine[] Machines => Tree?.Machines ?? direct;
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> ActiveClips => Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
@@ -245,15 +247,16 @@ public sealed class MotionPlayer
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
     internal bool HasMachines => layers.Exists(l => l.Machine != null);
     internal bool IsActive(hkbStateMachine machine) =>
-        layers.Exists(l => ReferenceEquals(l.Machine?.Saved, machine));
-    internal bool PendingChildren => layers.Exists(l => l.Machine?.PendingRebuild == true);
+        layers.Exists(l => l.Machines.Any(m => ReferenceEquals(m.Saved, machine)));
+    internal bool PendingChildren => layers.Exists(l => l.Machines.Any(m => m.PendingRebuild));
     internal NestedState? NestedState
     {
         get
         {
             NestedState? result = null;
             foreach (var layer in layers)
-                if (layer.Machine is { } machine) result = machine.State(result);
+                for (int i = layer.Machines.Length - 1; i >= 0; i--)
+                    result = layer.Machines[i].State(result);
             return result;
         }
     }
@@ -285,7 +288,7 @@ public sealed class MotionPlayer
     internal bool SharesModifiers(StateModifiers group) =>
         layers.Any(l => l.Modifiers?.ExclusiveNodes.Overlaps(group.ExclusiveNodes) == true ||
             l.Tree?.SharesModifiers(group) == true ||
-            l.Machine?.Player.SharesModifiers(group) == true);
+            l.Machines.Any(m => m.Player.SharesModifiers(group)));
 
     internal StateModifiers? FindTreeWrapper(hkbModifierGenerator wrapper) =>
         layers.FindLast(l => l.Tree != null && ReferenceEquals(l.Modifiers?.Saved, wrapper))?.Modifiers;
@@ -312,7 +315,7 @@ public sealed class MotionPlayer
     {
         foreach (var layer in layers)
         {
-            layer.Machine?.Player.CaptureSourcePoses(characterPose);
+            foreach (var machine in layer.Machines) machine.Player.CaptureSourcePoses(characterPose);
             layer.SourcePose = null;
             if (!layer.CapturePose) continue;
             layer.SavedPose = CharacterPose(characterPose);
@@ -335,9 +338,9 @@ public sealed class MotionPlayer
                 layer.Controls = owner.Controls;
                 continue;
             }
-            layer.Controls = layer.Machine?.Player.GenerateModifiers(characterPose) ?? default;
-            if (layer.Tree != null)
-                layer.Controls = layer.Tree.Recompose(generateModifiers: true, machineControls: layer.Controls);
+            layer.Controls = layer.Tree != null
+                ? layer.Tree.Recompose(generateModifiers: true, characterPose: characterPose)
+                : layer.Nested?.Player.GenerateModifiers(characterPose) ?? default;
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
@@ -373,7 +376,7 @@ public sealed class MotionPlayer
         return result;
     }
 
-    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Machine?.Player.HasSourcePose == true);
+    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Machines.Any(m => m.Player.HasSourcePose));
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
@@ -406,8 +409,9 @@ public sealed class MotionPlayer
             if (layers[i].RepeatedBy == null) layers[i].Tree?.SetSuppression(suppressed[i]);
         for (int i = layers.Count - 1; i >= 0; i--)
         {
-            if (!suppressed[i] && layers[i].Machine is { } child)
+            foreach (var child in layers[i].Machines)
             {
+                if (suppressed[i]) break;
                 int local = child.Events.Local(global);
                 changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant);
                 ChildDispatch? delivery = local < 0 ? descendant : child.Dispatch(local) with { Child = descendant };
@@ -427,7 +431,8 @@ public sealed class MotionPlayer
 
     internal void RebuildModifiers(bool transitioned)
     {
-        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Machine?.Player.RebuildModifiers(transitioned);
+        for (int i = layers.Count - 1; i >= 0; i--)
+            foreach (var child in layers[i].Machines) child.Player.RebuildModifiers(transitioned);
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             layers[i].Tree?.RebuildModifiers(true);
@@ -697,7 +702,7 @@ public sealed class MotionPlayer
         if (fade != null && !(fade.StartFraction >= 0 && fade.StartFraction <= 1))
             throw new NotSupportedException("Invalid nested destination start fraction.");
         if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) ||
-            layers.Any(l => ReferenceEquals(l.Machine?.Saved, nested.Saved)) ||
+            IsActive(nested.Saved) ||
             (nested.Player.DestinationModifiers is { } inner &&
                 (SharesModifiers(inner) || modifiers?.ExclusiveNodes.Overlaps(inner.ExclusiveNodes) == true)))
             throw new NotSupportedException("Expected disjoint nested machines on the same rig.");
@@ -715,9 +720,9 @@ public sealed class MotionPlayer
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
         if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
-            tree.Machine?.Player.ActiveLeaves.Any(IsActive) == true)
+            tree.Machines.Any(m => m.Player.ActiveLeaves.Any(IsActive)))
             throw new NotSupportedException("Expected disjoint machines on the same rig.");
-        if (tree.Machine is { } machine && layers.Any(l => ReferenceEquals(l.Machine?.Saved, machine.Saved)))
+        if (tree.Machines.Any(m => IsActive(m.Saved)))
             throw new NotSupportedException("Expected distinct active child machines.");
         if (fade != null && (!(fade.StartFraction >= 0 && fade.StartFraction <= 1) ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
@@ -798,7 +803,8 @@ public sealed class MotionPlayer
         while (initial.Nested is { } machine) initial = machine.Player.layers[^1];
         if (initial.Tree is { } tree)
         {
-            if (tree.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
+            foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
+            foreach (var (clip, seconds) in tree.InitialMachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null)
                 foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
@@ -811,9 +817,12 @@ public sealed class MotionPlayer
         foreach (var layer in layers)
         {
             layer.Tree?.RefreshSync();
-            if (layer.Machine is not { PendingRebuild: false } child) continue;
-            child.Player.RefreshDescendants();
-            child.Player.RefreshSync([]);
+            foreach (var child in layer.Machines)
+            {
+                if (child.PendingRebuild) continue;
+                child.Player.RefreshDescendants();
+                child.Player.RefreshSync([]);
+            }
         }
     }
 
@@ -941,15 +950,20 @@ public sealed class MotionPlayer
         // parent edge can rebuild. Publish their common parent once.
         if (!PendingChildren) return;
         for (int i = layers.Count - 1; i >= 0; i--)
-            if (layers[i].Machine is { PendingRebuild: true } child) child.Rebuild(this, root);
-        foreach (var layer in layers) layer.Tree?.Recompose();
+            foreach (var child in layers[i].Machines)
+                if (child.PendingRebuild) child.Rebuild(this, root);
+        foreach (var layer in layers)
+        {
+            if (layer.Tree?.Parallel == true) layer.Tree.RefreshSync();
+            layer.Tree?.Recompose();
+        }
         RefreshSync([]);
     }
 
     // At ACE0D4 the machine and its child use the same record. Mapping
     // the phase back into that record can change its low bits. Preserve
     // the result until AD0EA0 has mapped the first update.
-    private GraphClock SeekMachine(float seconds, Action<MotionClip, float>? seeked, bool referenced)
+    internal GraphClock SeekMachine(float seconds, Action<MotionClip, float>? seeked, bool referenced)
     {
         var clock = PublishedClock with { Local = seconds };
         // The reference, graph and machine each traverse the aliased record.
@@ -1119,18 +1133,19 @@ public sealed class MotionPlayer
             var layer = layers[i];
             var clock = layer.Clock!;
             float step = clipSteps[i];
-            if (layer.Machine is { } child)
+            for (int j = 0; j < layer.Machines.Length; j++)
             {
+                var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
-                float childStep = layer.Tree?.MachineStep(step) ?? step;
+                float childStep = layer.Tree?.MachineStep(j) ?? step;
                 var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire,
                     updates, CueRaised, deferRetirement: layer.Tree != null);
                 events.AddRange(pose.Crossings);
-                if (layer.Nested != null)
-                {
-                    ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
-                    continue;
-                }
+            }
+            if (layer.Nested != null)
+            {
+                ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
+                continue;
             }
             int firstEvent = events.Count;
             if (layer.Tree is { } owner)

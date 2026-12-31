@@ -373,7 +373,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         from native_nested import install
         if nested.get("wrapper") and nested["wrapper"].get("additive"):
             put(0x13e100+4*128+64, "B", 1)
-        probe = install(native, graph, states, nested)
+        probe = install(native, graph, states, nested, tracks)
+        if "parallel" in nested:
+            words = None  # fixed blend, word storage now belongs to MachineWords
     if overlays:
         from native_sparse import EffectProbe
         probe = EffectProbe(tracks, graph, clips, overlays)

@@ -507,6 +507,16 @@ mid-effect, `AF2974` calls `AF7730` and `AF7A0B` sets `machine+100h`.
 An in-place machine retains this byte across reactivation: `AF27E5`
 checks it on the next update and `AF28E5` clears it. The clone path
 `AF3220` → `AF1B10` zeroes it at `AF1C20`.
+
+Two fixed, simultaneous machine children have separate descriptors
+and active records. `ACE720` builds a **single** lookup slot per parent
+state: with descriptors 1 and 2 below the same state it contains 2.
+This determines nested entry and the early exit during a fade. Machine
+1 remains entered until retirement. `58510` still updates and dispatches
+to both machines in descriptor order. The synchronization master and
+world weights are independent of this lookup. `parallel_arms` exercises
+master 0 with world weights 0 and 1, including simultaneous transitions,
+suppression during parent effects and `65198` generation with bone masks.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

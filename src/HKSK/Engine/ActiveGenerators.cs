@@ -74,10 +74,17 @@ public static class ActiveGenerators
         return node;
     }
 
-    // AD03A0 can find the nested target below several descriptors and
-    // wrappers. The temporal player currently schedules the first arm first.
-    internal static hkbStateMachine? FirstMachine(hkbGenerator? node)
+    internal static bool ParallelMachines(hkbGenerator? node) =>
+        node is hkbBlenderGenerator { m_children.Count: 2, m_subtractLastChild: false, m_variableBindingSet: null } pair &&
+        (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
+        pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_weight == 1 && c.m_variableBindingSet == null);
+
+    // AD03A0 stores one machine index per state. A second descriptor
+    // writes over the first even when the first is the sync master.
+    internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
     {
+        if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
+            return (hkbStateMachine)pair.m_children[1].m_generator!;
         HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
         while (Unwrap(node) is hkbBlenderGenerator
                { m_flags: 16, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
