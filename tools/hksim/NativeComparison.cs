@@ -3891,6 +3891,7 @@ internal static class NativeComparison
         static float? Optional(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null : v.GetSingle();
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
         ProxyResult previous = default;
+        ControllerTilt tilt = default;
         Vector3 origin = default;
         foreach (var test in cases.EnumerateArray())
         {
@@ -3898,6 +3899,8 @@ internal static class NativeComparison
             if (first) origin = V(test.GetProperty("position"));
             var surfaces = test.GetProperty("surfaces");
             bool rotating = test.TryGetProperty("rotations", out var rotations);
+            var start = first ? origin : previous.Position;
+            var quad = test.TryGetProperty("quad", out var data) ? new QuadListener(data, start) : null;
             var casts = test.GetProperty("casts");
             List<int> probes = [];
             int calls = 0;
@@ -3907,7 +3910,8 @@ internal static class NativeComparison
                 var expected = casts[calls++];
                 if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
                     throw new InvalidDataException($"Corner cast {calls}: {test}, managed {query}");
-                check(rotating ? "BA18F0 rotating casts" : "7E9810 multi-surface casts", query.End.Z, V(expected[2]).Z, 0);
+                check(quad != null ? "B9E824 quadruped casts" : rotating ? "BA18F0 rotating casts" : "7E9810 multi-surface casts",
+                    query.End.Z, V(expected[2]).Z, 0);
                 for (int j = 0; j < surfaces.GetArrayLength(); j++)
                 {
                     var row = surfaces[j];
@@ -3924,14 +3928,22 @@ internal static class NativeComparison
                     yield return hit;
                 }
             }
-            var result = ProxyIntegration.Step(model, first ? origin : previous.Position, V(test.GetProperty("velocity")),
-                first ? V(test.GetProperty("old")) : previous.PreviousDisplacement, test.GetProperty("dt").GetSingle(),
+            bool Step(ProxyContact c)
+            {
+                probes.Add(c.SurfaceId);
+                return quad?.Step(c) ?? surfaces[c.SurfaceId][4].GetBoolean();
+            }
+            float dt = test.GetProperty("dt").GetSingle();
+            var settings = quad == null ? model : model with { NormalThreshold = QuadListener.Geometry.NormalThreshold };
+            var result = ProxyIntegration.Step(settings, start, V(test.GetProperty("velocity")),
+                first ? V(test.GetProperty("old")) : previous.PreviousDisplacement, dt,
                 test.GetProperty("sensitivity").GetSingle(), Cast, test.GetProperty("moving").GetBoolean(),
-                test.GetProperty("quick").GetBoolean(), c => { probes.Add(c.SurfaceId); return surfaces[c.SurfaceId][4].GetBoolean(); },
-                first ? null : previous.Advances[^1].Manifold);
+                test.GetProperty("quick").GetBoolean(), Step, first ? null : previous.Advances[^1].Manifold,
+                quad == null ? null : quad.Observe, quad?.Orientation);
             if (calls != casts.GetArrayLength() || !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(p => p.GetInt32())))
                 throw new InvalidDataException($"Corner probes: {test}, managed {string.Join(", ", probes)}");
             CompareIntegration(test, result, true, check);
+            if (quad != null) tilt = quad.Verify(result, first ? null : tilt, dt, check);
             previous = result;
         }
     }
@@ -3950,7 +3962,9 @@ internal static class NativeComparison
             result.PreviousDisplacement != V(final, 3) || result.Fast != test.GetProperty("fast").GetBoolean())
             throw new InvalidDataException($"Proxy publication: {test}, managed {result}");
         bool rotating = test.TryGetProperty("rotations", out _);
-        check(rotating ? "1098C90 rotating integration" : multiple ? "1098C90 corner integration" : "1098C90 proxy integration",
+        bool quad = test.TryGetProperty("quad", out _);
+        check(quad ? "1098C90 quadruped integration" : rotating ? "1098C90 rotating integration" :
+            multiple ? "1098C90 corner integration" : "1098C90 proxy integration",
             result.Position.Z, V(test.GetProperty("result")).Z, 0);
         for (int i = 0; i < result.Advances.Length; i++)
         {
@@ -3968,9 +3982,88 @@ internal static class NativeComparison
                 (multiple ? !Same(step.Refreshed, test.GetProperty("refreshed")[i]) || !Same(step.Manifold, advance[2]) :
                     step.ContactDistance != (advance[2].ValueKind == JsonValueKind.Null ? null : advance[2].GetSingle())))
                 throw new InvalidDataException($"Proxy advance {i}: {test}, managed {step}, {string.Join("; ", step.Constraints)}");
-            check(rotating ? "B9F720 rotating refresh" : multiple ? "B9F720 manifold refresh" : "B9E4E0 proxy advances",
+            check(quad ? "B9F720 quadruped refresh" : rotating ? "B9F720 rotating refresh" :
+                multiple ? "B9F720 manifold refresh" : "B9E4E0 proxy advances",
                 step.Remaining, advance[1].GetSingle(), 0);
             remaining = step.Remaining;
+        }
+    }
+
+    private sealed class QuadListener
+    {
+        public static readonly ControllerGeometry Geometry = new(.25f, 1.5f, .375f);
+        public readonly QuadrupedTilt Orientation;
+        private readonly Matrix4x4 frame;
+        private readonly JsonElement data;
+        private readonly List<uint> lookups = [];
+        private readonly List<(int, float)> rays = [];
+        private ProxySurface surface;
+        public QuadListener(JsonElement data, Vector3 start)
+        {
+            this.data = data;
+            frame = Matrix4x4.CreateTranslation(start);
+            frame.M22 = frame.M33 = data.GetProperty("axis")[0].GetSingle();
+            frame.M23 = data.GetProperty("axis")[1].GetSingle();
+            frame.M32 = -frame.M23;
+            Orientation = new(Geometry, frame);
+        }
+        private static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        private bool IsStairs(uint id)
+        {
+            lookups.Add(id);
+            return id == 899511101;
+        }
+
+        public bool Step(ProxyContact contact)
+        {
+            var box = data.GetProperty("boxes")[contact.SurfaceId];
+            var query = new ProxyStep(frame, frame.Translation, new(0, .5f, .25f), new(0, -.5f, .25f),
+                Geometry.Radius, Geometry.Rise, Geometry.Reach, true);
+            var step = query.CheckBox(contact.Point.Position, contact.Point.Normal, Matrix4x4.CreateTranslation(V(box[0])),
+                new(.475f), .025f, () => IsStairs(box[1].GetUInt32()), Orientation);
+            if (step.LocalRay is StepRay ray) rays.Add((contact.SurfaceId, ray.Fraction));
+            return step.Allowed;
+        }
+
+        public void Observe(ProxyContact c) =>
+            surface = surface.Observe(c.Point, data.GetProperty("boxes")[c.SurfaceId][1].GetUInt32(), IsStairs);
+
+        public ControllerTilt Verify(ProxyResult result, ControllerTilt? previous, float dt,
+            Action<string, double, double, double> check)
+        {
+            var material = data.GetProperty("material");
+            var notices = data.GetProperty("notices");
+            if (surface != new ProxySurface(material[0].GetUInt32(), material[1].GetInt32(), V(data.GetProperty("linear")),
+                    data.GetProperty("stairs").GetBoolean()) || notices.GetArrayLength() != result.Advances.Length ||
+                !rays.SequenceEqual(data.GetProperty("stepRays").EnumerateArray().Select(e => (e[0].GetInt32(), e[1].GetSingle()))) ||
+                !lookups.SequenceEqual(data.GetProperty("lookups").EnumerateArray().Select(e => e.GetUInt32())))
+                throw new InvalidDataException($"Quadruped listener: {data}, managed {surface}, {string.Join("; ", rays)}");
+            for (int i = 0; i < result.Advances.Length; i++)
+                if (!result.Advances[i].OrientationAnchors.SequenceEqual(data.GetProperty("anchors")[i].EnumerateArray().Select(p => V(p))) ||
+                    !result.Advances[i].OrientationContacts.Select(c => (c.SurfaceId, c.Point.Position))
+                    .SequenceEqual(notices[i].EnumerateArray().Select(n => (n[0].GetInt32(), V(n[1])))))
+                    throw new InvalidDataException($"Quadruped notifications {i}: {data}");
+            var model = Orientation;
+            for (int i = 0; i < 4; i++)
+                if ((model.Height(i) ?? 1.17549435e-38f) != data.GetProperty("heights")[i].GetSingle())
+                    throw new InvalidDataException($"Quadruped final height {i}: {data}");
+            int calls = 0;
+            float? Cast(Vector3 from, Vector3 to)
+            {
+                var ray = data.GetProperty("rays")[calls];
+                if (from != V(ray) || to != V(ray, 3)) throw new InvalidDataException($"Quadruped ray: {data}");
+                var fraction = data.GetProperty("fractions")[calls++];
+                return fraction.ValueKind == JsonValueKind.Null ? null : fraction.GetSingle();
+            }
+            var before = V(data.GetProperty("before"));
+            var after = V(data.GetProperty("after"));
+            var initial = new ControllerTilt(before.X, before.Y, before.Z);
+            var applied = model.Update(previous ?? initial, true, true, false, dt, true, Cast);
+            if (previous != null && previous != initial || calls != data.GetProperty("rays").GetArrayLength() ||
+                applied != new ControllerTilt(after.X, after.Y, after.Z))
+                throw new InvalidDataException($"Quadruped tilt: {data}, managed {applied}");
+            check("10CA460 integrated tilt", applied.Pitch, after.X, 0);
+            return applied;
         }
     }
 
@@ -4133,7 +4226,7 @@ internal static class NativeComparison
             box.M11 = box.M22 = 0;
             box.M12 = 1;
             box.M21 = -1;
-            var step = query.CheckBox(point.Position, point.Normal, box, new(1, .475f, .475f), .025f, () => IsStairs(id));
+            var step = query.CheckBox(point.Position, point.Normal, box, new(1, .475f, .475f), .025f, () => IsStairs(id), tilt);
             if (step.LocalRay is StepRay ray) rays.Add((i, ray.Fraction));
             return step.Allowed;
         }
@@ -4343,6 +4436,7 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("corners"), Check);
         CornerCases(data.GetProperty("rotating"), Check);
         ManifoldCases(data.GetProperty("stairs"), Check);
+        CornerCases(data.GetProperty("quadruped"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5409,7 +5503,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 571 : 549) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 575 : 553) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

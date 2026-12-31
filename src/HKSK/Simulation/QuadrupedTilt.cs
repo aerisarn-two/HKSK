@@ -25,6 +25,12 @@ public sealed class QuadrupedTilt
     public ReadOnlySpan<Vector3> Anchors => anchors;
     public float? Height(int index) => heights[index] == Missing ? null : heights[index];
 
+    /// <summary>10CA590 resets heights, leaving any step anchors in place.</summary>
+    public void ResetHeights() => Array.Fill(heights, Missing);
+
+    // 10CA084 writes into the orientation object, not temporary storage.
+    internal void SetCapsuleEnds(Vector3 a, Vector3 b) => (anchors[0], anchors[1]) = (a, b);
+
     public QuadrupedTilt(ControllerGeometry geometry, Matrix4x4 actor, bool shapeTypeNine = false)
     {
         ProxyStep.CheckFrame(actor);

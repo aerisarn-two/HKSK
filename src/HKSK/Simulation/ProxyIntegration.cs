@@ -51,6 +51,8 @@ public readonly record struct ProxyAdvance(float MinimumTime, ProxyPlane[] Const
 {
     public ProxyContact[] Refreshed { get; init; } = [];
     public ProxyContact[] Manifold { get; init; } = [];
+    public ProxyContact[] OrientationContacts { get; init; } = [];
+    public Vector3[] OrientationAnchors { get; init; } = [];
 }
 
 public readonly record struct ProxyResult(Vector3 Position, Vector3 Velocity, Vector3 PreviousDisplacement,
@@ -72,11 +74,14 @@ public static class ProxyIntegration
     }
 
     /// <summary>Supply collector-order hits and the proxy's +B0 contact angle
-    /// sensitivity. Carry the last advance's Manifold into the next frame.</summary>
+    /// sensitivity. Carry the last advance's Manifold into the next frame.
+    /// onSupport observes material candidates across all iterations. Pass
+    /// the same orientation to CheckBox when evaluating steep contacts.</summary>
     public static ProxyResult Step(ProxyManifold settings, Vector3 position, Vector3 velocity,
         Vector3 previousDisplacement, float delta, float sensitivity, Func<ProxySweep, IEnumerable<ProxyCastHit>> cast,
         bool moving, bool quick = false, Func<ProxyContact, bool>? canStep = null,
-        IReadOnlyList<ProxyContact>? previous = null)
+        IReadOnlyList<ProxyContact>? previous = null, Action<ProxyContact>? onSupport = null,
+        QuadrupedTilt? orientation = null)
     {
         if (!(delta > 1.1920929e-7f) || !float.IsFinite(delta) || !float.IsFinite(position.LengthSquared()) ||
             !float.IsFinite(previousDisplacement.LengthSquared()) || !float.IsFinite(velocity.LengthSquared()) ||
@@ -93,9 +98,19 @@ public static class ProxyIntegration
         while (remaining > 1.1920929e-7f && advances.Count < (quick ? 1 : 10))
         {
             var refreshed = manifold.Refresh(cast(new(position, position + previousDisplacement, true)), previousDisplacement);
+            List<ProxyContact> notifications = [];
+            orientation?.ResetHeights();
             var contacts = settings.Prepare(refreshed.Select(c => c.Point).ToArray(), ControllerMode.Grounded,
                 ControllerMode.Grounded, moving, false, canStep == null ? null : i => canStep(refreshed[i]),
-                delta - remaining, fast);
+                delta - remaining, fast, onSupport: (i, notify) =>
+                {
+                    if (notify)
+                    {
+                        notifications.Add(refreshed[i]);
+                        orientation?.Observe(refreshed[i].Point.Position);
+                    }
+                    onSupport?.Invoke(refreshed[i]);
+                });
             // B9EED2 reloads the original velocity even after a partial advance.
             var solve = ProxySimplex.Solve(default, velocity, remaining, minimum, settings.MaxSurfaceSpeed, contacts.Planes);
             var proposal = solve.Position;
@@ -122,7 +137,11 @@ public static class ProxyIntegration
             // +70 retains the full proposal, not the accepted displacement.
             previousDisplacement = proposal;
             advances.Add(new(minimum, contacts.Planes.ToArray(), solve, position, remaining,
-                accepted.Length == 0 ? null : accepted[0].Point.Distance) { Refreshed = refreshed, Manifold = accepted });
+                accepted.Length == 0 ? null : accepted[0].Point.Distance)
+            {
+                Refreshed = refreshed, Manifold = accepted, OrientationContacts = notifications.ToArray(),
+                OrientationAnchors = orientation == null ? [] : orientation.Anchors.ToArray()
+            });
         }
         return new(position, advances[^1].Solve.Velocity, previousDisplacement, remaining, fast, advances.ToArray());
     }

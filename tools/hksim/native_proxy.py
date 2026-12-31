@@ -69,6 +69,14 @@ def simplex(native):
 
 def stairs(native):
     """Run the registered material callback with a synthetic one-bucket MATT table."""
+    yield from with_materials(native, manifold(native, materials=True))
+
+
+def quadruped(native):
+    yield from with_materials(native, integration(native, multiple=True, rotating=True, quad=True))
+
+
+def with_materials(native, cases):
     u, base, put = native.u, native.base, native.movement.put
     records = 0x1810000
     u.mem_map(records, 4096)
@@ -85,7 +93,7 @@ def stairs(native):
             form = records+0x100+i*0x100
             put(records+i*24, "I4xQQ", mat, form, records+(i+1)*24)
             put(form+0x44, "I", 2+i)
-        yield from manifold(native, materials=True)
+        yield from cases
     finally:
         for at, data in saved:
             u.mem_write(at, data)
@@ -453,7 +461,7 @@ def corner_scenes():
                 i % 7 == 0, sensitivity, i % 5 != 0
 
 
-def integration(native, multiple=False, rotating=False):
+def integration(native, multiple=False, rotating=False, quad=False):
     """1098C90 through phantom position publication. Supply plane scene queries."""
     from native_jump import movement_settings
     from native_machine import STUB
@@ -468,6 +476,8 @@ def integration(native, multiple=False, rotating=False):
         u.mem_map(tls, 4096)
     hooks = []
     saved = bytes(u.mem_read(STUB+32, 8))
+    atan = base+0x17c8e50
+    old_atan = bytes(u.mem_read(atan, 8))
     try:
         assert u.mem_read(tls+0x278, 4) == bytes(4)
         u.reg_write(x.UC_X86_REG_GS_BASE, arena)
@@ -505,6 +515,53 @@ def integration(native, multiple=False, rotating=False):
             ptr, count = read(proxy+0x20, "Qi")
             assert 0 <= count <= 8
             return [(surface(ptr+64*j), read(ptr+64*j, "3f"), read(ptr+64*j+28, "f")[0]) for j in range(count)]
+        if quad:
+            from native_movement import unary_float, bits
+            u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
+            capsule = arena+0x2a00
+            put(controller+0x590, "Q", arena+0x2b00)
+            put(arena+0x2b10, "Q", phantom)
+            put(phantom+0x20, "Q8xQ", capsule, phantom+0xf0)
+            put(capsule+0x18, "I4xf12x8f", 5, .25, 0, .5, .25, 0, 0, -.5, .25, 0)
+            put(controller+0x290, "ff", .25, 1.5)
+            # Geometry recovered from 1063B00 for a .375 rise.
+            put(controller+0x300, "f", .6819983720779419)
+            put(controller+0x30c, "ff", .375, .405728816986084)
+            put(controller+0x31f, "B", 1)
+            put(orient, "Q", base+0x1a92d08)
+            put(table+0x140, "Q", stub+48)
+            u.mem_write(stub+48, b"\x48\xb8"+struct.pack("<Q", arena+0x5000)+b"\xc3")
+            put(arena+0x5430, "Q", world)
+            put(world, "Q", table)
+            put(table+0x198, "Q", stub+64)
+            put(atan, "Q", stub+65)
+            u.mem_write(stub+64, b"\xc3\xc3")
+            hooks.append(u.hook_add(UC_HOOK_CODE, unary_float, math.atan, begin=stub+65, end=stub+65))
+            def track(u, address, size, _):
+                dst = u.reg_read(x.UC_X86_REG_RDX)
+                if address == stub+64:
+                    rays.append(read(dst, "3f4x3f"))
+                    f = fractions[len(rays)-1]
+                    if f is not None:
+                        put(dst+64, "f", f)
+                    u.reg_write(x.UC_X86_REG_RAX, int(f is not None))
+                elif address == base+0x10ca590:
+                    notices.append([])
+                elif address == base+0x10c9e60:
+                    notices[-1].append((surface(dst), read(dst, "3f")))
+                elif address == base+0x10683c4:
+                    step_rays.append((probes[-1], read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "f")[0]))
+                else:
+                    lookups.append(u.reg_read(x.UC_X86_REG_ECX))
+            for at in (stub+64, base+0x10ca590, base+0x10c9e60, base+0x10683c4, base+0x3227b0):
+                hooks.append(u.hook_add(UC_HOOK_CODE, track, begin=at, end=at))
+            def update_tilt():
+                u.reg_write(x.UC_X86_REG_RSP, native.stack-0x208)
+                u.reg_write(x.UC_X86_REG_RSI, controller)
+                u.reg_write(x.UC_X86_REG_XMM7, 0)
+                u.reg_write(x.UC_X86_REG_XMM12, bits(1))
+                u.emu_start(base+0x1065947, base+0x106599c, count=5000)
+                assert u.reg_read(x.UC_X86_REG_RIP) == base+0x106599c
         def observe(u, address, size, _):
             arg = u.reg_read(x.UC_X86_REG_RCX)
             if address == stub+16:
@@ -540,6 +597,8 @@ def integration(native, multiple=False, rotating=False):
             elif address == base+0x1067e90:
                 j = surface(u.reg_read(x.UC_X86_REG_RDX))
                 probes.append(j)
+                if quad:
+                    return
                 u.reg_write(x.UC_X86_REG_RAX, int(surfaces[j][4]))
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
             elif address == base+0xc2cf30:
@@ -548,6 +607,8 @@ def integration(native, multiple=False, rotating=False):
                 inputs.append((read(arg, "3f4x3f36x2f"), constraints))
                 if multiple:
                     refreshed.append(contacts())
+                if quad:
+                    anchors.append([read(orient+16+j*16, "3f") for j in range(4)])
             elif address == base+0xb9f488:
                 bp = u.reg_read(x.UC_X86_REG_RBP)
                 remaining = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM7) & 0xffffffff))[0]
@@ -583,6 +644,7 @@ def integration(native, multiple=False, rotating=False):
             put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
             if not frame:
                 rotations = []
+                boxes = []
                 put(proxy+0x20, "QiiQiiQii", proxy+0x200, 0, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
                 put(proxy+0x70, "4f", *old, 0)
                 put(phantom+0x120, "4f", *origin, 0)
@@ -601,12 +663,36 @@ def integration(native, multiple=False, rotating=False):
                         put(ptr+0x160, "B", 4)
                         put(ptr+0x1c0, "4f", *center, 0)
                         put(ptr+0x240, "4f", *angular, 0)
+                    if quad:
+                        box = arena+0x4800+j*0x100
+                        mat = 899511101 if allow else 3741512247
+                        put(ptr+0x20, "Q", box)
+                        put(box, "Q8xQI", base+0x19e6e00, box+0x80, 3)
+                        put(box+0xa0, "I", mat)
+                        put(box+0x20, "f12x4f", .025, .475, .475, .475, 0)
+                        center = (origin[0]-n[0]*(d+.75), origin[1]-n[1]*(d+.75), rng.choice((1, 1.25, 1.5, 1.75)))
+                        put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *center, 0)
+                        boxes.append((read(ptr+0x1a0, "3f"), mat))
             for n, d, speed, layer, allow in rows:
                 nx, ny, nz, distance = struct.unpack("<4f", struct.pack("<4f", *n, d))
                 surfaces.append(((nx, ny, nz), distance, speed, layer, allow))
             position = read(phantom+0x120, "3f")
             if frame:
                 old = read(proxy+0x70, "3f")
+            if quad:
+                notices, rays, step_rays, lookups = [], [], [], []
+                fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
+                put(controller+0x218, "I", read(controller+0x218, "I")[0] | 0x6000000)
+                put(controller+0x22c, "f", dt)
+                put(controller+0x304, "II", 0, 0)
+                put(controller+0x100, "4f", 0, 0, 0, 0)
+                if not frame:
+                    put(controller+0x24c, "3f", 0, 0, rng.choice((.25, .6, 1)))
+                    c, s = rng.choice(((1, 0), (1, 0), (.8, .6), (.6, -.8)))
+                    put(phantom+0xf0, "12f", 1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0)
+                anchors = []
+                before = read(controller+0x24c, "3f")
+                native.call(0x10c9ca0, orient, controller)
             native.call(0x1098c90, controller, limit=500000)
             assert u.reg_read(x.UC_X86_REG_RAX) & 255 and read(proxy+0xe0, "i")[0] == 10
             assert len(inputs) == len(outputs) == len(advances)
@@ -614,6 +700,14 @@ def integration(native, multiple=False, rotating=False):
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
                 if rotating:
                     scene["rotations"] = rotations
+                if quad:
+                    heights = read(orient+0x50, "4f")
+                    update_tilt()
+                    scene["quad"] = dict(boxes=boxes, axis=(c, s), anchors=anchors, notices=notices, heights=heights,
+                                         rays=rays, stepRays=step_rays,
+                                         lookups=lookups, material=read(controller+0x304, "II"), linear=read(controller+0x100, "3f"),
+                                         stairs=bool(read(controller+0x218, "I")[0] & (1 << 24)), before=before,
+                                         after=read(controller+0x24c, "3f"), fractions=fractions)
             else:
                 normal, distance, speed, _, allow = surfaces[0]
                 scene = dict(normal=normal, speed=speed, allow=allow, distance=distance)
@@ -625,6 +719,9 @@ def integration(native, multiple=False, rotating=False):
         for hook in hooks:
             u.hook_del(hook)
         u.mem_write(STUB+32, saved)
+        if quad:
+            u.mem_write(atan, old_atan)
+            u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         if own_tls:
             u.mem_unmap(tls, 4096)

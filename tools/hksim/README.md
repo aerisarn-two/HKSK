@@ -1113,7 +1113,7 @@ manifold. It covers motion types 1, 4 and 5, with a Z-up character.
 [`ProxyIntegration.Step`](../../src/HKSK/Simulation/ProxyIntegration.cs)
 starts at `1098C90` with the controller's output velocity and ends at
 the phantom position store in `B65EB0`. The verified path uses fixed
-or keyframed layer-1/2 surfaces, cached material and ordinary
+or keyframed layer-1/2 surfaces and ordinary
 grounded movement. Supply `canStep` for steep
 contacts. `ProxyHalfSpace.Cast` provides an analytical test scene:
 `Distance` is the clearance at `Origin`, with the shape radius already
@@ -1156,8 +1156,9 @@ frame, alongside `Position` and `PreviousDisplacement`.
 
 The native fixture runs the collectors, manifold refresh, Bethesda
 listener, repeated simplex solves and phantom position store. It supplies
-phantom queries and steep-step decisions. World broadphase updates and
-dynamic body impulses remain outside this path.
+phantom queries. The quadruped fixture also executes the step decision
+and material lookup. World broadphase updates and dynamic body impulses
+remain outside this path.
 
 ### Publishing a proxy position to the actor
 
@@ -1236,6 +1237,26 @@ queries 2.5 Havok units downward. Supply a fraction in [0,1] or null
 for a miss. The near-world path uses the bottom of the ray on a miss.
 The output is controller pitch and roll in radians; this comparison
 does not apply the angles to a skeleton or emulate distant-world casts.
+
+For integrated movement, create `QuadrupedTilt` from the **initial**
+phantom transform and pass that same instance as `orientation` to both
+`ProxyIntegration.Step` and the `ProxyStep.CheckBox` callback. Call
+`Update` once after integration, then carry the returned `ControllerTilt`
+into the next frame. `OrientationContacts` and `OrientationAnchors` on
+each advance expose the intermediate passes.
+
+* `1065ED0` calls `10CA590` on each listener pass. It clears the four
+  heights, so only the last pass contributes contact heights to `Update`.
+  The material cache can still belong to an earlier pass.
+* `10CA084` overwrites the two longitudinal anchors with the raised
+  capsule ends **before** testing facing and clearance. Even a rejected
+  attempt can change the next pitch ray. The lateral anchors stay in
+  place. `ResetHeights` preserves this change.
+
+The combined fixture uses analytical sphere/plane hits for the phantom,
+unkeyed boxes for the step probes, and supplied near-world ray fractions.
+It compares the controller calculations with these inputs, not collision
+discovery in a loaded scene.
 
 ### Input before assembly
 
@@ -2086,6 +2107,7 @@ when `/tmp` is a RAM filesystem.
 | `1098E90`, `B9D340`, `BA04D0`, `10976A0` | [Proxy support](native_proxy.py): 1,320 manifolds, 3,714 extracted contacts, 2,124 supplied step decisions and 6,241 final constraints. Exactly 772 supported, 186 sliding and 362 unsupported surfaces; 350 `CanJump` and 664 `TryStep` results. |
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
 | `10976A0`, `1067D50`, `1068740`, `10542B0`, `3227B0` | [Stair material and quadruped support](native_proxy.py): 1,320 support checks, 3,714 supplied contacts, 2,124 step probes, 561 early material passes, 767 box rays and 27 accepted blocked rays. Exact 1,814 material lookups, 2,953 support visits, 2,269 orientation notifications and 5,280 height slots. |
+| `1098C90`, `1065ED0`, `10CA084`, `1065947` | [Integrated quadruped tilt](native_proxy.py): 512 three-frame sequences, 3,919 phantom casts, 1,961 listener passes, 1,511 step probes, 1,098 box rays and 3,896 ground rays. Exact anchors, 1,609 notifications, materials, movement and 1,536 pitch/roll updates. In 13 frames the last pass discarded all earlier contact heights. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

@@ -51,7 +51,7 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
     /// ray is in box space. A missing ray denotes rejection before casting.
     /// Supply the box's material lookup for a box with a material wrapper.</summary>
     public StepDecision CheckBox(Vector3 point, Vector3 normal, Matrix4x4 box, Vector3 halfExtents, float convexRadius,
-        Func<bool>? isStairs = null)
+        Func<bool>? isStairs = null, QuadrupedTilt? orientation = null)
     {
         CheckFrame(Actor);
         CheckFrame(box);
@@ -68,6 +68,7 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
         {
             var a = Raised(Actor, EndA, Rise);
             var b = Raised(Actor, EndB, Rise);
+            orientation?.SetCapsuleEnds(a, b);
             index = Dot(point-b, point-b) <= Dot(point-a, point-a) ? 1 : 0;
             start = index == 1 ? b : a;
         }

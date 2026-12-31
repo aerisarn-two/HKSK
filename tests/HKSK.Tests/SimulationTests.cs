@@ -53,6 +53,29 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void RejectedStepChangesPitchProbeOriginsBeyondTheCurrentContactPass()
+    {
+        var geometry = new ControllerGeometry(.25f, 1.5f, .375f);
+        var tilt = new QuadrupedTilt(geometry, Matrix4x4.Identity);
+        var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),
+            geometry.Radius, geometry.Rise, geometry.Reach, true);
+        tilt.Observe(new(0, .5f, .1f));
+        var rejected = query.CheckBox(new(.3f, .5f, .1f), Vector3.UnitX,
+            Matrix4x4.CreateTranslation(.8f, 0, .3f), new(.475f), .025f, orientation: tilt);
+        Assert.False(rejected.Allowed);
+        Assert.Null(rejected.LocalRay);
+        Assert.Equal(.1f, tilt.Height(0));
+        tilt.ResetHeights();
+        List<Vector3> origins = [];
+        tilt.Update(new(0, 0, 1), true, true, false, .03f, true, (from, _) =>
+        {
+            origins.Add(from);
+            return .5f;
+        });
+        Assert.Equal(new[] { .625f, .625f, .25f, .25f }, origins.Select(v => v.Z));
+    }
+
+    [Fact]
     public void QuadrupedTestsTheBoxFromTheNearestRaisedCapsuleEnd()
     {
         var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),

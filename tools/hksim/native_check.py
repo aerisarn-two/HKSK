@@ -45,6 +45,10 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 11, 0x1098c90),
                                             ("bhkCharProxyController", 0x1a89578, 7, 0x1098b60),
                                             ("bhkCharProxyController", 0x1a89578, 2, 0x1098920),
+                                            ("bhkCharProxyController", 0x1a89578, 4, 0x1098a30),
+                                            ("bhkCharProxyController", 0x1a89578, 8, 0x1098b80),
+                                            ("bhkCharProxyController", 0x1a89578, 15, 0x10987c0),
+                                            ("bhkCharProxyController", 0x1a89578, 16, 0x1098710),
                                             ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
@@ -731,6 +735,7 @@ def collect(native, args, output):
     result["corners"] = list(native_proxy.corners(native))
     result["rotating"] = list(native_proxy.rotating(native))
     result["stairs"] = list(native_proxy.stairs(native))
+    result["quadruped"] = list(native_proxy.quadruped(native))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
