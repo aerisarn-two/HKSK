@@ -1475,6 +1475,34 @@ instead proposes dense movement keys, including time zero. `request.xyz` and
 trajectory, not an integration of these requests. `worldFromIdentity` and
 `extracted` are Havok tracks 0 and 1, separate from both.
 
+Use `"agent":{"tweener":{"pitch":-0.37}}` to add `request.tweener`.
+One run models one activation of `MovementTweenerAgentAnimationDriven`
+on a resolved actor. Omit `pitch` for no controller, or use
+`"applyPitch":false` for `bApplyPitchToExtractedMotion:Animation` off.
+`"animationDriven":false` models actor `+204` bit 8 clear: no sample.
+`transform` contains the three rows of a row-vector rotation followed by
+XYZ. At `7AAFA2` the controller pitch `p` (radians, `+24C`) changes
+`(y,z)` to `(y cos p + z sin p, z cos p - y sin p)` for `|p| >= 2^-23`.
+The rotation uses the original cache angles. `AnimationTweener.Step`
+accepts new pitch and gate inputs on every call. The tweener output
+precedes movement selection; it is not a direct `ActorFrame` input.
+
+`retainMotion` is the separate byte from `548900`. With `e = 2^-23`,
+any resolved entry with movement weight `>= 1-e` and pose weight `< 1`,
+or both weights `< e`, sets it. This includes some zero-weight entries.
+When false, `7AB0BA` clears the high-process `animationDrivenMotion`
+flag (`+46D`) and moves the agent from state 1 to 2. A later true byte
+does not rearm the flag. New activations start in state 1.
+
+The [native fixture](native_movement.py) runs activation, sampling and
+retirement with supplied handle resolution and collected entries. The
+576 isolated compositions match exactly from identical raw requests.
+With managed cache sampling, peak translation error is `1.461e-7` or less.
+In `cases/werewolf-directional.json` at pitch `-0.37`, 50 of 116 requests
+change translation. A separate replay of the 197 collected entries through
+the native tweener and stock cache matched all flags and rotations, with
+maximum component error `9.537e-7` in translation.
+
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
 and `variables` to the required scalar bindings. For explicit children use
 `"mix":{"children":[{"clip":"Walk","weight":0.7},{"clip":"Trot","weight":0.3}]}`.
@@ -2296,6 +2324,7 @@ when `/tmp` is a RAM filesystem.
 | 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | 36,348 clip and 11,036 effect deltas exact at update entry. 136 single synchronized fades, 135 synchronized interruption schedules, 108 mixed schedules and 96 capacity cases, up to three concurrent effects. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders, 180 distinct transition stacks of depth 1–3 and 16 shared effects. Peak pose/movement weight error 5.97e−8 over 556 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
+| `7AAB80`, `7AAE50`, `7AAC20`, `15A8050`, `EDF900` | Animation-driven tweener: 96 activations, 576 frames, 5,184 exact rotation components. 42 frames retain motion without positive resolved weight; 195 retain after the process flag has cleared. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

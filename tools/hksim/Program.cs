@@ -362,6 +362,7 @@ try
         var caches = plan.Agent == null || machine != null ? null : clips.Values.ToDictionary(c => c,
             c => bank == null ? c.Cache : new CacheSampler(c.Animation.RootMotion, false, false));
         object? request = null;
+        var tweener = plan.Agent?.Tweener == null ? null : new AnimationTweener();
         var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
         bool publish = machine == null && clips.Values.Any(c => c.Spline != null || c.TrackCount < rig.Count);
         if (publish) pose = pose.Publish(rig);
@@ -504,16 +505,13 @@ try
                 float dt = 1f / plan.Hz, offset = dt - agent.Lag;
                 var stack = step?.Entries ?? blender?.Collect(c => caches![c], offset) ??
                     mixer?.CollectClips(c => caches![c], offset) ?? player!.Collect(c => caches![c], offset);
-                PlayingMotion[] entries = stack.Select(e => e.Motion).ToArray();
-                var r = AnimationMovement.Request(entries, dt, agent.Scale);
-                request = new
-                {
-                    r.Available, r.TotalWeight,
-                    xyz = new[] { r.Translation.X, r.Translation.Y, r.Translation.Z },
-                    angles = new[] { r.Angles.X, r.Angles.Y, r.Angles.Z },
-                    entries = entries.Select((e, i) => new { clip = stack[i].Clip, poseWeight = stack[i].PoseWeight,
-                        e.LocalTime, e.Rate, e.Weight, e.Mirrored, resolved = e.Cache != null })
-                };
+                var motion = tweener?.Step(stack, dt, agent.Scale, agent.Tweener!.Pitch,
+                    agent.Tweener.ApplyPitch, agent.Tweener.AnimationDriven);
+                var r = motion?.Request ?? AnimationMovement.Request(stack.Select(e => e.Motion).ToArray(), dt, agent.Scale);
+                request = new AgentRequest(r.Available, r.TotalWeight, XYZ(r.Translation), XYZ(r.Angles),
+                    stack.Select(e => new { e.Clip, e.PoseWeight, e.Motion.LocalTime, e.Motion.Rate,
+                        e.Motion.Weight, e.Motion.Mirrored, resolved = e.Motion.Cache != null }),
+                    motion is { } m ? new { transform = Matrix(m.Transform), m.RetainMotion, m.AnimationDrivenMotion } : null);
             }
             pose = (ragdoll != null || blender?.HasCyclicTransition == true) && blender != null ?
                 blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
@@ -643,7 +641,10 @@ internal sealed record Change(int Frame, string To, string? Effect = null, Fade?
 internal sealed record Input(double? Start = null, double? Rate = null, SyncPoint[]? Points = null,
     string[]? Detect = null, bool DetectSkin = false);
 internal sealed record Blender(string Other, double Weight, Timing Timing = Timing.Independent, int Master = -1);
-internal sealed record AgentPlan(float Scale = 1, float Lag = 0);
+internal sealed record AgentPlan(float Scale = 1, float Lag = 0, TweenerPlan? Tweener = null);
+internal sealed record TweenerPlan(float? Pitch = null, bool ApplyPitch = true, bool AnimationDriven = true);
+internal sealed record AgentRequest(bool Available, float TotalWeight, float[] Xyz, float[] Angles, object Entries,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Tweener);
 internal sealed record LiveBlender(int Flags, float Parameter = 0, int Master = -1, float Minimum = -1, float Maximum = 1);
 internal sealed record MixPlan(MixItem[] Children, float ReferenceThreshold = 0, bool SubtractLast = false,
     LiveBlender? Live = null)

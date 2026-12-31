@@ -1202,6 +1202,29 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void AnimationTweenerCanRetainAnUnavailableRequestButCannotRearmAfterRelease()
+    {
+        var cache = new CacheSampler(new RootMotion
+        {
+            Duration = 1, Translations = [new(1, new(0, 8, 0))]
+        }, true, true);
+        PlayingClip entry = new("forward", 0, new(cache, 1, 1, 0));
+        var agent = new AnimationTweener();
+        var silent = agent.Step([entry], .25f);
+        Assert.False(silent.Request.Available);
+        Assert.True(silent.AnimationDrivenMotion);
+        var active = entry with { PoseWeight = 1, Motion = entry.Motion with { Weight = 1 } };
+        var released = agent.Step([active], .25f, controllerPitch: .3f);
+        Assert.False(released.AnimationDrivenMotion);
+        Assert.Equal(new Vector3(0, 2, 0), released.Request.Translation);
+        Assert.InRange(released.Transform.Translation.Z, -.592f, -.59f);
+        var held = agent.Step([active with { PoseWeight = .5f }], .25f);
+        Assert.True(held.RetainMotion);
+        Assert.False(held.AnimationDrivenMotion);
+        Assert.Equal(released.Request.Translation, held.Transform.Translation);
+    }
+
+    [Fact]
     public void MovementBlendsResolvedWeightsAndClampsBothSamplesAtTheSeam()
     {
         var cache = new CacheSampler(new RootMotion

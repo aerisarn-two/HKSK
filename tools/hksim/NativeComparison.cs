@@ -5409,6 +5409,33 @@ internal static class NativeComparison
             Check("32703 translation", Vector3.Distance(request.Translation, new(a[1], a[2], a[3])), 0);
             Check("32703 angles", Vector3.Distance(request.Angles, new(a[4], a[5], a[6])), 0);
         }
+        AnimationTweener tweener = new();
+        foreach (var row in data.GetProperty("tweeners").EnumerateArray())
+        {
+            if (row.GetProperty("start").GetBoolean()) tweener = new();
+            var entries = row.GetProperty("entries").EnumerateArray().Select(e =>
+                new PlayingClip(e[0].ToString(), e[3].GetSingle(), new(curves.ElementAtOrDefault(e[0].GetInt32()),
+                    e[1].GetSingle(), e[2].GetSingle(), e[4].GetSingle(), e[5].GetInt32() != 0))).ToArray();
+            float? pitch = row.GetProperty("pitch").Deserialize<float?>();
+            bool apply = row.GetProperty("apply").GetBoolean();
+            var result = tweener.Step(entries, row.GetProperty("dt").GetSingle(),
+                row.GetProperty("scale").GetSingle() * .01f, pitch, apply, row.GetProperty("enabled").GetBoolean());
+            if (result.RetainMotion != row.GetProperty("retained").GetBoolean() ||
+                result.AnimationDrivenMotion != (row.GetProperty("state").GetInt32() == 1))
+                throw new InvalidDataException($"Animation-driven process flag: {row}");
+            var raw = row.GetProperty("raw").Deserialize<float[]>()!;
+            var isolated = AnimationTweener.Compose(new(new(raw[0], raw[1], raw[2]),
+                new(raw[3], raw[4], raw[5]), 1), apply ? pitch : null);
+            var a = row.GetProperty("output").Deserialize<float[]>()!;
+            var expected = new Matrix4x4(a[3], a[6], a[9], 0, a[4], a[7], a[10], 0,
+                a[5], a[8], a[11], 0, a[0], a[1], a[2], 1);
+            if (isolated != expected)
+                throw new InvalidDataException($"7AAE50 composition {isolated}, expected {expected}: {row}");
+            Check("7AAE50 pitched displacement", Vector3.Distance(result.Transform.Translation, expected.Translation), 0);
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    Check("EDF900 tweener rotation", result.Transform[i, j], expected[i, j]);
+        }
         bool stock = data.TryGetProperty("stock", out var archive);
         if (data.TryGetProperty("timedActors", out var actors))
         {
@@ -5740,7 +5767,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 590 : 568) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 592 : 570) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -111,3 +111,107 @@ class Movement:
                 entries[0][0] = 7  # absent from the project's table
             rows.append(dict(entries=entries, dt=dt, scale=scale, result=self.step(entries, dt, scale)))
         return dict(curves=curves, rows=rows)
+
+
+def tweeners(native, movement):
+    """Run 7AAE50 with native 32703 sampling. Supply handles and the collected
+    array, bypassing only construction and destruction of the borrowed entries."""
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1800000
+    u.mem_map(arena, 0x3000)
+    agent, actor, process, middle, high, controller, frame, output, stub = (
+        arena+i for i in (0, 0x400, 0x800, 0xa00, 0xe00, 0x1400, 0x1800, 0x1900, 0x2000))
+    setting = base+0x20b8278
+    assert struct.unpack("<BQ", u.mem_read(setting, 1)+u.mem_read(setting+8, 8)) == (1, base+0x1931f10)
+    u.mem_write(stub, b"\xc3")
+    put(agent+16, "Q", agent+0x100)
+    put(agent+0x100, "Q", agent+0x120)
+    put(agent+0x128, "Q", stub+16)
+    u.mem_write(stub+16, b"\xb8\x7b\0\0\0\xc3")
+    put(actor+0x1a, "B", 0x3e)
+    put(actor+0x28, "I", 10)
+    put(actor+0xf8, "Q", process)
+    put(process+8, "QQ", middle, high)
+    native.movement.load(movement["curves"])
+
+    def service(u, at, size, _):
+        rva = at-base
+        rcx, rdx = u.reg_read(x.UC_X86_REG_RCX), u.reg_read(x.UC_X86_REG_RDX)
+        if rva == 0x54875e:
+            bp = u.reg_read(x.UC_X86_REG_RBP)
+            sp = u.reg_read(x.UC_X86_REG_RSP)
+            flag, = struct.unpack("<Q", u.mem_read(bp+0xe0, 8))
+            u.reg_write(x.UC_X86_REG_R14, flag)
+            put(sp+0x78, "Q", ENTRIES)
+            put(bp-0x78, "I", len(entries))
+            put(bp+0xe0, "Q", MANAGER+0x100)
+            u.reg_write(x.UC_X86_REG_RIP, base+0x5487fd)
+            return
+        if rva == 0x548c92:
+            raw.append((*struct.unpack("<3f", u.mem_read(output, 12)),
+                        *struct.unpack("<3f", u.mem_read(u.reg_read(x.UC_X86_REG_RSI), 12))))
+            retained.append(u.mem_read(u.reg_read(x.UC_X86_REG_R14), 1)[0])
+            u.reg_write(x.UC_X86_REG_RIP, base+0x548d00)
+            return
+        if rva == 0x1e5860:
+            assert rcx == 123
+            result = actor
+        elif rva == 0x687400:
+            put(rdx, "I", 123)
+            result = rdx
+        else:
+            assert rva == 0x18ff80 and rcx == agent+0x30
+            put(rdx, "Q", actor)
+            put(actor+0x28, "I", struct.unpack("<I", u.mem_read(actor+0x28, 4))[0]+1)
+            result = 1
+        u.reg_write(x.UC_X86_REG_RAX, result)
+        u.reg_write(x.UC_X86_REG_RIP, stub)
+
+    hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r)
+             for r in (0x1e5860, 0x687400, 0x18ff80, 0x54875e, 0x548c92)]
+    try:
+        eps = 2**-23
+        patterns = ((1, 1), (eps, 0), (1, eps), (1-eps, 1-eps), (1-eps, 1-2*eps),
+                    (eps/2, 0), (1, .5), (0, 1), (.5, eps/2))
+        for i in range(576):
+            start = i % 6 == 0
+            if start:
+                native.call(0x7aab80, agent)
+                assert u.mem_read(high+0x46d, 1)[0] == 1
+            pitch = (0, eps/2, -eps, .0001, .0001220703125, -.8, .21, .65)[i % 8]
+            enabled, attached, apply = i % 17 != 0, i % 13 != 0, i % 11 != 0
+            put(actor+0x204, "I", 256 if enabled else 0)
+            put(setting, "B", apply)
+            put(middle+0x250, "Q", controller if attached else 0)
+            put(controller+0x24c, "f", pitch)
+            row = movement["rows"][i % len(movement["rows"])]
+            put(frame+0x1c, "f", row["dt"])
+            put(actor+0x98, "H", row["scale"])
+            entries = []
+            if i < 288:
+                entries = [(j, t, rate, w, w, mirror) for j, t, rate, w, mirror in row["entries"]]
+            else:
+                pose, weight = patterns[i % len(patterns)]
+                entries = [(i//9 % 3, .93, 1, pose, weight, i % 2)]
+                if i % 4 == 0:
+                    entries.append((7 if i % 8 else 0, .73, .5, 1, 0, 0))
+            for j, (index, time, speed, pose, weight, mirror) in enumerate(entries):
+                put(ENTRIES+32*j, "QffffB", CLIPS+index*32, speed, pose, weight, time, mirror)
+            raw, retained = [], []
+            native.call(0x7aae50, agent+0x18, frame, output)
+            assert len(raw) == int(enabled)
+            state, = struct.unpack("<I", u.mem_read(agent+0x20, 4))
+            assert u.mem_read(high+0x46d, 1)[0] == (state == 1)
+            values = struct.unpack("<12f", u.mem_read(output, 48))
+            if i % 6 == 5:
+                native.call(0x7aac20, agent)
+                assert u.mem_read(high+0x46d, 1)[0] == 0 and not any(u.mem_read(agent+0x20, 4))
+            assert struct.unpack("<I", u.mem_read(actor+0x28, 4)) == (10,)
+            yield dict(entries=entries, scale=row["scale"], dt=row["dt"], pitch=pitch if attached else None,
+                       start=start, enabled=enabled, apply=apply, raw=raw[0] if raw else [0]*6, state=state,
+                       retained=bool(retained and retained[0]), output=values)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        put(setting, "B", 1)
+        u.mem_unmap(arena, 0x3000)
