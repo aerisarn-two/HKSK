@@ -179,11 +179,21 @@ def install(native, graph, states, spec):
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
         if "arm" in spec:
-            other, = struct.unpack("<Q", native.u.mem_read(descriptor+128+0x30, 8))
-            modifier = DriveProbe(native, graph, [CHILD, clip, states[2], other], spec["wrapper"], extra=states)
+            slot = descriptor+128+0x30
+            other, = struct.unpack("<Q", native.u.mem_read(slot, 8))
+            extra = list(states)
+            if "differenceSlot" in spec["wrapper"]:
+                put(other+0x5c, "B", 1)
+                extra.append(other)
+                slots = struct.unpack("<2Q", native.u.mem_read(other+256, 16))
+                index = spec["wrapper"]["differenceSlot"]
+                extra.append(struct.unpack("<Q", native.u.mem_read(slots[1-index]+0x30, 8))[0])
+                slot = slots[index]+0x30
+                other, = struct.unpack("<Q", native.u.mem_read(slot, 8))
+            modifier = DriveProbe(native, graph, [CHILD, clip, states[2], other], spec["wrapper"], extra=extra)
             arm, first, second, sibling_arm = modifier.wrappers
             put(descriptor+0x30, "Q", arm)
-            put(descriptor+128+0x30, "Q", sibling_arm)
+            put(slot, "Q", sibling_arm)
         else:
             modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
             child, first, second, destination = modifier.wrappers

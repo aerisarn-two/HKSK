@@ -1378,6 +1378,24 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DifferenceScalesPositiveTrackDataAndItsParentSkipsNegativeFractions()
+    {
+        static ModifierTracks Foot(float gain, float fraction) =>
+            new(null, new(Enumerable.Repeat(gain, 12).ToArray(), fraction));
+        var a = Foot(.75f, 1);
+        var b = Foot(.25f, .5f);
+        var delta = ModifierTracks.Blend([(a, .5f), (b, .25f)], subtractLast: true);
+        Assert.Equal(.5f, delta.Foot!.Fraction);
+        Assert.Equal(.125f, delta.Foot.Gains[0]);
+        var inverse = ModifierTracks.Blend([(b, .5f), (a, .25f)], subtractLast: true);
+        Assert.Equal(-.5f, inverse.Foot!.Fraction);
+        Assert.Equal(-.5f, inverse.Foot.Gains[0]);
+        var parent = ModifierTracks.Blend([(a, .25f), (inverse, .5f)], additive: [false, true]);
+        Assert.Equal(1, parent.Foot!.Fraction);
+        Assert.Equal(.75f, parent.Foot.Gains[0]);
+    }
+
+    [Fact]
     public void KeyframeActivationResetsSparseTargetsWithoutChangingTheMaskOrSavedRows()
     {
         var key = new hkbKeyframeBonesModifier

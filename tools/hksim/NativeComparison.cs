@@ -712,14 +712,21 @@ internal static class NativeComparison
                     if (driveArms)
                     {
                         driveWrappers[0].m_generator = child;
-                        driveWrappers[3].m_generator = owner.m_children[1].m_generator;
+                        var descriptor = owner.m_children[1];
+                        if (spec.TryGetProperty("differenceSlot", out var slot))
+                        {
+                            var difference = (hkbBlenderGenerator)descriptor.m_generator!;
+                            difference.m_subtractLastChild = true;
+                            descriptor = difference.m_children[slot.GetInt32()];
+                        }
+                        driveWrappers[3].m_generator = descriptor.m_generator;
                         for (int j = 0; j < child.m_states.Count; j++)
                         {
                             driveWrappers[j+1].m_generator = nodes[j+1];
                             child.m_states[j].m_generator = driveWrappers[j+1];
                         }
                         owner.m_children[0].m_generator = driveWrappers[0];
-                        owner.m_children[1].m_generator = driveWrappers[3];
+                        descriptor.m_generator = driveWrappers[3];
                     }
                     else owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
                     graph.m_states[2].m_generator = nodes[3];
@@ -2574,10 +2581,12 @@ internal static class NativeComparison
                     var children = row.GetProperty("extra").EnumerateArray().Select(Child).Prepend(previous)
                         .Select((c, i) => (c, weights[i])).ToArray();
                     var hints = row.TryGetProperty("hints", out var h) ? h.Deserialize<bool[]>() : null;
-                    previous = ModifierTracks.Blend(children, row.GetProperty("threshold").GetSingle(), hints);
+                    bool subtract = row.TryGetProperty("subtract", out var sub) && sub.GetBoolean();
+                    previous = ModifierTracks.Blend(children, row.GetProperty("threshold").GetSingle(), hints, subtract);
                     DriveSample.Compare(previous.Drives!, row, check, blender: true);
                     var expected = FootTrack(row.GetProperty("foot"));
-                    check(hints?.Contains(true) == true ? "59286 additive control fraction" : "59294 blender foot fraction",
+                    check(subtract ? "59289 difference foot fraction" :
+                        hints?.Contains(true) == true ? "59286 additive control fraction" : "59294 blender foot fraction",
                         previous.Foot?.Fraction ?? 0, expected?.Fraction ?? 0, 0);
                     if (previous.Foot?.Fraction != expected?.Fraction)
                         throw new InvalidDataException($"Foot fraction {previous.Foot?.Fraction} vs {expected?.Fraction}: {row}");
@@ -3696,7 +3705,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 397 : 375) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 398 : 376) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

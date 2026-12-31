@@ -21,7 +21,7 @@ public static class FootControls
     }
 
     internal static FootControlTrack? Combine((ModifierTracks Tracks, float Weight)[] children, float scale,
-        (ModifierTracks Tracks, float Weight)[]? normal = null)
+        (ModifierTracks Tracks, float Weight)[]? normal = null, float gain = 1)
     {
         float fraction = 0;
         Span<ModifierTracks.Numeric> sums = stackalloc ModifierTracks.Numeric[12];
@@ -41,10 +41,10 @@ public static class FootControls
             {
                 if (tracks.Foot is not { Fraction: > 0 } foot) continue;
                 if (foot.Gains.Length != 12) throw new ArgumentException("Expected 12 foot IK gains.");
-                for (int i = 0; i < sums.Length; i++) sums[i].Add(foot.Gains[i], weight, true);
+                for (int i = 0; i < sums.Length; i++) sums[i].Add(foot.Gains[i], weight, weight > 0);
             }
         var gains = new float[12];
-        for (int i = 0; i < sums.Length; i++) gains[i] = sums[i].Value;
+        for (int i = 0; i < sums.Length; i++) gains[i] = sums[i].Value * (fraction > 0 ? gain : 1);
         return new(gains, fraction * scale);
     }
 

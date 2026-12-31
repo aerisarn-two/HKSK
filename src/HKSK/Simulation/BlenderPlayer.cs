@@ -500,23 +500,25 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
-            if (b.SubtractLast && b.Children.Any(c => c.Wrapper != null || c is MachineArm or Branch { Matching: not null }))
-                throw new NotSupportedException($"Expected unwrapped clip, selector or blender inputs for subtraction: {b.Name}.");
+            if (b.SubtractLast && b.Children.Any(c => c is MachineArm or Branch { Matching: not null } ||
+                c is Branch { Wrapper: not null }))
+                throw new NotSupportedException($"Expected clip or unwrapped group inputs for subtraction: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
             {
                 if (b.Matching != null || b.Children.Any(c => c is Branch { Matching: not null }))
                     throw new NotSupportedException($"Expected additive clips under a blender or selector: {b.Name}.");
-                foreach (var leaf in b.Children.OfType<Leaf>().Where(l => l.Clip.Additive && l.Wrapper != null))
-                {
-                    static bool Writer(hkbModifier? node) => node is hkbFootIkControlsModifier or
-                        hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbKeyframeBonesModifier ||
-                        node is hkbModifierList list && list.m_modifiers.All(Writer);
-                    if (leaf.Wrapper!.m_generator is not hkbClipGenerator || !Writer(leaf.Wrapper.m_modifier))
-                        throw new NotSupportedException($"Expected only control writers on additive clip {leaf.Name}.");
-                }
                 if (b.CandidateGroup && !(b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
                     b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
                     throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
+            }
+            foreach (var leaf in b.Children.OfType<Leaf>())
+            {
+                if (leaf.Wrapper == null || !(b.SubtractLast || leaf.Clip.Additive)) continue;
+                static bool Writer(hkbModifier? node) => node is hkbFootIkControlsModifier or
+                    hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbKeyframeBonesModifier ||
+                    node is hkbModifierList list && list.m_modifiers.All(Writer);
+                if (leaf.Wrapper.m_generator is not hkbClipGenerator || !Writer(leaf.Wrapper.m_modifier))
+                    throw new NotSupportedException($"Expected only control writers on difference or additive input {leaf.Name}.");
             }
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
@@ -929,11 +931,9 @@ public sealed class BlenderPlayer
         }
         if (generateModifiers && b.Mirror == null)
         {
-            if (controls && b.Subtracting)
-                throw new NotSupportedException($"Subtraction of control tracks on {b.Name} is not verified.");
             b.Controls = controls ? ModifierTracks.Blend(b.Slots.Select(i =>
                 (b.Children[i].Controls, b.Weights[i])).ToArray(), b.Inputs.Threshold,
-                inputs.Select(c => c.Pose.Additive).ToArray()) : default;
+                inputs.Select(c => c.Pose.Additive).ToArray(), b.Subtracting) : default;
         }
         return (GeneratorBlend.Generate(inputs, reference, b.Inputs.Threshold, b.Subtracting),
             GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, b.Subtracting));

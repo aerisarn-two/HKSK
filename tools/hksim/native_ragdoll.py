@@ -182,7 +182,7 @@ def transition(native, count, source, dest, weight, capture=False, masks=None):
                                                        replaced=replaced)
 
 
-def blender(native, count, children, threshold=0, hints=None):
+def blender(native, count, children, threshold=0, hints=None, subtract=False):
     """AE 59528 with full 58472 child outputs, including tracks beyond the pose."""
     t = Tracks(native, [IDENTITY]*3)
     put = t.put
@@ -193,6 +193,7 @@ def blender(native, count, children, threshold=0, hints=None):
     put(NODE+0x48, "f", threshold)
     put(NODE+0x60, "QIIQII", CHILDREN, size, size, STATES, size, size)
     put(NODE+0x94, "I", size)
+    put(NODE+0x9d, "B", subtract)
     for i, (blob, weight, world, mask) in enumerate(children):
         assert len(blob) <= 8192
         desc = 0x136200 + i*0x180
@@ -294,6 +295,7 @@ def blenders(native):
             yield dict(count=count, first=specs[i], blends=rows)
     yield from sparse_blenders(native)
     yield from additive_blenders(native)
+    yield from difference_blenders(native)
 
 
 def additive_blenders(native):
@@ -321,6 +323,29 @@ def additive_blenders(native):
                 data, result = blender(native, count, inputs, i % 2, additive)
                 rows.append(dict(extra=[spec for _, spec in others], weights=weights, hints=additive,
                                  threshold=i % 2, **result))
+            yield dict(count=count, first=first, blends=rows)
+
+
+def difference_blenders(native):
+    """Keep signed fractions on the difference, then feed it to a normal parent."""
+    import itertools
+    for count in (1, 5, 19):
+        a, b = (commands(count, i, live_targets=False) for i in range(2))
+        bank = [control_input(native, count, group, i, zero_lanes=True) for i, group in enumerate(
+            ([a[0] | dict(enable=False)], a, b, a[:1], b[1:], [a[1]], b[:1]))]
+        for i, j, overlay in itertools.product(range(len(bank)), range(len(bank)), (False, True)):
+            data, first = bank[i]
+            weight = (0, .125, .6, 1)[(i+j) % 4]
+            rows = []
+            mid = [bank[(i+j+1) % len(bank)]] if overlay else []
+            for others, weights, hints, subtract in (
+                    (mid+[bank[j]], [.375]+[.7]*len(mid)+[weight], [False]+[True]*len(mid)+[False], True),
+                    ([bank[j]], [.53, .25], [True, False], False)):
+                children = [(blob, w, 0, None) for (blob, _), w in zip([(data, None), *others], weights)]
+                data, result = blender(native, count, children, i % 2, hints, subtract)
+                assert bool(data[60] & 1) == subtract
+                rows.append(dict(extra=[spec for _, spec in others], weights=weights, hints=hints,
+                                 threshold=i % 2, subtract=subtract, **result))
             yield dict(count=count, first=first, blends=rows)
 
 

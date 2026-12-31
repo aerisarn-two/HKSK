@@ -670,6 +670,14 @@ additive zero leaves an unset lane at the native sentinel `3.40282e38f`.
 `AEC669` skips unset lanes during normalization. Preserve those values
 through nested outputs. Live targets are unsupported on additive passes.
 
+For an effective `subtractLast`, pass `subtractLast: true` and include
+the final normal child in the array. `B228E5` subtracts its control data
+and fractions at weight −1. `B228F0` then scales only the numeric data
+of tracks whose resulting fraction is positive by the descriptor weight.
+A negative fraction remains observable on the private output, but the
+next accumulating parent ignores it at `AEBBB1`. The single-child copy
+path does not perform this filtering.
+
 #### Foot control tracks
 
 `hkbFootIkControlsModifier` writes twelve gains to track 11 at `B27890`

@@ -143,16 +143,19 @@ def nested_vectors(native):
                        wrapper=spec, markers=2, outer_sync=sync, inner_sync=sync)
     yield from arm_vectors(native)
     yield from arm_vectors(native, additive=True)
+    yield from arm_vectors(native, difference=True)
     native.u.mem_unmap(JOB, 4096)
 
 
-def arm_vectors(native, additive=False):
+def arm_vectors(native, additive=False, difference=False):
     """Wrapper over a nested machine and a sibling clip, each with private controls."""
     for kind, other, sync, override, initial in itertools.product(TABLES, TABLES, (False, True), (False, True), (0, 1)):
         wrapper = settings([[kind], [other], ["key", "rigid"], ["powered", "key"]])
         if additive:
             wrapper["additive"] = True
             initial *= .7
+        if difference:
+            wrapper["differenceSlot"] = initial
         wrapper["foot"] = [[.1*(i+1)+.023*j for j in range(12)] if enabled else None
                            for i, enabled in enumerate((override, False, True, True))]
         spec = dict(target=22, guard=-1, event=4, seconds=.25, childFade=True,
@@ -163,5 +166,11 @@ def arm_vectors(native, additive=False):
             values = [min(.9, v) for v in values]
         events = {1: [1], 4: [2], 11: [2], 15: [4]}
         frames = [(events.get(i, []), .0625, [v]) for i, v in enumerate(values)]
-        yield graph_steps(native, [], frames, [0, .125, .2, .25, .3], seconds=.25, mode=1,
+        starts = [0, .125, .2, .25, .3]
+        if difference:
+            tree.update(groups=[[1, -2], [4, 5]], initial=[.25, .5])
+            starts.append(.0625)
+            frames = [(e, dt, [min(.9, v[0]), (.5, .25, 0, .75, 1, .6)[i % 6]])
+                      for i, (e, dt, v) in enumerate(frames)]
+        yield graph_steps(native, [], frames, starts, seconds=.25, mode=1,
                           flags=[0, 0, 0, 2*sync], nested=spec, tree=tree)

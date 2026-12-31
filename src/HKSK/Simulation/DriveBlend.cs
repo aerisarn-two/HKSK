@@ -6,6 +6,24 @@ public sealed partial class RagdollControls
 {
     private delegate float MixField<T>(Func<T, float> field);
 
+    internal bool HasNegative => Fractions is { Rigid: < 0 } or { BlendDuration: < 0 } or
+        { Powered: < 0 } or { WorldFromModel: < 0 } or { Keyframed: < 0 };
+
+    internal RagdollControls Positive()
+    {
+        if (!HasNegative) return this;
+        var result = CopyFor(Generator);
+        var f = Fractions;
+        if (f.Rigid < 0) result.Rigid = null;
+        if (f.BlendDuration < 0) result.BlendDuration = null;
+        if (f.Powered < 0) result.Powered = null;
+        if (f.WorldFromModel < 0) result.WorldFromModel = null;
+        if (f.Keyframed < 0) result.Keyframed = null;
+        result.fractions = new(Math.Max(f.Rigid, 0), Math.Max(f.BlendDuration, 0), Math.Max(f.Powered, 0),
+            Math.Max(f.WorldFromModel, 0), Math.Max(f.Keyframed, 0), f.Targets);
+        return result;
+    }
+
     /// <summary>AE 59952 with distinct children. Pass the curved destination
     /// weight, and null for a child without control writers. Does not mutate
     /// either child. ReplacedSourcePose refers to this effect only.</summary>
@@ -13,6 +31,8 @@ public sealed partial class RagdollControls
     {
         if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weight));
         if (from == null && to == null) return null;
+        from = from?.Positive();
+        to = to?.Positive();
         var a = from?.Fractions ?? default;
         var b = to?.Fractions ?? default;
         // B29C99–B29D07. Only track 6 is cleared, not its associated mode.
@@ -27,7 +47,7 @@ public sealed partial class RagdollControls
     }
 
     internal static RagdollControls? Combine((ModifierTracks Tracks, float Weight)[] children, float scale,
-        bool replace = false, (ModifierTracks Tracks, float Weight)[]? normal = null)
+        bool replace = false, (ModifierTracks Tracks, float Weight)[]? normal = null, float gain = 1)
     {
         int n = -1;
         ModelMode? mode = null;
@@ -66,7 +86,7 @@ public sealed partial class RagdollControls
             if (normal != null)
                 foreach (var (tracks, w) in children.AsSpan(1))
                     if (tracks.Drives is { } d && field(d) is float x)
-                        lane.Add(x, w, true);
+                        lane.Add(x, w, w > 0);
             return lane.Value;
         }
 
@@ -74,7 +94,7 @@ public sealed partial class RagdollControls
         // zero denominator skips the *data pointer increment* too. Thus
         // the nonzero weights divide consecutive slots, even across holes.
         T?[]? Palette<T>(Func<RagdollControls, T?[]?> select, Func<RagdollControls, bool> isExpanded,
-            out bool expanded, Func<MixField<T>, T> create)
+            float fraction, out bool expanded, Func<MixField<T>, T> create)
             where T : class
         {
             Span<float> sums = stackalloc float[n];
@@ -83,6 +103,7 @@ public sealed partial class RagdollControls
             assigned.Clear();
             bool any = false;
             expanded = false;
+            if (fraction == 0) return null;
             foreach (var (tracks, w) in children)
             {
                 if (w == 0 || tracks.Drives is not { } d || select(d) is not { } palette) continue;
@@ -105,7 +126,7 @@ public sealed partial class RagdollControls
             for (int i = 0; i < n; i++)
             {
                 while (cursor < n && sums[cursor] == 0) cursor++;
-                float inverse = normal == null && cursor < n ? 1 / sums[cursor++] : 1;
+                float inverse = normal == null && cursor < n ? 1 / sums[cursor++] : fraction > 0 ? gain : 1;
                 if (!assigned[i]) continue;
                 result[i] = create(field =>
                 {
@@ -122,21 +143,21 @@ public sealed partial class RagdollControls
             fractions = new(sum.Rigid * scale, sum.BlendDuration * scale, sum.Powered * scale,
                 sum.WorldFromModel * scale, sum.Keyframed * scale, sum.Targets * scale),
             ReplacedSourcePose = replace,
-            Rigid = Palette<RigidDrive>(d => d.Rigid, d => d.rigidExpanded, out bool rigidMap, mix => new(
+            Rigid = Palette<RigidDrive>(d => d.Rigid, d => d.rigidExpanded, sum.Rigid, out bool rigidMap, mix => new(
                 mix(x => x.HierarchyGain), mix(x => x.VelocityDamping), mix(x => x.AccelerationGain),
                 mix(x => x.VelocityGain), mix(x => x.PositionGain), mix(x => x.PositionMaxLinearVelocity),
                 mix(x => x.PositionMaxAngularVelocity), mix(x => x.SnapGain), mix(x => x.SnapMaxLinearVelocity),
                 mix(x => x.SnapMaxAngularVelocity), mix(x => x.SnapMaxLinearDistance),
                 mix(x => x.SnapMaxAngularDistance), mix(x => x.DurationToBlend))),
             rigidExpanded = rigidMap,
-            BlendDuration = sum.BlendDuration > 0 ? Scalar(d => d.BlendDuration) : null,
-            Powered = Palette<PoweredDrive>(d => d.Powered, d => d.poweredExpanded, out bool poweredMap, mix => new(
+            BlendDuration = sum.BlendDuration != 0 ? Scalar(d => d.BlendDuration) * (sum.BlendDuration > 0 ? gain : 1) : null,
+            Powered = Palette<PoweredDrive>(d => d.Powered, d => d.poweredExpanded, sum.Powered, out bool poweredMap, mix => new(
                 mix(x => x.MaxForce), mix(x => x.Tau), mix(x => x.Damping),
                 mix(x => x.ProportionalRecoveryVelocity), mix(x => x.ConstantRecoveryVelocity))),
             poweredExpanded = poweredMap,
-            WorldFromModel = sum.WorldFromModel > 0 ? mode : null,
-            Keyframed = sum.Keyframed > 0 ? Enumerable.Range(0, n)
-                .Select(i => Scalar(d => d.Keyframed?[i])).ToArray() : null,
+            WorldFromModel = sum.WorldFromModel != 0 ? mode : null,
+            Keyframed = sum.Keyframed != 0 ? Enumerable.Range(0, n)
+                .Select(i => Scalar(d => d.Keyframed?[i]) * (sum.Keyframed > 0 ? gain : 1)).ToArray() : null,
             Targets = sum.Targets > 0 ? Sparse(targets, targetWeight) : null
         };
     }
