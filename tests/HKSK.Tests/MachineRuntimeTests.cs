@@ -52,6 +52,32 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ActorForceBypassesTheEnableBitButNotTheManagerLookup()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("Speed", 0));
+        MachinePlayer player = new(Machine(), words, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        GraphManager manager = new(new GraphBinding(player, []));
+        var getter = new ActorGraphWords(words.Space, 1);
+        var channels = manager.BindActorChannels(getter, 2);
+        ActorChannelInput input = new(new(default, 10, default), 0, .1f);
+        GraphInput normal = new(new(.03125f, null, 0));
+        GraphInput forced = new(normal.Frame with { Force = true });
+        Assert.Null(manager.StepActor(false, true, channels, input, 0, [normal]));
+        Assert.Null(manager.StepActor(true, false, channels, input, 0, [forced]));
+        Assert.Equal(0, channels.History.Speed);
+        Assert.Equal(0, getter.Read("Speed"));
+        var first = manager.StepActor(false, true, channels, input, 0, [forced])!;
+        Assert.Equal([97], first.Channels.Actions);
+        Assert.Equal(BitConverter.SingleToInt32Bits(5), getter.Read("Speed"));
+        Assert.Equal(.03125f, first.Graphs.Publications[0].Update);
+    }
+
+    [Fact]
     public void ActorChannelRegistrationUsesBothProjectsButOnlyTheAttachedGetterForSeeds()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

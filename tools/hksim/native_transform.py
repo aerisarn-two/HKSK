@@ -7,7 +7,7 @@ from native_movement import bits
 from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native, publish=False, managed=False, selection=False, embedded=False):
+def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -148,7 +148,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             put(strings+0x578, "Q", strings+0x680)
             put(strings+0x670, "I", 0x7fff)
             u.mem_write(strings+0x680, b"bIsSynced\0")
-            hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b61c0, end=base+0x6b61c0))
+            if not feedback:
+                hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b61c0, end=base+0x6b61c0))
         for i in range(0, 252, 9 if managed else 1):
             if managed:
                 from native_pump import schedule as graph_schedule
@@ -158,6 +159,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                     config.update(references=references(4+i % 12), carry=i % 4 < 2,
                                   loop=i % 4 in (1, 2))
                     put(graph, "QI4xI", graph+64, 1, 0)
+                    if feedback:
+                        config.update(feedback=(middle, high, strings), seed=i//9, carry=True)
                 schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
@@ -189,11 +192,15 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                     delivered.clear()
                     sources = config["sources"] = (step//2+i) % 4
                     row = next(schedule)
-                    assert delivered == [(0x1850010+0x10000*k, row["events"][k])
-                                         for k in range(2) if sources & (1 << k)]
+                    assert delivered == [(0x1850010+0x10000*k, event)
+                                         for k, event in enumerate(row["events"]) if sources & (1 << k)]
                     extra = dict(sources=sources, inputs=row["inputs"], selected=row["selected"],
                                  mask=row["mask"], updates=row["updates"])
-                    if embedded:
+                    if feedback:
+                        extra.update(feedback=row["feedback"], muted=row["muted"])
+                        if step == 0:
+                            extra.update(references=config["references"], attached=i % 2)
+                    elif embedded:
                         if step == 0:
                             # Attach the real getter to one live wrapper. Name
                             # table and word addresses persist across graph jobs.
@@ -231,7 +238,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                 u.reg_write(x.UC_X86_REG_XMM1, bits(dt))
                 u.emu_start(base+0x67c380, base+0x67d142, count=50000)
                 assert u.reg_read(x.UC_X86_REG_RIP) == base+0x67d142
-                assert queries == [base+0x6b61c0 if embedded else stubs+1]
+                if not feedback:
+                    assert queries == [base+0x6b61c0 if embedded else stubs+1]
                 assert u.reg_read(x.UC_X86_REG_RCX) == actor
                 yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
                            veto=veto, state=state, before=before, previous=previous, events=events,

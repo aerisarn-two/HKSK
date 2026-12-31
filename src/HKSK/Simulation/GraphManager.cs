@@ -17,6 +17,8 @@ public readonly record struct AnimationDelivery(int Recipient, string Name, stri
 public sealed record ManagerFrame(MachineFrame?[] Updates, AnimationDelivery[] Deliveries,
     GraphPublication[] Publications);
 
+public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs);
+
 /// <summary>BC0680 with independent direct-clip machines, full bone counts,
 /// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
@@ -36,6 +38,21 @@ public sealed class GraphManager
     /// by default. The attached actor getter supplies initial samples.</summary>
     public ActorChannels BindActorChannels(ActorGraphWords? attached, float actorScale,
         IEnumerable<string>? offered = null) => ActorChannels.Bind(graphs, attached, actorScale, offered);
+
+    /// <summary>553FC0 for the Actor graph holder. Force bypasses Actor
+    /// +204 bit 8, not the middle-process +1A8 manager lookup. A skipped
+    /// call returns null without sampling channels or advancing cadence.</summary>
+    public ActorGraphFrame? StepActor(bool enabled, bool hasManager, ActorChannels channels,
+        ActorChannelInput input, int selected, GraphInput[] inputs,
+        IReadOnlySet<string>? suppressed = null, Action? afterChannels = null)
+    {
+        if (inputs.Length != graphs.Length ||
+            inputs.Any(i => i.Frame.Force != inputs[0].Frame.Force || i.Frame.Delta != inputs[0].Frame.Delta))
+            throw new ArgumentException("Expected a common actor update delta and force flag.");
+        if ((!enabled && !inputs[0].Frame.Force) || !hasManager) return null;
+        var sample = channels.Sample(input, suppressed);
+        return new(sample, StepWithChannels(selected, sample.Channels, afterChannels, inputs));
+    }
 
     /// <summary>A selected index outside the array collects no animation
     /// events. Transform publication still runs for every wrapper.</summary>

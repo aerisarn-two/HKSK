@@ -119,8 +119,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
-    probe = None
+    probe = feedback = None
     try:
+        if "feedback" in config:
+            from native_feedback import Feedback
+            feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
         if "channels" in config:
             from native_channels import ChannelProbe
             probe = ChannelProbe(native, scratch+0x38000, manager, wrappers, frame, config["channels"])
@@ -151,7 +154,16 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             put(frame, "f", dt)
             if probe:
                 probe.prepare(step)
-            native.call(0xbc0680, manager, frame, limit=600000)
+            extra = {}
+            if feedback:
+                extra["feedback"] = feedback.run(step)
+                if not extra["feedback"]["ran"]:
+                    assert not (trace or events or updates or jobs_seen or sent)
+                    yield dict(**extra, selected=selected, mask=mask, muted=muted, inputs=inputs,
+                               events=[], updates=[])
+                    continue
+            else:
+                native.call(0xbc0680, manager, frame, limit=600000)
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2 and len(steps) == len(updates)
@@ -160,7 +172,6 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 yield probe.snapshot(updates)
                 continue
-            extra = {}
             if "references" in config:
                 extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
             yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
@@ -168,6 +179,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
     finally:
+        if feedback:
+            feedback.close()
         if probe:
             probe.close()
         for hook in hooks:

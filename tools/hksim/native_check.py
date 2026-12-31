@@ -64,6 +64,8 @@ class Native:
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191c0d0, 1, 0x6b1ab0),
                                             ("Actor", 0x191bec0, 2, 0x6b60b0),
+                                            ("Actor", 0x191bec0, 14, 0x6b1160),
+                                            ("BShkbAnimationGraph", 0x1a07d78, 1, 0xbd3660),
                                             ("Actor", 0x191bec0, 16, 0x6b6280),
                                             ("Actor", 0x191bec0, 18, 0x6b61c0),
                                             ("Actor", 0x191c018, 6, 0x6b5500),
@@ -445,6 +447,8 @@ class Native:
                            (0xbc0797, 0xbcf570), (0xbc0805, 0xbcedb0), (0xbc088f, 0xbcf360),
                            (0xbc0732, 0xbc21e0), (0xbcf5ef, 0xce25f0), (0x6c08b3, 0x7c6a10),
                            (0xbc0b5a, 0xbc22d0), (0xbc2314, 0xbc3680), (0xbc2366, 0xbcfa30),
+                           (0x554013, 0xbc0680), (0x74c007, 0x553fc0),
+                           (0x6b1db4, 0x6b7c40), (0x6b7cdc, 0x555f30),
                            (0xbc250d, 0xce0a20), (0x7c6b21, 0x2e6f30), (0x7c6cf0, 0x1544f0),
                            (0x6c0903, 0x7c6b50), (0x6c07c3, 0x7c6b70), (0x6c0863, 0x7c6ba0),
                            (0x6c0723, 0x7c6d60), (0x6c09a3, 0x7c6be0), (0x6c0813, 0x7c6d20),
@@ -514,7 +518,7 @@ class Native:
                        (0x1824000, 0x1825000), (0x182d000, 0x182e000), (0x20cc000, 0x20cd000),
                        (0x20a7000, 0x20a8000),
                        (0x6b6000, 0x6b7000), (0xbd2000, 0xbd4000),
-                       (0x689000, 0x68a000), (0x553000, 0x554000), (0x555000, 0x556000),
+                       (0x689000, 0x68a000), (0x553000, 0x556000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
                        (0x154000, 0x155000), (0x3275000, 0x3276000), (0x1804000, 0x1805000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
@@ -601,7 +605,7 @@ class Native:
                        (0x31e0000, 0x31e1000), (0x20c2000, 0x20c3000),
                        (0xbf5000, 0xbf7000), (0xbfd000, 0xbfe000), (0x325b000, 0x325c000),
                        (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
-                       (0x1a08000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
+                       (0x1a07000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
                        (0xae6000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
                        (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
@@ -846,6 +850,7 @@ def collect(native, args, output):
     result["embeddedManager"] = list(embedded(native))
     result["managedActors"] = list(synced(native, managed=True))
     result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
+    result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))
     result["selection"] = list(synced(native, selection=True))
     from native_channels import channels
     result["channels"] = list(channels(native))

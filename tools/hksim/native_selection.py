@@ -5,6 +5,18 @@ from unicorn import x86_const as x
 from native_movement import bits
 
 
+def install_mover(native, actor, mover, arbiter, handler, stub):
+    """NPC controller with a supplied handler and the real zero-agent arbiter."""
+    put = native.movement.put
+    put(actor+0x150, "Q", mover)
+    put(mover, "QI", native.base+0x192f0e8, 1)
+    put(mover+0x18, "Q8xI", mover+0x80, 2)
+    put(mover+0x80, "QQ", handler+1, arbiter+1)
+    put(arbiter, "Q", native.base+0x1ac97f0)
+    put(handler, "Q", handler+8)
+    put(handler+0x48, "Q", stub)
+
+
 def routes(native, actor, process, middle, high, controller, strings):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1850000
@@ -26,14 +38,8 @@ def routes(native, actor, process, middle, high, controller, strings):
     u.mem_write(stub+16, b"\xb8\x03\0\0\0\xc3")
     u.mem_write(stub, b"\xc3")
     put(actor+0x38, "Q", base+0x191bec0)
-    put(actor+0x150, "Q", mover)
     put(manager+8, "I", 17)
-    put(mover, "QI", base+0x192f0e8, 1)
-    put(mover+0x18, "Q8xI", mover+0x80, 2)
-    put(mover+0x80, "QQ", handler+1, arbiter+1)
-    put(arbiter, "Q", base+0x1ac97f0)
-    put(handler, "Q", handler+8)
-    put(handler+0x48, "Q", stub)
+    install_mover(native, actor, mover, arbiter, handler, stub)
     put(wrapper+0x200, "QQ", project, graph)
     put(graph+0xd8, "Q", words)
     put(graph+0x12c, "B", 1)

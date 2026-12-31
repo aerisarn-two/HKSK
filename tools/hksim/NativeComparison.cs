@@ -3993,10 +3993,10 @@ internal static class NativeComparison
         }
     }
 
-    private static GraphInput ManagerInput(JsonElement row, int i)
+    private static GraphInput ManagerInput(JsonElement row, int i, bool force = false)
     {
         var world = row.GetProperty("inputs")[i];
-        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80),
+        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force),
             world.ValueKind == JsonValueKind.Null ? null : Read(world),
             (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
             row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
@@ -4322,6 +4322,94 @@ internal static class NativeComparison
             Match("67CE22 selected angles", "finalTilt", last.Tilt.X, last.Tilt.Y);
             var move = last.Displacement;
             Match("67D142 selected displacement", "displacement", move.X, move.Y, move.Z);
+            index++;
+        }
+    }
+
+    private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
+        GraphManager manager = null!;
+        ActorChannels channels = null!;
+        ActorGraphWords getter = null!;
+        Variables[] words = [];
+        VariableSpace attached = null!;
+        SyncedResult last = default;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var f = row.GetProperty("feedback");
+            bool Flag(string key) => f.GetProperty(key).GetBoolean();
+            float[] Read(string key) => row.GetProperty(key).Deserialize<float[]>()!;
+            var angles = new Vector3(Read("angles"));
+            var tilt = new Vector2(Read("tilt"));
+            var p = Read("previous");
+            MovementCommand previous = new(new(p), p[6], new(p[3], p[4], p[5]));
+            var a = Read("before");
+            SyncedMotion motion = new(new(a), new(a[3], a[4], a[5]));
+            float scale = f.GetProperty("scale").GetInt32() * .01f;
+            if (row.GetProperty("start").GetBoolean())
+            {
+                words = Enumerable.Range(0, 2).Select(_ => Variables.Of(names.Concat(["bIsSynced", "bSpeedSynced"])
+                    .Select(n => (n, 0f)).ToArray())).ToArray();
+                attached = words[row.GetProperty("attached").GetInt32()].Space;
+                getter = new(attached, f.GetProperty("capacity").GetInt32());
+                manager = new(words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v), [])).ToArray());
+                channels = new(scale, registered: names);
+            }
+            else if (angles != last.Angles || tilt != last.Tilt || previous != last.Process || motion != last.Next)
+                throw new InvalidDataException($"Discontinuous actor feedback at {index}.");
+            int state = row.GetProperty("state").GetInt32();
+            NpcMovementState npc = new(state >> 14 & 15, state >> 18 & 7, state >> 21 & 15, state >> 25 & 7);
+            bool noSim = row.GetProperty("noSim").GetBoolean(), blocked = row.GetProperty("blocked").GetBoolean();
+            bool force = Flag("force");
+            float dt = row.GetProperty("dt").GetSingle();
+            attached.Set("bIsSynced", Flag("active") ? 1 : 0);
+            attached.Set("bSpeedSynced", Flag("speedSync") ? 1 : 0);
+            var result = manager.StepActor(Flag("enabled"), Flag("available"), channels,
+                new(previous, 0, dt, Freeze: Flag("frozen")), row.GetProperty("selected").GetInt32(),
+                [ManagerInput(row, 0, force), ManagerInput(row, 1, force)]);
+            var updates = result?.Graphs.Publications.Where(g => g.Update.HasValue).Select(g => g.Update!.Value) ?? [];
+            if ((result != null) != Flag("ran") || !updates.SequenceEqual(Read("updates")) ||
+                !(result?.Channels.Actions ?? []).SequenceEqual(f.GetProperty("actions").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Actor gate, updates or actions at {index}.");
+            foreach (var v in words)
+                for (int j = 0; j < names.Length; j++)
+                    check("553FC0 feedback words", v.Word(j), f.GetProperty("values")[j].GetInt32(), 0);
+            if (result != null)
+            {
+                int mask = row.GetProperty("sources").GetInt32();
+                motion = motion.Receive(result.Graphs, [(mask & 1) != 0, (mask & 2) != 0], angles, npc, noSim, blocked);
+            }
+            List<float> observed = [];
+            MovementCommand Mover(float speed)
+            {
+                observed.Add(speed);
+                var c = f.GetProperty("command").Deserialize<float[]>()!;
+                return new(new(c), c[3], new(c[4], c[5], c[6]));
+            }
+            var selected = NpcMovement.Step(dt, angles, tilt, previous, motion, getter, Flag("available"), scale,
+                Mover, npc, blocked, row.GetProperty("veto").GetBoolean());
+            last = selected.Output;
+            var expected = f.GetProperty("observed").Deserialize<float[]>()!;
+            if (!observed.SequenceEqual(expected) || row.GetProperty("flags").GetInt32() != (noSim ? 1 << 17 : 0))
+                throw new InvalidDataException($"Feedback mover or flags at {index}.");
+            if (observed.Count != 0) check("67C631 feedback mover", observed[0], expected[0], 0);
+            void Match(string key, params float[] actual)
+            {
+                var values = Read(key);
+                if (!actual.SequenceEqual(values)) throw new InvalidDataException($"Feedback {key} at {index}.");
+                for (int j = 0; j < actual.Length; j++) check("67D142 feedback actor", actual[j], values[j], 0);
+            }
+            var d = last.Process.Direction;
+            var w = last.Process.AngularRate;
+            var t = last.Next.Translation;
+            var r = last.Next.Rotation;
+            Match("stored", t.X, t.Y, t.Z, r.X, r.Y, r.Z);
+            Match("process", d.X, d.Y, d.Z, w.X, w.Y, w.Z, last.Process.Speed);
+            Match("final", last.Angles.X, last.Angles.Y, last.Angles.Z);
+            Match("finalTilt", last.Tilt.X, last.Tilt.Y);
+            Match("displacement", last.Displacement.X, last.Displacement.Y, last.Displacement.Z);
             index++;
         }
     }
@@ -6073,6 +6161,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("published"), Check);
         SyncedCases(data.GetProperty("managedActors"), Check);
         SyncedCases(data.GetProperty("embeddedActors"), Check);
+        FeedbackCases(data.GetProperty("feedback"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
         ChannelBindingCases(data.GetProperty("channelBindings"), Check);
@@ -6453,7 +6542,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 637 : 615) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 640 : 618) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

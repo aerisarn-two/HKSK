@@ -1761,7 +1761,21 @@ process `MovementCommand`, target speed and actor inputs, including resolved
 weapon data and actor values. `TimeDelta` uses the global timer and NPC
 multiplier, independently of the wrapper's predicted update delta.
 
-Pass `frame.Channels` to `GraphManager.StepWithChannels` **every frame**.
+`GraphManager.StepActor` executes the graph-holder gate before sampling.
+`553FC0` checks Actor `+204` bit 8 through `6B1160` unless `Force` is set.
+Both paths require a manager at middle-process `+1A8`. A null result skips
+sampling, scheduling and publication altogether. The attached `+1B0` getter
+can still read the last graph values, and `NpcMovement.Step` can still run.
+
+The [feedback fixture](native_feedback.py) alternates this graph call and
+`67C380` on the same actor. Deliver `result.Graphs` to `SyncedMotion.Receive`
+when the graph ran, then feed the selected `Output.Process` to the next
+`ActorChannelInput`. It uses live slots in two wrappers, a supplied handler,
+the native zero-agent registry and externally set synchronization flags.
+This tests that particular call order; outer frame scheduling is separate.
+
+For callers sampling directly, pass `frame.Channels` to
+`GraphManager.StepWithChannels` on **every manager call**.
 `BCF570` copies the raw 32-bit words by name into each project's exposed
 variables. Missing names are skipped. The optional `afterChannels` callback
 runs once after all copies and before any wrapper schedules an update.
@@ -2630,6 +2644,7 @@ when `/tmp` is a RAM filesystem.
 | `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
 | `BC0732`, `BC0743`, `6F3110`, `BCF570`, `BC07B1` | 480 manager frames, 708 updates, 5,760 channel samples, 570 queued actions and 24,960 graph words before/after the callback, all exact. |
 | `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |
+| `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,641 ordered actions. 13,440 graph words, 684 mover speed inputs and 23,520 actor components exact. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
