@@ -1,0 +1,11 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "falmerbehavior.hkx",
+  "machine": "RootBehavior",
+  "initial": "Falmer_Base_Behavior",
+  "events": { "3": ["idleSleepPodEnterInstant"] },
+  "frames": 24,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

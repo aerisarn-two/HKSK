@@ -244,6 +244,8 @@ public sealed class MotionPlayer
     internal GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
     internal bool HasMachines => layers.Exists(l => l.Machine != null);
+    internal bool IsActive(hkbStateMachine machine) =>
+        layers.Exists(l => ReferenceEquals(l.Machine?.Saved, machine));
     internal bool PendingChildren => layers.Exists(l => l.Machine?.PendingRebuild == true);
     internal NestedState? NestedState
     {

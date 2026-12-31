@@ -163,8 +163,20 @@ is the ID received by the child. REAL bindings use the owning file's index
 into the common variable space. External inputs use the calling file's names.
 Nested state IDs and source guards may name states in a referenced root,
 including through a modifier wrapper in the calling file.
-This does not cover cross-file VECTOR4 storage, global wildcard routing or
+This does not cover cross-file VECTOR4 storage, arbitrary global routing or
 references in arbitrary blender arms.
+
+An event can also enter a dormant direct child, including a wrapped
+reference. [falmer-global-pod.json](cases/falmer-global-pod.json) on
+`meshes/actors/falmer/falmerproject.hkx` starts in `MTIdle`.
+`idleSleepPodEnterInstant` on step 3 reaches the active machines first.
+The global wildcard on inactive `PodBehavior` then takes `RootBehavior`
+to state 9 and selects child state 8 (array index 0). Row 4 plays
+`PodExitIdle.HKX` and publishes `bAnimationDriven = 1`.
+
+The verified dormant route is one level deep, one winning owner, with
+unconditional flags `0x500` or `0xd00`, no pending parent transition and
+a cut or fixed blend. An already active owner needs the local wildcard bit.
 
 For `meshes/actors/goat/goatproject.hkx`, [goat-linked-idle.json](cases/goat-linked-idle.json)
 starts `StandingIdleBehavior` in `quadrupedbehavior.hkx`. Its `NonCombatIdle_BFR`
@@ -1802,7 +1814,7 @@ leaves with echoes, while a synchronized cyclic root keeps playing.
 the subtree with current inputs and seeks the new synchronized membership.
 Inspect `machine.controls`, including for nested machines.
 
-Full graph scheduling, global event routing, interrupting a shared effect
+Full graph scheduling, general global event routing, interrupting a shared effect
 before its first update, returning to a direct clip in a live multi-generator chain,
 sparse tracks, controller response, scene IK and collision still
 require separate verification.

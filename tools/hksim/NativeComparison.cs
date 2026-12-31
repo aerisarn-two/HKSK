@@ -727,6 +727,20 @@ internal static class NativeComparison
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
                     trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                if (hierarchy.TryGetProperty("wild", out var wild))
+                {
+                    graph.m_wildcardTransitions = new() { m_transitions =
+                        [new() { m_eventId = 47, m_toStateId = 2, m_flags = 0x500 }] };
+                    graph.m_states[0].m_transitions!.m_transitions[0].m_priority = wild.GetProperty("parent").GetInt16();
+                    child.m_wildcardTransitions = new()
+                    {
+                        m_transitions = wild.GetProperty("edges").EnumerateArray().Select(e => new hkbStateMachineTransitionInfo
+                        {
+                            m_eventId = e[0].GetInt32(), m_toStateId = e[1].GetInt32(), m_priority = e[2].GetInt16(),
+                            m_flags = e[3].GetInt16(), m_transition = wild.GetProperty("fade").GetBoolean() ? Effect(3) : null
+                        }).ToArray()
+                    };
+                }
                 if (outputWords)
                 {
                     variables = Variables.Of(new hkbBehaviorGraph
@@ -1025,7 +1039,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
+                    check(hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
+                        links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
                         siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
                         hierarchy.TryGetProperty("depth", out _) ? "58510 wrapped machine arm" :
@@ -3978,7 +3993,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 415 : 393) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 416 : 394) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

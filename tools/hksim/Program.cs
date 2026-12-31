@@ -243,7 +243,7 @@ try
         excluded = new[] { savedBlender != null ? "parent graph, external variable producers and event consumers" :
             live != null ? "parent graph, variable binding and event consumers" :
             machine == null ? "graph scheduling and event acceptance" :
-            "other machines, other modifiers, external event pumps and global wildcards", "controller and collisions",
+            "other machines, other modifiers, external event pumps and global routes beyond direct children", "controller and collisions",
             "scene IK and terrain", "AI and packages" },
         assumptions = new List<string>()
     };

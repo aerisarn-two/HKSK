@@ -28,6 +28,31 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void DormantGlobalWinnerForcesEntryOnlyOnceAndKeepsItsOwnEffectOnATie()
+    {
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
+        var child = Machine(new Edge { m_eventId = 2, m_toStateId = 2 });
+        root.m_states[1].m_generator = child;
+        child.m_wildcardTransitions = new()
+        {
+            m_transitions = [
+                new() { m_eventId = 7, m_toStateId = 1, m_priority = -1, m_flags = 0x500 },
+                new() { m_eventId = 7, m_toStateId = 0, m_flags = 0x500 },
+                new() { m_eventId = 7, m_toStateId = 2, m_flags = 0x500 }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), g => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse);
+        var entry = player.Step(.0625f, [7]);
+        Assert.Equal(0, Assert.Single(entry.NestedLifetimes).EntryIndex);
+        Assert.Equal(0, player.Runtime.ActiveCount);
+        player.Step(.0625f, [2, 7]);
+        Assert.Equal(2, player.Nested!.Id);
+    }
+
+    [Fact]
     public void CueChangesStateBeforePublishingTheNextMachineOutput()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });

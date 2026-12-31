@@ -10,7 +10,7 @@ CHILD = 0x134010
 GRAND = 0x135610
 
 
-def build_table(native, graph, deep, siblings):
+def build_table(native, graph, deep, siblings, assign_ids=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -23,10 +23,18 @@ def build_table(native, graph, deep, siblings):
     u.mem_write(registry + 80, b"\xc3")
     def lookup(u, address, size, data):
         table, = struct.unpack("<Q", u.mem_read(u.reg_read(x.UC_X86_REG_RDX), 8))
-        u.reg_write(x.UC_X86_REG_RAX, native.base + 0x3260380 if table == native.base + 0x19e37f0 else 0)
+        if table == native.base + 0x19e37f0:
+            result = native.base + 0x3260380
+        elif table == native.base + 0x19c09f0:
+            result = native.base + 0x325bc70
+        else:
+            result = 0
+        u.reg_write(x.UC_X86_REG_RAX, result)
     hook = u.hook_add(UC_HOOK_CODE, lookup, begin=registry+80, end=registry+80)
     try:
         native.call(0xace720, graph)
+        if assign_ids:
+            native.call(0xace8e0, graph)
     finally:
         u.hook_del(hook)
         u.mem_write(pointer, old)
@@ -52,7 +60,7 @@ class Probe:
         self.nodes = [SM, CHILD, GRAND] if deep else [SM, CHILD]
         self.pending = {}
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
-                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339, 0xaf8d6a)]
+                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339, 0xaf8d6a, 0xad022d)]
 
     def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
@@ -61,6 +69,10 @@ class Probe:
 
     def observe(self, u, address, size, data):
         rva = address - self.native.base
+        if rva == 0xad022d:
+            level = self.nodes.index(u.reg_read(x.UC_X86_REG_RDI))
+            self.pending[level] = u.reg_read(x.UC_X86_REG_EAX)
+            return
         if rva == 0xaf7339:
             level = self.nodes.index(u.reg_read(x.UC_X86_REG_RSI))
             self.pending[level] = u.reg_read(x.UC_X86_REG_EAX)
@@ -266,7 +278,21 @@ def install(native, graph, states, spec):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
-    build_table(native, graph, deep, bool(sibling))
+    if "wild" in spec:
+        wild = spec["wild"]
+        for j, node in enumerate((SM, CHILD)):
+            table = 0x139000 + 0x100*j
+            entries = wild["edges"] if j else [(47, 2, 0, 0x500)]
+            put(node+160, "Q", table)
+            put(table+16, "QII", table+32, len(entries), len(entries))
+            for k, (event, target, priority, flags) in enumerate(entries):
+                at = table+32+72*k
+                native.u.mem_write(at, bytes(72))
+                put(at+48, "4i2h", event, target, -1, -1, priority, flags)
+                if j and wild["fade"]:
+                    put(at+32, "Q", 0x13bf00)
+        put(0x139520+64, "h", wild["parent"])
+    build_table(native, graph, deep, bool(sibling), "wild" in spec)
     if "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     probe = Probe(native, modifier, deep or bool(sibling))
@@ -318,7 +344,7 @@ def reference(native, graph, child, ids, rates):
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None):
+             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None, wild=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
@@ -326,6 +352,8 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         spec["link"] = link
     if machine_words:
         spec["machineWords"] = machine_words
+    if wild:
+        spec["wild"] = wild
     shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
               for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
     flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
@@ -415,7 +443,51 @@ def output_vectors(native):
                        machine_words=dict(mode=mode, fields=layout))
 
 
+def global_links(native):
+    """AD08ED registers the child's event under its character-wide symbol."""
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for dt, style, wrapped, conflict, private in itertools.product(
+                (1/30, .1), range(4), (False, True), (False, True), (False, True)):
+            ids = list(range(100))
+            if private:
+                ids[48] = 100
+            else:
+                ids[48], ids[49] = 49, 48
+            seconds = .1875 if style else 0
+            wait = [[]]*(int(seconds/dt)+2)
+            wrapper = dict(single=True, bound=False, alarm=.125, event=40) if wrapped else None
+            sequence = [[], [48], [ids[48]], *wait, [4], *wait, [3], *wait, [1], *wait, [ids[48]], *wait]
+            edges = [(48, 32, 0, 0x500)]
+            if conflict:
+                edges.append((1, 32, 3, 0x500))
+            yield scenario(native, -1, -1, 4, seconds, 1, dt, sequence, False,
+                           wrapper=wrapper, markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                           wild=dict(edges=edges, parent=0, fade=style >= 2), link=ids)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
+
+
+def global_vectors(native):
+    """ACFE90 skips active owners. AD01B0 forces the dormant child's entry."""
+    for dt, style, priority, pair, local in itertools.product(
+            (1/30, .1), range(4), (-1, 0, 1), (False, True), (False, True)):
+        seconds = .1875 if style != 0 else 0
+        wait = [[]]*(int(seconds/dt)+2)
+        flags = 0xd00 if local else 0x500
+        edges = [(48, 32, 0, flags)]
+        if pair:
+            edges.append((48, 22, priority, flags))
+        sequence = [[], [47], [48], *wait, [48], *wait, [4], *wait, [3], *wait,
+                    [1], *wait, [48], *wait]
+        yield scenario(native, -1, -1, 4, seconds, 1, dt, sequence, False,
+                       markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                       wild=dict(edges=edges, parent=priority, fade=style >= 2))
+
+
 def vectors(native):
+    yield from global_vectors(native)
+    yield from global_links(native)
     yield from output_vectors(native)
     yield from linked_vectors(native)
     yield from fraction_vectors(native)

@@ -197,10 +197,10 @@ public sealed class MachineRuntime
         {
             if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 || edge.m_flags < 0 ||
                 Has(edge, FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
-                // AF548A accepts a local wildcard even if it is also
-                // registered globally. This runtime dispatches locally.
+                // AF548A requires the local bit. ACFF43 skips global
+                // delivery to an active machine, even on a fading branch.
                 (Has(edge, FLAG_IS_GLOBAL_WILDCARD) &&
-                    (array != machine.m_wildcardTransitions || !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
+                    (array != machine.m_wildcardTransitions || !allowNested && !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
                     ActiveGenerators.FirstMachine(BehaviorLinks.Generator(states[edge.m_toStateId].m_generator, links)) == null) ||
@@ -340,6 +340,42 @@ public sealed class MachineRuntime
         if (best[0].Ready) return Start(best[0]);
         pending.AddRange(best);
         return null;
+    }
+
+    // AD01B0 enters a dormant child by transitioning its live parent.
+    // AF4A70 looks for an effect by destination, not by triggering event.
+    internal Edge EnterGlobal(int target, Edge global)
+    {
+        if (active.Count != 0 || pending.Count != 0 || !states[target].m_enable ||
+            global.m_flags is not (0x500 or 0xd00) || global.m_condition != null)
+            throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
+        Candidate? Best(Candidate[] list, bool wildcard)
+        {
+            Candidate? winner = null;
+            foreach (var c in list)
+            {
+                var e = c.Edge;
+                if (e.m_toStateId != target || wildcard && !Has(e, FLAG_IS_LOCAL_WILDCARD) ||
+                    Has(e, FLAG_DISABLED)) continue;
+                if (e.m_condition != null || Has(e, FLAG_USE_TRIGGER_INTERVAL | FLAG_USE_INITIATE_INTERVAL |
+                    FLAG_FROM_NESTED_STATE_ID_IS_VALID))
+                    throw new NotSupportedException("Conditional parent effect selection on global entry.");
+                if (winner == null || e.m_priority > winner.Edge.m_priority) winner = c;
+            }
+            return winner;
+        }
+        var localEdge = Best(local[Current.m_stateId], false)?.Edge;
+        var any = Best(wild, true)?.Edge;
+        var best = any != null && (localEdge == null || any.m_priority > localEdge.m_priority) ? any : localEdge;
+        var effect = best != null && best.m_priority > global.m_priority ? best.m_transition : global.m_transition;
+        if (effect != null && (effect is not hkbBlendingTransitionEffect blend ||
+            !float.IsFinite(blend.m_duration) || blend.m_duration < 0 || effect.m_variableBindingSet?.m_bindings.Count > 0))
+            throw new NotSupportedException("Expected a fixed blending effect on global entry.");
+        return Start(new(new Edge
+        {
+            m_toStateId = target, m_toNestedStateId = global.m_toStateId, m_flags = (short)FLAG_TO_NESTED_STATE_ID_IS_VALID,
+            m_priority = global.m_priority, m_transition = effect, m_eventId = global.m_eventId
+        }, null));
     }
 
     private Edge Start(Candidate candidate)

@@ -101,6 +101,8 @@ public sealed class MachinePlayer
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
     private readonly hkbStateMachine root;
+    private sealed record GlobalEntry(int State, hkbStateMachine Child, hkbStateMachineTransitionInfo Edge);
+    private readonly Dictionary<int, List<GlobalEntry>> globalEntries = [];
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<MachineWrite> InitialMachineWrites { get; }
@@ -145,6 +147,29 @@ public sealed class MachinePlayer
             { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
+        // AD09B6 registers one winner per event per child. A tie keeps
+        // the first saved edge. This replay covers direct child machines.
+        foreach (var state in machine.m_states)
+        {
+            var child = ActiveGenerators.Unwrap(state.m_generator) switch
+            {
+                hkbStateMachine direct => direct,
+                hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
+                _ => null
+            };
+            if (child?.m_wildcardTransitions == null) continue;
+            foreach (var candidates in child.m_wildcardTransitions.m_transitions
+                .Where(e => e.m_eventId >= 0 && (e.m_flags & (short)TransitionFlags.FLAG_IS_GLOBAL_WILDCARD) != 0)
+                .GroupBy(e => e.m_eventId))
+            {
+                var scope = links?.Of(child);
+                if (scope != null && candidates.Key >= scope.Global.Length)
+                    throw new InvalidDataException($"Invalid global event {candidates.Key} on {child.m_name}.");
+                int id = scope?.Global[candidates.Key] ?? candidates.Key;
+                if (!globalEntries.TryGetValue(id, out var routes)) globalEntries.Add(id, routes = []);
+                routes.Add(new(state.m_stateId, child, candidates.MaxBy(e => e.m_priority)!));
+            }
+        }
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites, links: links);
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
@@ -350,6 +375,20 @@ public sealed class MachinePlayer
             int local = events.Local(id);
             bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
             var edge = local < 0 ? null : Runtime.Dispatch(local);
+            // ACFE04: a transition taken by a live record consumes the event
+            // before the graph considers inactive owners.
+            if (edge == null && received?.Transitioned != true && globalEntries.TryGetValue(id, out var routes))
+            {
+                GlobalEntry? selected = null;
+                foreach (var route in routes)
+                {
+                    if (player.IsActive(route.Child)) continue;
+                    if (selected != null)
+                        throw new NotSupportedException($"Competing transitions on global event {id}.");
+                    selected = route;
+                }
+                if (selected != null) edge = Runtime.EnterGlobal(selected.State, selected.Edge);
+            }
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received, SkippedRoot = local < 0 };
             Apply(edge);
             CommitChildren();

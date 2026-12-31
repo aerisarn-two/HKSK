@@ -53,6 +53,8 @@ public sealed class BehaviorLinks
     public int EventId(string name) => ids.GetValueOrDefault(name, -1);
     public string EventName(int id) => names[id];
     public hkbBehaviorGraph Owner(hkbGenerator node) => Of(node).File;
+    internal hkbStateMachine? ReferencedMachine(hkbBehaviorReferenceGenerator reference) =>
+        targets.GetValueOrDefault(reference)?.m_rootGenerator as hkbStateMachine;
     internal Scope Of(hkbGenerator node) => owners.TryGetValue(node, out var owner) ? owner :
         throw new InvalidDataException($"No behavior owner for {node.m_name}.");
 

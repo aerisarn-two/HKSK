@@ -462,6 +462,24 @@ generator around the reference. `ACE720` finds the referenced root,
 once. The parent wrapper's alarm is in the caller's event namespace.
 `linked_entries` verifies 160 forced entries and 5,218 ordered deliveries
 in 2,240 steps, including source guards, fractional seeks and sync.
+
+**Global wildcards.** `ACE720` builds the descriptor table and `ACE8E0`
+assigns node IDs and builds its machine lookup at +50h. `AD08ED` maps
+the owner's event ID. `AD0999` replaces a winner for the same machine
+and event only at strictly higher priority. `ACFE04` tests whether a
+local transition consumed the event before running `ACFE90`. `ACFF43`
+skips active owners; their local dispatch requires flag 0800h.
+`AD022D` stores the dormant target's state index, and `AD0362` asks the
+live parent to enter the state containing it. `AF4A70` can substitute a
+parent effect by destination regardless of the parent edge's event, but
+only at strictly higher priority. The forced entry survives substitution.
+
+`global_vectors` and `global_links` compare 160 schedules, 5,024 steps,
+10,331 ordered deliveries and 160 consumed indices. Coverage includes
+reordered and child-only event symbols, wrapped references, duplicate
+priorities, cuts, fades, synchronized clocks and local consumption. The
+player registers direct child machines of the replay root. Deeper dormant
+chains, competing owners, conditions and bound global effects remain open.
 Follow `Nested.Child` to inspect a grandchild and `Nested.Sibling` for
 an older branch of the same parent. `ACE720` builds a separate child
 descriptor for each parent state. During a fade both machines may
