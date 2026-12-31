@@ -74,6 +74,8 @@ public sealed class MachinePlayer
     private readonly RagdollInput? ragdoll;
     public IEnumerable<MatchState> Matches => player.Matches;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<MotionClip> live = [];
+    private readonly HashSet<MotionClip> updating = [];
     private readonly Queue<int> queue = [];
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
@@ -140,6 +142,7 @@ public sealed class MachinePlayer
             new(Tree(group, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = defaultEvents };
+        foreach (var clip in player.ActiveLeaves) Enter(clip);
         player.ActivationChanged = Activation;
         player.Seeked = (clip, seconds) => seeks.Add(new(clip.Name, seconds));
         player.CueRaised = cue =>
@@ -158,7 +161,20 @@ public sealed class MachinePlayer
         Runtime.Nested = player.DestinationMachine?.Runtime;
     }
 
-    private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
+    // Two state trees may name a common dormant arm. A simultaneous
+    // handoff needs one shared control, not a second clock at the start.
+    private void Enter(MotionClip clip)
+    {
+        if (updating.Contains(clip) || !live.Add(clip))
+            throw new NotSupportedException($"Shared active clip in a live graph: {clip.Name}.");
+    }
+
+    private void Activation(MotionClip clip, bool entering)
+    {
+        if (entering) Enter(clip);
+        else live.Remove(clip);
+        (entering ? activated : deactivated).Add(clip.Name);
+    }
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
         new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate, [root]);
@@ -375,11 +391,13 @@ public sealed class MachinePlayer
         var effectSteps = new float[Runtime.ActiveCount];
         List<ClipUpdate> updates = [];
         hkbStateMachineTransitionInfo? initiated = null;
+        updating.UnionWith(live);
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock, updateMachine: () =>
         {
             initiated = Runtime.Update(dt, effectSteps);
             EnqueueNotifications();
         });
+        updating.Clear();
         sharedClock = null;
         Apply(initiated);
         CommitChildren();

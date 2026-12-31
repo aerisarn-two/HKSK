@@ -108,7 +108,8 @@ public sealed class MotionPlayer
         public readonly NestedMachine? Nested = nested;
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
-        public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
+        public IEnumerable<MotionClip> ActiveClips => Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
+        public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
             SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start);
@@ -162,7 +163,7 @@ public sealed class MotionPlayer
     internal BlenderPlayer? DestinationTree => layers[^1].Tree;
     internal ClipClock? DestinationClock => layers[^1].Clock;
     private GraphClock PublishedClock => SourceClock(layers[^1], null);
-    internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);
+    internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
     internal bool HasMachines => layers.Exists(l => l.Machine != null);
     internal bool PendingChildren => layers.Exists(l => l.Machine?.PendingRebuild == true);
     internal NestedState? NestedState
@@ -324,7 +325,7 @@ public sealed class MotionPlayer
         }
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
-        l.Tree?.Clips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
+        l.Tree?.ActiveClips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
@@ -556,7 +557,7 @@ public sealed class MotionPlayer
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
-        if (tree.Rig != Rig || tree.Clips.Any(IsActive))
+        if (tree.Rig != Rig || tree.ActiveClips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
         if (tree.HasMachineArm && layers.Any(l => l.Tree?.HasMachineArm == true))
             throw new NotSupportedException("Expected one machine-bearing blender per level.");

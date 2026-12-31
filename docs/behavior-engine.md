@@ -419,6 +419,13 @@ wrapper, then through each intervening clock. During `ACBF23`, run the
 child and its wrappers before the next arm. Buffering every cue until
 the end of the blender update puts timer alarms in the wrong FIFO slots.
 
+Generator identity applies to the **active** graph. A dormant descriptor
+in a fading tree may name a subtree also referenced by the destination.
+Validate the new leaves when membership changes, including those still
+owned by the previous update's active list. A newly active shared leaf
+after a gap gets a fresh control. Reusing an already active control
+between trees requires different scheduling and is rejected.
+
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step

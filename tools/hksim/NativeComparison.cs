@@ -1057,7 +1057,8 @@ internal static class NativeComparison
                 else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested || bound)
                 {
-                    string label = controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
+                    string label = trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
+                        controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
                         : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
                     if (!nested && (!wrapped || selectors != null))
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
@@ -2479,7 +2480,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 290 : 280) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 293 : 283) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

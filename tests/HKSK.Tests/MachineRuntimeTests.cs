@@ -105,6 +105,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DormantSharedDescriptorDoesNotPermitTwoLiveControls()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1 } });
+        var words = Variables.Of(("a", 0f), ("b", 0f));
+        var shared = new hkbClipGenerator { m_name = "shared" };
+        for (int i = 0; i < 2; i++)
+            graph.m_states[i].m_generator = new hkbBlenderGenerator
+            {
+                m_flags = 16, m_indexOfSyncMasterChild = -1,
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "blendParameter", m_variableIndex = i, m_bitIndex = -1 }]
+                },
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = $"private{i}" } },
+                    new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = shared }
+                ]
+            };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Equal(["private1"], player.Step(.1f, [1]).Activated);
+        words.Set(1, .5f);
+        Assert.Equal(["shared"], player.Step(.1f, []).Activated);
+        words.Set(0, .5f);
+        Assert.Contains("shared", Assert.Throws<NotSupportedException>(() => player.Step(.1f, [])).Message);
+    }
+
+    [Fact]
     public void ControlledClipReversesAcrossRegularCuesWithoutCompletingOrAdvancingElapsed()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

@@ -451,7 +451,25 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     return dict(rows=rows)
 
 
+def dormant_vectors(native):
+    """Two live parents can reference the same dormant clip or group."""
+    for shared, owner, dt, mode, flags in itertools.product((2, -3), (0, 1, 2), (1/30, .1), (1, 2, 3), (16, 17)):
+        groups = [[1, shared], [3, shared]] + ([[2, 4]] if shared < 0 else [])
+        tree = dict(groups=groups, states=[0, -1, -2, 0], blendFlags=flags, initial=[0]*len(groups), dormant=True)
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))]
+        frames = []
+        for i in range(26):
+            # Retire the shared branch entirely for at least one update
+            # before re-entering it under the other descriptor.
+            a = .5 if 1 <= i < (10 if owner == 1 else 4) else 0
+            b = .75 if i >= (6 if owner == 2 else 13) else 0
+            frames.append(([1] if i in (1, 6) else [], dt, [a, b] + ([.25] if shared < 0 else [])))
+        yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18)], frames, [0, .125, .2, .25, .375],
+                          seconds=.25, mode=mode, sync=shapes, flags=[2 if flags == 17 else 0]*4, tree=tree)
+
+
 def tree_machine_vectors(native):
+    yield from dormant_vectors(native)
     layouts = [
         ([[1, 2]], [0, -1, 3, 0]),
         ([[0, 1], [2, 3]], [-1, -2, -1, -2]),

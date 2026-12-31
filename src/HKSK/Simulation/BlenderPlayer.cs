@@ -176,7 +176,9 @@ public sealed class BlenderPlayer
     internal GraphClock Sync => root.Sync;
     internal bool HasMachineArm => arm != null;
     internal NestedMachine? Machine => arm?.Live;
-    internal IEnumerable<MotionClip> Clips => (Machine?.Player.ActiveLeaves ?? []).Concat(leaves.Select(c => c.Clip));
+    internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
+    internal IEnumerable<MotionClip> ActiveClips => (Machine?.Player.ActiveLeaves ?? [])
+        .Concat(active.OfType<Leaf>().Select(c => c.Clip));
     internal IEnumerable<(string Clip, float Local)> ActiveClocks =>
         (Machine?.Player.ActiveClocks ?? []).Concat(active.OfType<Leaf>().Select(c => (c.Name, c.Clock.Local)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
