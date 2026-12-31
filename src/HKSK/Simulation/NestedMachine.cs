@@ -122,11 +122,11 @@ internal sealed class NestedMachine
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };
     }
 
-    internal Edge EnterGlobal(int target, ForcedEntry entry, Edge global)
+    internal Edge EnterGlobal(int target, ForcedEntry entry, Edge global, Variables owner)
     {
         if (pending != null || sharesDirectChild)
             throw new NotSupportedException("Global entry requires an idle, unshared ancestor.");
-        pending = Runtime.EnterGlobal(target, entry.State, global);
+        pending = Runtime.EnterGlobal(target, entry.State, global, owner);
         pendingBelow = entry.Child;
         Runtime.Nested = null;
         Drain(false);

@@ -240,8 +240,10 @@ disables the condition for local dispatch.
 
 Native comparisons cover one and two dormant levels along direct machine
 chains, including a reference, one dormant owner, flags `0x400`, `0x500`,
-`0xc00` or `0xd00`, no pending ancestor transition and a cut or fixed
-blend. An already active owner needs the local wildcard bit. Routes
+`0xc00`, `0xd00` or `0xf00`, no pending ancestor transition and a cut or
+blend. A same-file blend can bind `duration` and `toGeneratorStartTimeFraction`
+to REAL words. The live ancestor substitutes its own effect only at a
+strictly higher priority. An already active owner needs the local wildcard bit. Routes
 through arbitrary selector and blender arms remain outside this lookup.
 
 Two dormant direct siblings of the replay root can receive the same
@@ -253,7 +255,7 @@ change before the single rebuild. Surviving destinations activate newest
 first. A cut can discard an intermediate generator without activating
 it. Its forced entry survives until activation, unless another explicit
 entry replaces it. The comparison uses disjoint siblings, a direct clip
-source and fixed effects with zero start fractions.
+source and fixed or duration-bound effects with zero start fractions.
 
 For `meshes/actors/goat/goatproject.hkx`, [goat-linked-idle.json](cases/goat-linked-idle.json)
 starts `StandingIdleBehavior` in `quadrupedbehavior.hkx`. Its `NonCombatIdle_BFR`
@@ -1441,6 +1443,7 @@ when `/tmp` is a RAM filesystem.
 | `AD022D`, `AD0277`, `AD0362`, `AF8D6A` | [Dormant grandchildren](native_nested.py): 128 schedules, 4,424 steps, 14,157 ordered deliveries, 5,902 clocks, 6,408 clip deltas, 1,984 effect deltas, 800 lifecycle calls and 464 consumed indices exact. Includes 120 two-level global entries, active intermediate ancestors, reversed state arrays, private event IDs and second-pass clip cues. |
 | `AD0999`, `ACFF9D`, `ACFFB3` | [Conditional global entries](native_nested.py): 864 schedules, 22,464 exact steps and 50,366 ordered deliveries. The probe checks the context graph and reads the native condition result: 1,248 true and 864 false. Includes equal priorities, a lower-priority true condition, changing INT32 values, linked event IDs and two dormant levels. |
 | `ACFFDC`, `AD022D`, `AF7339`, `AF8D6A` | [Competing siblings](native_nested.py): 720 schedules, 22,320 exact steps, 74,716 deliveries, 1,152 condition decisions, 864 global index stores and 1,280 consumed indices. Both owners entered the routing path together 288 times: 96 cuts bypassed the first activation, 96 retained one fade and 96 retained two. Includes synchronized effects, 1,008 seeks and 28,968 published clocks. |
+| `AF4A70`, `ADBA30`, `B1C160` | [Bound global effects](native_nested.py): 120 schedules, 2,856 exact steps, 1,114 duration/remaining pairs, 452 start fractions, 312 seeks, 3,970 clocks and 9,602 deliveries. Includes two dormant levels, parent overrides, `0xf00` and 78 frames with simultaneous live timings. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

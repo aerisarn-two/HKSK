@@ -1203,16 +1203,17 @@ internal static class NativeComparison
                 if (durationInput)
                 {
                     var effects = player.Runtime.ActiveDurations.Zip(player.Runtime.ActiveRemaining).ToArray();
-                    if (effects.Length != row[14].GetArrayLength()) throw new InvalidDataException("Effect count.");
+                    var timings = row[row.GetArrayLength() - 2];
+                    if (effects.Length != timings.GetArrayLength()) throw new InvalidDataException($"Effect count at step {i}: native {row}, managed {effects.Length}.");
                     for (int j = 0; j < effects.Length; j++)
                     {
                         var (duration, remaining) = effects[j];
-                        check("B1B750 duration", duration, row[14][j][0].GetSingle(), 0);
-                        if (remaining != row[14][j][1].GetSingle())
+                        check(nested ? "AF4A70 global duration" : "B1B750 duration", duration, timings[j][0].GetSingle(), 0);
+                        if (remaining != timings[j][1].GetSingle())
                             throw new InvalidDataException($"Step {i} effect {j} mode {endMode} sync {sync}, frame {frame}: native {row}, managed remaining {remaining:R}.");
-                        check($"B1C160 remaining {endMode}", remaining, row[14][j][1].GetSingle(), 0);
+                        check($"B1C160 remaining {endMode}", remaining, timings[j][1].GetSingle(), 0);
                         if (effectFields.Contains(84))
-                            check("B1BF8D bound fraction", player.Runtime.ActiveStartFractions.ElementAt(j), row[14][j][2].GetSingle(), 0);
+                            check("B1BF8D bound fraction", player.Runtime.ActiveStartFractions.ElementAt(j), timings[j][2].GetSingle(), 0);
                     }
                 }
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
@@ -3593,6 +3594,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("deepGlobals"), rig, Check);
         Graphs(data.GetProperty("guardedGlobals"), rig, Check);
         Graphs(data.GetProperty("competingGlobals"), rig, Check);
+        Graphs(data.GetProperty("boundGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4469,7 +4471,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 476 : 454) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 477 : 455) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

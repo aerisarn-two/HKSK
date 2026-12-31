@@ -106,6 +106,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CompetingGlobalEffectsKeepSeparateLiveParentAndOwnerDurations()
+    {
+        static hkbBlendingTransitionEffect Effect(int index) => new()
+        {
+            m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "duration", m_variableIndex = index, m_bitIndex = -1 }] }
+        };
+        var root = Machine();
+        root.m_states[1].m_transitions = new() { m_transitions = [new()
+            { m_eventId = 4, m_toStateId = 2, m_priority = 1, m_transition = Effect(1) }] };
+        var shared = Effect(0);
+        for (int i = 1; i <= 2; i++)
+        {
+            var child = Machine();
+            child.m_wildcardTransitions = new() { m_transitions = [new()
+                { m_eventId = 7, m_toStateId = 1, m_flags = 0xf00, m_transition = shared }] };
+            root.m_states[i].m_generator = child;
+        }
+        var words = Variables.Of(("owner", .25f), ("parent", .375f));
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        player.Step(.0625f, [7]);
+        Assert.Equal([.25f, .375f], player.Runtime.ActiveDurations);
+        words.Set(0, .1875f);
+        player.Step(.0625f, []);
+        Assert.Equal([.0625f, .25f], player.Runtime.ActiveRemaining);
+        player.Step(.0625f, []);
+        Assert.Equal([2], player.Runtime.ActiveTargets);
+        Assert.Equal(0, shared.m_duration);
+    }
+
+    [Fact]
     public void DormantGlobalStopsAtTheFirstLiveAncestorAndConsumesEachIndexOnce()
     {
         var root = Machine();

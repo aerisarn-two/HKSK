@@ -560,6 +560,12 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
     if wild and "guards" in wild:
         frames = [(events, dt, word) for (events, dt), word in zip(frames, wild["words"], strict=True)]
     direct = None
+    if wild and "fields" in wild:
+        fields = wild["fields"]
+        direct = dict(initial=[.25]*(4*len(fields)), start=False, effect=True, effectFields=fields)
+        frames = [(events, dt, [(.125 + ((i//2 + k*3) % 5)/32 if field == 80 else ((i+k) % 7)/8)
+                               for k in range(4) for field in fields])
+                  for i, events in enumerate(sequence)]
     if rates:
         spec["rates"] = rates
         direct = dict(initial=[1, .75, 1.3, 1], start=False)
@@ -741,6 +747,26 @@ def competing_globals(native):
         yield scenario(native, request, -1, 4, .1875, 1, .0625, sequence,
                        markers=2, outer_sync=sync, inner_sync=sync, wild=wild,
                        sibling=dict(event=16, guard=-1, target=-1, fade=False))
+
+
+def bound_globals(native):
+    """Global templates and parent overrides both participate in ADBA30."""
+    for route, sync, priority, flags, target, phase in itertools.product(
+            range(3), (False, True), (-1, 0, 1), (0xd00, 0xf00), (22, 32), (False, True)):
+        if route == 2 and phase:
+            continue
+        wild = dict(edges=[(48, target, 0, flags)], parent=priority, fade=True,
+                    fields=[80, 84] if phase else [80])
+        sibling = grand = None
+        if route == 1:
+            grand = dict(event=16, guard=-1, target=-1, fade=False)
+        if route == 2:
+            wild.update(other=(48, 32, -priority, flags), otherFade=True)
+            sibling = dict(event=16, guard=-1, target=-1, fade=False)
+        wait = [[]]*5
+        sequence = [[], [48], *wait, *([] if sibling else [[4], *wait]), [3], *wait, [48], *wait]
+        yield scenario(native, -1, -1, 4, .375, 1, .0625, sequence,
+                       markers=2, outer_sync=sync, inner_sync=sync, wild=wild, sibling=sibling, grand=grand)
 
 
 def global_vectors(native):

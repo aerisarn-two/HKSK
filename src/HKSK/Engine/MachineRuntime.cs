@@ -231,30 +231,35 @@ public sealed class MachineRuntime
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
-            if (edge.m_transition != null && (edge.m_transition is not hkbBlendingTransitionEffect fx ||
-                !float.IsFinite(fx.m_duration) || fx.m_duration < 0))
-                throw new NotSupportedException($"Expected a blending effect: {edge.m_transition.m_name}");
-            if (edge.m_transition?.m_variableBindingSet is { m_bindings.Count: > 0 } set)
-            {
-                HashSet<string> fields = [];
-                foreach (var b in set.m_bindings)
-                {
-                    if (set.m_indexOfBindingToEnable != -1 || !fields.Add(b.m_memberPath) ||
-                        !(b.m_memberPath == "duration" || graphClocks && b.m_memberPath == "toGeneratorStartTimeFraction") ||
-                        b.m_bitIndex != -1 || b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
-                        (uint)b.m_variableIndex >= variables.Count ||
-                        variables.TypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL)
-                        throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
-                }
-            }
-            if (edge.m_transition is hkbBlendingTransitionEffect blend &&
-                Fade.FromMachine(blend, graphClocks).Timing != Timing.Independent && !graphClocks)
-                throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
+            ValidateEffect(edge.m_transition, graphClocks);
             Expression? condition = null;
             if (!Has(edge, FLAG_DISABLE_CONDITION) && edge.m_condition != null)
                 condition = CompileGuard(edge);
             return new Candidate(edge, condition);
         }).ToArray();
+    }
+
+    private void ValidateEffect(hkbTransitionEffect? effect, bool graphClocks)
+    {
+        if (effect == null) return;
+        if (effect is not hkbBlendingTransitionEffect blend ||
+            !float.IsFinite(blend.m_duration) || blend.m_duration < 0)
+            throw new NotSupportedException($"Expected a blending effect: {effect.m_name}");
+        if (effect.m_variableBindingSet is { m_bindings.Count: > 0 } set)
+        {
+            HashSet<string> fields = [];
+            foreach (var b in set.m_bindings)
+            {
+                if (set.m_indexOfBindingToEnable != -1 || !fields.Add(b.m_memberPath) ||
+                    !(b.m_memberPath == "duration" || graphClocks && b.m_memberPath == "toGeneratorStartTimeFraction") ||
+                    b.m_bitIndex != -1 || b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
+                    (uint)b.m_variableIndex >= variables.Count ||
+                    variables.TypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL)
+                    throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
+            }
+        }
+        if (Fade.FromMachine(blend, graphClocks).Timing != Timing.Independent && !graphClocks)
+            throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
     }
 
     private void Sync(int id)
@@ -375,10 +380,10 @@ public sealed class MachineRuntime
 
     // AD01B0 enters a dormant child by transitioning its live parent.
     // AF4A70 looks for an effect by destination, not by triggering event.
-    internal Edge EnterGlobal(int target, int entry, Edge global, bool sameDelivery = false)
+    internal Edge EnterGlobal(int target, int entry, Edge global, Variables owner, bool sameDelivery = false)
     {
         if (active.Count != 0 && !sameDelivery || pending.Count != 0 || !states[target].m_enable ||
-            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00))
+            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00 or 0xf00))
             throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
         Candidate? Best(Candidate[] list, bool wildcard)
         {
@@ -398,10 +403,11 @@ public sealed class MachineRuntime
         var localEdge = Best(local[Current.m_stateId], false)?.Edge;
         var any = Best(wild, true)?.Edge;
         var best = any != null && (localEdge == null || any.m_priority > localEdge.m_priority) ? any : localEdge;
-        var effect = best != null && best.m_priority > global.m_priority ? best.m_transition : global.m_transition;
-        if (effect != null && (effect is not hkbBlendingTransitionEffect blend ||
-            !float.IsFinite(blend.m_duration) || blend.m_duration < 0 || effect.m_variableBindingSet?.m_bindings.Count > 0))
-            throw new NotSupportedException("Expected a fixed blending effect on global entry.");
+        var source = best != null && best.m_priority > global.m_priority ? best : global;
+        var effect = source.m_transition;
+        if (source == global && owner != variables && effect?.m_variableBindingSet?.m_bindings.Count > 0)
+            throw new NotSupportedException("Cross-file global effect bindings are not verified.");
+        ValidateEffect(effect, graphClocks: true);
         return Start(new(new Edge
         {
             m_toStateId = target, m_toNestedStateId = entry, m_flags = (short)FLAG_TO_NESTED_STATE_ID_IS_VALID,

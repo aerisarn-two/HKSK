@@ -419,7 +419,8 @@ public sealed class MachinePlayer
         {
             var route = routes[i];
             var owner = route.Owner.Machine;
-            bool? condition = route.Test(links?.Of(owner).Words ?? variables);
+            var words = links?.Of(owner).Words ?? variables;
+            bool? condition = route.Test(words);
             if (condition == false)
             {
                 attempts[i] = new(owner.m_name, false, null, null);
@@ -427,12 +428,13 @@ public sealed class MachinePlayer
             }
             int entry = route.Edge.m_toStateId;
             deferredEntries[owner] = entry;
-            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, sameDelivery: layers.Count > 0);
+            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, words, sameDelivery: layers.Count > 0);
             var fade = Runtime.StartedFade;
             if (fade == null) layers.Clear();
-            else if (fade.StartFraction != 0 || fade.Live != null ||
+            else if (fade.StartFraction != 0 || fade.Live is { UsesClock: true } ||
+                started.m_transition?.m_variableBindingSet?.m_bindings.Any(b => b.m_memberPath != "duration") == true ||
                 layers.Count(l => l.Fade != null) >= root.m_maxSimultaneousTransitions)
-                throw new NotSupportedException("Expected fixed competing effects within the root stack capacity.");
+                throw new NotSupportedException("Expected duration-only competing effects within the root stack capacity.");
             layers.Add((route, fade));
             attempts[i] = new(owner.m_name, condition, entry,
                 new(owner.m_name, root.m_name, started.m_toStateId, started.m_transition?.m_name));
@@ -494,8 +496,9 @@ public sealed class MachinePlayer
                         entry = new(node.ParentState, entry);
                         node = parent;
                     }
-                    var started = live != null ? live.EnterGlobal(node.ParentState, entry, selected.Edge) :
-                        Runtime.EnterGlobal(node.ParentState, entry.State, selected.Edge);
+                    var words = links?.Of(selected.Owner.Machine).Words ?? variables;
+                    var started = live != null ? live.EnterGlobal(node.ParentState, entry, selected.Edge, words) :
+                        Runtime.EnterGlobal(node.ParentState, entry.State, selected.Edge, words);
                     global = new(selected.Owner.Machine.m_name, node.Parent!.Machine.m_name,
                         started.m_toStateId, started.m_transition?.m_name);
                     if (live == null) (edge, below) = (started, entry.Child);
