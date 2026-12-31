@@ -20,8 +20,8 @@ def provider(native, characters=(CHARACTER,)):
         return struct.unpack("<"+fmt, u.mem_read(address, struct.calcsize("<"+fmt)))
 
     with ExitStack() as stack:
-        u.mem_map(arena, 0x5000)
-        stack.callback(u.mem_unmap, arena, 0x5000)
+        u.mem_map(arena, 0x8000)
+        stack.callback(u.mem_unmap, arena, 0x8000)
         u.mem_map(base+0x3204000, 4096)  # uncontended DB lock
         stack.callback(u.mem_unmap, base+0x3204000, 4096)
         for r, value in ((0x325bb88, db), (0x17c8440, stub), (0x21a3e00, group)):
@@ -67,7 +67,7 @@ def provider(native, characters=(CHARACTER,)):
             if r == 0x54b2ad:
                 assert read(rcx, "I")[0] == 42
                 put(actor+0x28, "I", 2)
-                put(rdx, "Q", actor)
+                put(rdx, "Q", 0 if current.get("source") == "missing" else actor)
             elif r in (0x1096df3, 0x1054529):
                 index = (rcx-objects)//256
                 ray = u.reg_read(x.UC_X86_REG_R8)
@@ -94,6 +94,40 @@ def provider(native, characters=(CHARACTER,)):
             hook = u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at)
             stack.callback(u.hook_del, hook)
 
+        def fallback(spec):
+            # Supply TESObjectREFR::Get3D, NiAVObject::AsNode and the
+            # body's world getter. 1052030 performs the actual tree walk.
+            source = spec["source"]
+            put(actor, "Q", arena+0x5000)
+            put(actor+0x1a, "B", 0x20 if source == "reference" else 0x3e)
+            put(actor+0xf8, "Q", 0 if source == "process" else process)
+            put(process+8, "Q", 0 if source == "middle" else mid)
+            put(mid+0x250, "Q", controller if source == "controller" else 0)
+            put(arena+0x5378, "Q", stub+48)
+            put(arena+0x5018, "Q", stub)
+            put(arena+0x5138, "Q", stub+16)
+            nodes = iter(range(arena+0x5400, arena+0x8000, 0x300))
+
+            def install(node):
+                if node is None:
+                    return 0
+                ptr = next(nodes)
+                collision, children = node
+                put(ptr, "Q", arena+0x5000)
+                put(ptr+0x40, "Q", ptr+0x180 if collision is not None else 0)
+                put(ptr+0x118, "Q2xH", ptr+0x140, len(children))
+                for j, child in enumerate(children):
+                    put(ptr+0x140+8*j, "Q", install(child))
+                if collision is not None:
+                    put(ptr+0x1a0, "Q", ptr+0x200 if collision >= 0 else 0)
+                    put(ptr+0x200, "Q", arena+0x5000)
+                    put(ptr+0x210, "Q", ptr+0x240 if collision else 0)
+                    put(ptr+0x28c, "I", max(collision, 0))
+                return ptr
+
+            put(stub+80, "Q", install(spec["root"]))
+            u.mem_write(stub+48, b"\x48\xa1"+struct.pack("<Q", stub+80)+b"\xc3")
+
         def prepare(spec):
             current.update(spec)
             trace.clear()
@@ -103,6 +137,8 @@ def provider(native, characters=(CHARACTER,)):
             put(phantom+0x48, "B", 2 if spec["proxy"] else 0)
             put(phantom+0x4c, "I", spec["filter"])
             put(phantom+0x1a0, "QI", arena+0x2800, len(spec["shapes"]))
+            if "source" in spec:
+                fallback(spec)
             if "motion" in spec:
                 # The rigid controller's +350 points at a character object
                 # whose +20 is the hkpRigidBody. Its collidable starts at +20.
@@ -158,6 +194,16 @@ def rigid_scene(k):
     return spec
 
 
+def fallback_scene(k):
+    spec = scene(k)
+    a, b = [0x12340001, []], [0x8abc0002, []]
+    roots = [None, [None, []], a, [None, [None, [None, [b]], a]],
+             [None, [[-1, []], a]], [0, [a]], [0x32100003, [b]], [None, [[None, []], a, b]]]
+    spec.update(source=("controller", "process", "middle", "detached", "reference", "missing")[k%6],
+                root=roots[k//6 % len(roots)])
+    return spec
+
+
 def casts(native, cases=scene):
     u, put = native.u, native.movement.put
     with provider(native) as (prepare, trace, cached, read):
@@ -176,6 +222,8 @@ def casts(native, cases=scene):
                 put(native.stack+40, "QQQ", mask, ptr+48, ptr+64)
             native.call(0x54af00 if mask is None else 0x54b1e0, cached, ptr+32, ptr, ptr+16)
             hit = read(ptr+48, "f12x3f") if read(ptr+32, "B")[0] else None
+            if "source" in spec:
+                spec["resolved"] = read(cached+0x28, "IB")
             assert read(db+0x2400+0x1d0+43*8, "Q")[0] == 0x10002200e
             yield dict(**spec, ray=read(ptr, "3f4x3f"), mask=mask, trace=trace.copy(), hit=hit,
                        latched=read(cached+0x30, "B")[0])

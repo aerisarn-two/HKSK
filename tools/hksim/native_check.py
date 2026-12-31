@@ -320,6 +320,7 @@ class Native:
                            (0x109b2a2, 0xb98910), (0x109b2dc, 0xb98910), (0x10543ec, 0xc03870),
                            (0xc0394f, 0xc03a10), (0x105443f, 0x107c870), (0x105458d, 0xaa7180),
                            (0x54b2f8, 0x675310), (0x1098b9c, 0xb9ddf0), (0xad565d, 0xad7f70),
+                           (0x54b48c, 0x1052030), (0x105207d, 0x1052030),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
@@ -672,7 +673,7 @@ class Native:
                        (0x1067000, 0x1069000),
                        (0x1063000, 0x1064000), (0x1099000, 0x109a000), (0x1868000, 0x1869000),
                        (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
-                       (0x1051000, 0x1052000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
+                       (0x1051000, 0x1053000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
                        (0x1054000, 0x1055000), (0x322000, 0x323000), (0x207e000, 0x207f000),
                        (0xb37000, 0xb38000), (0x19e6000, 0x19e7000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
@@ -1079,9 +1080,10 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
-    from native_foot_cast import casts, rigid_scene
+    from native_foot_cast import casts, rigid_scene, fallback_scene
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
+    result["fallbackFootCast"] = list(casts(native, fallback_scene))
     result["footRoutes"] = list(solves(native, routes=True))
     assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))

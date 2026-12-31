@@ -46,13 +46,40 @@ public sealed class FootRigidContacts
     }
 }
 
-/// <summary>Loaded NPC data resolved for each ray. Null Phantom means
+/// <summary>Collision object attached to a scene node. A missing body has
+/// no world or filter. Its presence still ends the scene search.</summary>
+public sealed record FootRayCollision(uint Filter, Func<FootRay, FootRayHit?>? World);
+
+/// <summary>Reference scene tree in runtime child order, including empty slots.</summary>
+public sealed record FootRayNode(FootRayCollision? Collision, IReadOnlyList<FootRayNode?> Children)
+{
+    internal FootRayCollision? FirstCollision()
+    {
+        if (Collision != null) return Collision;
+        foreach (var child in Children)
+            if (child?.FirstCollision() is { } found) return found;
+        return null;
+    }
+}
+
+/// <summary>Reference data resolved for each ray. Null Phantom means
 /// no suitable type-2 phantom. An empty phantom is still a valid cast target.
 /// The world query receives Havok coordinates and Skyrim's layer-43 filter.</summary>
 public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOnlyList<FootRayShape>? Phantom,
     Func<FootRay, FootRayHit?>? World)
 {
     public FootRigidContacts? Rigid { get; init; }
+
+    /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise
+    /// supply Get3D, or null for a missing handle. This lookup runs per ray.</summary>
+    public static FootRayScene FromReference(FootRayScene? controller, Func<FootRayNode?>? get3D)
+    {
+        if (controller != null) return controller;
+        // 1052030 returns the first collision object, even if its body or
+        // world is missing. This route forces world queries regardless of race.
+        var collision = get3D?.Invoke()?.FirstCollision();
+        return new(1 << 17, collision?.Filter ?? 0, null, collision?.World);
+    }
 }
 
 /// <summary>54AC90 / 54AF00: a registered CachedRaycastData for an NPC.

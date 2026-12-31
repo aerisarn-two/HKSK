@@ -7608,6 +7608,7 @@ internal static class NativeComparison
         FootDriverCases(data.GetProperty("footScale"), Check);
         FootCastCases(data.GetProperty("footCast"), Check);
         FootCastCases(data.GetProperty("rigidFootCast"), Check);
+        FootCastCases(data.GetProperty("fallbackFootCast"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
@@ -7635,7 +7636,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 682 : 660) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 683 : 661) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7752,9 +7753,21 @@ internal static class NativeComparison
             rigid = new(bodies.Select((body, j) => new FootRayContact(keys[j].GetUInt32(), j == missing ? null : body)),
                 motion.GetInt32() == 5);
         }
-        return new(row.GetProperty("race").Deserialize<uint?>() ?? 0, row.GetProperty("filter").GetUInt32(),
+        FootRayScene controller = new(row.GetProperty("race").Deserialize<uint?>() ?? 0, row.GetProperty("filter").GetUInt32(),
             row.GetProperty("proxy").GetBoolean() ? bodies : null,
             row.GetProperty("world").GetBoolean() ? _ => Hit(row.GetProperty("worldHit")) : null) { Rigid = rigid };
+        if (!row.TryGetProperty("source", out var source)) return controller;
+        FootRayNode? Node(JsonElement node)
+        {
+            if (node.ValueKind == JsonValueKind.Null) return null;
+            FootRayCollision? collision = null;
+            if (node[0].ValueKind != JsonValueKind.Null)
+                collision = node[0].GetInt64() < 0 ? new(0, null) : new(node[0].GetUInt32(), controller.World);
+            return new(collision, node[1].EnumerateArray().Select(Node).ToArray());
+        }
+        bool attached = source.GetString() == "controller";
+        return FootRayScene.FromReference(attached ? controller : null, source.GetString() == "missing" ? null :
+            () => attached ? throw new InvalidDataException("Unexpected Get3D.") : Node(row.GetProperty("root")));
     }
 
     private static int QueryTarget(SkyrimFootCaster caster) => caster.UsedPhantom ? -2 : caster.UsedRigid ? -3 : -1;
@@ -7779,6 +7792,11 @@ internal static class NativeComparison
             }
             int visits = 0;
             scene = RayScene(row, (id, segment) => Visit(++visits, id, segment));
+            if (row.TryGetProperty("resolved", out var resolved))
+            {
+                check("54B280 reference fallback", scene.ControllerFilter >> 16, resolved[0].GetUInt32(), 0);
+                check("54B280 reference fallback", scene.RaceFlags >> 17 & 1, resolved[1].GetUInt32(), 0);
+            }
             var ray = row.GetProperty("ray");
             var hit = caster.Cast(new(V(ray), V(ray, 3), row.GetProperty("mask").Deserialize<uint?>()));
             if (caster.LastQuery is { } query) Visit(0, QueryTarget(caster), query);
