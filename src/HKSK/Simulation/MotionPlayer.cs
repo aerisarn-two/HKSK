@@ -1314,11 +1314,15 @@ public sealed class MotionPlayer
         // different deltas to its destination and the entire previous stack.
         Span<float> clipSteps = stackalloc float[layers.Count];
         float propagated = (float)dt;
-        if (layers[^1].Sync is { } top) propagated = top.Parent.ChildStep(top.Parent, propagated);
+        // AD0F64 tests the original graph step for every record. A forced
+        // zero update bypasses phase round trips, but a mapped zero during
+        // a positive update still goes through the child clocks.
+        bool zeroGraphStep = wrapper && dt == 0;
+        if (!zeroGraphStep && layers[^1].Sync is { } top) propagated = top.Parent.ChildStep(top.Parent, propagated);
         for (int i = layers.Count - 1; i > 0; i--)
         {
             effectSteps[i - 1] = propagated;
-            if (layers[i].Sync is { } pair) (propagated, clipSteps[i]) = pair.Steps(propagated);
+            if (!zeroGraphStep && layers[i].Sync is { } pair) (propagated, clipSteps[i]) = pair.Steps(propagated);
             else clipSteps[i] = propagated;
         }
         clipSteps[0] = propagated;
@@ -1352,7 +1356,7 @@ public sealed class MotionPlayer
             var layer = layers[i];
             if (layer.Borrowed) continue; // already mapped by the second arm before the shared child advanced
             float step = clipSteps[i];
-            if (machine && layers.Count == 1)
+            if (!zeroGraphStep && machine && layers.Count == 1)
             {
                 var info = sharedClock ?? beforeRestart ?? layer.Published(null);
                 step = info.ChildStep(info, step);
@@ -1360,7 +1364,7 @@ public sealed class MotionPlayer
             }
             if (layer.OwnModifiers is { } group)
                 step = group.MapStep(step, layers.Count == 1 && beforeRestart.HasValue ?
-                    beforeRestart.Value : layer.Published(null), layer.SeekClocks);
+                    beforeRestart.Value : layer.Published(null), layer.SeekClocks, zeroGraphStep);
             if (layer.Nested is { Referenced: true } nested)
             {
                 var info = nested.Player.PublishedClock;
@@ -1531,6 +1535,23 @@ public sealed class MotionPlayer
     }
 
     public PoseFrame Snapshot() => Snapshot([]);
+
+    // AE8881 composes each leaf with the absolute input *before* AED200.
+    // Blending deltas and composing once changes both translation and rotation.
+    internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
+    {
+        var delta = layers[0].Clock!.Extracted;
+        var world = GeneratorBlend.Compose(character, delta);
+        for (int i = 1; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            var next = layer.Clock!.Extracted;
+            float weight = (float)layer.Weight;
+            world = GeneratorBlend.BlendRoot(world, GeneratorBlend.Compose(character, next), weight);
+            delta = GeneratorBlend.BlendRoot(delta, next, weight);
+        }
+        return (world with { Rotation = MotionClip.Unit(world.Rotation) }, delta);
+    }
 
     internal static void Emit(List<Crossing> events, int first, bool suppressed, Action<Crossing>? cue)
     {

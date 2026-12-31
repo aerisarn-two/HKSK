@@ -285,6 +285,9 @@ public sealed class MachinePlayer
 
     public float Deadline() => ClipHorizon.Earliest(ActiveHorizons.Select(c => c.Horizon));
 
+    internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character) =>
+        player.WrapperRoot(character);
+
     /// <summary>One snapshot per live control. Pose echoes are not additional playing clips.</summary>
     public IEnumerable<ControlSample> ActiveControls => player.ActiveControls.Select(c =>
         new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray())
@@ -607,12 +610,24 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
         => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
 
-    private void CheckWrapper()
+    private void CheckWrapper(bool updating = false)
     {
-        if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
-            states.Values.Any(s => !WrapperClip(MachineRuntime.Playback(s)) ||
-                s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
-            throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
+        if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0)
+            throw new NotSupportedException("Wrapper replay requires local state transitions.");
+        bool fades = updating && states.Values.Any(s =>
+            s.m_transitions?.m_transitions.Any(t => t.m_transition != null) == true);
+        foreach (var state in states.Values)
+        {
+            var node = MachineRuntime.Playback(state);
+            bool supported = fades ? node is hkbClipGenerator { m_mode: 1 } clip &&
+                clip.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "playbackSpeed") != false :
+                WrapperClip(node);
+            if (!supported || state.m_transitions?.m_transitions.Any(t => t.m_flags != 0 ||
+                t.m_transition != null && (!fades || t.m_transition is not hkbBlendingTransitionEffect
+                    { m_flags: 0 or 2, m_endMode: 0, m_variableBindingSet: null, m_toGeneratorStartTimeFraction: 0,
+                      m_selfTransitionMode: 0, m_duration: > 0 })) == true)
+                throw new NotSupportedException("Expected unbound cuts or direct looping wrapper fades.");
+        }
     }
 
     /// <summary>Current FIFO, including notifications raised by immediate
@@ -630,14 +645,14 @@ public sealed class MachinePlayer
     }
 
     /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
-    /// current-pose generation. Direct clip states with cuts only. Byte
+    /// current-pose generation. Direct clip states with cuts or fades. Byte
     /// +243 clears the queue instead of running the wrapper pump.</summary>
     public MachineFrame StepWrapper(float dt, bool suppressEvents = false) => StepWrapper(dt, suppressEvents, null);
 
     internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump,
         IReadOnlyList<LegFeedback>? footDriver = null)
     {
-        CheckWrapper();
+        CheckWrapper(updating: true);
         return StepCore(dt, [], null, true, null, default, footDriver, true, suppressEvents, beforePump);
     }
 

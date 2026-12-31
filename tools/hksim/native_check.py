@@ -971,8 +971,10 @@ def collect(native, args, output):
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
     result["activeDeadlines"] = list(active_deadlines(native))
-    from native_pump import pump
+    from native_pump import pump, fading_pump
     result["pump"] = list(pump(native))
+    result["fadingPump"] = list(fading_pump(native))
+    result["fadingPump"].extend(fading_pump(native, moving=True))
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))

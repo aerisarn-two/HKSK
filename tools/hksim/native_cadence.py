@@ -63,10 +63,13 @@ class ActiveDeadlines:
     def __init__(self, native, graph, clips):
         self.native, self.graph, self.clips = native, graph, clips
         self.samples = []
+        self.active = None
         at = native.base+0xbe04bb
         self.hook = native.u.hook_add(UC_HOOK_CODE, self.control, begin=at, end=at)
 
     def control(self, u, at, size, data):
+        if self.active is None:  # BCEDB0 can also call BE03D0 between samples.
+            return
         node = u.reg_read(x.UC_X86_REG_RBX)
         control, = struct.unpack("<Q", u.mem_read(node+0x88, 8))
         local, = struct.unpack("<f", u.mem_read(control+0x10, 4))
@@ -78,6 +81,7 @@ class ActiveDeadlines:
         self.native.call(0xbe03d0, self.graph)
         bits = self.native.u.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff
         self.samples.append((struct.unpack("<f", struct.pack("<I", bits))[0], self.active))
+        self.active = None
 
 
 def active_deadlines(native):

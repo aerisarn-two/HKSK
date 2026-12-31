@@ -169,7 +169,7 @@ public sealed class GraphManager
         for (int i = 0; i < graphs.Length; i++)
         {
             var player = graphs[i].Player;
-            plans[i] = cadence[i].Schedule(inputs[i].Frame, player.DirectHorizon.Deadline());
+            plans[i] = cadence[i].Schedule(inputs[i].Frame, player.Deadline());
         }
         List<MovementTypeVisit> visits = [];
         for (int i = 0; i < graphs.Length; i++)
@@ -196,14 +196,10 @@ public sealed class GraphManager
             GeneratorPose? generated = null;
             if (updates[i] is { } update)
             {
-                // AE8881 composes the raw clip delta with the character
-                // frame. ACDE1C normalizes track 0 only, not track 1.
-                var delta = update.Pose.Extracted ?? throw new InvalidDataException("Missing clip delta.");
-                var world = GeneratorBlend.Compose(character, delta);
+                var (world, delta) = graphs[i].Player.WrapperRoot(character);
                 // Only the requested dense prefix enters the prediction
                 // buffer. Do not truncate the machine's diagnostic pose.
-                generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta,
-                    update.Pose.Local[..plans[i].Count]);
+                generated = new(world, delta, update.Pose.Local[..plans[i].Count]);
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character,
                 updates[i]?.FinalFootTrack, graphs[i].SceneFeet);

@@ -3890,7 +3890,7 @@ internal static class NativeComparison
     }
 
     private static MachinePlayer WrapperPlayer(bool cycle, float trigger, JsonElement? manager = null, int slot = 0,
-        Variables? variables = null)
+        Variables? variables = null, JsonElement? fade = null)
     {
         int bones = manager is { } layout && layout.TryGetProperty("bones", out var n) ? n.GetInt32() : 1;
         Skeleton rig = WrapperRig(bones, manager);
@@ -3909,7 +3909,27 @@ internal static class NativeComparison
                 m_enterNotifyEvents = Notify(20+i), m_exitNotifyEvents = Notify(30+i)
             }).ToArray()
         };
-        if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+        if (fade is { } fx)
+        {
+            foreach (var state in machine.m_states)
+            {
+                int i = state.m_stateId;
+                var edge = state.m_transitions!.m_transitions.Single();
+                edge.m_eventId = i == 3 ? 45 : i+1;
+                edge.m_transition = new hkbBlendingTransitionEffect
+                {
+                    m_duration = fx.GetProperty("seconds").GetSingle(), m_eventMode = fx.GetProperty("mode").GetSByte(),
+                    m_flags = fx.GetProperty("flags").GetUInt16()
+                };
+                if (fx.GetProperty("bound").GetBoolean())
+                    state.m_generator!.m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_memberPath = "playbackSpeed", m_variableIndex = i, m_bitIndex = -1 }]
+                    };
+            }
+        }
+        else if (!cycle) machine.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
         if (feet)
             foreach (var state in machine.m_states)
             {
@@ -3958,10 +3978,18 @@ internal static class NativeComparison
             if (manager is { } source && source.TryGetProperty("references", out var samples))
                 reference = new(1, Vector3.UnitZ, samples[slot][i].EnumerateArray().Select(v =>
                     new Vector4(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle())));
+            if (fade is { } effect && effect.TryGetProperty("references", out var refs))
+                reference = new(1, Vector3.UnitZ, refs[i].EnumerateArray().Select(v =>
+                    new Vector4(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle())));
+            int offset = fade.HasValue ? i : 0;
+            var points = fade?.GetProperty("markers").EnumerateArray().Select((t, j) =>
+                new SyncPoint((70+j).ToString(), t.GetSingle())).ToArray() ?? [];
             return new(node.m_name, rig, new() { Duration = 1, TrackCount = bones, FrameCount = 2,
                 FrameDuration = 1, Transforms = Enumerable.Range(0, 2*bones)
                     .Select(j => feet && j % bones != 0 ? rig.Bones[j % bones].ReferencePose :
-                        Key(i+j/bones+5*(j % bones))).ToArray() }, cues: [new("1", time), new("6", .0625)],
+                        Key(i+j/bones+5*(j % bones))).ToArray() }, points: points,
+                cues: [new((1+offset).ToString(), time), new((6+offset).ToString(), .0625),
+                    .. points.Select(p => new Cue(p.Name, p.Time) { Silent = true })],
                 reference: reference);
         }
         return new(machine, variables ?? Variables.Empty, Resolve, int.Parse, cloneModifiers: !feet);
@@ -4490,30 +4518,39 @@ internal static class NativeComparison
 
     private static void PumpCases(JsonElement cases, Action<string, double, double, double> check)
     {
-        var id = BoneTransform.Identity;
         int index = 0;
         foreach (var test in cases.EnumerateArray())
         {
             bool cycle = test.GetProperty("cycle").GetBoolean();
             float trigger = test.GetProperty("trigger").GetSingle();
-            var player = WrapperPlayer(cycle, trigger);
-            GraphCadence cadence = new(id, 1);
+            bool fading = test.TryGetProperty("fade", out var fade);
+            var words = fading && fade.GetProperty("bound").GetBoolean()
+                ? Variables.Of(Enumerable.Range(0, 4).Select(j => ($"v{j}", 1f)).ToArray()) : Variables.Empty;
+            var player = WrapperPlayer(cycle, trigger, variables: words, fade: fading ? fade : null);
+            GraphManager manager = new(new GraphBinding(player, []));
             GraphFrame frame = new(test.GetProperty("dt").GetSingle(), new Vector3(test.GetProperty("distance").GetSingle(), 0, 0), 80);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
-                MachineFrame? update = null;
-                var p = cadence.Step(frame with { Force = row.GetProperty("force").GetBoolean() },
-                    player.DirectHorizon.Deadline(), (dt, _) =>
+                for (int j = 0; j < words.Count; j++) words.Set(j, row.GetProperty("rates")[j].GetSingle());
+                float deadline = player.Deadline();
+                if (fading)
                 {
-                    update = player.StepWrapper(dt);
-                    return new(id, id, update.Pose.Local);
-                });
+                    var scan = row.GetProperty("horizon");
+                    if (deadline != scan[0].GetSingle() || !player.ActiveHorizons.Select(c =>
+                            (int.Parse(c.Clip), c.Horizon.Local, c.Horizon.Speed)).SequenceEqual(scan[1].EnumerateArray()
+                            .Select(c => (c[0].GetInt32(), c[1].GetSingle(), c[2].GetSingle()))))
+                        throw new InvalidDataException($"Wrapper deadline {index}: {deadline} vs {scan}.");
+                }
+                var result = manager.Step(0, new GraphInput(frame with { Force = row.GetProperty("force").GetBoolean() },
+                    row.TryGetProperty("input", out var input) ? Read(input) : null));
+                var p = result.Publications[0];
+                var update = result.Updates[0];
                 var steps = row.GetProperty("updates");
                 var batches = row.GetProperty("passes");
                 if (steps.GetArrayLength() != (update == null ? 0 : 1) ||
                     (update != null && steps[0].GetSingle() != p.Update) ||
                     player.Runtime.Current.m_stateId != row.GetProperty("state").GetInt32() ||
-                    player.DirectHorizon.Local != row.GetProperty("local").GetSingle() ||
+                    player.ActiveClocks.First().Local != row.GetProperty("local").GetSingle() ||
                     !(update?.ClipUpdates ?? []).Select(u => int.Parse(u.Clip)).SequenceEqual(row.GetProperty("steps").Deserialize<int[]>()!) ||
                     !(update?.DiscardedEvents ?? []).Select(e => e.EventId).SequenceEqual(row.GetProperty("discarded").Deserialize<int[]>()!) ||
                     (update?.WrapperPasses.Length ?? 0) != batches.GetArrayLength())
@@ -4527,6 +4564,26 @@ internal static class NativeComparison
                 }
                 var actual = p.Output.Pose.Local[0];
                 var expected = Read(row.GetProperty("pose"));
+                if (fading)
+                {
+                    var buffer = p.BufferedLocals.Span[0];
+                    if (buffer != Read(row.GetProperty("buffer")) ||
+                        !(update?.ClipUpdates ?? []).Select(u => u.Delta).SequenceEqual(row.GetProperty("deltas").Deserialize<float[]>()!) ||
+                        !player.Runtime.ActiveAges.SequenceEqual(row.GetProperty("ages").Deserialize<float[]>()!))
+                        throw new InvalidDataException($"Wrapper fade {index}: {buffer}, {string.Join(",", player.Runtime.ActiveAges)} vs {row}.");
+                    check("BCEDB0 fading wrapper", actual.Translation.X, expected.Translation.X, 0);
+                    if (row.TryGetProperty("roots", out var roots))
+                    {
+                        var (world, delta) = p.BufferedRoot;
+                        if (world != Read(roots[0]) || delta != Read(roots[1]) || p.Output.World.Character != Read(row.GetProperty("world")))
+                            throw new InvalidDataException($"Wrapper roots {index}: {world}, {delta}, {p.Output.World.Character} vs {row}.");
+                        var d = p.Output.World.Event;
+                        float[] fields = [d.M11, d.M21, d.M31, d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43];
+                        if (!fields.SequenceEqual(row.GetProperty("event").Deserialize<float[]>()!))
+                            throw new InvalidDataException($"Wrapper event {index}: {string.Join(",", fields)} vs {row}.");
+                        check("AED200 fading roots", world.Translation.X, Read(roots[0]).Translation.X, 0);
+                    }
+                }
                 if (expected != actual) throw new InvalidDataException($"Wrapper local {index}: {actual} vs {expected}.");
                 check("BCF480 live pose", actual.Translation.X, expected.Translation.X, 0);
                 index++;
@@ -7036,6 +7093,7 @@ internal static class NativeComparison
         CadenceCases(data.GetProperty("zeroCadence"), Check);
         SceneCases(data.GetProperty("sceneBones"), Check);
         PumpCases(data.GetProperty("pump"), Check);
+        PumpCases(data.GetProperty("fadingPump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
@@ -7421,7 +7479,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 672 : 650) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 674 : 652) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

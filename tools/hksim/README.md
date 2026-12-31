@@ -1806,8 +1806,8 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts with dense local prefixes, including embedded reference
-motion. Set `GraphBinding.BoneLevels` in native table order. Distinguish
+direct clip cuts and looping clip fades with embedded reference motion.
+The partial-prefix fixture uses cuts. Set `GraphBinding.BoneLevels` in native table order. Distinguish
 `GraphPublication.Requested` from `BufferedLocals.Length` (last generation)
 and `Output.Pose.Local.Length` (published prefix after interpolation).
 On reuse the three can differ. Keep scene slots beyond the published prefix
@@ -1922,7 +1922,10 @@ tracks (indices 0–11); it does not generate track 12.
 
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
-the **absolute** character frame. Graph finalization normalizes track 0's
+the **absolute** character frame. For a fade, compose each leaf first and
+blend those absolute frames in effect order. Blend the extracted deltas
+separately. Composing a single blended delta changes the float32 results.
+Graph finalization normalizes track 0's
 rotation; track 1 retains the raw extracted delta. Reuse preserves both
 buffered tracks, even when interpolation produces a new character position
 and a nonzero transform event. Pass `GraphInput.Character` only to replace
@@ -3066,6 +3069,7 @@ when `/tmp` is a RAM filesystem.
 | `BE0460` → `ACE3B0`, `BE04BB` after graph rebuild | [Active deadlines](native_cadence.py): 120 schedules, 3,432 exact scans including 156 zero deadlines, 7,248 ordered controls with exact times and rates. Includes nested fades, interrupted synchronized blenders, changing REAL inputs and silent markers. |
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
+| `BCEDB0`, `AD0F64`, `AED200`, `BCF480` | [Fading wrappers](native_pump.py): 288 schedules, 11,520 frames, 8,828 updates (652 zero), 11,402 clip steps, 3,718 FIFO batches and 6,086 ordered deliveries. All deadlines, active controls, effect ages and buffered/published locals exact. Includes 204 reuses during fades and 5,760 publications with exact embedded tracks, character frames and transform events. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
 | `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |
@@ -3357,12 +3361,16 @@ entry and exit events consumed in the current pump.
 
 Use `MachinePlayer.Deadline()` before `GraphCadence.Step`, and call
 `StepWrapper` only inside the generation callback, including on a forced
-zero-second update. This path supports unbound clip states with cuts,
-including the foot writer described above. The fixture runs the live graph update, state machine, controls,
-trigger dispatch, pose generation and interpolation with one bone, an
-identity world frame and no event export to a manager. It does not supply
-external events. The generated track for a moving character must still
-use an absolute world frame.
+zero-second update. `AD0F64` tests the original graph step on every
+record. A zero graph step bypasses phase conversion, unlike a positive
+step that maps to zero on a child. `GraphManager` scans all active
+controls before the next binding copy, including outgoing sources.
+
+The [wrapper fixture](native_pump.py) covers unbound clip cuts and
+direct looping clips with fixed duration effects, independent or marker
+synchronized, including interrupted fades and REAL `playbackSpeed`
+bindings. It runs one bone with either an identity frame or a moving
+character. The foot writer described above uses cuts.
 
 In `A → child → B → A → child → B`, a looping direct clip can return
 while its first occurrence is still fading. The new destination owns the

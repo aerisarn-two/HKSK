@@ -6,7 +6,7 @@ from native_machine import graph_steps, SM, QUEUE
 from native_tracks import Tracks, IDENTITY, CHARACTER, transform
 
 
-def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
+def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=None):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1850000
     u.mem_map(arena, 0x9000)
@@ -36,6 +36,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             from native_scene_foot import extend_output
             extend_output(native, address)
     passes, steps, events, discarded, updates = [], [], [], [], []
+    deltas = []
+    moving = fade and "references" in fade
 
     def get(at, fmt):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -48,6 +50,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             passes[-1].append(get(u.reg_read(x.UC_X86_REG_R8), "i")[0])
         elif r == 0xae8210:
             steps.append((u.reg_read(x.UC_X86_REG_RCX)-0x13c010)//0x210)
+            if fade:
+                deltas.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0])
         elif r == 0xacbc60:
             updates.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0])
         elif r == 0xbccf69:
@@ -66,8 +70,23 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r) for r in
              (0xacd4b0, 0xaf2940, 0xae8210, 0xacbc60, 0xbccf69, 0xbd72c0, 0xbd9090, 0xbda400)]
     try:
+        if fade:
+            from native_cadence import ActiveDeadlines
+            options = dict(seconds=fade["seconds"], mode=fade["mode"], flags=[fade["flags"]]*4,
+                           markers=fade["markers"], direct=dict(start=False, initial=[1]*4) if fade["bound"] else None)
+        else:
+            options = {}
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
-                    payloads=manager["payloads"] if manager else None, foot_writers=writers)
+                    payloads=manager["payloads"] if manager else None, foot_writers=writers, **options)
+        if fade:
+            # graph_steps offsets non-marker trigger IDs by the clip index.
+            for i in range(4):
+                put(0x139000+(i+1)*0x500+80, "i", 1+i if i < 3 else 45)
+            scan = ActiveDeadlines(native, graph, [0x13c010+i*0x210 for i in range(4)])
+            hooks.append(scan.hook)
+            if moving:
+                from native_manager import attach_references
+                attach_references(native, wrapper, 0, fade["references"])
         if cycle:
             for i in range(4):
                 put(0x139000+(i+1)*0x500+80, "i", 20+i)
@@ -115,17 +134,41 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             events.clear()
             updates.clear()
             discarded.clear()
+            deltas.clear()
             put(frame, "f", dt)
             put(frame+0x2a, "B", forced and step in (4, 8, 15, 23, 28, 35))
+            extra = {}
+            if fade:
+                if fade["bound"]:
+                    extra["rates"] = [(.625, 1, 1.375, .875)[(step//2+i)%4] for i in range(4)]
+                    put(0x13f400, "4f", *extra["rates"])
+                scan.sample()
+                extra["horizon"] = scan.samples[-1]
+                if moving and not fade["carry"] and step % 3 != 1:
+                    track = transform(.75*step, .11*step, step//4 % 3)
+                    track[8:11] = [1]*3
+                    put(world, "12f", *track)
+                    extra["input"] = get(world, "12f")
             native.call(0xbcedb0, wrapper, frame, 0, limit=300000)
             native.call(0xbcf480, wrapper, stub+8, limit=300000)
             state = get(SM+0x80, "i")[0]
             assert len(events) == 1 and not get(QUEUE+20, "I")[0]
-            assert events[0] == (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-            assert len(updates) == len(steps) <= 1
+            if not moving:
+                assert events[0] == (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+            assert len(updates) == bool(steps) and len(steps) <= (4 if fade else 1)
+            if fade:
+                extra["deltas"] = deltas.copy()
+                extra["ages"] = [get(get(0x13b000+40*i, "Q")[0]+0x84, "f")[0] for i in range(get(SM+0xb8, "I")[0])]
+                p = get(get(wrapper+0x220, "Q")[0], "Q")[0]
+                extra["buffer"] = get(p+get(p+0x34, "h")[0], "12f")
+                if moving:
+                    extra["roots"] = [get(p+get(p+20+j*16, "h")[0], "12f") for j in range(2)]
+                    extra["world"] = get(world, "12f")
+                    extra["event"] = events[0]
             yield dict(state=state, force=bool(get(frame+0x2a, "B")[0]),
                        passes=passes.copy(), steps=steps.copy(), updates=updates.copy(),
-                       pose=get(pose, "12f"), discarded=discarded.copy(), local=get(0x13c010+state*0x210+0xf0, "f")[0])
+                       pose=get(pose, "12f"), discarded=discarded.copy(), local=get(0x13c010+state*0x210+0xf0, "f")[0],
+                       **extra)
     finally:
         for hook in hooks:
             u.hook_del(hook)
@@ -142,3 +185,19 @@ def pump(native):
                                             (.125, True, False), (.35, False, True)):
                 yield dict(distance=distance, dt=dt, trigger=trigger, cycle=cycle,
                            rows=list(schedule(native, distance, dt, trigger, cycle, forced)))
+
+
+def fading_pump(native, moving=False):
+    from native_manager import references
+    for distance in (0, 530, 900):
+        for dt in (.03125, .055):
+            for mode in (1, 2, 3):
+                for flags in (0, 2):
+                    for bound in (False, True):
+                        for trigger, seconds in ((.125, .21875), (.35, .1875)):
+                            fade = dict(seconds=seconds, mode=mode, flags=flags, bound=bound,
+                                        markers=[.09375, .625] if flags else [])
+                            if moving:
+                                fade.update(references=references(4*mode)[int(bound)], carry=trigger == .125)
+                            yield dict(distance=distance, dt=dt, trigger=trigger, cycle=False, fade=fade,
+                                       rows=list(schedule(native, distance, dt, trigger, False, True, fade=fade)))

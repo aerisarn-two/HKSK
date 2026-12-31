@@ -7,6 +7,17 @@ from native_pump import schedule
 from native_tracks import transform
 
 
+def attach_references(native, wrapper, shift, clips):
+    put = native.movement.put
+    for j, samples in enumerate(clips):
+        ref = wrapper+0x4400+256*j
+        put(0x13e520+128*j+shift, "Q", ref)
+        put(ref, "Q8x4f4ff4xQII", native.base+0x1a0c048, 0, 0, 1, 0, 0, 1, 0, 0,
+            1, ref+128, len(samples), len(samples))
+        for k, sample in enumerate(samples):
+            put(ref+128+16*k, "4f", *sample)
+
+
 def run(native, arena, frame, dt, config, passes, steps, events, updates):
     u, base, put = native.u, native.base, native.movement.put
     scratch = arena+0x10000
@@ -68,13 +79,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             put(w+0x190, "Q8xI", w+0x4900, 2)
             put(w+0x4900, "fHBxfHBx", 300**2, 3, 1, 675**2, 2, 0)
         if "references" in config:
-            for j, samples in enumerate(config["references"][i]):
-                ref = w+0x4400+256*j
-                put(0x13e520+128*j+i*shift, "Q", ref)
-                put(ref, "Q8x4f4ff4xQII", base+0x1a0c048, 0, 0, 1, 0, 0, 1, 0, 0,
-                    1, ref+128, len(samples), len(samples))
-                for k, sample in enumerate(samples):
-                    put(ref+128+16*k, "4f", *sample)
+            attach_references(native, w, i*shift, config["references"][i])
         project, names, sink = w+0x5000, w+0x5400, w+0x5900
         put(w+0x200, "Q", project)
         put(w+0x210, "Q", config.get("actor", w+0x5a00))

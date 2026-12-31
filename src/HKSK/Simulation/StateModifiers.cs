@@ -834,11 +834,11 @@ internal sealed class StateModifiers
     // AD0EA0 descends the generator edges before ACBF23 runs the
     // active records in the opposite direction. Each modifier keeps
     // the incoming delta of its own wrapper.
-    public float MapStep(float dt, GraphClock published, ReadOnlySpan<GraphClock> sought)
+    public float MapStep(float dt, GraphClock published, ReadOnlySpan<GraphClock> sought, bool zeroGraphStep = false)
     {
         updateStep = dt;
-        float child = sought.IsEmpty ? published.ChildStep(published, dt) : sought[0].ChildStep(sought[1], dt);
-        return inner == null ? child : inner.MapStep(child, published, sought.IsEmpty ? [] : sought[1..]);
+        float child = zeroGraphStep ? 0 : sought.IsEmpty ? published.ChildStep(published, dt) : sought[0].ChildStep(sought[1], dt);
+        return inner == null ? child : inner.MapStep(child, published, sought.IsEmpty ? [] : sought[1..], zeroGraphStep);
     }
 
     // ACDFE0 stores every record before multiplying by the clip rate.
