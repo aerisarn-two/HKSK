@@ -59,6 +59,24 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void LegSolveReachesTheGoalWithAFullBendAndRespectsThePerCallLimit()
+    {
+        var hip = BoneTransform.Identity with { Translation = new(1, 2, 22) };
+        var knee = BoneTransform.Identity with { Translation = new(1, 6, 13) };
+        var ankle = BoneTransform.Identity with { Translation = new(1, 2.125f, 6) };
+        var leg = new FootLeg(hip, knee, ankle);
+        var goal = new Vector3(1, 2.125f, 14);
+        var target = new FootTarget(goal, Quaternion.Identity, 1, Vector3.UnitZ, 8, true, false);
+        FootLeg Solve(float limit) => leg.Solve(target, ankle.Translation - knee.Translation,
+            Vector3.UnitX, -.9998f, 1, limit);
+        Assert.True(Vector3.Distance(goal, Solve(0).Ankle.Translation) < 1e-5f);
+        var limited = Solve(5);
+        Assert.True(Vector3.Distance(goal, limited.Ankle.Translation) > 1);
+        var local = Quaternion.Conjugate(limited.Hip.Rotation) * limited.Knee.Rotation;
+        Assert.Equal(MathF.Cos(MathF.PI / 72), local.W, 5);
+    }
+
+    [Fact]
     public void DenseSamplingNormalizesThroughTheLastInteriorSampleButCopiesTheEndpoint()
     {
         var key = BoneTransform.Identity with { Rotation = new(0, 0, 0, 1.01f) };

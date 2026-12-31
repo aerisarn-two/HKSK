@@ -131,10 +131,7 @@ public sealed class FootPlant(FootSetup setup)
         if (dot > .99999f) return Quaternion.Identity;
         if (dot < -.99999f)
         {
-            var a = Cross(from, Vector3.One);
-            var b = Cross(from, Vector3.UnitX);
-            var axis = Dot(a, a) < Dot(b, b) ? b : a;
-            return new(axis * ReciprocalRoot(Dot(axis, axis)), 0);
+            return Perpendicular(from);
         }
         var cross = Cross(from, to);
         float half = .5f * dot + .5f;
@@ -147,5 +144,14 @@ public sealed class FootPlant(FootSetup setup)
             scale = square == 0 ? 0 : ReciprocalRoot(sine) * sine * ReciprocalRoot(square);
         }
         return new(cross * scale, inv * half);
+    }
+
+    internal static Quaternion Perpendicular(Vector3 from)
+    {
+        var a = Cross(from, Vector3.One);
+        var b = Cross(from, Vector3.UnitX);
+        var axis = Dot(a, a) < Dot(b, b) ? b : a;
+        float square = Dot(axis, axis);
+        return square == 0 ? default : new(axis * ReciprocalRoot(square), 0);
     }
 }

@@ -684,7 +684,7 @@ also require Python `lz4`. No game code is shipped.
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
-| 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 108 leg schedules, 2,160 exact lock, gain, height, normal and ankle rotation samples; 3,060 exact segment queries and 1,188 exact model targets at solver entry. |
+| 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 
 Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,
 726 composed clock readings (peak cyclic error 1.48 μs), 896 completion
@@ -706,6 +706,24 @@ quaternion error), 6,907 candidate movement steps (XYZ below 1e−6).
 at the first key. At the endpoint `C4A20D` copies the last key verbatim.
 These results use Unicorn's reciprocal-square-root estimate; physical
 CPUs may seed the Newton refinement differently.
+
+Add `--legs /path/to/legs.json` to `--bank` to compare the leg solver
+on the bank's original local keys. Supply an array with one record per
+ankle, for example:
+
+```json
+[{ "ankle": "foot.L", "end": [0, 1, -4], "axis": [-1, 0, 0], "planted": 6, "limit": 45 }]
+```
+
+`end` is an ankle-local probe offset, `axis` the local knee hinge,
+`planted` the model-space height threshold and `limit` the knee change
+limit in degrees per call. The ankle and its two parents must form a
+direct leg chain with at most 24 bones from root to ankle inclusive.
+The fixture uses 56999 to compose the input pose, then compares 56977
+and 57005 across a repeating series of supplied hits, misses, changing
+normals and solver fades. With four PineCat legs this gave 500 schedules,
+28,128 steps, 47,736 queries, 27,628 solves and 84,384 exact model
+transforms. This checks solver arithmetic, not terrain or paw slip.
 
 The [machine fixture](native_machine.py) supplies graph-local IDs and a
 bounded allocator. Skyrim compiles the guards and calls their actual

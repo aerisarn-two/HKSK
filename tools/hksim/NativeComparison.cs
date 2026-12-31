@@ -2338,7 +2338,7 @@ internal static class NativeComparison
                 Check("56978 ground normal", Vector3.Distance(hit.Normal, V(row[8][1])), 0);
             }
         }
-        FootTargets(data.GetProperty("footTargets"), Check);
+        FootTargets(data.GetProperty("footTargets").EnumerateArray(), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -2364,20 +2364,40 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 264 : 254) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 266 : 256) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
-    private static void FootTargets(JsonElement cases, Action<string, double, double, double> check)
+    public static int FootBank()
+    {
+        int schedules = 0, steps = 0, calls = 0, solves = 0;
+        while (Console.ReadLine() is { } line)
+        {
+            using var doc = JsonDocument.Parse(line);
+            FootTargets([doc.RootElement], (metric, value, expected, _) =>
+            {
+                if (value != expected)
+                    throw new InvalidDataException($"{metric} in leg schedule {schedules}: {value} vs {expected}.");
+                if (metric == "56977 plant state") { steps++; calls += (int)value; }
+                if (metric == "56977 joint target") solves++;
+            });
+            schedules++;
+        }
+        Console.WriteLine($"56977/57005 bank: {schedules} schedules, {steps} steps, {calls} rays, " +
+            $"{solves} solves, {3 * steps} exact model transforms");
+        return solves > 0 ? 0 : 1;
+    }
+
+    private static void FootTargets(IEnumerable<JsonElement> cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
-        foreach (var spec in cases.EnumerateArray())
+        foreach (var spec in cases)
         {
-            var plant = new FootPlant(new(V(spec[1]), Vector3.UnitZ, Vector3.UnitZ, 0, 6, 16, 18, -3,
+            var plant = new FootPlant(new(V(spec[1]), Vector3.UnitZ, Vector3.UnitZ, 0, spec[8].GetSingle(), 16, 18, -3,
                 16, 12, spec[0].GetBoolean()));
             var g = spec[2].Deserialize<float[]>()!;
             var gains = new FootGains(g[0], g[1], g[2], g[3], g[4], g[5]);
-            foreach (var row in spec[4].EnumerateArray())
+            foreach (var row in spec[9].EnumerateArray())
             {
                 int calls = 0;
                 FootRayHit? Cast(FootRay ray)
@@ -2406,6 +2426,18 @@ internal static class NativeComparison
                     check("56977 joint target", Vector3.Distance(p, V(row[5][0])), 0, 0);
                 var rotation = new Quaternion(V(row[10]), row[10][3].GetSingle());
                 check("56977 ankle tilt", (result.Rotation - rotation).Length(), 0, 0);
+                var leg = new FootLeg(Read(row[11][0]), Read(row[11][1]), Read(row[11][2]));
+                var solved = leg.Solve(result, V(row[12]), V(spec[4]), spec[5].GetSingle(), spec[6].GetSingle(),
+                    spec[7].GetSingle());
+                int i = 0;
+                foreach (var bone in new[] { solved.Hip, solved.Knee, solved.Ankle })
+                {
+                    var expected = Read(row[13][i++]);
+                    check("57005 leg position", Vector3.Distance(bone.Translation, expected.Translation), 0, 0);
+                    check("57005 leg rotation", (bone.Rotation - expected.Rotation).Length(), 0, 0);
+                    if (bone != expected)
+                        throw new InvalidDataException($"Leg {i}: {bone} vs {expected}, {row}.");
+                }
             }
         }
     }

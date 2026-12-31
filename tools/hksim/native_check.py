@@ -481,8 +481,11 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("dll", type=Path)
     parser.add_argument("--bank", type=Path, help="Also compare every key and an interior sample per interval")
+    parser.add_argument("--legs", type=Path, help="Leg probe definitions for additional --bank IK comparisons")
     parser.add_argument("--stock", type=Path, help="Check embedded vs cached motion in Skyrim - Animations.bsa")
     args = parser.parse_args()
+    if args.legs and not args.bank:
+        parser.error("--legs requires --bank")
     if not __debug__:
         raise RuntimeError("Run without -O: fixture invariants must be checked")
     native = Native(args.exe)
@@ -497,6 +500,13 @@ if __name__ == "__main__":
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
+    if args.legs:
+        cases = native_foot.bank(args.bank, args.legs)
+        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+            for case in native_foot.targets(native, cases):
+                stream.write(json.dumps(case, allow_nan=False).encode()+b"\n")
+            stream.seek(0)
+            subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
     result["graphs"] = list(graph_vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers

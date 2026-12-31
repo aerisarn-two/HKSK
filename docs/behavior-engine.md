@@ -516,6 +516,14 @@ the solver skips the joint call and ankle override. `FootTarget.Hit`,
 `Locked` and `Position.HasValue` therefore answer different questions.
 `Rotation` is the model-space ankle override, after the joint solve.
 
+`FootLeg.Solve` takes the current model transforms and original local
+ankle translation of a direct unit-scale chain. The knee bends about
+its local axis within the supplied cosine limits. An optional positive
+degree cap applies before weighting. The hip aims the bent leg at the
+target using 57009's weighted dot product. The routine reconstructs the
+knee through the new hip and applies the ankle override last. A capped
+or partially weighted solve can leave the ankle short of the target.
+
 #### Ragdoll control tracks
 
 `RagdollControls.Generate` runs an ordered list on fresh tracks. In machine

@@ -1,6 +1,9 @@
 """AE 56976–56978. Only the external scene query is a fixture."""
 from contextlib import contextmanager
 import itertools
+import hashlib
+import json
+import math
 import random
 import struct
 from unicorn import UC_HOOK_CODE
@@ -84,15 +87,54 @@ def vectors(native):
             yield [read(primary, "3f"), read(secondary, "3f"), up, above, below, mask, responses, calls.copy(), result]
 
 
-def targets(native):
+def schedules():
+    for lock, offset, gains, rotation, mask in itertools.product(
+            (False, True), ((0, 0, 0), (0, 1.1190062, -4.0387793), (.3, 2, -.4)),
+            ((1, 1, 1, 1, 1, 1), (.3, .65, .21, 1, .2, .4), (.009, .8, .2, .4, .25, 0)),
+            ((0, 0, 0, 1), (0, 0, .6, .8), (.2, .4, .4, .8)), (None, 34)):
+        settings = [lock, offset, gains, mask, (1, 0, 0), -.9998, 1, 0, 6]
+        yield settings, rotation, None
+        # A non-planar chain with a nontrivial initial hip and knee rotation.
+        local = [(1, 2, 22, 0, .6, 0, .8), (.5, 4, -9, .2, .4, .4, .8), (1, -3, -7, 0, 0, 0, 1)]
+        yield [lock, offset, gains, mask, (.6, .8, 0), -.9, .66, 12, 6], rotation, [local]*20
+
+
+def bank(directory, legs):
+    """Keep local keys as float32 inputs. AE 56999 composes the model pose."""
+    data = json.loads((directory / "bank.json").read_bytes())
+    names, parents = data["bones"], data["parents"]
+    chains = []
+    for leg in json.loads(legs.read_bytes()):
+        ankle = names.index(leg["ankle"])
+        chain = []
+        while ankle >= 0:
+            if ankle >= len(names) or parents[ankle] >= ankle:
+                raise ValueError(leg)
+            chain.insert(0, ankle)
+            ankle = parents[ankle]
+        if ankle != -1 or not 3 <= len(chain) <= 24:
+            raise ValueError(leg)
+        settings = [True, leg["end"], (.35, .9, .4, 1, .35, .5), 34, leg["axis"],
+                    math.cos(math.radians(179)), 1, leg["limit"], leg["planted"]]
+        chains.append((settings, chain))
+    for name, entry in data["clips"].items():
+        if any(c in name for c in "/\\:"):
+            raise ValueError(name)
+        content = (directory / "clips" / (name+".json")).read_bytes()
+        if hashlib.sha256(content).hexdigest() != entry["sha256"]:
+            raise ValueError(name)
+        frames = json.loads(content)["frames"]
+        for settings, chain in chains:
+            yield settings, (0, 0, 0, 1), [[frame[j] for j in chain] for frame in frames]
+
+
+def targets(native, cases=None):
     u, put = native.u, native.movement.put
     with scene(native) as (solver, inputs, caster, read, calls, hits):
-        setup, output, pose, rig, parents, flags, model, local = [solver+i for i in
-            (1024, 1280, 1536, 1792, 2048, 2112, 2304, 2560)]
-        put(rig+24, "Qii", parents, 3, 3)
-        put(rig+48, "i", 3)
-        put(parents, "3h", -1, 0, 1)
-        put(pose, "QQiiQiiQii", rig, local, 3, 3, model, 3, 3, flags, 3, 3)
+        setup, output, pose, rig, parents, flags, model = [solver+i for i in
+            (1024, 1280, 1536, 1792, 2048, 2112, 2304)]
+        local = solver+0x1000
+        u.mem_map(local, 4096)
         joint = []
 
         def capture(u, address, size, data):
@@ -102,38 +144,43 @@ def targets(native):
         site = native.base+0xaa0a10
         hook = u.hook_add(UC_HOOK_CODE, capture, begin=site, end=site)
         try:
-            for lock, offset, gains, rotation, mask in itertools.product(
-                    (False, True), ((0, 0, 0), (0, 1.1190062, -4.0387793), (.3, 2, -.4)),
-                    ((1, 1, 1, 1, 1, 1), (.3, .65, .21, 1, .2, .4), (.009, .8, .2, .4, .25, 0)),
-                    ((0, 0, 0, 1), (0, 0, .6, .8), (.2, .4, .4, .8)), (None, 34)):
+            for settings, rotation, frames in schedules() if cases is None else cases:
+                lock, offset, gains, mask, axis, low, high, limit, plant = settings
+                count = len(frames[0]) if frames else 3
+                put(rig+24, "Qii", parents, count, count)
+                put(rig+48, "i", count)
+                put(parents, f"{count}h", *range(-1, count-1))
+                put(pose, "QQiiQiiQii", rig, local, count, count, model, count, count, flags, count, count)
                 up = (0, 0, 1)
                 native.call(0xa9dc60, setup)
-                put(setup, "Q3h", rig, 0, 1, 2)
-                put(setup+16, "4f", 1, 0, 0, 0)
+                put(setup, "Q3h", rig, count-3, count-2, count-1)
+                put(setup+16, "4f", *axis, 0)
                 put(setup+32, "4f", *offset, 0)
                 put(setup+48, "4f", *up, 0)
                 put(setup+64, "4f", *up, 0)
-                put(setup+80, "9fB", 0, 6, 16, 18, -3, -.9998, 1, 16, 12, lock)
+                put(setup+80, "9fB", 0, plant, 16, 18, -3, low, high, 16, 12, lock)
                 native.call(0xa9dd40, solver, setup)
                 native.call(0xa9dce0, inputs)
                 put(inputs+104, "Q6f", caster, *gains)
+                put(inputs+136, "f", limit)
                 put(inputs+140, "IB", mask or 0, mask is not None)
                 rows = []
-                for i, height in enumerate([8, 6, 5, 4, 5, 5, 6, 8, 12, 16, 18, 8, 5, 5, 6, 7, 8, 6, 5, 5]):
+                heights = [8, 6, 5, 4, 5, 5, 6, 8, 12, 16, 18, 8, 5, 5, 6, 7, 8, 6, 5, 5]
+                for step in range(len(frames) if frames is not None else len(heights)):
+                    i = step % len(heights)
                     enabled = i not in (0, 14, 15)
                     put(inputs+96, "B", enabled)
                     world = (3+i*.3, -5+i*.2, 2+i*.05, 0, *rotation, 1, 1, 1, 0)
-                    ankle = (1, 2+i*.125, height, 0, .2, .4, .4, .8, 1, 1, 1, 0)
+                    frame = frames[step] if frames else [(1, 2, 22, 0, 0, 0, 1), (0, 4, -9, 0, 0, 0, 1),
+                                                        (0, -4+i*.125, heights[i]-13, .2, .4, .4, .8)]
+                    put(pose+56, "BB", 1, 0)
+                    put(flags, f"{count}I", *([2]*count))
+                    for j, bone in enumerate(frame):
+                        put(local+j*48, "12f", *bone[:3], 0, *bone[3:], 1, 1, 1, 0)
+                    native.call(0xaa0650, pose, count-1)
+                    foot = model+(count-1)*48
+                    ankle = read(foot, "12f")
                     put(inputs, "24f", *ankle, *world)
-                    put(pose+56, "BB", 1, 1)
-                    put(flags, "3I", 0, 0, 0)
-                    for j, p in enumerate(((1, 2, 22), (1, 6, 13), ankle[:3])):
-                        q = ankle[4:8] if j == 2 else (0, 0, 0, 1)
-                        put(model+j*48, "12f", *p, 0, *q, 1, 1, 1, 0)
-                        if j:
-                            prev = read(model+(j-1)*48, "3f")
-                            p = [a-b for a, b in zip(p, prev)]
-                        put(local+j*48, "12f", *p, 0, *q, 1, 1, 1, 0)
                     calls.clear()
                     joint.clear()
                     hits[:] = [(.5, up), None]
@@ -149,11 +196,14 @@ def targets(native):
                         hits[:] = [(.5, (0, 0, -1)), None]
                     if i == 16:
                         hits[:] = [(.4, (.02, 0, -.99979998)), None]
+                    before = [read(foot+48*j, "12f") for j in (-2, -1, 0)]
                     native.call(0xa9ddf0, solver, inputs, output, pose)
                     rows.append([world, ankle, enabled, hits.copy(), calls.copy(), joint.copy(),
                                  read(output, "3f4xfB"), read(solver+144, "2f"),
                                  read(solver+176, "fB"), read(solver+192, "3f4x3f4x3f"),
-                                 read(model+112, "4f")])
-                yield [lock, offset, gains, mask, rows]
+                                 read(foot+16, "4f"), before, frame[-1][:3],
+                                 [read(foot+48*j, "12f") for j in (-2, -1, 0)]])
+                yield [*settings, rows]
         finally:
             u.hook_del(hook)
+            u.mem_unmap(local, 4096)
