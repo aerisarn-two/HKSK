@@ -92,6 +92,8 @@ def routes(native, actor, process, middle, high, controller, strings):
                 put(actor+0xc8, "I", state)
                 bypass = step == 7 and i % 3 == 0
                 put(actor+0xcc, "I", 16 if bypass else 0)
+                flag31 = step == 5 and i % 2 == 0
+                put(actor+0xe8, "I", flag31 << 31)
                 dt = (.03125, .055, .15)[step % 3]
                 scale = (100, 73, 145)[i % 3]
                 put(actor+0x98, "H", scale)
@@ -130,7 +132,7 @@ def routes(native, actor, process, middle, high, controller, strings):
                     assert j in range(3) and ptr == (words+64+4*j if j in slots else 0)
                     cached.append(j)
                 yield dict(start=step == 0, dt=dt, angles=angles, tilt=prior_tilt, previous=previous,
-                           bypass=bypass, cached=cached,
+                           bypass=bypass, flag31=flag31, cached=cached,
                            mask=mask, capacity=capacity, enabled=enabled, attached=attached, manager=available,
                            sync=sync, speedSync=speed_sync, speed=speed, scale=scale, state=state,
                            blocked=blocked, veto=veto, pending=tilt, command=command, queries=queries.copy(),

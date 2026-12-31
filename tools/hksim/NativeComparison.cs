@@ -4399,7 +4399,7 @@ internal static class NativeComparison
             }
             var selection = NpcMovement.Step(row.GetProperty("dt").GetSingle(), angles, tilt, previous, motion,
                 Flag("attached") ? graph : null, Flag("manager"), Int("scale") * .01f, Mover,
-                npc, Flag("blocked"), Flag("veto"), Flag("bypass"));
+                npc, Flag("blocked"), Flag("veto"), Flag("bypass"), Flag("flag31"));
             last = selection.Output;
             int queries = selection.Route switch
             {
@@ -4496,7 +4496,8 @@ internal static class NativeComparison
                 Mover, npc, blocked, row.GetProperty("veto").GetBoolean());
             last = selected.Output;
             var expected = f.GetProperty("observed").Deserialize<float[]>()!;
-            if (!observed.SequenceEqual(expected) || row.GetProperty("flags").GetInt32() != (noSim ? 1 << 17 : 0))
+            int flags = (noSim ? 1 << 17 : 0) | (selected.SetControllerBit12 ? 4096 : 0);
+            if (!observed.SequenceEqual(expected) || row.GetProperty("flags").GetInt32() != flags)
                 throw new InvalidDataException($"Feedback mover or flags at {index}.");
             if (observed.Count != 0) check("67C631 feedback mover", observed[0], expected[0], 0);
             void Match(string key, params float[] actual)
@@ -4550,9 +4551,9 @@ internal static class NativeComparison
                     check(getter != null ? "AE8881 " + group : manager == null ? group : "BC0680 " + group,
                         actual[j], expected[j], 0);
             }
-            void Stored(JsonElement source, SyncedMotion m)
+            void Stored(JsonElement source, SyncedMotion m, bool bypass = false)
             {
-                int flags = (noSim ? 1 << 17 : 0) | (m.TiltPending ? 64 : 0);
+                int flags = (noSim ? 1 << 17 : 0) | (m.TiltPending ? 64 : 0) | (bypass ? 4096 : 0);
                 if (flags != source.GetProperty("flags").GetInt32()) throw new InvalidDataException($"Tilt bit at {index}.");
                 var d = m.Translation;
                 var w = m.Rotation;
@@ -4607,12 +4608,18 @@ internal static class NativeComparison
                 attached!.Space.Set("bIsSynced", active ? 1 : 0);
                 var selection = NpcMovement.Step(dt, angles, tilt, process, motion, getter, false, 1,
                     _ => throw new InvalidDataException("Unexpected mover."), npc, blocked, veto);
-                if (selection.Route != (active ? MovementRoute.Synced : MovementRoute.MissingManager))
+                var route = !row.GetProperty("queried").GetBoolean() ? MovementRoute.Bypass :
+                    active ? MovementRoute.Synced : MovementRoute.MissingManager;
+                if (selection.Route != route)
                     throw new InvalidDataException($"Embedded actor selection at {index}.");
                 last = selection.Output;
+                Stored(row, last.Next, selection.SetControllerBit12);
             }
-            else last = motion.Step(dt, angles, tilt, process, npc, blocked, veto);
-            Stored(row, last.Next);
+            else
+            {
+                last = motion.Step(dt, angles, tilt, process, npc, blocked, veto);
+                Stored(row, last.Next);
+            }
             var d = last.Process.Direction;
             var w = last.Process.AngularRate;
             Match("67C7F6 process movement", row, "process", d.X, d.Y, d.Z, w.X, w.Y, w.Z, last.Process.Speed);

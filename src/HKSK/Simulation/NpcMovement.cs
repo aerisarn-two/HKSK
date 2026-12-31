@@ -53,7 +53,7 @@ public static class NpcMovement
     public static MovementSelection Step(float dt, Vector3 angles, Vector2 tilt, MovementCommand process,
         SyncedMotion motion, ActorGraphWords? graph, bool hasManager, float actorScale,
         Func<float, MovementCommand> mover, NpcMovementState state = default, bool blocked = false,
-        bool suppressTranslation = false, bool actorFlag4 = false)
+        bool suppressTranslation = false, bool actorFlag4 = false, bool actorFlag31 = false)
     {
         state.Validate(allowKnockSix: true);
         if (!(dt > 0 && float.IsFinite(1 / dt)) || !float.IsFinite(dt) ||
@@ -63,7 +63,7 @@ public static class NpcMovement
         MovementRoute route;
         float? speed = null;
         Vector3 move = default, change = default;
-        if (actorFlag4 || state.Knock == 6)
+        if (state.Inhibited(actorFlag4, actorFlag31) || actorFlag4 || state.Knock == 6)
             route = MovementRoute.Bypass;
         else if ((graph?.Read("bIsSynced") ?? 0) != 0)
             return new(MovementRoute.Synced, null,

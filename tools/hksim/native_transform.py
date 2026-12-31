@@ -117,8 +117,11 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             u.reg_write(x.UC_X86_REG_RIP, stubs)
 
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=at, end=at) for at in
-             [*(stubs+j for j in range(1, 5)), base+0x1544f0, base+0x6abb10, base+0x687c20,
+             [*(stubs+j for j in range(1, 5)), base+0x1544f0, base+0x6abb10,
               base+0xce3250, base+0xce3510, base+0x1573e0]]
+    if not (selection or embedded):
+        # Isolated synchronized branch, irrespective of actor policy.
+        hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x687c20, end=base+0x687c20))
     try:
         if publish or managed:
             hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b1ab0, end=base+0x6b1ab0))
@@ -238,8 +241,11 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                 u.reg_write(x.UC_X86_REG_XMM1, bits(dt))
                 u.emu_start(base+0x67c380, base+0x67d142, count=50000)
                 assert u.reg_read(x.UC_X86_REG_RIP) == base+0x67d142
-                if not feedback:
-                    assert queries == [base+0x6b61c0 if embedded else stubs+1]
+                if embedded and not feedback:
+                    assert queries in ([], [base+0x6b61c0])
+                    extra["queried"] = bool(queries)
+                elif not feedback:
+                    assert queries == [stubs+1]
                 assert u.reg_read(x.UC_X86_REG_RCX) == actor
                 yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
                            veto=veto, state=state, before=before, previous=previous, events=events,

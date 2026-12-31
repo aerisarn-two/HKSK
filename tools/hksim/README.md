@@ -1570,8 +1570,10 @@ the wrapper attached to the middle process at `+1B0`, separately from the
 manager at `+1A8`. Its `VariableSpace` must represent the project's exposed
 word slots. A missing attachment is `null`.
 
-* `Knock == 6` or bit 4 of actor `+CC` bypasses graph reads and sets
-  controller `+218` bit 12. Otherwise `bIsSynced` selects stored motion
+* `687C20` tests `+E8` bit 31, Life 1/2/5 unless `+CC` bit 4 is set,
+  Knock other than 0/6, and Life 3. Movement also bypasses on Knock 6
+  or `+CC` bit 4 itself. Bypass skips graph reads and sets controller
+  `+218` bit 12. Otherwise `bIsSynced` selects stored motion
   even without a manager. Only this route tests process `+137`.
 * The ordinary route requires a manager. `bSpeedSynced` writes `Speed`
   times the resolved actor scale **before** the mover runs. A missing
@@ -1589,7 +1591,7 @@ entries. An enabled cache with zero capacity fails immediately. A full
 nonempty cache falls back to direct lookup on an uncached name, as does a
 disabled cache. Rebuild the adapter when the project or slot layout changes.
 The fixture excludes mounted actors, special race yaw, registered flight
-correction, the early `687C20` predicate and downstream controller physics.
+correction and downstream controller physics.
 
 #### Synchronized actor movement
 
@@ -2689,11 +2691,11 @@ when `/tmp` is a RAM filesystem.
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
-| `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 952 synchronized and 168 missing-manager decisions; all 23,520 actor components exact. |
-| `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
+| `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |
+| `687C20`, `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 776 graph queries, 291 mover calls, 60 synced updates, 65 missing managers and 1,264 bypasses. 69 temporary speed writes, 58 different from the final speed. All 25,491 components exact. |
 | `BC0732`, `BC0743`, `6F3110`, `BCF570`, `BC07B1` | 480 manager frames, 708 updates, 5,760 channel samples, 570 queued actions and 24,960 graph words before/after the callback, all exact. |
 | `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |
-| `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,641 ordered actions. 13,440 graph words, 684 mover speed inputs and 23,520 actor components exact. |
+| `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,144 ordered actions. 13,440 graph words, 463 mover speed inputs and 23,520 actor components exact. |
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
