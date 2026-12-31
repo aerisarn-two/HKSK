@@ -1601,6 +1601,16 @@ graph BOOL query, event cadence and an unmounted NPC without flight
 correction. Both comparisons end at `67D142`, before physics.
 `SyncedResult.Frame` is for the ordinary simulated actor path only.
 
+For a scheduled manager frame call `motion.Receive(frame, sources, angles,
+state, noSim, blocked)` before the corresponding movement `Step`. Supply
+one transform subscription per wrapper in manager order. These subscriptions
+are independent of both the selected animation source and `GraphInput.Subscribed`.
+An identity event on the second wrapper can overwrite movement published
+by the first. With neither source attached, the prior process values persist.
+The integrated fixture runs `BC0680` with actual `BDA400` subscriptions to
+one NPC, then calls `67C380` with `bIsSynced` supplied true. This exercises
+the chosen update order, not the game's outer scheduling policy.
+
 For two dense outputs use `PosePublication.Publish`. Pass the buffers in
 older/current order (`+228`, `+220`), the two scheduled time offsets
 (`+1E8`, `+1EC`), the pose request and the preceding `Weights`. Keep the
@@ -2541,6 +2551,7 @@ when `/tmp` is a RAM filesystem.
 | `67C65E`, `1213180`, `1231980`, `6B1580`, `689C78` | [NPC arbitration](native_arbiter.py): 576 frames, 20,736 persistent transform components, 2,304 rates, 4,032 command fields and 3,456 actor components exact. 120 positive process speeds with vetoed displacement and zero controller speed. |
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
+| `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

@@ -63,7 +63,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
     for i, w in enumerate(wrappers):
         project, names, sink = w+0x5000, w+0x5400, w+0x5900
         put(w+0x200, "Q", project)
-        put(w+0x210, "Q", w+0x5a00)
+        put(w+0x210, "Q", config.get("actor", w+0x5a00))
         put(project+0xd0, "Q8xI", names, config["limits"][i])
         for j in range(100):
             put(names+8*j, "Q", fixed(scratch+0x32018+0x2000*i+64*j, f"G{i}_{j}"))
@@ -96,7 +96,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
         elif at == stub+32:
             i = wrappers.index(rcx-0x5900)
             name, actor, payload = get(rdx, "QQQ")
-            assert actor == wrappers[i]+0x5a00
+            assert actor == config.get("actor", wrappers[i]+0x5a00)
             sent.append([i, string(name), string(payload)])
             return
         else:
@@ -121,6 +121,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             muted = (step//5)%4 if config["mute"] else 0
             inputs = []
             for i, w in enumerate(wrappers):
+                if "actor" in config:
+                    put(w+0x10, "Q8xI", w+0x5b00, (config["sources"] >> i) & 1)
+                    put(w+0x5b00, "Q", config["actor"]+0xd0)
                 put(w+0x78, "I", (mask >> i) & 1)
                 put(w+0x243, "B", (muted >> i) & 1)
                 if step % 3 != 1:

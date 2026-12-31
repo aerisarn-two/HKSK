@@ -7,7 +7,7 @@ from native_movement import bits
 from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native, publish=False):
+def synced(native, publish=False, managed=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -45,6 +45,7 @@ def synced(native, publish=False):
 
     queries = []
     delivered = []
+    schedule = None
     wrapper, world, output, sinks = (arena+i for i in (0x4000, 0x4300, 0x4400, 0x4600))
     setup, pose, alternate = (arena+i for i in (0x4700, 0x4800, 0x4900))
     if publish:
@@ -88,8 +89,14 @@ def synced(native, publish=False):
 
     def service(u, at, size, _):
         if at == base+0x6b1ab0:
-            assert u.reg_read(x.UC_X86_REG_RCX) == actor+0xd0 and u.reg_read(x.UC_X86_REG_R8) == wrapper+0x10
-            delivered.append(floats(u.reg_read(x.UC_X86_REG_RDX), 13))
+            assert u.reg_read(x.UC_X86_REG_RCX) == actor+0xd0
+            source = u.reg_read(x.UC_X86_REG_R8)
+            data = floats(u.reg_read(x.UC_X86_REG_RDX), 13)
+            if managed:
+                delivered.append((source, data[:12]))
+            else:
+                assert source == wrapper+0x10
+                delivered.append(data)
         elif at == stubs+1:
             assert u.reg_read(x.UC_X86_REG_RCX) == actor+0x38 and u.reg_read(x.UC_X86_REG_RDX) == strings+0x578
             put(u.reg_read(x.UC_X86_REG_R8), "B", 1)
@@ -110,8 +117,9 @@ def synced(native, publish=False):
              [*(stubs+j for j in range(1, 5)), base+0x1544f0, base+0x6abb10, base+0x687c20,
               base+0xce3250, base+0xce3510, base+0x1573e0]]
     try:
-        if publish:
+        if publish or managed:
             hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b1ab0, end=base+0x6b1ab0))
+        if publish:
             # BCAE00: world and nonempty ragdoll chain skip publication.
             put(wrapper+0x238, "Q", setup)
             put(wrapper+0xf0, "Q", setup)
@@ -125,7 +133,12 @@ def synced(native, publish=False):
             put(wrapper+0x238, "Q", 0)
             put(wrapper+0xf0, "Q", 0)
         u.ctl_remove_cache(base+0x67c380, base+0x67d150)
-        for i in range(252):
+        for i in range(0, 252, 9 if managed else 1):
+            if managed:
+                from native_pump import schedule as graph_schedule
+                config = dict(actor=actor, first=i % 2, mask=i % 4, mute=False, jobs=bool(i % 2),
+                              shared=False, limits=[100, 100], payloads=None)
+                schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
             put(controller+0x24c, "ff", -.4, .1)
@@ -138,10 +151,10 @@ def synced(native, publish=False):
             knock = (1, 2, 3, 4, 5, 7)[i % 6] if i >= 189 else 0
             state = sit << 14 | fly << 18 | life << 21 | knock << 25
             put(actor+0xc8, "I", state)
-            for step in range(8):
-                dt = (1/30, .117, .55)[(step+i) % 3]
-                no_sim = (step in (1, 2, 5)) != (i//63 % 2 == 1)
-                blocked = step == 4 or (step == 0 and i % 2 == 0)
+            for step in range(40 if managed else 8):
+                dt = .03125 if managed else (1/30, .117, .55)[(step+i) % 3]
+                no_sim = (step % 8 in (1, 2, 5)) != (i//63 % 2 == 1)
+                blocked = step % 8 == 4 or (step == 0 and i % 2 == 0)
                 veto = (i+step) % 7 == 0
                 put(controller+0x218, "I", int(no_sim) << 17)
                 put(process+0x137, "B", blocked)
@@ -151,7 +164,16 @@ def synced(native, publish=False):
                 before = floats(high+0x418, 6)
                 previous = (*floats(middle+0xb0, 6), floats(middle+0x2a8, 1)[0])
                 events = []
-                for j in range((1, 1, 0, 2, 1, 1, 1, 0)[step]):
+                extra = {}
+                if managed:
+                    delivered.clear()
+                    sources = config["sources"] = (step//2+i) % 4
+                    row = next(schedule)
+                    assert delivered == [(0x1850010+0x10000*k, row["events"][k])
+                                         for k in range(2) if sources & (1 << k)]
+                    extra = dict(sources=sources, inputs=row["inputs"], selected=row["selected"],
+                                 mask=row["mask"], updates=row["updates"])
+                for j in range(0 if managed else (1, 1, 0, 2, 1, 1, 1, 0)[step]):
                     if publish:
                         events.append(dict(publish_world(i, step, j), stored=floats(high+0x418, 6), flags=flags()))
                         continue
@@ -170,12 +192,16 @@ def synced(native, publish=False):
                 u.emu_start(base+0x67c380, base+0x67d142, count=50000)
                 assert u.reg_read(x.UC_X86_REG_RIP) == base+0x67d142 and queries == [stubs+1]
                 assert u.reg_read(x.UC_X86_REG_RCX) == actor
-                yield dict(start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
+                yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
                            veto=veto, state=state, before=before, previous=previous, events=events,
                            stored=floats(high+0x418, 6), flags=flags(), final=floats(actor+0x48, 3),
                            finalTilt=floats(controller+0x24c, 2), displacement=floats(u.reg_read(x.UC_X86_REG_R8), 3),
-                           process=(*floats(middle+0xb0, 6), floats(middle+0x2a8, 1)[0]))
+                            process=(*floats(middle+0xb0, 6), floats(middle+0x2a8, 1)[0]))
+            if managed:
+                schedule.close()
     finally:
+        if schedule is not None:
+            schedule.close()
         u.ctl_remove_cache(base+0x67c380, base+0x67d150)
         for hook in hooks:
             u.hook_del(hook)

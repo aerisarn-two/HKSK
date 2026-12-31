@@ -50,6 +50,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
                 put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, 0)
             elif r == 0xbda400:
                 events.append(get(u.reg_read(x.UC_X86_REG_RDX), "12f"))
+                if manager and "actor" in manager:
+                    return  # run the real actor sink(s)
             u.reg_write(x.UC_X86_REG_RIP, stub)
 
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r) for r in

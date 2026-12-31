@@ -813,6 +813,7 @@ def collect(native, args, output):
     result["pump"] = list(pump(native))
     from native_manager import managers
     result["managers"] = list(managers(native))
+    result["managedActors"] = list(synced(native, managed=True))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))

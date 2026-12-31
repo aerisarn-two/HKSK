@@ -53,6 +53,22 @@ public readonly record struct SyncedResult(SyncedMotion Next, MovementCommand Pr
 /// BSTransformDeltaEvent separately from each bIsSynced movement update.</summary>
 public readonly record struct SyncedMotion(Vector3 Translation, Vector3 Rotation, bool TiltPending = false)
 {
+    /// <summary>Receive the manager's transform publications in wrapper order.
+    /// Transform subscriptions are separate from animation event selection.
+    /// A reused output still publishes; an unsubscribed wrapper does not
+    /// overwrite the actor's previously stored motion.</summary>
+    public SyncedMotion Receive(ManagerFrame frame, ReadOnlySpan<bool> sources, Vector3 actorAngles,
+        NpcMovementState state = default, bool noSim = false, bool blocked = false)
+    {
+        if (sources.Length != frame.Publications.Length)
+            throw new ArgumentException("Supply one transform subscription per graph.", nameof(sources));
+        var result = this;
+        for (int i = 0; i < sources.Length; i++)
+            if (sources[i])
+                result = result.Receive(frame.Publications[i].Output.World.Event, actorAngles, state, noSim, blocked);
+        return result;
+    }
+
     /// <summary>6B1AB0. Supply a row-vector event transform with translation
     /// in game units. Blocked is the process +137 gate at delivery time.</summary>
     public SyncedMotion Receive(Matrix4x4 transform, Vector3 actorAngles,

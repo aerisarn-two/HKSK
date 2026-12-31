@@ -3899,6 +3899,15 @@ internal static class NativeComparison
         return new(machine, Variables.Empty, Resolve, int.Parse);
     }
 
+    private static GraphInput ManagerInput(JsonElement row, int i)
+    {
+        var world = row.GetProperty("inputs")[i];
+        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80),
+            world.ValueKind == JsonValueKind.Null ? null : Read(world),
+            (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
+            row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
+    }
+
     private static void ManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -3910,15 +3919,7 @@ internal static class NativeComparison
             GraphManager manager = new(bindings);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
-                GraphInput Input(int i)
-                {
-                    var world = row.GetProperty("inputs")[i];
-                    return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80),
-                        world.ValueKind == JsonValueKind.Null ? null : Read(world),
-                        (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
-                        (row.GetProperty("muted").GetInt32() & (1 << i)) != 0);
-                }
-                var result = manager.Step(row.GetProperty("selected").GetInt32(), Input(0), Input(1));
+                var result = manager.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
                 var batches = result.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
                 var expected = row.GetProperty("passes");
                 if (!result.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
@@ -4144,6 +4145,7 @@ internal static class NativeComparison
     private static void SyncedCases(JsonElement cases, Action<string, double, double, double> check)
     {
         SyncedResult last = default;
+        GraphManager? manager = null;
         BoneTransform character = BoneTransform.Identity;
         int index = 0;
         foreach (var row in cases.EnumerateArray())
@@ -4166,7 +4168,8 @@ internal static class NativeComparison
                 var expected = source.GetProperty(field).Deserialize<float[]>()!;
                 if (!actual.SequenceEqual(expected))
                     throw new InvalidDataException($"{index} {field}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
-                for (int j = 0; j < actual.Length; j++) check(group, actual[j], expected[j], 0);
+                for (int j = 0; j < actual.Length; j++)
+                    check(manager == null ? group : "BC0680 " + group, actual[j], expected[j], 0);
             }
             void Stored(JsonElement source, SyncedMotion m)
             {
@@ -4175,6 +4178,17 @@ internal static class NativeComparison
                 var d = m.Translation;
                 var w = m.Rotation;
                 Match("6B1AB0 process deltas", source, "stored", d.X, d.Y, d.Z, w.X, w.Y, w.Z);
+            }
+            if (row.TryGetProperty("sources", out var sources))
+            {
+                if (row.GetProperty("start").GetBoolean())
+                    manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
+                        WrapperPlayer(false, .35f, slot: i), Enumerable.Range(0, 100).Select(j => $"G{i}_{j}").ToArray())).ToArray());
+                var frame = manager!.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
+                if (!frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
+                    .SequenceEqual(Read("updates"))) throw new InvalidDataException($"Actor graph timing at {index}.");
+                int mask = sources.GetInt32();
+                motion = motion.Receive(frame, [(mask & 1) != 0, (mask & 2) != 0], angles, npc, noSim, blocked);
             }
             foreach (var e in row.GetProperty("events").EnumerateArray())
             {
@@ -5853,6 +5867,7 @@ internal static class NativeComparison
         ArbiterCases(data.GetProperty("registry"), Check);
         SyncedCases(data.GetProperty("synced"), Check);
         SyncedCases(data.GetProperty("published"), Check);
+        SyncedCases(data.GetProperty("managedActors"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
@@ -6229,7 +6244,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 618 : 596) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 622 : 600) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
