@@ -38,7 +38,7 @@ def selector_binding(put, arena, index, kind):
 
 
 def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False,
-               masters=None, cyclic=None):
+               masters=None, cyclic=None, switch=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -63,6 +63,13 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     kinds = selectors or [None]*len(groups)
     for i, (node, children) in enumerate(zip(blends, groups)):
         n = len(children)
+        if switch:
+            from native_switch import install
+            assert len(groups) == 1
+            install(native, node, clips, switch)
+            put(node+0x30, "Q", int(len(clips) == 3))
+            world.append([1]*n)
+            continue
         if kinds[i] is not None:
             world.append([1]*n)
             selector_node(native, node, [nodes[child] for child in children])
@@ -80,7 +87,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         put(root+0x50, "Qi12xi12xff", blends[0], 40, 41, 0, cyclic["duration"])
         fields[0] = [0x78]
         put(blends[0]+0x50, "ff", 0, len(groups[0]))
-    words, count = bind_reals(put, graph, [root, *blends[1:], *clips], fields)
+    if switch:
+        words, count = bind_reals(put, graph, clips, fields[1:])
+    else:
+        words, count = bind_reals(put, graph, [root, *blends[1:], *clips], fields)
     for i, kind in enumerate(kinds):
         if kind is not None:
             selector_binding(put, 0x139000, i, kind)
@@ -90,14 +100,17 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         inputs = list(parameters)
         for i, (rate, start) in enumerate(zip(rates, starts)):
             inputs.extend((start, rate) if i % 2 else (rate, start))
-        fmt = "".join("f" if k in (None, 4) else "i" for k in kinds)
-        put(words, fmt + f"{count-len(kinds)}f", *inputs)
+        fmt = "".join("f" if k in (None, 4) else "i" for k in kinds) if not switch else ""
+        put(words, fmt + f"{count-len(fmt)}f", *inputs)
 
     calls = {0xb1ecb0: "Copy", 0xb018b0: "Activate", 0xae7b20: "Activate",
              0xb034e0: "Activate", 0xb03500: "Select", 0xad20e0: "Deactivate",
              0xb01990: "Update", 0xae8210: "Update", 0xae90a0: "Seek",
              0xb01b00: "Deactivate", 0xae85b0: "Deactivate", 0xacfc70: "Event"}
     log, events = [], []
+    if switch:
+        calls[0xad20d0] = "Activate"
+        calls[0xad21e0] = "Update"
     if cyclic:
         calls[0xbb3b60] = "Activate"
         calls[0xbb3c80] = "Update"
@@ -105,6 +118,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
 
     def observe(u, address, size, data):
         op = calls[address-native.base]
+        if switch and address-native.base in (0xad20d0, 0xad21e0) and u.reg_read(x.UC_X86_REG_RCX) != root:
+            return
         if op == "Event":
             events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
             return
@@ -127,6 +142,11 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             node, = struct.unpack("<Q", u.mem_read(record + 0x58, 8))
             index = ids[node]
             freq, sync = struct.unpack("<ff", u.mem_read(record + 0x40, 8))
+            if switch and node == root:
+                assert i == length-1 and freq == sync == 0
+                assert bool(u.mem_read(node+0x30, 1)[0] & 1) == bool(rows_started or len(clips) == 3)
+                active.append([index, freq, sync])
+                continue
             if cyclic and node == root:
                 assert i == length-1
                 if u.mem_read(root+0xa8, 1)[0] != 2:
@@ -151,7 +171,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 start, rate = struct.unpack("<ff", u.mem_read(node + 0x60, 8))
                 active.append([index, freq, sync, local, elapsed, start, rate])
         put(CONTEXT + 8, "Q", graph)
-        entries = t.visit(root, .025, 0x134000)
+        entries = t.visit(root, .025, 0x134000, .625, .75) if switch else t.visit(root, .025, 0x134000)
         put(CONTEXT + 8, "Q", 0)
         playing = [struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(entries)]
         row = dict(active=active, log=log.copy(), events=events.copy(), playing=playing)
@@ -186,6 +206,9 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 t.output(output)
                 if index >= 0:
                     native.call(0xae87d0, node, CONTEXT, 0, output)
+                elif switch:
+                    put(inputs, f"{len(clips)}Q", *(outputs[c] for c in groups[0]))
+                    native.call(0xbb35e0, root, CONTEXT, inputs, output)
                 elif cyclic and node == root:
                     put(inputs, "QQ", outputs[-1], outputs.get(clone_id, 0))
                     native.call(0xbb42e0, root, CONTEXT, inputs, output)
@@ -223,14 +246,16 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         control(initial)
         put(CONTEXT + 8, "Q", graph)
         native.call(0xadba30, root, CONTEXT)
-        native.call(0xbb3b60 if cyclic else 0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
+        native.call(0xad20d0 if switch else 0xbb3b60 if cyclic else 0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
         if cyclic:
             clone, = struct.unpack("<Q", u.mem_read(root+0x90, 8))
             ids[clone] = clone_id
             nodes[clone_id] = clone
         native.call(0xb29f40, graph, CONTEXT)
         put(CONTEXT + 8, "Q", 0)
+        rows_started = False
         rows = [snapshot()]
+        rows_started = True
         for step, (values, dt) in enumerate(frames):
             control(values)
             if cyclic:
@@ -245,7 +270,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
                 world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
-                 masters=masters, **({"cyclic": cyclic} if cyclic else {}))
+                masters=masters, **({"cyclic": cyclic} if cyclic else {}),
+                **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
 
 
 def cyclic_vectors(native):

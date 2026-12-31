@@ -1,0 +1,12 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "initial": "MLh_Equip_SneakStanding_BoneSwitch",
+  "subtree": true,
+  "variableFrames": {},
+  "frames": 45,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

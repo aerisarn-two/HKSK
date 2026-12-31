@@ -180,8 +180,8 @@ public sealed class MachinePlayer
         var generator = BehaviorLinks.Generator(first, links);
         player = generator is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
-            generator is (hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator) and var group ?
-            new(Tree(group, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
+            BlenderPlayer.IsTree(generator) ?
+            new(Tree(generator!, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = defaultEvents };
         foreach (var clip in player.ActiveLeaves) Enter(clip);
@@ -331,7 +331,7 @@ public sealed class MachinePlayer
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
-        if (generator is (hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator) and var group)
+        if (generator is { } group && BlenderPlayer.IsTree(group))
         {
             // AF10B0 sees the same child pointer beneath the new wrapper.
             // The outgoing matcher already received this event; keep its

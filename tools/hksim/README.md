@@ -779,7 +779,7 @@ and nested paths to `1HM_Equip` and `Stf_Equip`. The native fixture checks
 1,200 snapshots across 48 schedules, including sparse poses and changes
 of rate and start time. A blender or wrapper ends this selector-only scope.
 
-For a saved tree set `subtree:true`, `initial` to the root blender, cyclic transition or selector
+For a saved tree set `subtree:true`, `initial` to the root blender, bone switch, cyclic transition or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See
 [bound-blender.json](cases/bound-blender.json). `variables` overrides the
@@ -804,6 +804,25 @@ hint, including through another selector. An unwrapped group or selector
 can also supply the final subtraction descriptor. Selecting an additive
 arm disables subtraction immediately. Top-level `weights` are products
 along each leaf path.
+
+`BSBoneSwitchGenerator` supports distinct normal clips, with a default
+and ordered overrides. A positive mask entry replaces translation and
+rotation if the override has that bone. The last such write wins, even
+at 0.001. Scale stays in the default buffer, including when a previously
+invalid slot becomes valid. Missing and short masks skip the entire
+override. A successful write can promote a complete sparse pose to dense.
+The switch publishes an inactive clock. All children advance and retain
+their incoming pose weight, but only the default contributes movement.
+`ACBF23` skips the switch update when `userData & 1` is set; otherwise
+the first update (`AD21E0`) sets it. All 69 switches in the stock
+character behaviors already have this bit set.
+
+[sneak-equip-switch.json](cases/sneak-equip-switch.json) resolves the
+saved `spBoneWeight` property by name: behavior slot 5 → `LeftArm` →
+male character slot 16 → variant 6. This selects 27 of 99 bones; the
+one-element placeholder in the behavior would select none.
+`SneakMTIdle` drives movement. `MLh_Equip` still emits `Magic_Equip_Out`
+on rows 14 and 34. Dynamic mask entries and additive arms are unsupported.
 
 `BSCyclicBlendTransitionGenerator` accepts a graph-local REAL
 `fBlendParameter`, an unbound synchronized cyclic compass (flags 49,
@@ -1261,6 +1280,8 @@ when `/tmp` is a RAM filesystem.
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
+| `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
+| `63118`, `ACDD80` | [Stock left-hand equip](native_saved_blender.py): 91 snapshots, 182 clocks, 4 deliveries and 9,009 exact published local transforms. The native fixture supplies the resolved mask from the character file. Managed replay loads the original descriptor binding. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |

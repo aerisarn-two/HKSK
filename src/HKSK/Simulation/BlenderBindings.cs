@@ -47,6 +47,18 @@ public sealed class BlenderBindings
             }
             else Add(clip, slot, "playbackSpeed", "startTime");
         }
+        if (generator is BSBoneSwitchGenerator bones)
+        {
+            Add(bones, -1);
+            clipCopies = new List<(int, string)>[bones.m_ChildrenA.Count + 1];
+            for (int i = 0; i < clipCopies.Length; i++)
+            {
+                clipCopies[i] = [];
+                if ((i == 0 ? bones.m_pDefaultGenerator : bones.m_ChildrenA[i-1].m_pGenerator) is hkbClipGenerator clip)
+                    Clip(clip, i);
+            }
+            return;
+        }
         if (generator is BSCyclicBlendTransitionGenerator cyclic)
         {
             clipCopies = [];

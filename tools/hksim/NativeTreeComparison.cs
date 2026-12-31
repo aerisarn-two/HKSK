@@ -49,6 +49,8 @@ internal static class NativeTreeComparison
         {
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
             bool cyclic = test.TryGetProperty("cyclic", out var wrapper);
+            bool bones = test.TryGetProperty("switch", out var masks);
+            int clipBase = bones ? 0 : groups.Length;
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
             var masters = test.TryGetProperty("masters", out var masterIds) ? masterIds.Deserialize<short[]>() : null;
@@ -69,7 +71,7 @@ internal static class NativeTreeComparison
             {
                 m_data = new()
                 {
-                    m_variableInfos = Enumerable.Range(0, groups.Length + clips.Length*2).Select(i =>
+                    m_variableInfos = Enumerable.Range(0, clipBase + clips.Length*2).Select(i =>
                         new hkbVariableInfo { m_type = selectors?.ElementAtOrDefault(i) ?? 4 }).ToArray()
                 }
             });
@@ -100,10 +102,20 @@ internal static class NativeTreeComparison
                     return leaves[id] ??= new hkbClipGenerator
                     {
                         m_name = id.ToString(), m_playbackSpeed = 1, m_mode = 1,
-                        m_variableBindingSet = Bind(groups.Length + 2*id, id%2 == 0 ?
+                        m_variableBindingSet = Bind(clipBase + 2*id, id%2 == 0 ?
                             ["playbackSpeed", "startTime"] : ["startTime", "playbackSpeed"])
                     };
                 int i = -1-id;
+                if (bones) return new BSBoneSwitchGenerator
+                {
+                    m_userData = test.GetProperty("skipUpdate").GetBoolean() ? 1UL : 0UL,
+                    m_name = id.ToString(), m_pDefaultGenerator = Build(0),
+                    m_ChildrenA = masks.EnumerateArray().Select((mask, j) => new BSBoneSwitchGeneratorBoneData
+                    {
+                        m_pGenerator = Build(j+1), m_spBoneWeight = mask.ValueKind == JsonValueKind.Null ? null :
+                            new() { m_boneWeights = mask.Deserialize<float[]>()! }
+                    }).ToList()
+                };
                 if (selectors?[i] != null)
                     return new hkbManualSelectorGenerator
                     {
@@ -152,7 +164,7 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = cyclic ? "cyclic" : selectors == null ? "tree" : "selector";
+                string label = bones ? "switch" : cyclic ? "cyclic" : selectors == null ? "tree" : "selector";
                 if (player.Cyclic is { } state)
                 {
                     Match("63132 cyclic state", new[] { (float)state.Mode, state.Parameter, state.Remaining, state.Age },
@@ -172,7 +184,7 @@ internal static class NativeTreeComparison
                 float[] Record(BlenderNodeState node)
                 {
                     int id = node.Index;
-                    if (cyclic && id == -1-groups.Length) return [id, node.Frequency, node.SyncTime];
+                    if (bones && id == -1 || cyclic && id == -1-groups.Length) return [id, node.Frequency, node.SyncTime];
                     if (node.Selection is { } choice)
                         return [id, node.Frequency, node.SyncTime, choice.Selected, choice.Current];
                     if (id < 0) return [id, node.Frequency, node.SyncTime, .. node.Weights];
@@ -180,12 +192,12 @@ internal static class NativeTreeComparison
                     return [id, node.Frequency, node.SyncTime, (float)result.Pose.Clocks[j].Local,
                         result.Elapsed[j], result.Starts[id], result.Rates[id]];
                 }
-                Match(cyclic ? "63140 cyclic records" : selectors == null ? "59530 tree records" : "59553 selector records", result.Nodes.SelectMany(Record),
+                Match(bones ? "58538 switch records" : cyclic ? "63140 cyclic records" : selectors == null ? "59530 tree records" : "59553 selector records", result.Nodes.SelectMany(Record),
                     row.GetProperty("active").Deserialize<float[][]>()!.SelectMany(r => r));
                 IEnumerable<int> external = cyclic && step > 0 ? wrapper.GetProperty("events")[step-1].Deserialize<int[]>()! : [];
                 Match($"58510 {label} events", external.Concat(result.Pose.Crossings.Select(c => int.Parse(c.Event))),
                     row.GetProperty("events").Deserialize<int[]>()!);
-                Match($"65237 {label} entries", player.Collect(_ => null, .025f).SelectMany(e =>
+                Match($"65237 {label} entries", player.Collect(_ => null, .025f, bones ? .625f : 1, bones ? .75f : 1).SelectMany(e =>
                     new[] { e.Motion.Rate, e.PoseWeight, e.Motion.Weight, e.Motion.LocalTime }),
                     row.GetProperty("playing").Deserialize<float[][]>()!.SelectMany(r => r));
                 if (overlays)
@@ -209,12 +221,12 @@ internal static class NativeTreeComparison
                         throw new InvalidDataException($"Tree {index}/{step}: output flags mismatch.");
                     for (int i = 0; i < skeleton.Count; i++)
                     {
-                        check("59528 tree validity", result.Pose.Has(i) ? 1 : 0, (mask >> i) & 1, 0);
+                        check(bones ? "63118 switch validity" : "59528 tree validity", result.Pose.Has(i) ? 1 : 0, (mask >> i) & 1, 0);
                         if (!result.Pose.Has(i)) continue;
                         var expected = NativeComparison.Read(output.GetProperty("tracks")[i+2]);
                         if (result.Pose.Local[i] != expected)
                             throw new InvalidDataException($"Tree {index}/{step}/{i}: {result.Pose.Local[i]} vs {expected}");
-                        check(cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                        check(bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
                     }
                 }
                 step++;

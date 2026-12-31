@@ -2102,26 +2102,32 @@ internal static class NativeComparison
             "sabrecat" => ("StaggerBackBlend_SabreCat", 64, 146, 15),
             "twohand" => ("2HM_StaggerBack_Blend", 99, 164, 16),
             "right" => ("Blend_MT_Right", 86, 182, 76),
+            "switch" => ("MLh_Equip_SneakStanding_BoneSwitch", 99, 182, 4),
             _ => throw new InvalidDataException("Unknown saved blender.")
         };
         var files = data[1].EnumerateArray().Select(raw =>
             HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
         var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == bones));
         var graph = files[1].First<hkbBehaviorGraph>()!;
-        var root = files[1].All<hkbBlenderGenerator>().Single(b => b.m_name == name);
+        bool isSwitch = data[0].GetString() == "switch";
+        hkbGenerator root = isSwitch ? files[1].All<BSBoneSwitchGenerator>().Single(b => b.m_name == name)
+            : files[1].All<hkbBlenderGenerator>().Single(b => b.m_name == name);
+        var properties = isSwitch ? Properties.Of(files[^1].First<hkbCharacterData>()) : null;
         var variables = Variables.Of(graph);
         bool staff = data[0].GetString() == "staff";
-        string[] names = staff ? ["Stf_Equip", "MRh_and_Stf_ForceEquipClip", "MRh_Idle"] :
-            root.m_children.Select(c => ((hkbClipGenerator)c.m_generator!).m_name).ToArray();
+        string[] names = isSwitch ? ["SneakMTIdle", "MLh_Equip"] :
+            staff ? ["Stf_Equip", "MRh_and_Stf_ForceEquipClip", "MRh_Idle"] :
+            ((hkbBlenderGenerator)root).m_children.Select(c => ((hkbClipGenerator)c.m_generator!).m_name).ToArray();
         var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
         var resolve = SavedClips(files, rig, names);
         BlenderPlayer? player = null;
         int step = 0, clocks = 0, events = 0;
         foreach (var row in data[2].EnumerateArray())
         {
-            variables.Set(staff ? "fMagicForceEquipBlendValue" : name == "Blend_MT_Right" ? "SpeedSampled" :
-                "staggerMagnitude", row[0].GetSingle());
-            player ??= BlenderPlayer.FromGenerator(root, variables, resolve);
+            if (!isSwitch)
+                variables.Set(staff ? "fMagicForceEquipBlendValue" : name == "Blend_MT_Right" ? "SpeedSampled" :
+                    "staggerMagnitude", row[0].GetSingle());
+            player ??= BlenderPlayer.FromGenerator(root, variables, resolve, properties: properties);
             var frame = step == 0 ? player.Current : player.Step(1f/30);
             if (frame.Frequency != row[2][0].GetSingle() || frame.SyncTime != row[2][1].GetSingle() ||
                 frame.Nodes[^1].Cyclic != row[2][2].GetBoolean() ||
@@ -2477,7 +2483,7 @@ internal static class NativeComparison
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
-            if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right")
+            if (row[0].GetString() is "staff" or "sabrecat" or "twohand" or "right" or "switch")
             {
                 saved.Add(row[0].GetString()!, SavedBlender(row));
                 continue;
@@ -2579,7 +2585,7 @@ internal static class NativeComparison
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
         return (mirrors, bindings, reflected, sparse, attack, goat) == (50, 240, 56425, 6708, 29700, 6160) &&
-            saved.Count == 4 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86) &&
+            saved.Count == 5 && saved.Values.Sum() == 91 * (99 + 64 + 99 + 86 + 99) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }
@@ -3292,6 +3298,7 @@ internal static class NativeComparison
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         NativeTreeComparison.Run(data.GetProperty("cyclicTrees"), rig, Check);
+        NativeTreeComparison.Run(data.GetProperty("switchTrees"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
@@ -3436,6 +3443,22 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{path} validity of bone {i}");
                 if (pose.Has(i)) Match(pose.Local[i], native.Local[i], "pose");
             }
+        }
+        foreach (var row in data.GetProperty("boneSwitch").EnumerateArray())
+        {
+            var children = row.GetProperty("children").EnumerateArray()
+                .Select(c => Pose(c.GetProperty("tracks"), mask: c.GetProperty("valid").GetUInt64())).ToArray();
+            var layers = row.GetProperty("masks").EnumerateArray()
+                .Select((m, i) => (children[i+1], m.Deserialize<float[]>())).ToArray();
+            var actual = BoneSwitch.Generate(children[0], layers);
+            var result = row.GetProperty("result");
+            var expected = Pose(result.GetProperty("tracks"), result.GetProperty("additive").GetBoolean(),
+                result.GetProperty("valid").GetUInt64());
+            if (actual.World != expected.World || actual.Extracted != expected.Extracted ||
+                actual.Additive != expected.Additive || (actual.Valid == null) != (expected.Valid == null) ||
+                !actual.Local.SequenceEqual(expected.Local) || !(actual.Valid ?? []).SequenceEqual(expected.Valid ?? []))
+                throw new InvalidDataException($"Bone switch output mismatch on {actual.Local.Length} bones.");
+            Check("63118 switch tracks", actual.Local.Length, expected.Local.Length, 0);
         }
         foreach (var row in data.GetProperty("mappings").EnumerateArray())
         {
@@ -4207,7 +4230,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 439 : 417) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 446 : 424) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

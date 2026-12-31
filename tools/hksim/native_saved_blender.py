@@ -1,4 +1,4 @@
-"""Stock spline subtrees: staff equip, stagger and reverse Riekling locomotion."""
+"""Stock spline subtrees: equip, stagger and reverse Riekling locomotion."""
 import base64
 import json
 import struct
@@ -13,12 +13,28 @@ from native_tree import blender_node
 from reference_audit import inspect
 
 
+def left_arm(raw):
+    """Resolve the character's pointer word independently of the behavior slot."""
+    start, objects, links = inspect(raw)
+    character, = (i for i, t in objects.items() if t == "hkbCharacterData")
+    names = array(raw, start, links, links[character+152]+80, 8)
+    slot, = (i for i, p in enumerate(names) if raw[start+links[p]:].startswith(b"LeftArm\0"))
+    values = links[character+128]
+    index, = struct.unpack_from("<i", raw, start+links[values+16]+4*slot)
+    mask = links[links[values+48]+8*index]
+    assert (slot, index) == (16, 6) and objects[mask] == "hkbBoneWeightArray"
+    weights = [struct.unpack_from("<f", raw, start+p)[0] for p in array(raw, start, links, mask+48, 4)]
+    assert len(weights) == 99 and weights.count(1) == 27
+    return weights
+
+
 def samples(native, assets, stream, kind):
     behavior_name, root_name, bones, count, parameters = {
         "staff": ("0_master", "MagicAndStaffLeftHandChangeForceEquip", 99, 3, (0, -.375, -1, -.8, 0)),
         "sabrecat": ("quadrupedbehavior", "StaggerBackBlend_SabreCat", 64, 3, (.25, .75, 1, .5, .125)),
         "twohand": ("staggerbehavior", "2HM_StaggerBack_Blend", 99, 5, (1, .875, .625, .375, .125)),
         "right": ("rieklingbehavior", "Blend_MT_Right", 86, 4, (100, 210, 350, 240, 150)),
+        "switch": ("0_master", "MLh_Equip_SneakStanding_BoneSwitch", 99, 2, (0,)*5),
     }[kind]
     rig, behavior = assets["skeleton"], assets[behavior_name]
     start, objects, links = inspect(behavior)
@@ -29,7 +45,9 @@ def samples(native, assets, stream, kind):
         return struct.unpack_from("<"+fmt, behavior, start+field)
     def text(field):
         return behavior[start+links[field]:].split(b"\0", 1)[0].decode()
-    saved, = (i for i,t in objects.items() if t == "hkbBlenderGenerator" and text(i+56) == root_name)
+    switch = kind == "switch"
+    generator = "BSBoneSwitchGenerator" if switch else "hkbBlenderGenerator"
+    saved, = (i for i,t in objects.items() if t == generator and text(i+56) == root_name)
     data, = (i for i,t in objects.items() if t == "hkbBehaviorGraphData")
     f = Tracks(native, reference(rig, bones))
     u, put = native.u, f.put
@@ -65,12 +83,24 @@ def samples(native, assets, stream, kind):
                 put(mask+48, "QII", mask+80, len(weights), len(weights))
                 put(mask+80, f"{len(weights)}f", *weights)
         return [links[d+48] for d in descriptors]
-    if kind == "staff":
+    if switch:
+        import native_switch
+        desc, = (links[p] for p in entries(saved+88, 8))
+        binding, = entries(links[desc+16]+16, 40)
+        assert text(binding) == "spBoneWeight" and read(binding+28, "ibb") == (5, -1, 1)
+        assert text(links[links[data+120]+64]+5*8) == "LeftArm"
+        assert read(links[desc+56]+56, "i") == (1,)
+        sources = [links[saved+80], links[desc+48]]
+        arms[root] = clips
+        native_switch.install(native, root, clips, [left_arm(assets["defaultmale"])])
+        put(root+48, "Q", *read(saved+48, "Q"))
+    elif kind == "staff":
         staff, nested = blend(root, saved, [clips[0], group])
         sources = [staff, *blend(group, nested, clips[1:])]
     else:
         sources = blend(root, saved, clips)
-    words, _ = bind_reals(put, graph, [group if kind == "staff" else root], [[0x4c]])
+    if not switch:
+        words, _ = bind_reals(put, graph, [group if kind == "staff" else root], [[0x4c]])
     for i, (clip, source) in enumerate(zip(clips, sources, strict=True)):
         assert objects[source] == "hkbClipGenerator"
         raw = assets[text(source+72).split("\\")[-1][:-4].lower()]
@@ -88,6 +118,8 @@ def samples(native, assets, stream, kind):
                 assert cue+16 not in links
                 u.mem_write(array_at+64+32*j, behavior[start+cue:start+cue+32])
 
+    if switch:
+        files.append(assets["defaultmale"])
     events, updates, rows = [], [], []
     def dispatch(u, address, size, data):
         events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
@@ -100,11 +132,12 @@ def samples(native, assets, stream, kind):
     try:
         for step in range(91):
             value = parameters[min(step//18,4)]
-            put(words, "f", value)
+            if not switch:
+                put(words, "f", value)
             if not step:
                 put(CONTEXT+8, "Q", graph)
                 native.call(0xadba30, root, CONTEXT)
-                native.call(0xb018b0, root, CONTEXT)
+                native.call(0xad20d0 if switch else 0xb018b0, root, CONTEXT)
                 native.call(0xb29f40, graph, CONTEXT)
                 put(CONTEXT+8, "Q", 0)
             else:
@@ -127,7 +160,7 @@ def samples(native, assets, stream, kind):
                 else:
                     pointers = [outputs[c] for c in arms[node] if c in outputs]
                     put(inputs, f"{len(pointers)}Q", *pointers)
-                    native.call(0xb01df0, node, CONTEXT, inputs, output, limit=400000)
+                    native.call(0xbb35e0 if switch else 0xb01df0, node, CONTEXT, inputs, output, limit=400000)
                 outputs[node] = output
             assert node == root and 1 <= len(clocks) <= 3
             clock = struct.unpack("<ff5x?", u.mem_read(record+64, 14))

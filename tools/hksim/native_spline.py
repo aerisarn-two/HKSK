@@ -180,7 +180,7 @@ def samples(native, archive, stream):
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
-    assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}, "attack": {}, "goat": {}}
+    assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}, "attack": {}, "goat": {}, "switch": {}}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
@@ -207,6 +207,11 @@ def samples(native, archive, stream):
                              "meshes/actors/dlc02/riekling/character assets/skeleton.hkx") or
                         folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("mt_walkl", "mt_runl")):
                     assets["right"][filename[:-4]] = raw
+                if (name in ("meshes/actors/character/behaviors/0_master.hkx",
+                             "meshes/actors/character/characters/defaultmale.hkx",
+                             "meshes/actors/character/character assets/skeleton.hkx") or
+                        folder == "meshes/actors/character/animations" and filename[:-4] in ("sneakmtidle", "mlh_equip")):
+                    assets["switch"][filename[:-4]] = raw
                 if (name in ("meshes/actors/character/behaviors/0_master.hkx",
                              "meshes/actors/character/character assets/skeleton.hkx") or
                         folder == "meshes/actors/character/animations" and
@@ -275,7 +280,7 @@ def samples(native, archive, stream):
         import native_sparse
         native_sparse.riekling(native, assets, stream)
         import native_saved_blender
-        for kind in ("staff", "sabrecat", "twohand", "right"):
+        for kind in ("staff", "sabrecat", "twohand", "right", "switch"):
             native_saved_blender.samples(native, assets[kind], stream, kind)
         import native_attack
         native_attack.samples(native, assets["attack"], stream)

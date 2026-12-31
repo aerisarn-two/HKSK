@@ -388,8 +388,9 @@ public static class ActiveGenerators
 
             case BSBoneSwitchGenerator bones:
                 Visit(bones.m_pDefaultGenerator, weight, depth + 1, tables, trace, seen, motion);
+                // 65237 keeps the pose weight but only the default drives movement.
                 foreach (BSBoneSwitchGeneratorBoneData data in bones.m_ChildrenA ?? [])
-                    Visit(data.m_pGenerator, weight, depth + 1, tables, trace, seen, motion);
+                    Visit(data.m_pGenerator, weight, depth + 1, tables, trace, seen, 0);
 
                 break;
 

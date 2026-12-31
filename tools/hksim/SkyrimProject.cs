@@ -168,7 +168,8 @@ internal sealed class SkyrimProject
         Dictionary<string, MotionClip> clips, RagdollInput? ragdoll = null)
     {
         var root = nodes.OfType<hkbGenerator>().Single(b =>
-            b is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator && b.m_name == name);
+            b is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator &&
+            b.m_name == name);
         var variables = InitialWords(initial);
         var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true),
             ragdoll, Properties.Of(project.Character!.Data));

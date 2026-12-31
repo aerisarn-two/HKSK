@@ -195,6 +195,8 @@ public sealed partial class BlenderPlayer
         public hkbGenerator? Saved;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
+        public bool Switch;
+        public bool SkipSwitchUpdate;
         public CyclicBlend? Cyclic;
         public bool Compass;
         public int[] PreviousSlots = [];
@@ -419,6 +421,9 @@ public sealed partial class BlenderPlayer
         return branch;
     }
 
+    internal static bool IsTree(hkbGenerator? node) =>
+        node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator;
+
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
         FromState(root, variables, resolve, ragdoll, null, null, properties: properties);
@@ -429,8 +434,8 @@ public sealed partial class BlenderPlayer
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null)
     {
-        if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator))
-            throw new NotSupportedException($"Expected a blender, cyclic transition or manual selector: {root.m_name}.");
+        if (!IsTree(root))
+            throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root);
@@ -466,6 +471,27 @@ public sealed partial class BlenderPlayer
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
                 return arm;
+            }
+            if (node is BSBoneSwitchGenerator bones)
+            {
+                if (bones.m_pDefaultGenerator is not hkbClipGenerator || bones.m_ChildrenA is not { Count: > 0 } ||
+                    bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator))
+                    throw new NotSupportedException($"Expected distinct clip arms on bone switch {bones.m_name}.");
+                var controls = new BlenderBindings(bones, variables);
+                int count = bones.m_ChildrenA.Count + 1;
+                var world = new float[count];
+                world[0] = 1;
+                var result = new Branch(--group, bones.m_name, 0, -1, 0, 0,
+                    new(0, 0, Enumerable.Repeat(1f, count).ToArray(), world), controls)
+                    { Switch = true, SkipSwitchUpdate = (bones.m_userData & 1) != 0, Children = new Node[count] };
+                result.Children[0] = Visit(bones.m_pDefaultGenerator, controls, 0);
+                for (int i = 1; i < count; i++)
+                {
+                    var child = bones.m_ChildrenA[i-1];
+                    result.Children[i] = Visit(child.m_pGenerator, controls, i);
+                    result.Children[i].Mask = BoneSwitch.Mask(child, variables, properties);
+                }
+                return result;
             }
             if (node is hkbManualSelectorGenerator selector)
             {
@@ -559,7 +585,7 @@ public sealed partial class BlenderPlayer
                 throw new NotSupportedException($"Expected clip or unwrapped group inputs for subtraction: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
             {
-                if (b.Matching != null || b.Children.Any(c => c is Branch { Matching: not null }))
+                if (b.Switch || b.Matching != null || b.Children.Any(c => c is Branch { Matching: not null }))
                     throw new NotSupportedException($"Expected additive clips under a blender or selector: {b.Name}.");
                 if (b.CandidateGroup && !(b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
                     b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
@@ -1009,6 +1035,18 @@ public sealed partial class BlenderPlayer
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
+        if (b.Switch)
+        {
+            var basis = Generate(b.Children[0], weight, weights, clocks, generateModifiers);
+            var layers = new (GeneratorPose, float[]?)[b.Children.Length-1];
+            for (int i = 1; i < b.Children.Length; i++)
+            {
+                var child = b.Children[i];
+                layers[i-1] = (Generate(child, weight, weights, clocks, generateModifiers).Pose, child.Mask);
+            }
+            if (generateModifiers) b.Controls = b.Children[0].Controls;
+            return (BoneSwitch.Generate(basis.Pose, layers), basis.Delta);
+        }
         // 59551 forwards the selected output without another blend/normalization.
         if (b.Cyclic is { Crossing: true } cyclic)
         {
@@ -1146,6 +1184,18 @@ public sealed partial class BlenderPlayer
             {
                 alias.Inherit(primary);
                 alias.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
+                continue;
+            }
+            // ACBF23 skips the entire callback after AD21E0 sets userData bit 0.
+            // This does not skip the switch's independently updated children.
+            if (node is Branch { Switch: true } bones)
+            {
+                if (!bones.SkipSwitchUpdate)
+                {
+                    order.Add(new(BlenderAction.Blend, bones.Index, bones.Step));
+                    bones.SkipSwitchUpdate = true;
+                }
+                bones.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
                 continue;
             }
             node.Copy(order);

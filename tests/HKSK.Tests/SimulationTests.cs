@@ -722,6 +722,27 @@ public sealed class SimulationTests
     };
 
     [Fact]
+    public void BoneSwitchUsesLastValidOverrideAndLeavesBaseScaleAndMotionIntact()
+    {
+        var basis = new GeneratorPose(BoneTransform.Identity, BoneTransform.Identity,
+            [BoneTransform.Identity, BoneTransform.Identity], Valid: [true, false]);
+        var a = new BoneTransform(Vector3.UnitX, Quaternion.Identity, new(2));
+        var b = new BoneTransform(Vector3.UnitY, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .5f), new(3));
+        var first = new GeneratorPose(a, a, [a, a]);
+        var last = new GeneratorPose(b, b, [b, b], Valid: [true, false]);
+        var output = BoneSwitch.Generate(basis, [(first, [1, 1]), (last, [.001f, 1]), (first, [1])]);
+        Assert.Null(output.Valid);
+        Assert.Equal(Vector3.UnitY, output.Local[0].Translation);
+        Assert.Equal(b.Rotation, output.Local[0].Rotation);
+        Assert.Equal(Vector3.UnitX, output.Local[1].Translation);
+        Assert.All(output.Local, t => Assert.Equal(Vector3.One, t.Scale));
+        Assert.Equal(basis.World, output.World);
+        Assert.Equal(basis.Extracted, output.Extracted);
+        Assert.False(basis.Has(1));
+        Assert.Equal(BoneTransform.Identity, basis.Local[0]);
+    }
+
+    [Fact]
     public void CyclicFreezeHoldsDirectionButNotClocksAndTheVisitorDoesNotUsePoseFadeWeights()
     {
         var words = HKSK.Engine.Variables.Of(("Direction", 0));
