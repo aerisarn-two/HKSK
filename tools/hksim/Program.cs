@@ -164,15 +164,29 @@ try
         throw new InvalidDataException("Provide contactZ in asset units.");
     var required = savedBlender != null || machine != null ? clips.Keys : plan.Changes.Select(c => c.To).Prepend(plan.Initial);
     if (plan.Blend != null) required = required.Append(plan.Blend.Other);
+    var slots = new Dictionary<string, string>();
+    bool slotChanges = plan.Mix != null && plan.Changes.Length > 0;
+    if (plan.Mix == null && plan.Changes.Any(c => c.Slot != null))
+        throw new InvalidDataException("A change slot requires a fixed mix.");
     if (plan.Mix is { } group)
     {
         var leaves = group.Leaves().ToArray();
         if (leaves.Length == 0 || (!plan.Subtree && leaves[0].Clip != plan.Initial) ||
             leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length ||
-            plan.Blend != null || plan.Changes.Length != 0 || plan.Phases != 1 || plan.Compare.Length != 0 ||
+            plan.Blend != null || plan.Phases != 1 || plan.DestinationPhases != 1 || plan.Compare.Length != 0 ||
             plan.Controls.Values.Any(c => c.Weight.HasValue))
-            throw new InvalidDataException("A mix requires distinct active clips starting with initial, one phase and no changes.");
-        required = leaves.Select(c => c.Clip);
+            throw new InvalidDataException("A mix requires distinct active clips starting with initial and one phase.");
+        if (slotChanges && (livePlayback || plan.Subtree || plan.NativeClocks == false))
+            throw new InvalidDataException("Slot changes require an explicit fixed mix and native clocks.");
+        foreach (var leaf in leaves) slots.Add(leaf.Clip, leaf.Clip);
+        foreach (var c in plan.Changes)
+        {
+            if (c.Slot == null || !leaves.Any(l => l.Clip == c.Slot) ||
+                slots.TryGetValue(c.To, out var owner) && owner != c.Slot)
+                throw new InvalidDataException("Each mix change needs an original slot name and a destination exclusive to that slot.");
+            slots[c.To] = c.Slot;
+        }
+        required = slots.Keys;
     }
     else if (plan.Controls.Values.Any(c => c.Weights != null))
         throw new InvalidDataException("weights requires a mix.");
@@ -212,9 +226,9 @@ try
             : project?.Effect(change.Effect!) ?? throw new InvalidDataException("A motion bank needs a resolved fade."));
         return fade;
     }
-    var changes = plan.Changes.Select(c => new { c.Frame, c.To, c.TargetState, Fade = Resolve(c) }).ToArray();
+    var changes = plan.Changes.Select(c => new { c.Frame, c.To, c.Slot, c.TargetState, Fade = Resolve(c) }).ToArray();
     var first = savedBlender != null || machine != null ? clips.Values.First() : clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
-    bool nativeClocks = plan.NativeClocks ?? (plan.Blend == null && (changes.Length == 0 || plan.Agent != null));
+    bool nativeClocks = plan.NativeClocks ?? (plan.Blend == null && (changes.Length == 0 || plan.Agent != null || slotChanges));
     if (nativeClocks && plan.Blend != null)
         throw new NotSupportedException("Continuous blend playback requires analytical clocks.");
     if (plan.Agent != null && (!nativeClocks || !plan.Trace || sample != null ||
@@ -268,6 +282,7 @@ try
     if (savedBlender != null) coverage.assumptions.Add("AE blender/selector tree with graph-local scalar inputs copied at each node");
     else if (live != null) coverage.assumptions.Add("AE blender root; externally supplied controls, previous active children update first");
     else if (plan.Mix != null) coverage.assumptions.Add("fixed active children with independent clocks; weights are resolved, not normalized");
+    if (slotChanges) coverage.assumptions.Add("changed mixer slots use state-machine clock aliasing and caller-selected transitions");
     if (machine == null && (plan.Blend != null || clips.Values.Any(c => c.Rate != 1) ||
         plan.Controls.Values.Any(c => c.Rates.Count > 0)))
         coverage.assumptions.Add("playback rates and continuous blend clock schedule supplied by caller");
@@ -304,9 +319,11 @@ try
         double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0 || first.Rate < 0 || first.PingPong != PingPongMode.Off)
             ? new ClipClock(first).Local : first.Start);
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
+        MotionPlayer Slot(MotionClip c) => MotionPlayer.ForMixer(c, nativeClocks: nativeClocks,
+            capacity: capacity, defaultEvents: coverage.defaultEvents, machineClock: changes.Any(change => change.Slot == c.Name));
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
-            : plan.Mix != null ? MotionPlayer.ForMixer(first, initialTime, nativeClocks)
+            : plan.Mix != null ? Slot(first)
             : new MotionPlayer(first, initialTime, capacity, nativeClocks)
                 { DefaultEvents = coverage.defaultEvents };
         var players = new Dictionary<string, MotionPlayer>();
@@ -319,8 +336,7 @@ try
             {
                 if (c.Group != null)
                     return new MixerInput(null, c.Weight, c.WorldWeight, c.Mask, c.Additive, Build(c.Group));
-                if (!players.ContainsKey(c.Clip))
-                    players[c.Clip] = MotionPlayer.ForMixer(clips[c.Clip], nativeClocks: nativeClocks);
+                if (!players.ContainsKey(c.Clip)) players[c.Clip] = Slot(clips[c.Clip]);
                 return new MixerInput(players[c.Clip], c.Weight, c.WorldWeight, c.Mask, c.Additive);
             }).ToArray();
             return new MotionMixer(children, mixPlan.ReferenceThreshold, mixPlan.SubtractLast);
@@ -333,8 +349,6 @@ try
         else if (plan.Mix != null) mixer = Build(plan.Mix);
         var caches = plan.Agent == null || machine != null ? null : clips.Values.ToDictionary(c => c,
             c => bank == null ? c.Cache : new CacheSampler(c.Animation.RootMotion, false, false));
-        var mixerCaches = plan.Agent == null || mixer == null ? null :
-            players.ToDictionary(p => p.Value, p => caches![clips[p.Key]]);
         object? request = null;
         var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
         bool publish = machine == null && clips.Values.Any(c => c.Spline != null || c.TrackCount < rig.Count);
@@ -454,30 +468,30 @@ try
                 var change = changes[next++];
                 var fade = change.Fade;
                 if (timing.HasValue && fade != null) fade = fade with { Timing = timing.Value };
-                player!.Transition(clips[change.To], fade, markers, entry, change.TargetState);
-                depth = Math.Max(depth, player.ActiveTransitions);
+                var owner = change.Slot == null ? player! : players[change.Slot];
+                owner.Transition(clips[change.To], fade, markers, entry, change.TargetState);
+                depth = Math.Max(depth, owner.ActiveTransitions);
             }
             if (plan.Controls.TryGetValue(frame, out var control) && blender == null)
             {
                 if (control.Weight.HasValue) player!.SetBlendWeight(control.Weight.Value);
                 if (control.Weights != null) mixer!.SetWeights(control.Weights);
                 foreach (var (name, rate) in control.Rates)
-                    (mixer == null ? player! : players[name]).SetRate(clips[name], rate);
+                    (mixer == null ? player! : players[slots[name]]).SetRate(clips[name], rate);
             }
             if (plan.Agent is { } agent)
             {
                 float dt = 1f / plan.Hz, offset = dt - agent.Lag;
                 var stack = step?.Entries ?? blender?.Collect(c => caches![c], offset) ??
-                    (mixer == null ? player!.Collect(c => caches![c], offset) : null);
-                PlayingMotion[] entries = mixer?.Collect(p => mixerCaches![p], offset) ??
-                    stack!.Select(e => e.Motion).ToArray();
+                    mixer?.CollectClips(c => caches![c], offset) ?? player!.Collect(c => caches![c], offset);
+                PlayingMotion[] entries = stack.Select(e => e.Motion).ToArray();
                 var r = AnimationMovement.Request(entries, dt, agent.Scale);
                 request = new
                 {
                     r.Available, r.TotalWeight,
                     xyz = new[] { r.Translation.X, r.Translation.Y, r.Translation.Z },
                     angles = new[] { r.Angles.X, r.Angles.Y, r.Angles.Z },
-                    entries = entries.Select((e, i) => new { clip = stack?[i].Clip, poseWeight = stack?[i].PoseWeight,
+                    entries = entries.Select((e, i) => new { clip = stack[i].Clip, poseWeight = stack[i].PoseWeight,
                         e.LocalTime, e.Rate, e.Weight, e.Mirrored, resolved = e.Cache != null })
                 };
             }
@@ -603,7 +617,7 @@ internal sealed record BodyInput(Dictionary<int, float[]> Positions, Dictionary<
     }
 }
 internal sealed record Change(int Frame, string To, string? Effect = null, Fade? Fade = null, bool Cut = false,
-    int? TargetState = null);
+    int? TargetState = null, string? Slot = null);
 internal sealed record Input(double? Start = null, double? Rate = null, SyncPoint[]? Points = null,
     string[]? Detect = null, bool DetectSkin = false);
 internal sealed record Blender(string Other, double Weight, Timing Timing = Timing.Independent, int Master = -1);

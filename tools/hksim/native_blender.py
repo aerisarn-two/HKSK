@@ -40,7 +40,7 @@ def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
     return bind_reals(put, graph, [root, *descriptors, *rate_clips], fields)
 
 
-def overlay_assets(put, overlays):
+def overlay_assets(put, overlays, storage=0x13a000):
     """Five interleaved frames per binding, at most four bones per clip."""
     assets = []
     assert len(overlays) <= 4
@@ -48,7 +48,7 @@ def overlay_assets(put, overlays):
     put(CHARACTER+0x140, "Q", 0x135700)
     put(0x1357a8, "f", 1)
     for i, (additive, mapping) in enumerate(overlays):
-        binding, anim, data = 0x13e100+i*128, 0x13e500+i*128, 0x13a000+i*1024
+        binding, anim, data = 0x13e100+i*128, 0x13e500+i*128, storage+i*1024
         keys = [transform(.7*i+.035*j, .13*j+.22*i, (j+i)%3, -1 if j%5 == 0 else 1)
                 for j in range(5*len(mapping))]
         put(binding+32, "QII", binding+80, len(mapping), len(mapping))

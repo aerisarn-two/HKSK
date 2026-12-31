@@ -616,6 +616,7 @@ if __name__ == "__main__":
     import native_sparse
     result["sparsePoses"] = list(native_sparse.vectors(native))
     result["sparsePoses"].extend(native_sparse.differences(native))
+    result["overlayEffects"] = list(native_sparse.temporal(native))
     result["clips"].extend(native_sparse.interleaved(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers

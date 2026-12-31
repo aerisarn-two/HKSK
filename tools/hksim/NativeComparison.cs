@@ -3482,6 +3482,60 @@ internal static class NativeComparison
                 if (pose.Has(i) && pose.Local[i] != Read(result.GetProperty("tracks")[i+2]))
                     throw new InvalidDataException($"{name} bone {i}: {pose.Local[i]} vs {result.GetProperty("tracks")[i+2]}");
         }
+        foreach (var test in data.GetProperty("overlayEffects").EnumerateArray())
+        {
+            var skeleton = OverlayRig();
+            var assets = test.GetProperty("assets");
+            var clips = test.GetProperty("sync").EnumerateArray().Select((s, i) =>
+                new MotionClip(i.ToString(), skeleton, BlendAsset(s[0].GetSingle(), assets[i]),
+                    rate: s[1].GetSingle(), additive: assets[i].GetProperty("additive").GetBoolean(),
+                    points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
+                    cues: test.GetProperty("cues").EnumerateArray().Select(c =>
+                        new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())))).ToArray();
+            var body = new MotionClip("body", skeleton, new()
+            {
+                Duration = 1, TrackCount = 4, FrameCount = 1, FrameDuration = 1,
+                Transforms = Enumerable.Repeat(BoneTransform.Identity, 4).ToArray()
+            });
+            var slot = MotionPlayer.ForMixer(clips[0], capacity: 3, machineClock: true);
+            var mixer = new MotionMixer([new(MotionPlayer.ForMixer(body), 1),
+                new(slot, .625f, test.GetProperty("rows")[0][14][2].GetSingle())]);
+            var fade = new Fade(.5, test.GetProperty("flags")[0].GetInt32() == 2 ? Timing.Markers : Timing.Independent,
+                Events: TransitionEvents.Both);
+            int step = 0, target = 0;
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                var input = test.GetProperty("frames")[step++];
+                foreach (var _ in input[0].EnumerateArray()) slot.Transition(clips[++target], fade, targetState: target);
+                var mixed = mixer.Step(input[1].GetSingle());
+                var leaf = slot.Snapshot();
+                if (leaf.Clocks.Length != row[2].GetArrayLength() || target != row[0].GetInt32() ||
+                    !mixed.Crossings.Select(c => int.Parse(c.Event)).SequenceEqual(
+                        row[5].EnumerateArray().Select(e => e.GetInt32()).Where(e => e is >= 5 and <= 13)))
+                    throw new InvalidDataException($"Overlay membership or cues at step {step}.");
+                var entries = slot.Collect(_ => null, .025f);
+                var inherited = mixer.CollectClips(_ => null, .025f);
+                if (entries.Length != row[13].GetArrayLength() || inherited.Length != entries.Length + 1 ||
+                    entries.Length != row[14][3].GetArrayLength()) throw new InvalidDataException("Overlay visitor count.");
+                for (int j = 0; j < entries.Length; j++)
+                {
+                    var c = leaf.Clocks[leaf.Clocks.Length-1-j];
+                    var expected = row[13][j];
+                    var entry = entries[j];
+                    if (entry.Clip != c.Clip || c.Clip != row[2][j][0].ToString() || c.Local != row[2][j][1].GetSingle() ||
+                        entry.Motion.LocalTime != expected[3].GetSingle() || entry.Motion.Rate != expected[0].GetSingle() ||
+                        inherited[j+1].Motion.LocalTime != row[14][3][j][3].GetSingle() || inherited[j+1].Clip != entry.Clip)
+                        throw new InvalidDataException($"Overlay clock {step}/{j}: {c} vs {row[2][j]}");
+                    Check("65237 overlay effect", entry.Motion.Weight, expected[2].GetSingle());
+                    Check("65237 inherited overlay", inherited[j+1].PoseWeight, row[14][3][j][1].GetSingle());
+                    Check("65237 inherited motion", inherited[j+1].Motion.Weight, row[14][3][j][2].GetSingle());
+                }
+                static GeneratorPose Output(PoseFrame frame) => new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value,
+                    frame.Local, frame.Additive, frame.Dense ? null : Enumerable.Range(0, frame.Local.Length).Select(frame.Has).ToArray());
+                ExactLocals("59952 live overlay", Output(leaf), row[14][0]);
+                ExactLocals("59528 effect parent", Output(mixed), row[14][1]);
+            }
+        }
         foreach (var row in data.GetProperty("sparsePoses").EnumerateArray())
         {
             if (row.TryGetProperty("children", out var inputs))
@@ -3610,7 +3664,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 385 : 363) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 394 : 372) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

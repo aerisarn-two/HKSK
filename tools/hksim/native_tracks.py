@@ -133,8 +133,8 @@ class Tracks:
             # The bit after the final bone selects the dense path.
             self.put(p + 160 + n*48, "Q", (1 << (n+1)) - 1)
 
-    def result(self):
-        p = OUTPUT + 16
+    def result(self, address=OUTPUT):
+        p = address + 16
         rows = [struct.unpack("<12f", self.u.mem_read(p + 64 + 48*i, 48)) for i in range(self.count + 2)]
         return dict(tracks=rows, additive=bool(self.u.mem_read(p + 0x3c, 1)[0] & 1),
                     valid=int.from_bytes(self.u.mem_read(p + 160 + self.count*48, 8), "little"))

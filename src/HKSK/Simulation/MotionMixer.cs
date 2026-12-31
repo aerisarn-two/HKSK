@@ -65,6 +65,24 @@ public sealed class MotionMixer
         return entries.ToArray();
     }
 
+    /// <summary>Visit each playing clip, including interrupted fades within
+    /// mixer inputs. Cache lookup follows the clip, not its owning slot.</summary>
+    public PlayingClip[] CollectClips(Func<MotionClip, CacheSampler?> cache, float offset)
+    {
+        List<PlayingClip> entries = [];
+        void Visit(MotionMixer mixer, float pose, float motion)
+        {
+            foreach (var child in mixer.inputs)
+            {
+                float p = pose * child.Weight, m = motion * (child.Weight * child.WorldWeight);
+                if (child.Group != null) Visit(child.Group, p, m);
+                else entries.AddRange(child.Player!.Collect(cache, offset, p, m));
+            }
+        }
+        Visit(this, 1, 1);
+        return entries.ToArray();
+    }
+
     private PoseFrame Evaluate(double? dt)
     {
         List<ClockSample> clocks = [];

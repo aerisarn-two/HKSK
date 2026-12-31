@@ -2,7 +2,84 @@
 import base64
 import itertools
 import json
-from native_tracks import Tracks, transform, CONTEXT, NODE, IDENTITY
+import struct
+from native_tracks import Tracks, transform, CONTEXT, NODE, IDENTITY, OUTPUT
+
+
+class EffectProbe:
+    """Run the active clip/effect generations on the actual 58510 stack."""
+    collect = True
+    arena = 0x9d0000
+
+    def __init__(self, tracks, graph, clips, overlays):
+        from native_blender import overlay_assets
+        from native_tree import blender_node
+        self.tracks, self.graph, self.clips = tracks, graph, clips
+        tracks.u.mem_map(self.arena, 0x4000)
+        self.assets = overlay_assets(tracks.put, overlays, self.arena)
+        self.parent = self.arena+0x1000
+        self.inputs = self.arena+0x1400
+        self.body = self.arena+0x1600
+        self.world = .5 if len(overlays[0][1]) == 4 else 0
+        blender_node(tracks.native, self.parent, [0, 0], 0, [1, self.world])
+        tracks.put(self.parent+120, "I", 2)
+        tracks.put(self.parent+148, "I", 2)
+        tracks.put(self.parent+288, "4B", 1, 0, 1, 0)
+        tracks.put(self.parent+448, "f", 1)
+        tracks.put(self.parent+576, "f", .625)
+        tracks.output(self.body, [IDENTITY]*6)
+
+    def begin(self):
+        pass
+
+    def snapshot(self):
+        from native_machine import SM, CLONES
+        t = self.tracks
+        def read(p, fmt):
+            return struct.unpack("<"+fmt, t.u.mem_read(p, struct.calcsize("<"+fmt)))
+        records, count = read(read(self.graph+0x98, "Q")[0], "QI")
+        saved = bytes(t.u.mem_read(OUTPUT, 512))
+        t.put(CONTEXT+8, "Q", self.graph)
+        length = t.visit(SM, .025, 0x133000, .625, .625*self.world)
+        inherited = [read(OUTPUT+0x108+32*i, "4f") for i in range(length)]
+        t.put(CONTEXT+8, "Q", 0)
+        t.u.mem_write(OUTPUT, saved)
+        t.u.mem_write(self.arena+0x2000, bytes(0x2000))
+        outputs = {}
+        t.native.offset(0)
+        for i in range(count):
+            node, = read(records+144*i+0x58, "Q")
+            output = self.arena+0x2000+i*512
+            t.output(output)
+            if node in self.clips:
+                t.native.call(0xae87d0, node, CONTEXT, 0, output)
+            elif node in CLONES:
+                source, dest = read(node+96, "QQ")
+                t.put(self.inputs, "QQ", outputs[dest], outputs[source])
+                t.native.call(0xb1b9c0, node, CONTEXT, self.inputs, output)
+            else:
+                assert node == SM and i == count-1
+                t.put(self.inputs, "QQ", self.body, child)
+                t.native.call(0xb01df0, self.parent, CONTEXT, self.inputs, output)
+                return [t.result(child), t.result(output), self.world, inherited]
+            outputs[node] = child = output
+        raise AssertionError("Missing state machine")
+
+    def close(self):
+        self.tracks.u.mem_unmap(self.arena, 0x4000)
+
+
+def temporal(native):
+    from native_machine import graph_steps
+    for kinds, dense, sync, schedule in itertools.product(
+            ("AAAA", "AAAN", "ANAA", "NAAA", "NAAN", "AANN"), (False, True), (False, True),
+            ((1, 3, 5), (1, 1, 1), (0, 9, 18))):
+        maps = [[0, 2], [1, 2], [3, 0], [1, 3]] if not dense else [[0, 1, 2, 3]]*4
+        overlays = [(kind == "A", mapping) for kind, mapping in zip(kinds, maps)]
+        specs = [(1, 1, [(0, .125), (1, .5)]), (1.5, 1, [(0, .2), (1, .875)])]*2
+        frames = [([1]*schedule.count(i), .0625) for i in range(28)]
+        yield graph_steps(native, [(.125, 5), (.625, 10)], frames, [0]*4, seconds=.5, mode=1,
+                          sync=specs, flags=[2 if sync else 0]*4, overlays=overlays)
 
 
 def interleaved(native):

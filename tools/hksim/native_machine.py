@@ -175,12 +175,12 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None):
+                modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
-    tracks = Tracks(native, [IDENTITY])
+    tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     machine(native, edges, [], seconds=seconds, capacity=capacity, tracks=tracks)
     u, put = native.u, native.movement.put
     graph, clip = 0x131000, 0x13c010
@@ -319,6 +319,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if nested:
         from native_nested import install
         probe = install(native, graph, states, nested)
+    if overlays:
+        from native_sparse import EffectProbe
+        probe = EffectProbe(tracks, graph, clips, overlays)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         if direct:
@@ -330,11 +333,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     return machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                          probe if modifiers or nested else None, tree and tree.get("returning")) | dict(
+                          probe if modifiers or nested or overlays else None, tree and tree.get("returning")) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
-        pingPong=ping_pong)
+        pingPong=ping_pong, assets=probe.assets if overlays else None)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):

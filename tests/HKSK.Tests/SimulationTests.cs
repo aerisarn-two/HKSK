@@ -99,6 +99,25 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void MixerReclassifiesAnInterruptedEffectWhenItsNormalSourceRetires()
+    {
+        var body = MotionPlayer.ForMixer(Clip("body", x: 10));
+        var slot = MotionPlayer.ForMixer(Clip("absolute", x: 4), machineClock: true);
+        MotionClip Delta(string name, float x) => new(name, rig, Clip(name, x: x).Animation, additive: true);
+        var mixer = new MotionMixer([new(body, 1), new(slot, .5f, 0)]);
+        slot.Transition(Delta("a", 2), new Fade(.5));
+        mixer.Step(.25);
+        slot.Transition(Delta("b", 6), new Fade(.5));
+        Assert.False(slot.Snapshot().Additive);
+        Assert.Equal(["body", "b", "a", "absolute"], mixer.CollectClips(_ => null, 0).Select(c => c.Clip));
+        var pose = mixer.Step(.25);
+        Assert.True(slot.Snapshot().Additive);
+        Assert.Equal(12, pose.Local[0].Translation.X);
+        Assert.Equal(13, mixer.Step(.25).Local[0].Translation.X);
+        Assert.Throws<NotSupportedException>(() => slot.Snapshot().Publish(rig));
+    }
+
+    [Fact]
     public void AdditiveDurationIsExcludedFromSyncUnlessTheOverlayIsMaster()
     {
         var body = Clip("body", 1, 3);

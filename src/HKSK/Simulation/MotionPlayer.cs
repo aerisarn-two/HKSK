@@ -187,7 +187,8 @@ public sealed class MotionPlayer
 
     private readonly List<Layer> layers = [];
     private readonly int limit;
-    private readonly bool nativeClocks;
+    private readonly bool nativeClocks, mixerInput;
+    private bool MachineClock { get; init; }
     private Matrix4x4 root = Matrix4x4.Identity;
     public Skeleton Rig { get; }
     public double Time { get; private set; }
@@ -394,10 +395,14 @@ public sealed class MotionPlayer
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
         : this(initial, start, capacity, nativeClocks, mixer: false) { }
 
-    /// <summary>A fixed mixer leaf can carry a bound additive delta. Its
-    /// local samples need a base before publication or physical measurement.</summary>
-    public static MotionPlayer ForMixer(MotionClip clip, double? start = null, bool nativeClocks = true) =>
-        new(clip, start, 1, nativeClocks, mixer: true);
+    /// <summary>A mixer input can carry additive clips and their transition
+    /// stack. Its deltas need a base before publication or measurement.
+    /// Use machineClock for a state-machine slot: the last remaining clip
+    /// receives its delta through the aliased sync record, even on its own.</summary>
+    public static MotionPlayer ForMixer(MotionClip clip, double? start = null, bool nativeClocks = true,
+        int capacity = 32, TransitionEvents defaultEvents = TransitionEvents.Default, bool machineClock = false) =>
+        machineClock && !nativeClocks ? throw new ArgumentException("Machine slots require native clocks.") :
+        new(clip, start, capacity, nativeClocks, mixer: true) { DefaultEvents = defaultEvents, MachineClock = machineClock };
 
     private MotionPlayer(MotionClip initial, double? start, int capacity, bool nativeClocks, bool mixer)
     {
@@ -407,7 +412,8 @@ public sealed class MotionPlayer
         Rig = initial.Rig;
         limit = capacity;
         this.nativeClocks = nativeClocks;
-        layers.Add(Create(initial, start, mixer: mixer));
+        mixerInput = mixer;
+        layers.Add(Create(initial, start));
     }
 
     internal MotionPlayer(StateClip initial, int capacity)
@@ -436,9 +442,9 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, nested: initial));
     }
 
-    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null, bool mixer = false)
+    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
-        if (clip.Additive && !mixer) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
+        if (clip.Additive && !mixerInput) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
         if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0 || clip.PingPong != PingPongMode.Off) && !nativeClocks)
             throw new NotSupportedException($"Trimmed, retimed, reversed or ping-pong controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
@@ -527,7 +533,9 @@ public sealed class MotionPlayer
         IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
-        if (Destination?.Additive == true) throw new NotSupportedException("Cannot transition an additive mixer input.");
+        if (destination.Additive && !mixerInput) throw new NotSupportedException($"Additive clip without base: {destination.Name}.");
+        if (!nativeClocks && (destination.Additive || Destination?.Additive == true))
+            throw new NotSupportedException("Additive mixer transitions require native clocks.");
         if (!nativeClocks && fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
             throw new NotSupportedException("Sparse normal transitions require native clocks.");
         if (inputs != null && fade is { StartFraction: not 0 })
@@ -954,7 +962,7 @@ public sealed class MotionPlayer
         }
     }
 
-    public PoseFrame Step(double dt) => Step(dt, false, stackalloc float[ActiveTransitions]);
+    public PoseFrame Step(double dt) => Step(dt, MachineClock, stackalloc float[ActiveTransitions]);
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
@@ -1201,7 +1209,9 @@ public sealed class MotionPlayer
             clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events, valid);
-        if (Destination?.Additive == true) frame = frame with { Additive = true };
+        // AED8CA: the effect keeps the hint only while both inputs are
+        // additive. Retiring a normal prefix can therefore change the hint.
+        if (mixerInput && layers.TrueForAll(l => l.Clip.Additive)) frame = frame with { Additive = true };
         if (!nativeClocks) return frame;
         return frame with { WorldFromIdentity = world, Extracted = motion };
     }

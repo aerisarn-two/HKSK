@@ -530,10 +530,22 @@ The first leaf must match `initial`. Child fields include `worldWeight`, `mask`,
 `additive` and nested `group`; mixer fields include `referenceThreshold` and
 `subtractLast`. Supply top-level `controls` with `weights` in child order.
 The active set is fixed; shared or synchronized saved branches are rejected.
-`MotionPlayer.ForMixer` preserves the binding's additive hint for a fixed
-input, including sparse spline overlays. The mixer combines deltas with
-a normal base before publication. A direct `MotionPlayer` requires an
-absolute clip.
+`MotionPlayer.ForMixer` preserves the binding's additive hint, including
+sparse spline overlays. The mixer combines deltas with a normal base
+before publication. A direct `MotionPlayer` requires an absolute clip.
+
+An explicit fixed mix can run directed transitions **inside a slot**.
+Set `changes[].slot` to its original leaf name, even on the return trip.
+Destinations belong to one slot. Each changed slot uses native clocks,
+the specified effect capacity and the state-machine clock alias when
+only one clip remains (`ForMixer(..., machineClock: true)`). Other slots
+keep advancing independently. `MotionMixer.CollectClips` resolves each
+playing clip's own movement cache, newest destination first per slot.
+Use [idle-offset-fade.json](cases/idle-offset-fade.json) with
+`meshes/actors/character/defaultmale.hkx` or `defaultfemale.hkx`.
+The 8-track muscular and 10-track skinny overlays fade over `MT_Idle`
+on rows 9–23 and 33–47. Their pose weights vary while their movement
+weights stay zero. These are caller-directed changes using stock assets.
 
 ### Live blender replay
 
@@ -1159,6 +1171,16 @@ uses the same local interpolation for normal and additive inputs. At
 `AED8CA`–`AED8E0` only two additive inputs propagate the hint, independent
 of fade weight. 756 interrupted effect stages match all 18,012 valid
 transforms. These tests supply generator outputs directly.
+
+[Temporal effects](native_sparse.py) additionally run 72 native graph
+schedules with real clip bindings, synchronized or independent effects,
+and up to three interruptions in one step. The 2,016 snapshots match
+3,540 clocks, 444 cue deliveries, 6,774 valid effect locals and 8,064
+parent locals exactly. Direct and inherited visitor weights differ by
+at most 1.20e−7. After a normal source retires, an all-additive surviving
+stack immediately behaves as an overlay. A single surviving clip still
+receives the machine's phase round trip: at 0.5 s one 0.0625 s update
+lands at 0.5625000596046448 s.
 
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file
