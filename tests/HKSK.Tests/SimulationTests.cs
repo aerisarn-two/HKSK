@@ -99,6 +99,41 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void AdditiveDurationIsExcludedFromSyncUnlessTheOverlayIsMaster()
+    {
+        var body = Clip("body", 1, 3);
+        var overlay = new MotionClip("overlay", rig, Clip("delta", 2, 4).Animation, additive: true);
+        BlenderChild[] inputs = [new(body, .25f), new(overlay, .75f, 0)];
+        var automatic = new BlenderPlayer(inputs, flags: 1).Step(.125f);
+        var explicitMaster = new BlenderPlayer(inputs, flags: 1, master: 1).Step(.125f);
+        Assert.Equal(1, automatic.Frequency);
+        Assert.Equal(.5f, explicitMaster.Frequency);
+        Assert.Equal([.125, .25], automatic.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal([.0625, .125], explicitMaster.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal(6, automatic.Pose.Local[0].Translation.X);
+        Assert.Equal(automatic.Pose.Local, explicitMaster.Pose.Local);
+    }
+
+    [Fact]
+    public void SparseDeltaContributesValidityWhereADenseDeltaOnlyChangesValues()
+    {
+        var identity = BoneTransform.Identity;
+        var value = identity with { Translation = new(0, 3, 0) };
+        var reference = identity with { Translation = new(0, 10, 0) };
+        GeneratorPose body = new(identity, identity, [identity, default, default], Valid: [true, false, false]);
+        GeneratorPose delta = new(identity, identity, [value, value, value], Additive: true);
+        GeneratorPose Blend(GeneratorPose overlay) => GeneratorBlend.Generate(
+            [new(body, 1), new(overlay, .5f)], [reference, reference, reference]);
+        var dense = Blend(delta);
+        var partial = Blend(delta with { Valid = [false, true, false] });
+        Assert.False(dense.Has(1));
+        Assert.True(partial.Has(1));
+        Assert.False(partial.Has(2));
+        Assert.Equal(11.5f, partial.Local[1].Translation.Y);
+        Assert.Equal(1.5f, dense.Local[0].Translation.Y);
+    }
+
+    [Fact]
     public void TrimKeepsLateAnnotationsAndFlag16OnlySkipsTheSlotEvents()
     {
         var saved = new hkbClipGenerator

@@ -1,0 +1,23 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "wolfbehavior.hkx",
+  "initial": "GetUpLeft",
+  "nativeClocks": true,
+  "hz": 30,
+  "frames": 60,
+  "trace": true,
+  "changes": [],
+  "mix": {
+    "live": { "flags": 0 },
+    "children": [
+      { "clip": "GetUpLeft", "weight": 1 },
+      { "clip": "Wolf face offset", "weight": 0.375, "worldWeight": 0 }
+    ]
+  },
+  "controls": {
+    "8": { "weights": [1, 0] },
+    "14": { "weights": [1, 0.75] },
+    "24": { "weights": [0.3, 0.75] },
+    "31": { "weights": [1, 0] }
+  }
+}

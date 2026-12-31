@@ -564,10 +564,18 @@ a `seek` in sync seconds with zero elapsed playback. Keep-active children
 continue updating at zero weight, including triggers. `agent` samples the
 published entries **before** the next control is applied.
 
-For `mix.live` use distinct direct normal clips and at least one contributor.
+For `mix.live` use distinct direct clips, an active normal base and at least
+one contributor. The file binding supplies the additive hint. Overlays can
+enter, leave and re-enter as weights change. The [wolf example](cases/wolf-overlay.json)
+uses `meshes/actors/canine/wolfproject.hkx`: on row 9 the face layer leaves;
+on row 15 it returns at its cropped head while `GetUpLeft` reaches 0.5 s.
+This is a directed blend, separate from the saved recovery matcher.
 Sparse normal clips retain their bone validity through the tree.
 Synchronization and explicit masters require looping
-clips at rates ≥0.001. No subtraction. The
+clips at absolute rates ≥0.001. `AE902F` publishes the binding hint at
+sync offset `+4F`. Without an explicit master, `B02085` gives additive
+clips zero timing weight. They still participate in marker intersection,
+seeks and mapped updates. No subtraction. The
 [gait example](cases/gait-blender.json) uses the clean PineCat bank from
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
@@ -951,7 +959,7 @@ also require Python `lz4`. No game code is shipped.
 | 59303 `AED200` → 59302 `AECF00` → 64112 `BF1D70` | Complete transform tracks: linear translation/scale, hemisphere-corrected normalized quaternion lerp. |
 | 65508 `C4A170` → 65509 `C4A1B0` → 65517 `C4AC00` | Interleaved animation sampling, tested separately from blending. |
 | 59534 `B027F0`, 59535 `B028E0`, 60040 `B236F0`, 59528 `B01DF0` | 1,221 activation and weight checks each, including descending deer keys. Generator output with masks, reference threshold, additive passes and subtraction. |
-| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [525 live blender sequences](native_blender.py), including 304 synchronized. 13,221 exact snapshots including initialization: 6,658 activations, 5,609 deactivations, 25,526 update deltas, 3,432 seeks, 26,575 local/elapsed clocks, 7,602 events and 25,759 playing entries. |
+| `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [657 live blender sequences](native_blender.py), including 400 synchronized. 15,465 exact snapshots including initialization: 7,702 activations, 6,425 deactivations, 30,518 update deltas, 4,056 seeks, 31,795 local/elapsed clocks, 9,343 events and 30,763 playing entries. The 132 overlay runs also check 8,976 validity decisions and 8,272 local transforms exactly. |
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
@@ -1095,6 +1103,15 @@ the unscaled reference and absent additive deltas with identity. The
 interleaved comparison covers 480 partial bindings on 4, 33 and 46 bones:
 8,600 exact local transforms including explicit permutations, implicit
 prefixes, reflection, scaling and the last key.
+
+`B22E99` copies the raw reference for an absent normal bone. A valid
+bone masked to zero instead accumulates the reference with the threshold
+(one if the threshold is zero), then normalizes. `B229C0` skips additive
+weights at or below `2^-23`. The sparse loop at `B24CEA` adds validity
+bits to the normal result; the dense path at `B244C2` changes values
+without extending that result. The overlay comparison covers 900 mixed
+and additive-only generator outputs with 13,236 exact local transforms.
+An additive-only result still needs a normal parent before measurement.
 
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file

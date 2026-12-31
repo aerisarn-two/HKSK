@@ -151,7 +151,7 @@ try
     if (live != null && (plan.NativeClocks == false || plan.Mix!.SubtractLast ||
         plan.Mix.Children.Any(c => c.Group != null || c.Additive) ||
         plan.Controls.Values.Any(c => c.Rates.Count > 0)))
-        throw new NotSupportedException("Live blender replay requires direct normal clips at fixed rates and native clocks.");
+        throw new NotSupportedException("Live blender replay requires direct clips with original blend hints, fixed rates and native clocks.");
     int capacity = plan.Subtree || live != null ? 32 : plan.Capacity ?? sample?.Capacity ?? project?.Capacity(plan.Machine ??
         throw new InvalidDataException("Specify machine or capacity.")) ?? 32;
     var rig = bank?.Rig ?? sample?.Rig ?? project!.Rig;
@@ -198,7 +198,7 @@ try
         clips.Add(name, edit == null ? clip : clip.WithPlayback(edit.Start ?? clip.Start, edit.Rate ?? clip.Rate, points));
     }
     project?.CheckVariables();
-    if (machine == null && savedBlender == null && (plan.Mix == null || live != null) && project?.Additive.Count > 0)
+    if (machine == null && savedBlender == null && plan.Mix == null && project?.Additive.Count > 0)
         throw new NotSupportedException("An additive clip requires a normal base in a mixer.");
     if (plan.Inputs.Keys.Concat(plan.Controls.Values.SelectMany(c => c.Rates.Keys)).Except(clips.Keys).Any())
         throw new InvalidDataException("Unused clip override.");

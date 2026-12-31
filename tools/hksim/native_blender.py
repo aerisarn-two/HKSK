@@ -4,7 +4,7 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_machine import graph_nodes, HEAP, STUB, QUEUE
-from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
+from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT, transform
 
 
 def bind_reals(put, graph, nodes, fields, arena=0x139000):
@@ -40,8 +40,9 @@ def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
     return bind_reals(put, graph, [root, *descriptors, *rate_clips], fields)
 
 
-def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0, bound=False):
-    t = Tracks(native, [IDENTITY])
+def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0, bound=False,
+                overlays=None):
+    t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root, children, states = 0x131000, 0x138000, 0x138200, 0x138300
     u, put = native.u, t.put
     clips = [0x13c010 + i*0x210 for i in range(len(specs))]
@@ -62,6 +63,23 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
     for i, node in enumerate(clips):
         put(children + 8*i, "Q", descriptors[i])
         put(descriptors[i] + 0x30, "Q8xff", node, 0, world[i])
+    assets = []
+    if overlays:
+        put(CHARACTER+0x22, "h", -1)
+        put(CHARACTER+0x140, "Q", 0x135700)
+        put(0x1357a8, "f", 1)
+        for i, (additive, mapping) in enumerate(overlays):
+            binding, anim, data = 0x13e100+i*128, 0x13e500+i*128, 0x13a000+i*1024
+            keys = [transform(.7*i+.035*j, .13*j+.22*i, (j+i)%3, -1 if j%5 == 0 else 1)
+                    for j in range(5*len(mapping))]
+            put(binding+32, "QII", binding+80, len(mapping), len(mapping))
+            put(binding+64, "B", additive)
+            put(binding+80, f"{len(mapping)}h", *mapping)
+            put(anim+24, "I", len(mapping))
+            put(anim+56, "QII", data, len(keys), len(keys))
+            for j, key in enumerate(keys):
+                put(data+48*j, "12f", *key)
+            assets.append(dict(additive=additive, mapping=mapping, keys=keys))
     if bound:
         rates = len(initial) == 5
         words, count = real_inputs(put, graph, root, descriptors, flags & 16, clips if rates else [])
@@ -138,6 +156,19 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         row = dict(clocks=clocks, parent=parent, weights=weights, updates=updates.copy(),
                    entered=entered.copy(), exited=exited.copy(), events=dispatched.copy(), seeks=seeks.copy(),
                    playing=playing)
+        if overlays:
+            inputs = 0x13bf00
+            u.mem_write(0x13b000, bytes(0x1000))
+            for j, (index, _, _) in enumerate(clocks):
+                output = 0x13b000 + 0x300*j
+                t.output(output)
+                put(inputs+8*j, "Q", output)
+                native.offset(0)
+                native.call(0xae87d0, clips[index], CONTEXT, 0, output)
+            u.mem_write(OUTPUT, bytes(0x300))
+            t.output(OUTPUT)
+            native.call(0xb01df0, root, CONTEXT, inputs, OUTPUT)
+            row["pose"] = t.result()
         if bound:
             row["order"] = order.copy()
             row["members"] = [*struct.unpack("<ff", u.mem_read(root+0x48, 8))]
@@ -168,7 +199,27 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         for hook in hooks:
             u.hook_del(hook)
     return dict(specs=specs, starts=starts, flags=flags, master=master, initial=initial, frames=frames,
-                loop=loop, world=world, threshold=threshold, cues=cues, rows=rows, bound=bound)
+                loop=loop, world=world, threshold=threshold, cues=cues, rows=rows, bound=bound, assets=assets)
+
+
+def overlay_vectors(native):
+    base = (False, [2, 0, 3, 1])
+    partial = (False, [3, 1])
+    delta = (True, [2, 1])
+    for layout, (flags, master), limit, bound in itertools.product(
+            ((base, delta, partial), (partial, delta, base), (base, delta, (True, [0, 1, 3]))),
+            ((0,-1), (1,-1), (4,-1), (8,-1), (9,-1), (1,1), (1,0)), (0, .63), (False, True)):
+        controls = [(0, w, limit, [1, .7, 0]) for w in
+                    ([1, 0, 0], [.35, .45, .2], [1, .7, 0], [.3, 0, 0],
+                     [.1, 1, 1], [.8, 0, .7], [.01, 1, 1], [1, 0, 0])]
+        specs = [(1, 1, []), (1.25, .6, []), (1.5, 1.2, [])]
+        yield blend_steps(native, specs, [.1, .3, .2], flags, master, controls[0],
+                          [(v, .125) for v in controls*2], threshold=limit, bound=bound, overlays=layout)
+        if flags & 1:
+            marked = [(length, rate, [(0, .05*(i+1)), (1, .65+.13*i)] if i != 1 or bound else [])
+                      for i, (length, rate, _) in enumerate(specs)]
+            yield blend_steps(native, marked, [.1, .3, .2], flags, master, controls[0],
+                              [(v, .125) for v in controls*2], threshold=limit, bound=bound, overlays=layout)
 
 
 def vectors(native):

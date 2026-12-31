@@ -243,6 +243,8 @@ public sealed class BlenderPlayer
             if (Weights.All(w => w == 0))
                 throw new NotSupportedException("A material replay requires a contributing child.");
             Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
+            if (Slots.All(i => Children[i] is Leaf { Clip.Additive: true }))
+                throw new NotSupportedException($"Live additive overlays require an active normal base: {Name}.");
         }
 
         public void UpdateMatch(bool entering)
@@ -483,10 +485,15 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
-            if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive) &&
-                !(b.CandidateGroup && b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
-                  b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
-                throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
+            if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
+            {
+                if (b.Selector != null || b.Matching != null || b.Children.Any(c => c is not Leaf ||
+                    c is Leaf { Clip.Additive: true, Wrapper: not null }))
+                    throw new NotSupportedException($"Expected additive clip overlays in a direct blender: {b.Name}.");
+                if (b.CandidateGroup && !(b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
+                    b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
+                    throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
+            }
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
@@ -801,7 +808,11 @@ public sealed class BlenderPlayer
             if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
             else if (b.Synchronized)
             {
-                var weights = b.Slots.Select(i => b.Master < 0 ? b.Weights[i] : i == b.Master ? 1f : 0f).ToArray();
+                // AE902F publishes the binding hint at sync +4F. B02085
+                // ignores additive durations unless an explicit master wins.
+                // They still participate in marker intersection and seeks.
+                var weights = b.Slots.Select(i => b.Master >= 0 ? (i == b.Master ? 1f : 0f) :
+                    b.Children[i] is Leaf { Clip.Additive: true } ? 0f : b.Weights[i]).ToArray();
                 b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
                     b.Fresh || b.RestartSync ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
                 b.RestartSync = false;

@@ -283,6 +283,7 @@ class Native:
                            (0x548ac6, 0xedf800), (0xedf88a, 0xef2d40), (0x548c42, 0x2e6f30),
                            (0x53ff82, 0x5400c0), (0x53ffd7, 0x540360), (0x5404dd, 0xef8b30),
                            (0xb22815, 0xb24f70), (0xb22a3f, 0xb23f30),
+                           (0xb248a3, 0xaa2410), (0xb24b9d, 0xaa2410), (0xb24df1, 0xaa2410),
                            (0xb1b7c3, 0xb1bff0), (0xb1bfde, 0xb1c160),
                            (0xb1ba33, 0xb1bab0), (0xb1ba03, 0xb29c00),
                            (0xb29d44, 0xad7280), (0xb1bd71, 0xb26820),
@@ -655,8 +656,9 @@ if __name__ == "__main__":
     from native_nested import vectors as nested
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
-    from native_blender import vectors as blenders
+    from native_blender import vectors as blenders, overlay_vectors
     result["blenders"] = list(blenders(native))
+    result["blenders"].extend(overlay_vectors(native))
     from native_tree import vectors as trees
     result["trees"] = list(trees(native))
     import native_selectors

@@ -1330,14 +1330,21 @@ internal static class NativeComparison
             var start = test.GetProperty("starts").Deserialize<float[]>()!;
             var initial = test.GetProperty("initial");
             int flags = test.GetProperty("flags").GetInt32();
+            bool overlays = test.TryGetProperty("assets", out var assets) && assets.GetArrayLength() > 0;
+            var skeleton = overlays ? new Skeleton { Name = "overlays", Bones = Enumerable.Range(0, 4)
+                .Select(i => new Bone(i.ToString(), i - 1, BoneTransform.Identity)).ToArray() } : rig;
             var children = test.GetProperty("specs").EnumerateArray().Select((s, i) =>
             {
                 float duration = s[0].GetSingle();
-                var clip = new MotionClip(i.ToString(), rig, new()
+                short[] map = overlays ? assets[i].GetProperty("mapping").Deserialize<short[]>()! : [0];
+                var clip = new MotionClip(i.ToString(), skeleton, new()
                 {
-                    Duration = duration, TrackCount = 1, FrameCount = 2,
-                    FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+                    Duration = duration, TrackCount = map.Length, TrackToBone = map, FrameCount = overlays ? 5 : 2,
+                    FrameDuration = overlays ? duration / 4 : duration,
+                    Transforms = overlays ? assets[i].GetProperty("keys").EnumerateArray().Select(Read).ToArray() :
+                        [BoneTransform.Identity, BoneTransform.Identity]
                 }, loop: test.GetProperty("loop").GetBoolean(), start: start[i], rate: s[1].GetSingle(),
+                    additive: overlays && assets[i].GetProperty("additive").GetBoolean(),
                     points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())));
@@ -1408,6 +1415,23 @@ internal static class NativeComparison
                     else player.Step(input[1].GetSingle(), weights: input[0][1].Deserialize<float[]>());
                 }
                 var result = player.Current;
+                if (overlays)
+                {
+                    var output = row.GetProperty("pose");
+                    ulong mask = output.GetProperty("valid").GetUInt64();
+                    if (output.GetProperty("additive").GetBoolean())
+                        throw new InvalidDataException("Expected an absolute native blender result.");
+                    for (int i = 0; i < skeleton.Count; i++)
+                    {
+                        var expectedBone = Read(output.GetProperty("tracks")[i+2]);
+                        if (result.Pose.Has(i) != ((mask >> i & 1) != 0) ||
+                            result.Pose.Has(i) && result.Pose.Local[i] != expectedBone)
+                            throw new InvalidDataException($"Live overlay {index}/{step}/{i}: {result.Pose.Local[i]} vs {expectedBone}");
+                        check("59528 live overlay validity", result.Pose.Has(i) ? 1 : 0, (mask >> i) & 1, 0);
+                        if (result.Pose.Has(i)) check("59528 live overlay pose", result.Pose.Local[i].Translation.X,
+                            expectedBone.Translation.X, 0);
+                    }
+                }
                 void Match<T>(string group, string key, T[] actual)
                 {
                     var expected = row.GetProperty(key);
@@ -3306,11 +3330,18 @@ internal static class NativeComparison
             if (row.TryGetProperty("children", out var inputs))
             {
                 var children = inputs.EnumerateArray().Select(c => new BlendChild(
-                    Pose(c.GetProperty("tracks"), mask: c.GetProperty("valid").GetUInt64()),
+                    Pose(c.GetProperty("tracks"), c.TryGetProperty("additive", out var hint) && hint.GetBoolean(),
+                        c.GetProperty("valid").GetUInt64()),
                     c.GetProperty("weight").GetSingle(), Mask: c.GetProperty("mask").Deserialize<float[]>())).ToArray();
                 var reference = row.GetProperty("reference").EnumerateArray().Select(Read).ToArray();
                 var blended = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle());
-                Compare("59528 sparse", blended, row.GetProperty("result"));
+                bool overlay = row.TryGetProperty("overlays", out var kinds);
+                var want = row.GetProperty("result");
+                Compare(overlay ? "59528 overlays" : "59528 sparse", blended, want);
+                if (overlay)
+                    for (int i = 0; i < reference.Length; i++)
+                        if (blended.Has(i) && blended.Local[i] != Read(want.GetProperty("tracks")[i+2]))
+                            throw new InvalidDataException($"Overlay {kinds} bone {i}: {blended.Local[i]} vs {want.GetProperty("tracks")[i+2]}");
                 continue;
             }
             var source = Pose(row.GetProperty("source"), mask: row.GetProperty("valid").GetUInt64());
@@ -3421,7 +3452,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 360 : 338) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 365 : 343) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

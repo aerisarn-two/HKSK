@@ -37,6 +37,17 @@ def vectors(native):
             result = Tracks(native, reference).blender(children, threshold)
             yield dict(children=children, threshold=threshold, reference=reference, result=result)
 
+        for kinds, bits, weights, masked in itertools.product(
+                ("NA", "AN", "AA", "NAA", "NAN", "AAA"),
+                ((a,b,a), (full,b,a), (a,full,b), (0,b,full), (a,(full >> 1)^a,b)),
+                ((1,.375,.63), (.3,0,.7), (0,.67,.23), (0,0,0), (.3,2**-23,.11)),
+                (False, True)):
+            children = [dict(tracks=tracks(i), valid=bits[i], weight=weights[i], additive=k == "A",
+                             mask=([0, .4, 1, .2] if masked else [])) for i, k in enumerate(kinds)]
+            threshold = .72 if masked else 0
+            result = Tracks(native, reference).blender(children, threshold)
+            yield dict(children=children, threshold=threshold, reference=reference, result=result, overlays=kinds)
+
         for pair, age, curve in itertools.product(
                 ((a,b), (b,a), (full,b), (a,full), (0,b), (a,0), (0,0), (a,full >> 1 ^ a)),
                 (0, .17, .5, 1), range(4)):

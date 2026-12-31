@@ -76,10 +76,13 @@ public static class GeneratorBlend
             total += w;
         }
 
-        public BoneTransform Finish(BoneTransform reference, float threshold)
+        public BoneTransform Finish(BoneTransform reference, float threshold, bool present = true)
         {
-            if (total == 0) return reference;
-            if (total < threshold) Add(reference, threshold - total);
+            // B22E99: an absent bone copies the reference verbatim. A present
+            // but fully masked bone still accumulates and normalizes it.
+            if (!present) return reference;
+            if (total == 0 && threshold == 0) Add(reference, 1);
+            else if (total < threshold) Add(reference, threshold - total);
             // B232CC -> AA8547 and B23333: multiply by the rounded reciprocal.
             float inverse = 1 / total;
             return new(translation * inverse, MotionClip.Unit(rotation), scale * inverse);
@@ -135,21 +138,19 @@ public static class GeneratorBlend
             return c.Pose with { Valid = valid, World = c.WorldWeight == 0 ? origin : c.Pose.World,
                 Extracted = c.WorldWeight == 0 ? BoneTransform.Identity : c.Pose.Extracted };
         }
-        bool[]? present = null;
-        if (active.Any(c => !c.Pose.Additive && c.Pose.Valid?.Contains(false) == true))
-        {
-            if (subtractLast || active.Any(c => c.Pose.Additive))
-                throw new NotSupportedException("Sparse normal bases require normal blender children.");
-            // B23DC6 sets validity independently of the per-bone mask.
-            // Only the single-child copy path above intersects with the mask.
-            present = new bool[n];
-        }
+        const float epsilon = 1.1920929e-7f;
+        if (subtractLast && active.Any(c => c.Pose.Valid?.Contains(false) == true))
+            throw new NotSupportedException("Subtraction requires complete input poses.");
+        bool additive = active.All(c => c.Pose.Additive);
+        // B23DC6 sets validity independently of the per-bone mask.
+        // B22D9B resolves the dense bit before mixed additive overlays.
+        bool[]? present = active.Any(c => c.Pose.Additive == additive && c.Weight > epsilon &&
+            c.Pose.Valid?.Contains(false) != true) ? null : new bool[n];
         var sums = new Sum[n];
         Sum worldSum = default, motion = default;
-        bool additive = active.All(c => c.Pose.Additive);
         foreach (var c in active.AsSpan(0, active.Length - (subtractLast ? 1 : 0)))
         {
-            if (c.Pose.Additive || c.Weight <= 1.1920929e-7f) continue;
+            if (c.Pose.Additive || c.Weight <= epsilon) continue;
             float w = c.Weight * c.WorldWeight;
             worldSum.Add(c.Pose.World, w);
             motion.Add(c.Pose.Extracted, w);
@@ -162,13 +163,20 @@ public static class GeneratorBlend
         }
         var local = new BoneTransform[n];
         for (int i = 0; i < n; i++)
-            local[i] = additive ? BoneTransform.Identity : sums[i].Finish(reference[i], threshold);
+            local[i] = additive ? BoneTransform.Identity : sums[i].Finish(reference[i], threshold, present == null || present[i]);
         foreach (var c in active)
         {
-            if (!c.Pose.Additive) continue;
+            if (!c.Pose.Additive || c.Weight <= epsilon) continue;
+            // B244C2 sets the pass flag for a dense overlay. Only the
+            // sparse loop (B24CEA) adds individual bits to a normal base.
+            bool extend = present != null && c.Pose.Valid?.Contains(false) == true;
             for (int i = 0; i < n; i++)
-                if (c.Pose.Has(i))
-                    local[i] = MotionClip.Blend(local[i], Compose(c.Pose.Local[i], local[i]), c.Weight * Mask(c, i));
+            {
+                if (!c.Pose.Has(i)) continue;
+                if (extend) present![i] = true;
+                var target = RagdollMapper.Compose(c.Pose.Local[i], local[i]);
+                local[i] = MotionClip.Blend(local[i], target, c.Weight * Mask(c, i));
+            }
         }
         if (subtractLast)
         {
