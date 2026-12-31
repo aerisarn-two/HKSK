@@ -93,12 +93,9 @@ public sealed class ClipClock
         }
     }
 
-    // AE90A0 seeks local control time without rewinding the acyclic clock.
-    internal void SeekMatchStart()
-    {
-        Local = (float)clip.Start;
-        Finished = false;
-    }
+    // AE91FA seeks local time; AE920C sets +105, leaving both the
+    // completion latch (+104) and acyclic clock (+F4) intact.
+    internal void SeekMatchStart() => Local = (float)clip.Start;
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
     // on update only. Don't extrapolate a pose for invalid activation data.
@@ -162,10 +159,12 @@ public sealed class ClipClock
         }
         Extracted = !Finished && clip.Reference != null ?
             clip.Reference.Delta(Local, end, wraps, scale) : BoneTransform.Identity;
-        Local = end;
+        // AE835A and AE83D3 skip the local store and regular trigger
+        // pass after completion, even if a matcher has sought backwards.
+        if (!Finished) Local = end;
         Elapsed = elapsed;
         Cycles += wraps;
-        Finished = done;
+        Finished |= done;
         for (int i = echoes.Count - 1; i >= 0; i--)
         {
             var e = echoes[i];

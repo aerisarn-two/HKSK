@@ -1761,7 +1761,8 @@ internal static class NativeComparison
         static RagdollSample Sample(JsonElement f) => new(
             Enumerable.Range(0, 3).ToDictionary(i => i, i => V(f[3][i])),
             new Dictionary<int, Vector3> { [0] = V(f[4]) });
-        static hkbPoseMatchingGenerator Match(int first, int count, JsonElement controls, float[][]? groups) => new()
+        static hkbPoseMatchingGenerator Match(int first, int count, JsonElement controls, float[][]? groups,
+            hkbClipGenerator? overlay) => new()
         {
             m_name = first.ToString(), m_indexOfSyncMasterChild = -1,
             m_worldFromModelRotation = Quaternion.Identity, m_blendSpeed = first == 0 ? 1 : 8,
@@ -1769,13 +1770,14 @@ internal static class NativeComparison
             m_startPlayingEventId = 13, m_startMatchingEventId = 11,
             m_rootBoneIndex = 0, m_otherBoneIndex = 1, m_anotherBoneIndex = 2,
             m_children = Enumerable.Range(first, count).Select(i => new hkbBlenderGeneratorChild
-                { m_generator = Candidate(i, groups),
+                { m_generator = Candidate(i, groups, overlay),
                     m_worldFromModelWeight = controls[i][1].GetSingle() }).ToList()
         };
-        static hkbGenerator Candidate(int i, float[][]? groups)
+        static hkbGenerator Candidate(int i, float[][]? groups, hkbClipGenerator? overlay)
         {
             if (groups == null) return new hkbClipGenerator { m_name = i.ToString() };
             int first = groups.Take(i).Sum(g => Math.Max(g.Length, 1));
+            if (overlay != null) first = i == 0 ? 0 : i+1;
             if (groups[i].Length == 0) return new hkbClipGenerator { m_name = first.ToString() };
             return new hkbBlenderGenerator
             {
@@ -1783,7 +1785,12 @@ internal static class NativeComparison
                 m_children = groups[i].Select((w, j) => new hkbBlenderGeneratorChild
                 {
                     m_weight = w, m_worldFromModelWeight = j == 0 ? 1 : 0,
-                    m_generator = new hkbClipGenerator { m_name = (first+j).ToString() }
+                    m_generator = j == 1 && overlay != null ? overlay : new hkbClipGenerator { m_name = (first+j).ToString() },
+                    m_variableBindingSet = j == 1 && overlay != null ? new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_memberPath = "boneWeights", m_bitIndex = -1, m_bindingType = 1 }]
+                    } : null
                 }).ToList()
             };
         }
@@ -1792,6 +1799,18 @@ internal static class NativeComparison
             var controls = test.GetProperty("controls");
             var starts = test.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
             var groups = test.TryGetProperty("groups", out var layout) ? layout.Deserialize<float[][]>() : null;
+            var overlay = test.TryGetProperty("face", out var face) ? new hkbClipGenerator { m_name = "1" } : null;
+            var properties = overlay == null ? null : Properties.Of(new hkbCharacterData
+            {
+                m_stringData = new() { m_characterPropertyNames = [.. Enumerable.Range(0, 15).Select(i => $"p{i}"), "mask"] },
+                m_characterPropertyInfos = [.. Enumerable.Range(0, 15).Select(_ => new hkbVariableInfo()), new() { m_type = 5 }],
+                m_characterPropertyValues = new()
+                {
+                    m_wordVariableValues = [.. Enumerable.Range(0, 15).Select(_ => new hkbVariableValue()), new() { m_value = 1 }],
+                    m_variantVariableValues = [new hkbBoneWeightArray(), new hkbBoneWeightArray
+                        { m_boneWeights = face.Deserialize<float[]>()! }]
+                }
+            });
             MotionClip Resolve(hkbClipGenerator clip)
             {
                 int id = int.Parse(clip.m_name);
@@ -1806,13 +1825,15 @@ internal static class NativeComparison
             }
             var selector = new hkbManualSelectorGenerator
             {
-                m_name = "selector", m_generators = [Match(0, 2, controls, groups), Match(2, (groups?.Length ?? 6)-2, controls, groups)],
+                m_name = "selector", m_generators = [Match(0, 2, controls, groups, overlay),
+                    Match(2, (groups?.Length ?? 6)-2, controls, groups, overlay)],
                 m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
                     m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex" }] }
             };
             var variables = Variables.Of(new hkbBehaviorGraph
             {
-                m_data = new() { m_stringData = new() { m_variableNames = ["arm"] },
+                m_data = new() { m_stringData = new() { m_variableNames = ["arm"], m_characterPropertyNames = ["mask"] },
+                    m_characterPropertyInfos = [new() { m_type = 5 }],
                     m_variableInfos = [new() { m_type = 3 }] }
             });
             var frames = test.GetProperty("frames");
@@ -1832,9 +1853,9 @@ internal static class NativeComparison
                     m_states = [new() { m_enable = true, m_generator = selector }]
                 };
                 if (handoff) Handoff(graph, selector, alarm.GetSingle());
-                machine = new(graph, variables, Resolve, int.Parse, ragdoll: bodies);
+                machine = new(graph, variables, Resolve, int.Parse, ragdoll: bodies, properties: properties);
             }
-            else tree = BlenderPlayer.FromGenerator(selector, variables, Resolve, bodies);
+            else tree = BlenderPlayer.FromGenerator(selector, variables, Resolve, bodies, properties);
             for (int i = 0; i < frames.GetArrayLength(); i++)
             {
                 var f = frames[i];
@@ -1871,7 +1892,16 @@ internal static class NativeComparison
                     m.ResetPending != (row[6].GetInt32() != 0) || !m.Weights.SequenceEqual(row[7].Deserialize<float[]>()!))
                     throw new InvalidDataException($"Recovery {i}: {row} vs {JsonSerializer.Serialize(m)}");
                 check(tree == null ? "58510 recovery machine" : "58510 recovery selector", m.Error, row[5].GetSingle(), 0);
-                var clocks = frame?.Pose.Clocks ?? step?.Pose.Clocks ?? machine!.Snapshot().Clocks;
+                var pose = frame?.Pose ?? step?.Pose ?? machine!.Snapshot();
+                if (overlay != null)
+                {
+                    for (int j = 0; j < pose.Local.Length; j++)
+                        check("65198 masked recovery pose", Vector3.Distance(pose.Local[j].Translation, V(row[13][j])), 0, 0);
+                    if (machine != null && !machine.ActiveControls.Select(c => (c.Clip, c.Local, c.Elapsed))
+                        .SequenceEqual(row[8].EnumerateArray().Select(c => (c[0].ToString(), c[1].GetSingle(), c[2].GetSingle()))))
+                        throw new InvalidDataException($"Recovery control {i}: {row[8]} vs {JsonSerializer.Serialize(machine.ActiveControls)}");
+                }
+                var clocks = overlay == null ? pose.Clocks : pose.Clocks.DistinctBy(c => c.Clip).ToArray();
                 if (clocks.Length != row[8].GetArrayLength()) throw new InvalidDataException($"Recovery membership {i}");
                 for (int j = 0; j < clocks.Length; j++)
                 {
@@ -2801,7 +2831,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 326 : 316) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 327 : 317) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

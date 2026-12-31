@@ -56,8 +56,45 @@ def handoff(tracks, graph, root, sm, table, state, bones, alarm, source_count, t
     return job, timer, getup
 
 
+def face_groups(native, arena, graph, clips, groups, weights):
+    """Wolf layout: four descriptor pairs, one shared second clip. The
+    two registry lookups return the CRT-initialized PE classes; path lookup,
+    property remapping, variant lookup and pointer copies run in Skyrim."""
+    u, put, base = native.u, native.movement.put, native.base
+    candidate_groups(native, arena, [clips[i] for i in (0, 1, 2, 1, 3, 1, 4, 1)], groups)
+    a = arena+0x1a000
+    reg, mask = a+1024, a+1280
+    def registry(ptr, obj, cls):
+        put(base+ptr, "Q", obj)
+        put(obj, "Q", obj)
+        put(obj+32, "QQ", obj+64, obj+80)
+        u.mem_write(obj+64, b"\x48\xb8"+struct.pack("<Q", base+cls)+b"\xc3")
+        u.mem_write(obj+80, b"\x48\x89\xc8\xc3")
+    registry(0x3270910, reg, 0x325bf70)
+    registry(0x3260f70, reg+128, 0x325cd10)
+    put(mask+48, "QII3f", mask+64, 3, 3, *weights)
+    # Local slot 0 -> character word 15 -> variant 1, with unrelated slot 0.
+    put(arena+512+128, "Q", a)
+    put(a+16, "QII", a+64, 16, 16)
+    put(a+48, "QII", a+160, 2, 2)
+    put(a+64+15*4, "i", 1)
+    put(a+168, "Q", mask)
+    put(graph+0x630, "QII", a+256, 1, 1)
+    put(a+260, "B", 5)
+    put(graph+0xd0, "Q", a+320)
+    put(a+336, "QIIi", a+352, 1, 1, 15)
+    for i in range(4):
+        node = arena+0x4000*(i+1)+0x3010
+        desc, bindings = node+512, node+1024
+        put(desc+16, "Q", bindings)
+        put(bindings+16, "QIIi", bindings+64, 1, 1, -1)
+        put(bindings+64, "Q", base+0x19d35c8)  # boneWeights
+        put(bindings+64+28, "ibB", 0, -1, 1)
+    return mask
+
+
 def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None,
-           starts=None, groups=None):
+           starts=None, groups=None, face=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -72,7 +109,19 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
         words, _ = bind_reals(put, graph, [root], [[0x58]], root+1024)
         selector_binding(put, root+1024, 0, 3)
         u.mem_write(other, bytes(u.mem_read(NODE, 240)))
-        if groups:
+        if face:
+            assert alarm is None
+            registers = [native.base+p for p in (0x3270910, 0x3260f70)]
+            saved = [read(p, "Q")[0] for p in registers]
+            mask = face_groups(native, arena, graph, clips, groups, face)
+            job = root+12288
+            put(job+16, "Q", job+128)
+            put(job+192, "QQQ", graph, CONTEXT, job+256)
+            put(native.stack+40, "3Q", 0, 21, 0)
+            native.call(0xad8310, job+256, 3, 3, 0)
+            data, = read(job+256, "Q")
+            fresh = bytes(u.mem_read(data, read(data, "I")[0]))
+        elif groups:
             # Keep the new blenders outside both the selector and the matcher clones.
             candidate_groups(native, arena, clips, groups)
         for i, matcher in enumerate((NODE, other)):
@@ -136,6 +185,13 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
 
         events, seeks, updates, rows = [], [], [], []
         def observe(u, addr, size, data):
+            if data == "mask":
+                node = u.reg_read(x.UC_X86_REG_RCX)
+                if read(node, "Q")[0] == native.base+0x19de110:
+                    current, = read(CHARACTER+88, "Q")
+                    second, = read(read(node+96, "Q")[0]+8, "Q")
+                    assert read(second+56, "Q")[0] == (mask if current == graph else 0)
+                return
             if data == "event":
                 events.append(read(u.reg_read(x.UC_X86_REG_R8), "i")[0])
                 return
@@ -145,6 +201,9 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             (seeks if data == "seek" else updates).append((clip, value & 0xffffffff))
 
         hooks = []
+        if face:
+            at = native.base+0xb018b0
+            hooks.append(u.hook_add(UC_HOOK_CODE, observe, "mask", begin=at, end=at))
         for rva, action in ((0xacfc70, "event"), (0xae8210, "update"), (0xae90a0, "seek")):
             at = native.base+rva
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, action, begin=at, end=at))
@@ -198,6 +257,11 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             put(CONTEXT+8, "Q", 0)
             rows.append([*read(root+89, "b"), *read(matcher+208, "B3xiiffB"), weights,
                          clocks, updates.copy(), seeks.copy(), events.copy(), playing])
+            if face:
+                u.mem_write(data, fresh)
+                native.call(0xc41730, rdx=job, limit=500000)
+                pose = data+read(data+52, "h")[0]
+                rows[-1].append([read(pose+48*j, "3f") for j in range(3)])
             if alarm is not None and i:
                 # The output is caller-owned. Never carry a stale track into
                 # the next generation job after its writer has retired.
@@ -217,6 +281,9 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             rows[-1].append([*parent, inherited])
         for hook in hooks:
             u.hook_del(hook)
+        if face:
+            for p, value in zip(registers, saved):
+                put(p, "Q", value)
         return rows
     return sample(native, *mapper, activation=(True, poses, bones), schedule=run, starts=starts)["activation"]
 
@@ -253,6 +320,13 @@ def vectors(native):
                               starts=starts, groups=groups)
                 yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
                            starts=starts, groups=groups)
+                face = ([0, .25, 1], [1, 0, .5], [0, 0, 0])[k%3]
+                groups = [[1, 1], [1, 1], [1, .5], [.25, 1]]
+                starts = [0, .16666670143604279, .125, .375, .75, .99]
+                rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls,
+                              starts=starts, groups=groups, face=face)
+                yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
+                           starts=starts, groups=groups, face=face)
         # A cold replacement matcher loses the playing event on the cut.
         # Both event passes, changes of slot, moving targets and varied rates.
         alarm = (.5, .125, 0)[k%3]

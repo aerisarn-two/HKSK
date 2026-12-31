@@ -248,7 +248,7 @@ public sealed class MachinePlayer
                 if (player?.SharesModifiers(modifiers) == true)
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
-            }, owner);
+            }, owner, modifierContext.Cloned ? modifierContext.Properties : null);
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {

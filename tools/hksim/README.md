@@ -619,11 +619,11 @@ Selector re-entry creates fresh matching state, even for an arm that was
 playing when it last deactivated. A cut replacing only the wrapper does
 not deactivate the selector. The matcher keeps the event it just received.
 
-`native_recovery.py` exercises AE 58510 with 48 selector schedules and
-the same 48 under a single-state machine, using actual matcher clones,
+`native_recovery.py` exercises AE 58510 with 60 selector schedules and
+the same 60 under a single-state machine, using actual matcher clones,
 temporary candidate graphs and synthetic rigid bodies. The comparison
-covers 4,992 snapshots, 6,524 active clocks, 6,424 updates, 380 seeks and
-1,620 event deliveries. An additional historical check used 81aw's six
+covers 6,240 snapshots, 9,192 active clocks, 9,042 updates, 564 seeks and
+1,962 event deliveries. An additional historical check used 81aw's six
 first poses, forward mapper, duration, trigger times and IDs. At 30 Hz
 with `GetUpStart` on step 10, each clip sent its first two events on row
 34 and `GetUpEnd` on row 72. In the selector case the step-15 event goes
@@ -686,16 +686,16 @@ The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
 and forwards the incoming visitor weights to **each active leaf**, ignoring
 both its matching weight and `worldFromModelWeight`. An ordinary blender
-under a matcher still applies its own child weights. The 6,524 playing
+under a matcher still applies its own child weights. The 9,192 playing
 entries agree exactly, including 56 four-leaf snapshots and zero world
 weight controls. In the example, row 19 draws a 0.2667/0.7333 pose. Both
 pre-step entries in row 20 have weight 1. Neither clip has a movement block.
 
 Use `MachinePlayer.Collect(offset, poseWeight, motionWeight)` or
 `BlenderPlayer.Collect(cache, offset, poseWeight, motionWeight)` to replay
-an incoming parent contribution. Across all 120 schedules, the second
+an incoming parent contribution. Across all 144 schedules, the second
 native visit of each row used one of `(0,0)`, `(0,1)`, `(1,0)`, `(.1,.8)`
-or `(.75,.125)`. All 7,964 entries matched, including 1,584 with both inputs
+or `(.75,.125)`. All 10,632 entries matched, including 2,142 with both inputs
 zero. The visitor still emits them; the movement request ignores entries
 with zero movement weight.
 
@@ -705,8 +705,8 @@ a clip resolver, character up, one `MatchPoints` per child in ragdoll model
 space and the initial world-space body positions. `MatchPoints.Read` indexes
 the **ragdoll** skeleton, in root/other/another order. `StepMatching` takes
 the next sample, pelvis linear velocity in physics units and ordered event
-IDs. This API supports an isolated, independent root with the same child
-restrictions as machine replay. It requires a live initial
+IDs. This API supports an isolated, independent root without property
+bindings. It requires a live initial
 pose. The lower-level `PoseMatcher.Update` accepts a null pose after activation
 to model driver loss: weights keep moving without a new search.
 
@@ -721,6 +721,9 @@ active clips to sync time zero in reverse record order and preserves elapsed
 time. `AE912E` adds the
 stored start. An exact end start folds to the first key on activation
 (`AEB524`) but stays at the last key on this seek (`AE916A`).
+`AE920C` sets `+105` without clearing completion at `+104`. After a
+completed single-play control is sought back to its start, `AE835A`
+leaves local time there even when playback resumes. Elapsed still advances.
 
 `native_matching.py` runs the 1.7.104 code with a prepared candidate
 utility and synthetic rigid bodies. The 96 stock cases reuse saved settings
@@ -751,9 +754,23 @@ For a fixed candidate blender, pass `(MotionClip, weight)` pairs to
 before mapping. `B232CC` → `AA8547` multiplies by the rounded reciprocal
 of total weight. The incoming matcher mask does not set the inner weights.
 Use flags zero, no master, zero reference threshold and distinct, unbound
-clips with no inner masks. This covers the single-arm layout in chaurus.
-Wolf also shares a face clip with a character-property bone mask; that
-layout remains unsupported.
+clips with no stored inner masks. This covers the single-arm layout in chaurus.
+
+For the wolf layout, pass `Properties` to `BlenderPlayer.FromGenerator`
+or a cloned `MachinePlayer`. A two-clip candidate can share its second
+clip, with zero world weight and a fixed character `boneWeights` binding.
+`AFF491` skips binding copies in the temporary graph (`graph+88` is null).
+The search key therefore includes the **unmasked** overlay. Live playback
+uses the character mask. `B1ED2D` remaps the local slot to a character
+word; `B1EFAC` uses that word to index the variant array. The native
+fixture uses the PE class initializers and member lookup, with fixture
+class registries and index maps. Across 24 schedules, all 3,744 generated
+bone translations match exactly. In 172 rows two active groups consume
+the same overlay. It advances once, keeps elapsed across a selector cut
+and contributes only its first visitor entry. Seek order follows the
+reverse active records, which can differ from reverse descriptor order.
+The corpus test uses both saved wolf matchers, the 50-bone rig, forward
+mapper and mask with synthetic dense keys.
 
 `native_mapper.py` compares all 96 mappers in `Skyrim - Animations.bsa`,
 including both directions for dragon and vampire brute, and 98 synthetic

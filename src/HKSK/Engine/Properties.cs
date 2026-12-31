@@ -24,6 +24,7 @@ public sealed class Properties
 {
     private readonly Dictionary<string, int> _words = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VariableType> _types = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, float[]> _boneWeights = new(StringComparer.Ordinal);
 
     /// <summary>Nothing declared.</summary>
     public static Properties Empty { get; } = new();
@@ -59,6 +60,7 @@ public sealed class Properties
         IList<string> names = data.m_stringData?.m_characterPropertyNames ?? [];
         IList<hkbVariableValue> values = data.m_characterPropertyValues?.m_wordVariableValues ?? [];
         IList<hkbVariableInfo> infos = data.m_characterPropertyInfos ?? [];
+        var variants = data.m_characterPropertyValues?.m_variantVariableValues;
 
         for (int i = 0; i < names.Count; i++)
         {
@@ -66,6 +68,13 @@ public sealed class Properties
             properties._types[names[i]] = i < infos.Count && i < values.Count
                 ? (VariableType)infos[i].m_type
                 : VariableType.VARIABLE_TYPE_INT32;
+            // B1EFAC: a pointer word indexes the variant table, independently
+            // of both the behavior-local and character property indices.
+            if (properties._types[names[i]] == VariableType.VARIABLE_TYPE_POINTER &&
+                variants != null && (uint)values[i].m_value < variants.Count &&
+                variants[values[i].m_value] is hkbBoneWeightArray mask &&
+                mask.m_variableBindingSet?.m_bindings.Count is null or 0)
+                properties._boneWeights[names[i]] = mask.m_boneWeights.ToArray();
         }
 
         return properties;
@@ -73,6 +82,9 @@ public sealed class Properties
 
     /// <summary>Whether the character declares it.</summary>
     public bool Has(string name) => _words.ContainsKey(name);
+
+    internal float[] BoneWeights(string name) => _boneWeights.TryGetValue(name, out var weights)
+        ? weights.ToArray() : throw new NotSupportedException($"Expected a fixed hkbBoneWeightArray property: {name}.");
 
     internal bool TryBool(string name, out bool value)
     {

@@ -50,7 +50,7 @@ public sealed class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
-        public bool Independent, CueSuppressed;
+        public bool Independent, CueSuppressed, SharedOverlay;
         public Leaf? Alias;
 
         public void Inherit(Leaf owner, bool sameGroup = false)
@@ -316,19 +316,20 @@ public sealed class BlenderPlayer
     }
 
     private static Branch MatchingBranch(hkbPoseMatchingGenerator node, int index,
-        Func<hkbClipGenerator, Leaf> resolve, Func<int> nextGroup)
+        Func<hkbClipGenerator, Leaf> resolve, Func<int> nextGroup,
+        Func<hkbClipGenerator, int, Leaf>? overlay = null)
     {
         if (node.m_flags != 0 || node.m_indexOfSyncMasterChild != -1 || node.m_subtractLastChild ||
             node.m_variableBindingSet?.m_bindings.Count > 0)
             throw new NotSupportedException($"Expected an unbound independent matcher on {node.m_name}.");
         var branch = new Branch(index, node.m_name, 0, -1, 0, 0, new(node.m_referencePoseWeightThreshold,
             0, [], node.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), null) { Matching = node };
-        Leaf Clip(hkbGenerator? generator)
+        Leaf Clip(hkbGenerator? generator, int? property = null)
         {
             if (generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
                 clip.m_mode is not (0 or 1))
                 throw new NotSupportedException($"Expected unbound ordinary clips on {node.m_name}.");
-            var child = resolve(clip);
+            var child = property is int slot ? overlay!(clip, slot) : resolve(clip);
             if (child.Clip.Reference != null)
                 throw new NotSupportedException($"Expected no embedded motion on {clip.m_name}.");
             return child;
@@ -338,12 +339,22 @@ public sealed class BlenderPlayer
             if (generator is not hkbBlenderGenerator b) return Clip(generator);
             if (b.GetType() != typeof(hkbBlenderGenerator) || b.m_flags != 0 || b.m_indexOfSyncMasterChild != -1 ||
                 b.m_referencePoseWeightThreshold != 0 || b.m_subtractLastChild || b.m_variableBindingSet?.m_bindings.Count > 0 ||
-                b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights != null))
+                b.m_children.Any(c => c.m_boneWeights != null))
                 throw new NotSupportedException($"Expected a fixed independent candidate blender on {node.m_name}.");
+            Node Arm(hkbBlenderGeneratorChild c, int i)
+            {
+                if (c.m_variableBindingSet is not { m_bindings.Count: > 0 } set) return Clip(c.m_generator);
+                if (overlay == null || i != 1 || b.m_children.Count != 2 || c.m_worldFromModelWeight != 0 ||
+                    b.m_children[0].m_weight <= 0 || set.m_indexOfBindingToEnable != -1 ||
+                    set.m_bindings is not [{ m_memberPath: "boneWeights", m_bitIndex: -1,
+                        m_bindingType: (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY } binding])
+                    throw new NotSupportedException($"Unsupported candidate descriptor binding on {b.m_name}.");
+                return Clip(c.m_generator, binding.m_variableIndex);
+            }
             return new Branch(nextGroup(), b.m_name, 0, -1, 0, 0, new(0, 0,
                 b.m_children.Select(c => c.m_weight).ToArray(), b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), null)
             {
-                CandidateGroup = true, Children = b.m_children.Select(c => (Node)Clip(c.m_generator)).ToArray()
+                CandidateGroup = true, Children = b.m_children.Select(Arm).ToArray()
             };
         }
         branch.Children = node.m_children.Select(c =>
@@ -358,17 +369,19 @@ public sealed class BlenderPlayer
     }
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
-        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null) =>
-        FromState(root, variables, resolve, ragdoll, null, null);
+        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
+        FromState(root, variables, resolve, ragdoll, null, null, properties: properties);
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         Func<hkbStateMachine, int?, NestedMachine>? create, int? entry,
-        Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null)
+        Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
+        Properties? properties = null)
     {
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.FirstMachine(root);
         MachineArm? machineArm = null;
         int group = 0, leaf = 0;
@@ -409,10 +422,29 @@ public sealed class BlenderPlayer
             if (node is hkbPoseMatchingGenerator match)
             {
                 if (ragdoll == null) throw new NotSupportedException($"Supply ragdoll inputs for {match.m_name}.");
-                var matching = MatchingBranch(match, --group, c => (Leaf)Visit(c, null, 0), () => --group);
+                Leaf Overlay(hkbClipGenerator clip, int slot)
+                {
+                    if (overlays.TryGetValue(clip, out var saved))
+                    {
+                        if (saved.Property != slot || root is not (hkbPoseMatchingGenerator or hkbManualSelectorGenerator))
+                            throw new NotSupportedException($"Unsupported shared candidate overlay: {clip.m_name}.");
+                        saved.Leaf.SharedOverlay = true;
+                        return saved.Leaf;
+                    }
+                    if (properties == null || variables.PropertyNameOf(slot) is not { } name ||
+                        variables.PropertyTypeOf(slot) != VariableType.VARIABLE_TYPE_POINTER)
+                        throw new NotSupportedException($"Expected a character bone mask on {clip.m_name}.");
+                    var result = (Leaf)Visit(clip, null, 0);
+                    result.Mask = properties.BoneWeights(name);
+                    overlays.Add(clip, (slot, result));
+                    return result;
+                }
+                var matching = MatchingBranch(match, --group, c => (Leaf)Visit(c, null, 0), () => --group, Overlay);
                 matching.Bodies = ragdoll;
                 matching.Candidates = matching.Children.Select(c =>
                 {
+                    // AFF491 skips input copies on B04330's temporary graphs
+                    // (graph+88 is null). Only live playback sees the property.
                     var pose = c is Branch blend
                         ? ragdoll.Mapper.Candidate(blend.Children.Cast<Leaf>().Select((leaf, i) =>
                             (leaf.Clip, GeneratorBlend.Weight(blend.Inputs.Keys[i], false))).ToArray())
@@ -467,7 +499,7 @@ public sealed class BlenderPlayer
                     }
             return list;
         }
-        leaves = Validate(root).ToArray();
+        leaves = Validate(root).Distinct().ToArray();
         VariableIndices = indices.Distinct().ToArray();
         rig = leaves[0].Clip.Rig;
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
@@ -546,6 +578,7 @@ public sealed class BlenderPlayer
         if (!float.IsFinite(poseWeight)) throw new ArgumentOutOfRangeException(nameof(poseWeight));
         if (!float.IsFinite(motionWeight)) throw new ArgumentOutOfRangeException(nameof(motionWeight));
         List<PlayingClip> playing = [];
+        HashSet<Leaf>? visited = null;
         void Visit(Branch b, float pose, float motion)
         {
             foreach (int i in b.Slots)
@@ -562,7 +595,7 @@ public sealed class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
-                    if (c.Alias != null) continue;
+                    if (c.Alias != null || c.SharedOverlay && !(visited ??= []).Add(c)) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -682,6 +715,9 @@ public sealed class BlenderPlayer
     private void Rebuild(Node node, List<Node> next, List<BlenderOperation> order,
         SharedLeaves? shared = null, Node? prior = null)
     {
+        // AF14B1 skips the second descent. The two candidate blenders still
+        // consume the same generated clip through separate weighted paths.
+        if (node is Leaf { SharedOverlay: true } && next.Contains(node)) return;
         if (shared == null && node.Mirror is { } primary)
         {
             Mirror(node, primary, next);
@@ -750,7 +786,11 @@ public sealed class BlenderPlayer
                         }
                         if (child is Leaf direct) Reset(direct);
                         else if (child is Branch group)
-                            foreach (int slot in group.Slots.Reverse()) Reset((Leaf)group.Children[slot]);
+                        {
+                            var selected = group.Slots.Select(slot => group.Children[slot]).ToHashSet();
+                            for (int j = next.Count - 1; j >= 0; j--)
+                                if (selected.Contains(next[j])) Reset((Leaf)next[j]);
+                        }
                         matcher.ResetConsumed();
                     }
             }
@@ -804,7 +844,7 @@ public sealed class BlenderPlayer
         if (node is Leaf c)
         {
             if (generateModifiers) node.Controls = default;
-            weights[c.Index] = weight;
+            weights[c.Index] += weight;
             clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             var local = new BoneTransform[rig.Count];
             c.Clock.Sample(local, 1);

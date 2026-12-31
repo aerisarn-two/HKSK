@@ -157,7 +157,8 @@ internal sealed class SkyrimProject
         var root = nodes.OfType<hkbGenerator>().Single(b =>
             b is hkbBlenderGenerator or hkbManualSelectorGenerator && b.m_name == name);
         var variables = InitialWords(initial);
-        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true), ragdoll);
+        var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true),
+            ragdoll, Properties.Of(project.Character!.Data));
         return (player, variables);
     }
 

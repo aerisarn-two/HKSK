@@ -1,6 +1,8 @@
 using System.Numerics;
+using HKFBX.Hkx;
 using HKFBX.Model;
 using HKSK.Engine;
+using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
 using Xunit;
@@ -35,6 +37,53 @@ public sealed class PoseMatchingTests
         m.Update(.0625f, B, default);
         Assert.Equal(1, m.Current);
         Assert.Equal([.9375f, .0625f], m.Weights.ToArray());
+    }
+
+    [CorpusFact]
+    public void WolfMatchersApplyTheCharacterMaskOnlyToLiveOverlayPoses()
+    {
+        var path = Corpus.Path_("actors", "canine", "character assets wolf", "skeleton.hkx");
+        var rig = HkxAnimationFile.ReadSkeleton(path);
+        var mapper = new RagdollMapper(HavokFile.Load(path).All<hkaSkeletonMapper>()
+            .Single(m => m.m_mapping.m_skeletonA!.m_bones.Count == rig.Count).m_mapping);
+        var file = HavokFile.Load(Corpus.Path_("actors", "canine", "behaviors wolf", "wolfbehavior.hkx"));
+        var properties = Properties.Of(HavokFile.Load(Corpus.Path_("actors", "canine", "characters wolf", "wolf.hkx"))
+            .First<hkbCharacterData>());
+        var words = Variables.Of(file.First<hkbBehaviorGraph>());
+        var rest = rig.Bones.Select(b => b.ReferencePose).ToArray();
+        var bodies = new RagdollInput(mapper, Vector3.UnitZ, new(
+            mapper.Map(rest).Select((t, i) => (t, i)).ToDictionary(x => x.i, x => x.t.Translation),
+            new Dictionary<int, Vector3> { [0] = Vector3.Zero }));
+        var matchers = file.All<hkbPoseMatchingGenerator>().ToArray();
+        Assert.Equal(2, matchers.Length);
+        foreach (var matcher in matchers)
+        {
+            var alternatives = matcher.m_children.Select(c => Assert.IsType<hkbBlenderGenerator>(c.m_generator)).ToArray();
+            var face = Assert.IsType<hkbClipGenerator>(alternatives[0].m_children[1].m_generator);
+            Assert.Same(face, alternatives[1].m_children[1].m_generator);
+            // Dense controls on the stock rig make every masked bone observable.
+            MotionClip Resolve(hkbClipGenerator clip)
+            {
+                var pose = rest.Select(t => t with { Translation = ReferenceEquals(face, clip) ?
+                    new Vector3(2, 0, 0) : Vector3.Zero }).ToArray();
+                return new(clip.m_name, rig, new()
+                {
+                    Duration = 1, TrackCount = rig.Count, FrameCount = 2, FrameDuration = 1,
+                    Transforms = [.. pose, .. pose]
+                }, loop: false, start: clip.m_startTime);
+            }
+            var player = BlenderPlayer.FromGenerator(matcher, words, Resolve, bodies, properties);
+            var prepared = mapper.Candidate((Resolve((hkbClipGenerator)alternatives[0].m_children[0].m_generator!), 1),
+                (Resolve(face), 1));
+            var points = MatchPoints.Read(matcher, prepared.Select(t => t.Translation).ToArray());
+            var expected = new PoseMatcher(matcher, Vector3.UnitZ, [points, points], points);
+            Assert.Equal(expected.Keys.ToArray(), player.Matcher!.Keys.ToArray());
+            var pose = player.Current.Pose.Local;
+            Assert.Equal(50, pose.Length);
+            for (int i = 0; i < pose.Length; i++)
+                Assert.Equal(i is >= 31 and <= 33 or >= 38 ? Vector3.UnitX : Vector3.Zero, pose[i].Translation);
+            Assert.Null(alternatives[0].m_children[1].m_boneWeights);
+        }
     }
 
     private static RagdollMapper IdentityMapper()
@@ -164,6 +213,16 @@ public sealed class PoseMatchingTests
         Assert.Equal([0, .375], reset.Pose.Clocks.Select(s => s.Local));
         Assert.Equal([.125f, .125f], reset.Elapsed);
         Assert.Equal([.25f, 0f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+
+        // Only the overlay reaches its endpoint. The matching seek sets
+        // local time back but cannot make that completed control play again.
+        player.StepEvents(.125f, [13], int.Parse);
+        player.StepEvents(.625f, [], int.Parse);
+        player.StepEvents(.125f, [11], int.Parse);
+        player.StepEvents(.125f, [13], int.Parse);
+        var resumed = player.StepEvents(.125f, [], int.Parse);
+        Assert.Equal([.125, .375], resumed.Pose.Clocks.Select(s => s.Local));
+        Assert.Equal([1f, 1f], resumed.Elapsed);
     }
 
     [Fact]

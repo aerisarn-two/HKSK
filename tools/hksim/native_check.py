@@ -197,6 +197,8 @@ class Native:
                            (0xacc04e, 0xadba30), (0xacfe2e, 0xacfe90),
                            (0xadba87, 0xaff450), (0xadbacc, 0xaff450), (0xaff654, 0xb1ecb0),
                            (0xb1edfb, 0xb1f120), (0xb1efa2, 0xb1f540),
+                           (0xcd282, 0xab1660), (0xcd7d7, 0xab1660), (0xaffba5, 0xaeff80),
+                           (0xaf0083, 0xaa5920), (0xb1f07b, 0xaa58f0), (0xb1f091, 0xaa2870),
                            (0xaf130d, 0xadba30), (0xaf133c, 0xadba30), (0xb2a21e, 0xadba30),
                            (0xbdedef, 0xaccb40), (0xaccb92, 0xacf070), (0xaf1183, 0xace3f0),
                            (0xb137a8, 0xb13400), (0xb13415, 0xadbd30), (0xb09c0e, 0xb09a60),
@@ -296,7 +298,9 @@ class Native:
                        (0xaff000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x19db000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
                        (0x19c2000, 0x19c5000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
-                       (0x19cf000, 0x19d0000),
+                       (0x19cf000, 0x19d1000), (0x19d3000, 0x19d4000), (0xcd000, 0xce000),
+                       (0x325c000, 0x325d000), (0x325f000, 0x3260000), (0x3270000, 0x3271000),
+                       (0x17c9000, 0x17ca000),
                        (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
@@ -360,6 +364,13 @@ class Native:
         # consumes equality, not the sign of the CRT memcmp result.
         u.mem_write(base + 0x17c8a18, struct.pack("<Q", RETURN + 112))
         u.mem_write(RETURN + 112, bytes.fromhex("57 56 4889cf 4889d6 4c89c1 31c0 f3a6 0f95c0 5e 5f c3"))
+        # Reflection for boneWeights: the exact path and first nonmatch
+        # both fit in their mapped strings. AF0088 tests only equality.
+        u.mem_write(base + 0x17c9120, struct.pack("<Q", RETURN + 112))
+        for page, ctor in ((0x325c000, 0xcd220), (0x325b000, 0xcd780)):
+            u.mem_protect(base + page, 4096, UC_PROT_READ | UC_PROT_WRITE)
+            self.call(ctor)
+            u.mem_protect(base + page, 4096, UC_PROT_READ)
         # CRT initializer for the extracted-motion fallback at B23063.
         u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ | UC_PROT_WRITE)
         self.call(0xcb020)
