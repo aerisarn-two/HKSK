@@ -264,6 +264,19 @@ class ParallelJob(MachineWords):
             put(blend+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
             put(table+80, "iiiibBBBB", 0x59, 0, 0, 6, -1, 0, 3, 4, 0)
+            if "repeated" in config:
+                # The first machine descriptor copies a REAL weight. The
+                # other always keeps the same machine in the active set.
+                put(0x13f318, "II", 8, 8)
+                put(graph+0x628, "II", 8, 8)
+                put(0x13f500+6*7+4, "B", 4)
+                blend = 0x13b800
+                desc = blend+384+128
+                put(blend+24, "QII", blend+880, 1, 1)
+                put(blend+880, "Q", desc)
+                put(desc+16, "Q", table+256)
+                put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
+                put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
         self.pose = IndexedPoseJob(native, graph, tracks)
         if self.transfer:
             for i, weight in enumerate(config["masks"][::-1]):
@@ -453,7 +466,22 @@ def install(native, graph, states, spec, tracks):
                     switch_node(native, other, [CHILD, states[3]], [[config["overlay"]]])
                     put(other+0x28, "B", 1)  # fixed mask, initialized empty binding cache
                     put(other+0x30, "Q", 1)
-                put(child+256, f"{count}Q", *(CHILD if p == clip else other for p in slots))
+                arm = CHILD
+                if "repeated" in config:
+                    from native_tree import blender_node
+                    arm = 0x13b800
+                    native.u.mem_write(arm, bytes(960))
+                    base = states[3] if config["repeated"] else states[4]
+                    if config["pair"]:
+                        first = 0x13ac20
+                        native.u.mem_write(first, bytes(704))
+                        blender_node(native, first, [base, states[4] if base == states[3] else states[3]], 0, [1, 0])
+                        put(first+384+64, "f", 1)
+                        base = first
+                    blender_node(native, arm, [base, CHILD, CHILD], 0, [1, 0, 0])
+                    for j in range(3):
+                        put(arm+384+128*j+64, "f", 1)
+                put(child+256, f"{count}Q", *(arm if p == clip else other for p in slots))
             elif "switch" in config:
                 from native_switch import install as switch_node
                 native.u.mem_write(child+0x48, bytes(0x240))
@@ -1292,7 +1320,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False, overlay=False):
+def selected_machines(native, mixed=False, overlay=False, repeated=False):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -1316,8 +1344,15 @@ def selected_machines(native, mixed=False, overlay=False):
             tree["groups"] = [[1, 3, 3, 1] if not initial else [3, 1, 1, 3]]
             slots = [0]*4 + [3]*2 + [1]*4 + [2]*2 + [0]*4 + [3]*4 + [1]*8
             frames = [(events.get(i, []), dt, [slot]) for i, slot in enumerate(slots)]
-        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
-                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+            if repeated:
+                config["masks"] = [1, .75, .25] if markers else [.5, 1, 0]
+                config["repeated"] = bool(initial)
+                for i, (_, _, values) in enumerate(frames):
+                    values.append([0, .5, 1, 0, .25][i%5])
+        for pair in (False, True) if repeated else (False,):
+            variant = dict(spec, parallel=dict(config, pair=pair)) if repeated else spec
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False):

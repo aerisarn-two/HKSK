@@ -481,6 +481,18 @@ Multiple slots can point to either generator. Selecting another slot
 with the same pointer preserves the active machine, including its
 current state and any transitions.
 
+[magic-standing.json](cases/magic-standing.json) exercises a different
+layout under `MagicForceEquipStanding_MSG`. The shield arm has a
+two-clip base followed by **two descriptors for one machine**. The first
+descriptor copies `fIsFirstPerson` as its weight, and the second stays
+active at weight 1. Base controls precede the machine on entry, update
+and retirement. At row 12 `Shd_BlockIdle` contributes with weights 0.5
+and 1, both at 0.2 s, and has one update and one movement entry.
+`Shd_Pose_Behavior` enters on rows 6 and 29 and retires on 15 and 38.
+The staff-to-magic change on row 21 retains `MRh_Idle` at 0.1 s. The
+case uses the saved standing machine on `defaultmale.hkx`, with input
+words supplied externally. Sharing across parent effects is excluded.
+
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. Follow `child` for deeper levels, `sibling` for the older
   branch during a fade. Only the current state's child supplies a source guard.
@@ -1656,6 +1668,7 @@ when `/tmp` is a RAM filesystem.
 | `B1B81D`, `ACE230`, `AF3790`, `AF7C22` | [Live machine re-entry](native_nested.py): 444 schedules, 11,040 steps, 15,408 clocks and visitor entries, 15,960 clip updates, 4,120 effect updates, 23,472 deliveries, 38,328 ordered output writes, 298 consumed indices and 1,697 echo records. Includes both queue passes, simultaneous changes at three levels, and one shared control under two blenders. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
+| `ACE720`, `AF14B1`, `C41730` | [Repeated machine descriptors](native_nested.py): 224 schedules, 6,272 steps, 12,216 clocks and visitor entries, 12,864 clip updates, 2,872 effect updates, 10,680 deliveries, 864 lifecycle calls, 112 forced indices and 19,232 ordered writes. Peak pose X error 4.77e−7. Includes a bound zero-to-one weight, one- and two-clip bases, and a shared selector alternative. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `B018D9`, `B021B0`, `63140` | [Jump compass](native_tree.py): 48 schedules, 1,584 snapshots, 384 crossings, 7,088 active records, 3,432 clip updates, 928 seeks, 2,636 visitor entries and 6,336 local transforms exact. Master 0 has zero pose weight in 976 snapshots. Reactivating the frozen compass clears its previous descriptor membership, including for clips still active on the other path. |

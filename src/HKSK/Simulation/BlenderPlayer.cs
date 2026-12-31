@@ -353,10 +353,13 @@ public sealed partial class BlenderPlayer
     // that one receives the cascading exit, and only while active.
     internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
-    internal IEnumerable<MotionClip> ActiveClips => Machines.SelectMany(m => m.Player.ActiveLeaves)
-        .Concat(active.OfType<Leaf>().Select(c => c.Clip));
+    internal bool MachineLast => arms is [{ SharedPath: true }];
+    private IEnumerable<T> Ordered<T>(IEnumerable<T> machines, IEnumerable<T> clips) =>
+        MachineLast ? clips.Concat(machines) : machines.Concat(clips);
+    internal IEnumerable<MotionClip> ActiveClips => Ordered(Machines.SelectMany(m => m.Player.ActiveLeaves),
+        active.OfType<Leaf>().Select(c => c.Clip));
     internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls =>
-        Machines.SelectMany(m => m.Player.ActiveControls).Concat(active.OfType<Leaf>().Where(c => c.Alias == null)
+        Ordered(Machines.SelectMany(m => m.Player.ActiveControls), active.OfType<Leaf>().Where(c => c.Alias == null)
             .Select(c => (c.Name, c.Clock)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal bool Primary(int index) => leaves[index].Alias == null;
@@ -615,6 +618,15 @@ public sealed partial class BlenderPlayer
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings) { Saved = b };
+            var repeated = ActiveGenerators.RepeatedOverlay(b);
+            if (repeated != null && targetMachine == repeated && root is hkbManualSelectorGenerator)
+            {
+                var basis = Visit(b.m_children[0].m_generator, bindings, 0, controls);
+                var arm = (MachineArm)Visit(repeated, bindings, 1);
+                arm.SharedPath = true;
+                branch.Children = [basis, arm, arm];
+                return branch;
+            }
             if ((b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 || b.m_flags == 1 && controls != null) &&
                 !b.m_subtractLastChild &&
                 b.m_children.All(c => (b.m_flags == 16 || c.m_weight > 0) &&
@@ -791,7 +803,10 @@ public sealed partial class BlenderPlayer
                 if (b.Children[i] is MachineArm { Borrowed: true }) continue;
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
                 else if (b.Children[i] is MachineArm machine)
+                {
+                    if (machine.SharedPath && !(visited ??= []).Add(machine)) continue;
                     playing.AddRange(machine.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
+                }
                 else
                 {
                     var c = (Leaf)b.Children[i];
@@ -1255,7 +1270,7 @@ public sealed partial class BlenderPlayer
     }
 
     internal (List<BlenderOperation> Order, List<Crossing> Events) Update(List<Crossing>? graphEvents,
-        List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue)
+        List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue, Action? advanceLast = null)
     {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
@@ -1265,7 +1280,14 @@ public sealed partial class BlenderPlayer
             if (node.Mirror != null) continue;
             if (node is MachineArm)
             {
-                // The owning MotionPlayer has already advanced the child.
+                // In a repeated overlay the basis clips precede the only
+                // machine record. Its cues must follow theirs in the FIFO.
+                if (advanceLast != null)
+                {
+                    graphEvents!.AddRange(events);
+                    graphEvents = null;
+                    advanceLast();
+                }
                 node.Modifiers?.Run(ModifierPass.Update, suppressed);
                 continue;
             }
@@ -1317,16 +1339,20 @@ public sealed partial class BlenderPlayer
     }
 
     internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events,
-        SharedLeaves? shared = null, bool advance = true)
+        SharedLeaves? shared = null, bool advance = true, Action<MotionClip, bool>? activation = null)
     {
         List<Node> next = [];
         Rebuild(root, next, order, shared);
+        if (MachineLast && activation != null)
+            foreach (var leaf in next.OfType<Leaf>())
+                if (leaf.Fresh) activation(leaf.Clip, true);
         foreach (var node in active) node.Active = false;
         foreach (var node in next) node.Active = true;
         foreach (var node in active)
             if (!node.Active)
             {
                 if (node is MachineArm machine) machine.Leave();
+                else if (MachineLast && node is Leaf leaf) activation?.Invoke(leaf.Clip, false);
                 Retire(node, order, shared); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }

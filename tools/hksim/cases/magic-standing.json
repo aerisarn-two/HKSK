@@ -1,0 +1,28 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "MagicForceEquip_StandingBehavior",
+  "initial": "MagicForceEquipStanding_MSG",
+  "variables": {
+    "iLeftHandType": 0, "iRightHandType": 1, "i1stPerson": 0,
+    "fIsFirstPerson": 0, "fMagicForceEquipBlendValue": 1
+  },
+  "variableFrames": {
+    "5": { "iLeftHandType": 10 },
+    "8": { "fIsFirstPerson": 1 },
+    "11": { "fIsFirstPerson": 0.5 },
+    "14": { "iLeftHandType": 9, "fMagicForceEquipBlendValue": 0 },
+    "17": { "iLeftHandType": 8, "fMagicForceEquipBlendValue": -1 },
+    "20": { "iLeftHandType": 9, "fMagicForceEquipBlendValue": -1 },
+    "24": { "iLeftHandType": 11 },
+    "28": { "iLeftHandType": 10, "fIsFirstPerson": 0 },
+    "37": { "iLeftHandType": 0 }
+  },
+  "randomState": 12345,
+  "events": {},
+  "changes": [],
+  "frames": 42,
+  "hz": 30,
+  "trace": true,
+  "agent": {}
+}

@@ -98,6 +98,19 @@ public static class ActiveGenerators
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: hkbClipGenerator }] } ? basis : null;
 
+    // Two descriptors apply different masks to the same machine. The
+    // second one is permanently active, even when the first weight is zero.
+    internal static hkbStateMachine? RepeatedOverlay(hkbGenerator? node) =>
+        node is hkbBlenderGenerator { m_flags: 0, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
+            m_variableBindingSet: null, m_children: [
+                { m_weight: 1, m_variableBindingSet: null, m_generator: var basis },
+                { m_generator: hkbStateMachine machine, m_worldFromModelWeight: 0,
+                  m_variableBindingSet.m_bindings: [{ m_memberPath: "weight" }] },
+                { m_generator: var other, m_weight: 1, m_worldFromModelWeight: 0, m_variableBindingSet: null }] } b &&
+        b.GetType() == typeof(hkbBlenderGenerator) && ReferenceEquals(machine, other) &&
+        (basis is hkbClipGenerator || IndependentPair(basis) &&
+            ((hkbBlenderGenerator)basis!).m_children.All(c => c.m_generator is hkbClipGenerator)) ? machine : null;
+
     // AD03A0 stores one machine index per state. A second descriptor
     // writes over the first even when the first is the sync master.
     internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
@@ -118,6 +131,8 @@ public static class ActiveGenerators
         if (node is hkbManualSelectorGenerator selector)
         {
             if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];
+            if (selector.m_generators.Distinct().Select(RepeatedOverlay).OfType<hkbStateMachine>().ToArray()
+                is [var repeated]) return repeated;
             // JumpStanding_MSG has twelve aliases and one crossbow switch.
             // The switch's default is the very same machine as the aliases.
             if (selector.m_generators.OfType<BSBoneSwitchGenerator>().FirstOrDefault() is { } overlay &&

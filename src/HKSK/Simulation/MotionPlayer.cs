@@ -497,6 +497,8 @@ public sealed class MotionPlayer
         if (trees.Length + (entering == null ? 0 : 1) < 2) return null;
         HashSet<MotionClip> seen = entering == null ? [] : [.. entering.Clips];
         if (!trees.Any(t => t.Clips.Any(c => !seen.Add(c)))) return null;
+        if (entering?.MachineLast == true || trees.Any(t => t.MachineLast))
+            throw new NotSupportedException("Repeated machine overlays cannot share controls across effects.");
         BlenderPlayer.SharedLeaves shared = new();
         foreach (var tree in trees) shared.Remember(tree);
         return shared;
@@ -958,12 +960,14 @@ public sealed class MotionPlayer
         }
         if (initial.Tree is { } tree)
         {
-            if (!tree.TookMachine)
+            if (!tree.TookMachine && !tree.MachineLast)
                 foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
             foreach (var (clip, seconds) in tree.InitialMachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null)
                 foreach (int i in tree.Current.Active)
                     if (tree.ClipAt(i) != retained) ActivationChanged?.Invoke(tree.ClipAt(i), true);
+            if (tree.MachineLast)
+                foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(initial.Clip, true);
@@ -1009,10 +1013,11 @@ public sealed class MotionPlayer
             }
             else if (layers[i].Tree is { } tree)
             {
-                tree.Deactivate(shared);
+                if (!tree.MachineLast) tree.Deactivate(shared);
                 if (shared == null)
                     foreach (int j in tree.Current.Active)
                         if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
+                if (tree.MachineLast) tree.Deactivate(shared);
             }
             else if (!layers[i].RepeatedClip) ActivationChanged?.Invoke(layers[i].Clip, false);
             layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
@@ -1312,12 +1317,20 @@ public sealed class MotionPlayer
                 continue;
             }
             float step = clipSteps[i];
+            Action? advanceLast = null;
             for (int j = 0; j < layer.Machines.Length; j++)
             {
                 var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
                 float childStep = layer.Tree?.MachineStep(j) ?? step;
                 bool childMuted = suppressed[i];
+                if (layer.Tree?.MachineLast == true)
+                {
+                    bool retiring = retiringBranch || i < retire;
+                    advanceLast = () => events.AddRange(child.Advance(childStep, frameTime ?? (float)dt,
+                        childMuted, retiring, updates, CueRaised, deferRetirement: true).Crossings);
+                    continue;
+                }
                 if (i > 0 && layer.Tree?.TookMachine == true)
                 {
                     // AF175D prefers the synchronized wrapper edge. When
@@ -1344,7 +1357,7 @@ public sealed class MotionPlayer
                 // AF2690 sends change notifications before AF10B0 enters a
                 // newly contributing arm. Its activation can write words
                 // read by another tree: finish all previous records first.
-                var (order, cues) = owner.Update(events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
+                var (order, cues) = owner.Update(events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised, advanceLast);
                 if (!retiringBranch && i >= retire) (deferred ??= []).Add((owner, order, cues));
             }
             else
@@ -1377,13 +1390,13 @@ public sealed class MotionPlayer
         {
             var work = deferred[i];
             var old = work.Owner.Machines;
-            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared);
+            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
             if (old != work.Owner.Machines)
                 foreach (var arm in work.Owner.Machines) NotifyInitial(arm.Player.layers[^1]);
-            if (shared == null)
+            if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
-            if (shared == null)
+            if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Deactivated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
         }
         var delta = BoneTransform.Identity;
