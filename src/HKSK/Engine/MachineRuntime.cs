@@ -383,7 +383,7 @@ public sealed class MachineRuntime
     internal Edge EnterGlobal(int target, int entry, Edge global, Variables owner, bool sameDelivery = false)
     {
         if (active.Count != 0 && !sameDelivery || pending.Count != 0 || !states[target].m_enable ||
-            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00 or 0xf00))
+            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00 or 0xf00 or 0x2c00 or 0x2d00))
             throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
         Candidate? Best(Candidate[] list, bool wildcard)
         {

@@ -746,10 +746,11 @@ def collect(native, args, output):
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
     result["deepGlobals"] = list(deep_globals(native))
-    from native_nested import guarded_globals, competing_globals, bound_globals
+    from native_nested import guarded_globals, competing_globals, bound_globals, nested_targets
     result["guardedGlobals"] = list(guarded_globals(native))
     result["competingGlobals"] = list(competing_globals(native))
     result["boundGlobals"] = list(bound_globals(native))
+    result["nestedTargets"] = list(nested_targets(native))
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))

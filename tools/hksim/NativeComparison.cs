@@ -440,6 +440,8 @@ internal static class NativeComparison
                 globalSpec.TryGetProperty("guards", out _);
             bool competing = nested && hierarchy.TryGetProperty("wild", out var globalPair) &&
                 globalPair.TryGetProperty("other", out _);
+            bool nestedTarget = nested && hierarchy.TryGetProperty("wild", out var globalTarget) &&
+                globalTarget.TryGetProperty("nestedTarget", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -865,6 +867,7 @@ internal static class NativeComparison
                         m_transitions = wild.GetProperty("edges").EnumerateArray().Select((e, k) => new hkbStateMachineTransitionInfo
                         {
                             m_eventId = e[0].GetInt32(), m_toStateId = e[1].GetInt32(), m_priority = e[2].GetInt16(),
+                            m_toNestedStateId = nestedTarget ? wild.GetProperty("nestedTarget").GetInt32() : -1,
                             m_condition = guardedGlobal ? new hkbExpressionCondition
                                 { m_expression = wild.GetProperty("texts")[k].GetString()! } : null,
                             m_flags = e[3].GetInt16(), m_transition = wild.GetProperty("fade").GetBoolean() ? Effect(3) : null
@@ -960,7 +963,7 @@ internal static class NativeComparison
                     var inner = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
                         grand.GetProperty("fade").GetBoolean(), nodes[1], nodes[4]);
                     child.m_states[0].m_generator = inner;
-                    if (child.m_wildcardTransitions != null)
+                    if (child.m_wildcardTransitions != null && !nestedTarget)
                     {
                         inner.m_wildcardTransitions = child.m_wildcardTransitions;
                         child.m_wildcardTransitions = null;
@@ -1328,7 +1331,7 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
-                        hierarchy.TryGetProperty("wild", out _) ?
+                        nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
@@ -3595,6 +3598,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("guardedGlobals"), rig, Check);
         Graphs(data.GetProperty("competingGlobals"), rig, Check);
         Graphs(data.GetProperty("boundGlobals"), rig, Check);
+        Graphs(data.GetProperty("nestedTargets"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4471,7 +4475,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 477 : 455) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 478 : 456) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

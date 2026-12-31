@@ -411,6 +411,7 @@ public sealed class MachinePlayer
     {
         if (routes.Count != 2 || Runtime.ActiveCount != 0 || player.HasMachines ||
             routes.Any(r => r.Owner.Parent?.Machine != root ||
+                (r.Edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ||
                 !ReferenceEquals(MachineRuntime.Playback(states[r.Owner.ParentState]), r.Owner.Machine)))
             throw new NotSupportedException("Competing globals require two dormant direct siblings of an idle root.");
         var attempts = new GlobalAttempt[routes.Count];
@@ -488,7 +489,12 @@ public sealed class MachinePlayer
                     // AD022D seeds the owner, AD0277 pushes an entry for
                     // each dormant parent. Only the first live ancestor blends.
                     var node = selected.Owner;
-                    var entry = new NestedMachine.ForcedEntry(selected.Edge.m_toStateId);
+                    // AF7258 uses the owner's original edge, even if the
+                    // live ancestor substitutes a higher-priority effect.
+                    NestedMachine.ForcedEntry? target = (selected.Edge.m_flags &
+                        (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0
+                        ? new(selected.Edge.m_toNestedStateId) : null;
+                    var entry = new NestedMachine.ForcedEntry(selected.Edge.m_toStateId, target);
                     NestedMachine? live = null;
                     while (node.Parent is { Parent: not null } parent &&
                            (live = player.FindActive(parent.Machine)) == null)

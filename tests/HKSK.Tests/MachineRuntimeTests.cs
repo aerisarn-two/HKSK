@@ -140,6 +140,28 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ParentEffectOverrideKeepsBothGlobalAndNestedDestinationIds()
+    {
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_name = "parent", m_duration = .25f } });
+        var owner = Machine();
+        var child = Machine();
+        root.m_states[1].m_generator = owner;
+        owner.m_states[2].m_generator = child;
+        child.m_states[1].m_stateId = 31;
+        owner.m_wildcardTransitions = new() { m_transitions = [new()
+            { m_eventId = 7, m_toStateId = 2, m_toNestedStateId = 31, m_flags = 0x2d00 }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        var step = player.Step(.0625f, [7]);
+        Assert.Equal("parent", step.Before[^1].Global!.Value.Effect);
+        Assert.Equal([2, 1], step.NestedLifetimes.Select(l => l.EntryIndex));
+        Assert.Equal(31, player.Nested!.Child!.Id);
+    }
+
+    [Fact]
     public void DormantGlobalStopsAtTheFirstLiveAncestorAndConsumesEachIndexOnce()
     {
         var root = Machine();

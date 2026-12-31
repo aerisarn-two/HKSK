@@ -444,7 +444,8 @@ def install(native, graph, states, spec, tracks):
     put(0x139a18, "I", 1)
     if "wild" in spec:
         wild = spec["wild"]
-        owners = (SM, CHILD, GRAND) if "other" in wild else (SM, GRAND if deep else CHILD)
+        owner = GRAND if deep and "nestedTarget" not in wild else CHILD
+        owners = (SM, CHILD, GRAND) if "other" in wild else (SM, owner)
         for j, node in enumerate(owners):
             table = 0x139000 + 0x100*j
             entries = [wild["other"]] if j == 2 else wild["edges"] if j else [(47, 2, 0, 0x500)]
@@ -453,7 +454,7 @@ def install(native, graph, states, spec, tracks):
             for k, (event, target, priority, flags) in enumerate(entries):
                 at = table+32+72*k
                 native.u.mem_write(at, bytes(72))
-                put(at+48, "4i2h", event, target, -1, -1, priority, flags)
+                put(at+48, "4i2h", event, target, -1, wild["nestedTarget"] if flags & 0x2000 else -1, priority, flags)
                 if j and "guards" in wild:
                     put(at+40, "Q", native.conditions[wild["guards"][1 if j == 2 else k]])
                 if j and wild["otherFade" if j == 2 else "fade"]:
@@ -767,6 +768,37 @@ def bound_globals(native):
         sequence = [[], [48], *wait, *([] if sibling else [[4], *wait]), [3], *wait, [48], *wait]
         yield scenario(native, -1, -1, 4, .375, 1, .0625, sequence,
                        markers=2, outer_sync=sync, inner_sync=sync, wild=wild, sibling=sibling, grand=grand)
+
+
+def nested_targets(native):
+    """AF7258 checks the owner's flag, AF7339 writes its child's state index."""
+    from native_expression import GUARDS
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for target, reverse, style, parent, linked, guarded in itertools.product(
+                (22, 32), (False, True), range(4), (-1, 0, 1), (False, True), (False, True)):
+            ids = None
+            if linked:
+                ids = list(range(100))
+                ids[48], ids[49] = 49, 48
+            symbol = 49 if linked else 48
+            wait = [[]]*4
+            # First attempt may fail its guard. After the dormant route,
+            # switch away and exercise the very same edge as a local wildcard.
+            sequence = [[], [symbol] if guarded else [], [symbol], *wait, [16], [2], *wait,
+                        [symbol], *wait, [4], *wait, [3], *wait, [symbol], *wait]
+            wild = dict(edges=[(48, 22, 0, 0x2c00 if guarded else 0x2d00)],
+                        nestedTarget=target, parent=parent, fade=style >= 2)
+            if guarded:
+                wild.update(guards=[3], texts=[GUARDS[3]], words=[0, 0]+[1]*(len(sequence)-2))
+            grand = dict(event=16, guard=-1, target=-1, fade=False)
+            if reverse:
+                grand["reverse"] = True
+            yield scenario(native, -1, -1, 4, .1875 if style else 0, 1, .0625, sequence,
+                           markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                           wild=wild, grand=grand, link=ids)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
 
 
 def global_vectors(native):
