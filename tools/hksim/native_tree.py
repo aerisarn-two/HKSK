@@ -74,7 +74,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             world.append([1]*n)
             selector_node(native, node, [nodes[child] for child in children])
             continue
-        world.append([.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
+        world.append([1]*n if n == 4 else [.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [nodes[child] for child in children], flags[i], world[i])
         if masters:
             put(node+0x58, "h", masters[i])
@@ -186,7 +186,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 # The last descriptor can still own the phase even when
                 # ACDFE0 starts at the other compass.
                 for j, child in enumerate(groups[0]):
-                    if active[-2][3+j] and active[next(i for i, a in enumerate(active) if a[0] == -1)][3+j]:
+                    if (masters and masters[0] == j) or (active[-2][3+j] and
+                            active[next(i for i, a in enumerate(active) if a[0] == -1)][3+j]):
                         rec = records+144*next(i for i, a in enumerate(active) if a[0] == child)
                         parents, owner = struct.unpack("<i8xi", u.mem_read(rec+0x6c, 16))
                         assert parents == 2 and owner == length-2
@@ -225,7 +226,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 else:
                     if cyclic:
                         children = groups[0 if index == clone_id else -1-index]
-                        sources = [outputs[c] for k, c in enumerate(children) if active[j][3+k] > 0]
+                        master, = struct.unpack("<h", u.mem_read(node+0x58, 2))
+                        sources = [outputs[c] for k, c in enumerate(children) if active[j][3+k] > 0 or k == master]
                     else:
                         sources = [outputs[c] for c in groups[-1-index] if c in outputs]
                     assert len(sources) == int.from_bytes(u.mem_read(node+0x94, 4), "little")
@@ -305,6 +307,30 @@ def cyclic_vectors(native):
                          [(values(i+1), dt) for i in range(len(events))],
                          overlays=[(False, [0, 1, 2, 3])]*n,
                          cyclic=dict(events=events, duration=0 if mode == 2 else .2))
+
+
+def jump_vectors(native):
+    """Four directions; zero-weight forward master on both sides of a crossing."""
+    for marked, loop, dt, mode in itertools.product((False, True), (False, True), (1/30, .0625), range(6)):
+        specs = [(d, 1, [(0, .125+i*.025), (1, .7*d)] if marked else [])
+                 for i, d in enumerate((1, 1.2, 1.375, .875))]
+        directions = [0, .5, 1, 1.25, 2, 2.5, 3, 3.75, 0, .125, 1.5, 2.75, 3, 0]
+        def values(i):
+            return ([directions[(i+mode) % len(directions)]], [1, .75, 1.3, .9], [0]*4)
+        events = [[] for _ in range(32)]
+        if mode:
+            events[2] = [40]
+            events[5] = [41]
+        if mode > 1:
+            events[8] = [41]
+        if mode > 2:
+            events[15] = [40, 41]
+        if mode > 3:
+            events[23] = [40]
+            events[25] = [41]
+        yield tree_steps(native, specs, [[0, 1, 2, 3]], [49], values(0),
+                         [(values(i+1), dt) for i in range(len(events))], loop=loop, masters=[0],
+                         overlays=[(False, [0, 1, 2, 3])]*4, cyclic=dict(events=events, duration=.2))
 
 
 def master_vectors(native):

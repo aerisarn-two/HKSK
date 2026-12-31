@@ -985,7 +985,10 @@ public sealed partial class BlenderPlayer
                     foreach (int i in b.Slots)
                     {
                         var child = b.Children[i];
-                        if ((child.Fresh || b.Compass && !b.PreviousSlots.Contains(i)) &&
+                        // B021B0 reads the descriptor's previous membership.
+                        // A reactivated clone starts empty, even if the same
+                        // child stayed active under the destination compass.
+                        if ((child.Fresh || b.Compass && (b.Fresh || !b.PreviousSlots.Contains(i))) &&
                             i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);

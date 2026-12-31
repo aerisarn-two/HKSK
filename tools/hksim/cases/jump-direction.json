@@ -1,0 +1,25 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "RootBehaviorGraph",
+  "isolateStateGenerator": 1,
+  "initial": "JumpFastDirectional_MG",
+  "variables": { "iRightHandEquipped": 0, "Direction": 0 },
+  "variableFrames": {
+    "1": { "Direction": 0.125 },
+    "4": { "Direction": 0.25 },
+    "7": { "Direction": 0.5 },
+    "8": { "iRightHandEquipped": 12 },
+    "16": { "Direction": 0.625 },
+    "18": { "iRightHandEquipped": 0 }
+  },
+  "events": {
+    "6": ["CyclicFreeze"],
+    "10": ["CyclicCrossBlend"]
+  },
+  "frames": 30,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

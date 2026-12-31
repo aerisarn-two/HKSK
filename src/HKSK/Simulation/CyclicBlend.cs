@@ -29,13 +29,14 @@ public sealed partial class BlenderPlayer
                 _ => false
             };
             if (node.m_pBlenderGenerator is not hkbBlenderGenerator
-                { m_flags: 49, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false } b ||
+                { m_flags: 49, m_indexOfSyncMasterChild: -1 or 0, m_subtractLastChild: false } b ||
+                b.m_indexOfSyncMasterChild == 0 && live.Children.Any(c => c is not Leaf) ||
                 b.m_variableBindingSet?.m_bindings.Count > 0 ||
                 b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0) ||
                 !live.Children.All(Supported) || !float.IsFinite(node.m_fTransitionDuration) ||
                 node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
                 throw new NotSupportedException($"Expected an unbound synchronized compass with ordinary speed ladders: {node.m_name}.");
-            var clone = new Branch(id-1, b.m_name, b.m_flags, -1, b.m_minCyclicBlendParameter,
+            var clone = new Branch(id-1, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
                 b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
             live.Compass = true;
             return new Branch(id, node.m_name, 1, -1, 0, 0,

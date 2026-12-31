@@ -748,8 +748,9 @@ def collect(native, args, output):
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
     result["trees"].extend(nested_deltas(native))
-    from native_tree import cyclic_vectors
+    from native_tree import cyclic_vectors, jump_vectors
     result["cyclicTrees"] = list(cyclic_vectors(native))
+    result["jumpTrees"] = list(jump_vectors(native))
     import native_switch
     result["boneSwitch"] = list(native_switch.vectors(native))
     result["switchTrees"] = list(native_switch.trees(native))
