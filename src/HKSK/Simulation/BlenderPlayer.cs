@@ -518,6 +518,8 @@ public sealed class BlenderPlayer
         }
         if (node is Leaf c)
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start);
+        else if (node is MachineArm live)
+            live.Live!.Player.RetainArm();
         else if (node is Branch b)
         {
             foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);

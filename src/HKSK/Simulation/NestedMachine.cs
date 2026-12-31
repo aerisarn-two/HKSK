@@ -27,6 +27,7 @@ internal sealed class NestedMachine
     private readonly List<NestedUpdate> updates;
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
     private readonly Func<hkbStateMachine, int?, NestedMachine> create;
+    private readonly HashSet<hkbStateMachine>? pendingChanges;
     private Edge? pending;
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
     internal hkbStateMachine Saved => machine;
@@ -40,12 +41,13 @@ internal sealed class NestedMachine
         TreeFactory tree, TransitionEvents mode, Queue<int> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
-        hkbStateMachine[] ancestors)
+        hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
         create = (child, start) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine]);
+            activation, activate, [.. ancestors, machine], pendingChanges);
+        this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
         this.tree = tree;
@@ -54,6 +56,7 @@ internal sealed class NestedMachine
         this.updates = updates;
         this.activate = activate;
         Runtime = new(machine, words, graphClocks: true, entryId: entry, allowNested: true);
+        if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
@@ -126,14 +129,14 @@ internal sealed class NestedMachine
     }
 
     public PoseFrame Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue)
+        Action<Crossing>? cue, bool deferRetirement)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.
         Player.CueRaised = cue;
         float[] steps = new float[Runtime.ActiveCount];
         var pose = Player.Step(dt, true, steps, clips, suppressAll: suppressed,
-            retiringBranch: retiringBranch, frameTime: frameTime, updateMachine: () =>
+            retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement, updateMachine: () =>
             {
                 if (Runtime.Update(dt, steps) != null)
                     throw new NotSupportedException("Delayed nested initiation requires a joint graph rebuild.");
@@ -147,6 +150,7 @@ internal sealed class NestedMachine
     public void Deactivate()
     {
         Player.DeactivateAll();
+        if (Runtime.PendingChange) pendingChanges?.Add(machine);
         Runtime.Exit(queue);
         lifetimes.Add(new(machine.m_name, false, null));
     }

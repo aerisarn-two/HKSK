@@ -155,6 +155,13 @@ def install(native, graph, states, spec):
     if sibling:
         machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
         destination = GRAND
+        if "arm" in spec:
+            destination = states[3]
+            descriptor, = struct.unpack("<Q", native.u.mem_read(destination+256, 8))
+            clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
+            put(GRAND+0x258, "Q", clip)
+            put(descriptor+0x30, "Q", GRAND)
+            put(0x138558 + 384, "Q", clip)  # state 3 is outside the tested route
     if "arm" in spec:
         # State 1 owns a blender. Replace the first descriptor's clip with
         # the machine and give that original clip to its first state.
@@ -226,6 +233,7 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
 
 def vectors(native):
     yield from sibling_machines(native)
+    yield from sibling_arms(native)
     yield from wrapped_arms(native)
     yield from machine_arms(native)
     yield from three_levels(native)
@@ -332,6 +340,27 @@ def sibling_machines(native):
         yield replay([[1], *wait, [2], [16], *wait, [3]], event=2)
         yield replay([[1], [4], [16], *wait, [3]])
         yield replay([[1], *wait, [4], [3]])
+
+
+def sibling_arms(native):
+    """Keep two independent machine-bearing trees live during the parent fade."""
+    for mode, seconds, initial, target, sync, swap in itertools.product(
+            (1, 2, 3), (0, .35), (0, .35, 1), (-1, 32), (False, True), (False, True)):
+        if not seconds and (mode != 1 or sync):
+            continue
+        tree = dict(groups=[[1, 5], [3, 0]], states=[0, -1, 2, -2, 4], blendFlags=16, initial=[initial]*2)
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        second = dict(event=2, guard=-1, target=target, fade=bool(seconds))
+        spec = dict(target=target, guard=-1, event=4, seconds=seconds, childFade=bool(seconds),
+                    wrapper=None, timers=None, arm=True, sibling=second)
+        # Clip 0 retires before the second tree first references it.
+        values = [initial]*3 + [.6, .35, 0, .75, .2, .5, 1, 0, .5, .3, 1, .4, .25, .5, .5, 1]
+        events = {1: [1], 3: [2], 7: [4], 8: [2], 13: [2], 16: [2]}
+        frames = [(events.get(i, []), .1, [p, values[max(0, i-2)] if swap else p])
+                  for i, p in enumerate(values)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0, 0, 0, 2*sync], sync=shapes, nested=spec, tree=tree)
 
 
 def wrapped_arms(native):

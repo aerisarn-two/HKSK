@@ -124,8 +124,10 @@ ordinary supported clips or trees. The machine may run its own synchronized
 effects. An inactive arm consumes a forced entry only when its weight first
 becomes positive. At zero weight its previous membership still updates
 before retirement. The next activation starts normally. Passing ragdoll
-or foot control tracks out of this arm is unsupported. Only one such
-blender may own a machine at a given level.
+or foot control tracks out of this arm is unsupported. During a fade
+each state tree can own its own machine. If an arm retires during a
+child fade, in-place replay keeps the change notification pending for
+the first update after reactivation. A fresh clone clears that flag.
 
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. Follow `child` for deeper levels, `sibling` for the older
@@ -749,6 +751,7 @@ also require Python `lz4`. No game code is shipped.
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
+| `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |

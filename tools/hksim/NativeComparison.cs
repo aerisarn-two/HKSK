@@ -655,8 +655,15 @@ internal static class NativeComparison
                 back.m_toStateId = 0;
                 if (hierarchy.TryGetProperty("sibling", out var sibling))
                 {
-                    graph.m_states[2].m_generator = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
+                    var other = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    if (trees)
+                    {
+                        ((hkbBlenderGenerator)states[3]).m_children[0].m_generator = other;
+                        graph.m_states[2].m_generator = states[3];
+                        graph.m_states[3].m_generator = nodes[3];
+                    }
+                    else graph.m_states[2].m_generator = other;
                     leave.m_toNestedStateId = sibling.GetProperty("target").GetInt32();
                     if (leave.m_toNestedStateId >= 0) leave.m_flags |= 8192;
                     back.m_fromNestedStateId = sibling.GetProperty("guard").GetInt32();
@@ -776,7 +783,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(siblings ? "58510 sibling machines" : hierarchy.TryGetProperty("depth", out _) ? "58510 wrapped machine arm" :
+                    check(siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
+                        hierarchy.TryGetProperty("depth", out _) ? "58510 wrapped machine arm" :
                         hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
                         observed[0].GetArrayLength() > 1 ? "58510 three levels" :
                         trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
@@ -2485,7 +2493,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 294 : 284) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 295 : 285) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

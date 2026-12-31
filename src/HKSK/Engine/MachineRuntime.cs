@@ -67,6 +67,11 @@ public sealed class MachineRuntime
     private bool entered;
     internal MachineRuntime? Nested { get; set; }
 
+    // AF2950 retires unfinished effects through AF7730. Its write at
+    // AF7A0B survives in-place reactivation until the next AF28E5.
+    internal bool PendingChange => changed || active.Count != 0;
+    internal void RestoreChange() => changed = true;
+
     public State Current { get; private set; }
     public int PreviousId { get; private set; }
     public float TimeInState { get; private set; }

@@ -559,8 +559,8 @@ public sealed class MotionPlayer
     {
         if (tree.Rig != Rig || tree.ActiveClips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
-        if (tree.HasMachineArm && layers.Any(l => l.Tree?.HasMachineArm == true))
-            throw new NotSupportedException("Expected one machine-bearing blender per level.");
+        if (tree.Machine is { } machine && layers.Any(l => ReferenceEquals(l.Machine?.Saved, machine.Saved)))
+            throw new NotSupportedException("Expected distinct active child machines.");
         if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
@@ -631,6 +631,19 @@ public sealed class MotionPlayer
     }
 
     internal void DeactivateAll() => Deactivate(layers.Count);
+
+    // The parent blender has not yet read its parameter when its child
+    // updates. If the arm disappears, B2A21E retires the entire old list
+    // destination first, including effects that completed on this step.
+    private (int Count, float[] Steps)? armRetirement;
+
+    internal void RetainArm()
+    {
+        if (armRetirement is not { } work) return;
+        armRetirement = null;
+        Retire(work.Count);
+        RefreshSync(work.Steps);
+    }
 
     private void Deactivate(int count)
     {
@@ -833,7 +846,7 @@ public sealed class MotionPlayer
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
-        bool retiringBranch = false, float? frameTime = null)
+        bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -861,7 +874,7 @@ public sealed class MotionPlayer
         int retire = RetiredPrefix(effects);
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
-        (BlenderPlayer Owner, List<BlenderOperation> Order, List<Crossing> Events)? deferred = null;
+        List<(BlenderPlayer Owner, List<BlenderOperation> Order, List<Crossing> Events)>? deferred = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
         if (suppressAll) suppressed.Fill(true);
         else Suppression(suppressed);
@@ -885,7 +898,8 @@ public sealed class MotionPlayer
             {
                 child.Player.Seeked = Seeked;
                 float childStep = layer.Tree?.MachineStep(step) ?? step;
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire, updates, CueRaised);
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire,
+                    updates, CueRaised, deferRetirement: layer.Tree != null);
                 events.AddRange(pose.Crossings);
                 if (layer.Nested != null)
                 {
@@ -899,7 +913,7 @@ public sealed class MotionPlayer
                 // AF2690 sends change notifications before AF10B0 enters a
                 // newly contributing arm. The old arm still updates above.
                 var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
-                if (!retiringBranch && i >= retire) deferred = (owner, order, cues);
+                if (!retiringBranch && i >= retire) (deferred ??= []).Add((owner, order, cues));
             }
             else if (layer.Tree is { } tree)
             {
@@ -935,8 +949,10 @@ public sealed class MotionPlayer
         // AF2690 sends the state-change notification before B2A22F
         // deactivates the retiring subtree (which can enqueue events too).
         updateMachine?.Invoke();
-        if (deferred is { } work)
+        // The destination and all surviving sources rebuild in visit order.
+        for (int i = 0; i < deferred?.Count; i++)
         {
+            var work = deferred[i];
             var old = work.Owner.Machine;
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events);
             if (old == null && work.Owner.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
@@ -983,8 +999,13 @@ public sealed class MotionPlayer
             for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(true);
             for (int i = layers.Count - 1; i >= retire; i--) layers[i].Modifiers?.Rebuild(false);
         }
-        if (retire > 0) Retire(retire);
-        RefreshSync(effectSteps[retire..]);
+        if (deferRetirement && retire > 0)
+            armRetirement = (retire, effectSteps[retire..].ToArray());
+        else
+        {
+            if (retire > 0) Retire(retire);
+            RefreshSync(effectSteps[retire..]);
+        }
         Time += dt;
         return Snapshot(events);
     }

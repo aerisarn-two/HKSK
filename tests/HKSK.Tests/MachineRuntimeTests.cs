@@ -278,6 +278,45 @@ public sealed class MachineRuntimeTests
         Assert.Equal(.5f, output.LocalTime);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InterruptedArmRetainsTheChangeByteOnlyOnTheOriginalMachine(bool cloned)
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("mix", 0f));
+        var graph = Machine();
+        var child = Machine(new Edge { m_eventId = 12, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .35f } });
+        child.m_eventToSendWhenStateOrTransitionChanges.m_id = 97;
+        graph.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 16, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "blendParameter", m_variableIndex = 0, m_bitIndex = -1 }]
+            },
+            m_children = [
+                new() { m_generator = child, m_weight = 0, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator(), m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var player = new MachinePlayer(graph, words, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, cloneModifiers: cloned);
+        player.Step(.1f, [12]);
+        words.Set(0, 1f);
+        player.Step(.1f, []);
+        words.Set(0, 0f);
+        var entered = player.Step(.1f, []);
+        Assert.DoesNotContain(entered.After, e => e.EventId == 97);
+        Assert.Equal(cloned ? 0 : 1, player.Step(.1f, []).After.Count(e => e.EventId == 97));
+        Assert.Empty(player.Step(.1f, []).After);
+    }
+
     [Fact]
     public void InactiveBlenderArmConsumesForcedEntryOnlyOnceAndContributesItsOwnPose()
     {

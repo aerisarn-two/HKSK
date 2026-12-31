@@ -388,6 +388,13 @@ several updates. `NestedLifetime.EntryIndex` reports this consumption.
 descriptors and a modifier wrapper. Both blenders pass through the
 incoming delta. The timer keeps this delta, but the wrapper maps the
 machine's step using the previously published child clock.
+During a fade, both state trees may own machine arms. If a child
+effect completes as its entire arm loses weight, retirement follows the
+old active list, destination before source. If instead the arm vanishes
+mid-effect, `AF2974` calls `AF7730` and `AF7A0B` sets `machine+100h`.
+An in-place machine retains this byte across reactivation: `AF27E5`
+checks it on the next update and `AF28E5` clears it. The clone path
+`AF3220` → `AF1B10` zeroes it at `AF1C20`.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

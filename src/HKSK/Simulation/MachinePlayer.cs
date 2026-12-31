@@ -76,6 +76,7 @@ public sealed class MachinePlayer
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
+    private readonly HashSet<hkbStateMachine>? pendingChanges;
     private readonly Queue<int> queue = [];
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
@@ -123,6 +124,8 @@ public sealed class MachinePlayer
         root = machine;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
+        // AF1C20 clears the change byte in a new clone.
+        if (!cloneModifiers) pendingChanges = new(ReferenceEqualityComparer.Instance);
         this.ragdoll = ragdoll;
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
@@ -177,7 +180,8 @@ public sealed class MachinePlayer
     }
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
-        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate, [root]);
+        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
+            [root], pendingChanges);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
