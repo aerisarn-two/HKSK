@@ -3835,6 +3835,68 @@ internal static class NativeComparison
             index < calls.GetArrayLength() ? calls[index][1].GetInt32() : 0, 0);
     }
 
+    private static void PublicationCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static GeneratorPose Pose(JsonElement row)
+        {
+            var a = row.EnumerateArray().Select(Read).ToArray();
+            return new(a[0], a[1], a[2..]);
+        }
+        int index = 0;
+        void Match(string group, JsonElement source, params float[] actual)
+        {
+            var expected = source.Deserialize<float[]>()!;
+            if (!actual.SequenceEqual(expected))
+                throw new InvalidDataException($"{index} {group}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
+            for (int i = 0; i < actual.Length; i++) check(group, actual[i], expected[i], 0);
+        }
+        void Transform(string group, JsonElement source, BoneTransform value)
+        {
+            // hkQsTransform's translation/scale W lanes are padding. AED786
+            // loads (1,1,1,1) for a degenerate scale, unlike an authored unit scale.
+            var expected = Read(source);
+            if (value != expected)
+                throw new InvalidDataException($"{index} {group}: {value} vs {expected}");
+            var t = value.Translation - expected.Translation;
+            var q = value.Rotation - expected.Rotation;
+            var s = value.Scale - expected.Scale;
+            foreach (float d in new[] { t.X, t.Y, t.Z, q.X, q.Y, q.Z, q.W, s.X, s.Y, s.Z })
+                check(group, d, 0, 0);
+        }
+        BoneTransform character = default;
+        Vector2 weights = default;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.GetProperty("start").GetBoolean())
+            {
+                character = BoneTransform.Identity;
+                weights = new(.25f, .6f);
+            }
+            var enabled = row.GetProperty("enabled");
+            var p = PosePublication.Publish(character, Pose(row.GetProperty("older")), Pose(row.GetProperty("newer")),
+                new(row.GetProperty("offsets").Deserialize<float[]>()!), row.GetProperty("requested").GetInt32(),
+                weights, enabled[0].GetBoolean(), enabled[1].GetBoolean());
+            if (p.Interpolated != row.GetProperty("blended").GetBoolean())
+                throw new InvalidDataException($"Publication path at {index}.");
+            weights = p.Weights;
+            Match("BCC95C weights", row.GetProperty("weights"), weights.X, weights.Y);
+            if (p.Interpolated)
+            {
+                Transform("AED200 publication roots", row.GetProperty("roots")[0], p.Pose.World);
+                Transform("AED200 publication roots", row.GetProperty("roots")[1], p.Pose.Extracted);
+            }
+            var local = row.GetProperty("local");
+            for (int i = 0; i < local.GetArrayLength(); i++)
+                Transform("BCC7E0 character locals", local[i], i < p.Pose.Local.Length ? p.Pose.Local[i] : default);
+            character = p.World.Character;
+            Transform("BCB640 character", row.GetProperty("character"), character);
+            var d = p.World.Event;
+            Match("BDA400 transform event", row.GetProperty("event"), d.M11, d.M21, d.M31,
+                d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43);
+            index++;
+        }
+    }
+
     private static void SyncedCases(JsonElement cases, Action<string, double, double, double> check)
     {
         SyncedResult last = default;
@@ -5547,6 +5609,7 @@ internal static class NativeComparison
         ArbiterCases(data.GetProperty("registry"), Check);
         SyncedCases(data.GetProperty("synced"), Check);
         SyncedCases(data.GetProperty("published"), Check);
+        PublicationCases(data.GetProperty("interpolated"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -5917,7 +5980,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 603 : 581) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 606 : 584) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

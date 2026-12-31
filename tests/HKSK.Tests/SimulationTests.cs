@@ -1202,6 +1202,38 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void BufferedPublicationUsesTheRequestedPrefixOnlyDuringInterpolation()
+    {
+        var id = BoneTransform.Identity;
+        var end = id with { Translation = new(8, 0, 0) };
+        GeneratorPose a = new(id, id, [id, id]);
+        GeneratorPose b = new(end, id, [end, end, end]);
+        var p = PosePublication.Publish(id, a, b, new(.75f, -.25f), 1);
+        Assert.True(p.Interpolated);
+        Assert.Equal(2, Assert.Single(p.Pose.Local).Translation.X);
+        Assert.Equal(2, p.World.Event.Translation.X);
+        var skipped = PosePublication.Publish(p.World.Character, a, b, new(-.25f, .75f), 0, p.Weights);
+        Assert.Empty(skipped.Pose.Local);
+        Assert.Equal(p.Weights, skipped.Weights);
+        Assert.Equal(6, skipped.World.Event.Translation.X);
+        var copied = PosePublication.Publish(id, a, b, new(0, .1f), 1, skipped.Weights);
+        Assert.False(copied.Interpolated);
+        Assert.Equal(Vector2.UnitX, copied.Weights);
+        Assert.Equal(b.Local, copied.Pose.Local);
+    }
+
+    [Fact]
+    public void BufferedEndpointSelectsRootAndLocalQuaternionSignsDifferently()
+    {
+        var id = BoneTransform.Identity;
+        var end = id with { Rotation = -Quaternion.Identity };
+        var p = PosePublication.Publish(id, new(id, id, [id]), new(end, end, [end]), new(-1, 0), 1);
+        Assert.True(p.Interpolated);
+        Assert.Equal(-Quaternion.Identity, p.Pose.World.Rotation);
+        Assert.Equal(Quaternion.Identity, p.Pose.Local[0].Rotation);
+    }
+
+    [Fact]
     public void WorldPublicationSubtractsPositionsBeforeTheActorAppliesInverseYaw()
     {
         var old = new BoneTransform(new(10, -5, .25f),

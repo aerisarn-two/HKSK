@@ -182,3 +182,81 @@ def synced(native, publish=False):
         for at, value in saved:
             u.mem_write(at, value)
         u.mem_unmap(arena, 0x5000)
+
+
+def interpolated(native):
+    """BCC7E0 with two populated generator outputs. Supply the temporary
+    output pool, thread identity and an observing event sink."""
+    u, base, put = native.u, native.base, native.movement.put
+    wrapper = 0x1840000
+    u.mem_map(wrapper, 0x4000)
+    world, setup, pose, sinks, stub, older, newer, temp = (
+        wrapper+i for i in (0x300, 0x400, 0x500, 0x800, 0x900, 0x1000, 0x2000, 0x3000))
+    tracks = Tracks(native, [IDENTITY]*7)
+    put(wrapper+0x10, "Q8xI", sinks, 1)
+    put(sinks, "QQQQ", sinks+8, sinks+16, 0, stub)
+    put(wrapper+0x110, "Q", setup)
+    put(wrapper+0x148, "QQ", world, pose)
+    put(wrapper+0x220, "QQ", newer, older)
+    saved = bytes(u.mem_read(base+0x17c8440, 8))
+    put(base+0x17c8440, "Q", stub+3)
+    u.mem_write(stub, b"\x31\xc0\xc3\xb8\x03\0\0\0\xc3")
+    events, calls = [], []
+
+    def floats(at, count):
+        return struct.unpack(f"<{count}f", u.mem_read(at, 4*count))
+
+    def service(u, at, size, _):
+        dst = u.reg_read(x.UC_X86_REG_RCX)
+        if at == stub:
+            assert dst == sinks+8
+            events.append(floats(u.reg_read(x.UC_X86_REG_RDX), 12))
+            return
+        if at == base+0xbd72c0:
+            calls.append("acquire")
+            put(dst, "QB", temp+16, 0)
+        else:
+            calls.append("release")
+        u.reg_write(x.UC_X86_REG_RIP, stub+2)
+
+    hooks = [u.hook_add(UC_HOOK_CODE, service, begin=at, end=at)
+             for at in (stub, base+0xbd72c0, base+0xbd9090)]
+    try:
+        offsets = [(-.03, .03), (.017, -.055), (-.09, .001), (0, -.2), (-.12, 0),
+                   (-1e-10, .1), (.05, -1.5), (-.1, -.02), (0, 0), (.02, .03)]
+        for i in range(48):
+            put(world, "12f", *IDENTITY)
+            put(wrapper+0x230, "ff", .25, .6)
+            for step, pair in enumerate(offsets):
+                requested = (7, 3, 1, 0)[(i+step) % 4]
+                sizes = (7, 7) if i < 16 else ((2, 5), (7, 4), (7, 7), (6, 7))[i % 4]
+                enabled = (i % 12 != 4, i % 12 != 8)
+                for j, address in enumerate((older, newer)):
+                    k = i+step+j
+                    data = [track(k*.5+b, k*(.17+b*.04), (k+b) % 3, (-1)**k) for b in range(9)]
+                    data[0][8:11] = [1]*3
+                    if i % 5 == 0:
+                        data[1][8:11] = [1e-5]*3
+                    tracks.output(address, data)
+                    put(address+16+0x32, "h", sizes[j])
+                    put(address+16+0x38, "f", int(enabled[j]))
+                    put(address+16+160+48*sizes[j], "I", 2**(sizes[j]+1)-1)
+                tracks.output(temp, [IDENTITY]*9)
+                put(wrapper+0x1e8, "ff", *pair)
+                u.mem_write(pose, bytes(48*7))
+                calls.clear()
+                events.clear()
+                native.call(0xbcc7e0, wrapper, requested)
+                assert len(events) == 1 and calls in ([], ["acquire", "release"])
+                yield dict(start=step == 0, requested=requested, offsets=floats(wrapper+0x1e8, 2),
+                           weights=floats(wrapper+0x230, 2), enabled=enabled,
+                           older=tracks.result(older)["tracks"][:sizes[0]+2],
+                           newer=tracks.result(newer)["tracks"][:sizes[1]+2], blended=bool(calls),
+                           roots=[floats(temp+80+48*j, 12) for j in range(2)] if calls else None,
+                           local=[floats(pose+48*j, 12) for j in range(7)],
+                           character=floats(world, 12), event=events[0])
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(base+0x17c8440, saved)
+        u.mem_unmap(wrapper, 0x4000)

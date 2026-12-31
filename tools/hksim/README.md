@@ -1601,6 +1601,26 @@ graph BOOL query, event cadence and an unmounted NPC without flight
 correction. Both comparisons end at `67D142`, before physics.
 `SyncedResult.Frame` is for the ordinary simulated actor path only.
 
+For two dense outputs use `PosePublication.Publish`. Pass the buffers in
+older/current order (`+228`, `+220`), the two scheduled time offsets
+(`+1E8`, `+1EC`), the pose request and the preceding `Weights`. Keep the
+returned `World.Character` and `Weights` for the next publication.
+
+* With a positive request and both pose tracks enabled, `BCC95C`
+  interpolates when `low < 0 <= high`, using `1 - high / (high - low)`.
+  The offset order does not select the buffer order. The fraction can
+  round to either endpoint while still taking the interpolation path.
+* `BCCD60` blends tracks 0 and 1 through `AED200` and the common requested
+  bone prefix through `BF1D70`. These routines use different quaternion
+  sign tests at full weight. The event uses the resulting track 0.
+* Outside that interval or with a disabled pose track, a positive request
+  copies **all** current locals and sets weights to `(1, 0)`. A zero
+  request leaves both weights and the character locals untouched, yet
+  still publishes the current world frame. `Pose.Local` then has length 0.
+
+This boundary assumes unit-scale world tracks, no ragdoll gate or scene
+foot pass, and already populated dense normal outputs.
+
 #### Fixed blenders
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
@@ -2429,6 +2449,7 @@ when `/tmp` is a RAM filesystem.
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
+| `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

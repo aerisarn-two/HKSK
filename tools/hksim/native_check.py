@@ -421,6 +421,8 @@ class Native:
                            (0x67c929, 0x120e4f0), (0x67c968, 0x120e560), (0x67d0e2, 0x15a8050),
                            (0xbcc81a, 0xbcae00), (0xbccd1e, 0xbcb640), (0xbcb73a, 0x2fbdf0),
                            (0xbcb814, 0xaa8420), (0xbcb858, 0x551c60), (0xbcbd0b, 0xbda400),
+                           (0xbcc9a8, 0xbd72c0), (0xbcc9d1, 0xbccd60), (0xbccded, 0xaed200),
+                           (0xbcce2e, 0xbf1d70), (0xbccb3c, 0xbd9090),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -506,7 +508,7 @@ class Native:
                        (0x20a8000, 0x20a9000), (0xce3000, 0xce4000),
                        (0x11c0000, 0x11c1000), (0x20d3000, 0x20d4000),
                        (0xbb3000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
-                       (0xbd6000, 0xbd7000), (0xbdf000, 0xbe0000), (0x326f000, 0x3270000),
+                       (0xbd6000, 0xbd8000), (0xbd9000, 0xbda000), (0xbdf000, 0xbe0000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
@@ -769,9 +771,10 @@ def collect(native, args, output):
     from native_arbiter import registry_cases, routes
     result["arbiter"] = list(routes(native, tweener_inputs(native, result["movement"])))
     result["registry"] = list(registry_cases(native, result["movement"]))
-    from native_transform import synced
+    from native_transform import synced, interpolated
     result["synced"] = list(synced(native))
     result["published"] = list(synced(native, publish=True))
+    result["interpolated"] = list(interpolated(native))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

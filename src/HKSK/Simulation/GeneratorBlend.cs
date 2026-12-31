@@ -229,6 +229,19 @@ public static class GeneratorBlend
         return other == null || valid == null || !valid.Contains(false) ? null : valid;
     }
 
+    // AED200 selects the hemisphere against the already weighted first
+    // quaternion. BF1D70 uses the unweighted dot product for local bones.
+    internal static BoneTransform BlendRoot(BoneTransform a, BoneTransform b, float t)
+    {
+        var q = a.Rotation * (1 - t);
+        var r = b.Rotation;
+        float dot = (q.X*r.X + q.Z*r.Z) + (q.Y*r.Y + q.W*r.W);
+        var scale = a.Scale * (1 - t) + b.Scale * t;
+        return new(a.Translation * (1 - t) + b.Translation * t,
+            MotionClip.Unit(q + r * (dot < 0 ? -t : t), effect: true),
+            RagdollMapper.Dot(scale, scale) < 1.1920929e-7f ? Vector3.One : scale);
+    }
+
     // 59952 receives destination first, source second. Flags 1/4 override track 0 only.
     public static GeneratorPose Transition(GeneratorPose from, GeneratorPose to, Fade fade,
         float age, float remaining, float offset = 0, bool sameGenerator = false)
@@ -243,7 +256,7 @@ public static class GeneratorBlend
         return new(fade.Root switch
         {
             RootSource.From => from.World, RootSource.To => to.World,
-            _ => MotionClip.Blend(from.World, to.World, t)
-        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local, from.Additive && to.Additive, valid);
+            _ => BlendRoot(from.World, to.World, t)
+        }, BlendRoot(from.Extracted, to.Extracted, t), local, from.Additive && to.Additive, valid);
     }
 }
