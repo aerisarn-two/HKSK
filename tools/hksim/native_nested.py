@@ -561,7 +561,7 @@ def reference(native, graph, child, ids, rates):
         id_table(native, table, names)
     if rates:
         # B1ECD2: owning file -> shared symbol -> character word.
-        symbols = [27, 4, 17, 3]
+        symbols = [27, 4, 17, 3, 53, 65, 72, 81][:len(rates)]
         put(graph+0xc8, "Q", 0x947000)
         put(sub+0xc8, "Q", 0x949000)
         id_table(native, 0x947000, symbols)
@@ -604,11 +604,12 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         frames = [(events, dt, [(.125 + ((i//2 + k*3) % 5)/32 if field == 80 else ((i+k) % 7)/8)
                                for k in range(4) for field in fields])
                   for i, events in enumerate(sequence)]
-    if rates:
-        spec["rates"] = rates
+    elif rates:
         direct = dict(initial=[1, .75, 1.3, 1], start=False)
         frames = [(events, dt, [1+i%3*.125, .5+i%2*.25, 1.5-i%4*.125, .875+i%5*.0625])
                   for i, events in enumerate(sequence)]
+    if rates:
+        spec["rates"] = rates
     return graph_steps(native, cues or [(0, 5), (.175, 10)], frames,
                        starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec,
                        fraction=fraction, direct=direct)
@@ -805,6 +806,43 @@ def bound_globals(native):
         sequence = [[], [48], *wait, *([] if sibling else [[4], *wait]), [3], *wait, [48], *wait]
         yield scenario(native, -1, -1, 4, .375, 1, .0625, sequence,
                        markers=2, outer_sync=sync, inner_sync=sync, wild=wild, sibling=sibling, grand=grand)
+
+
+def linked_effects(native):
+    """Same saved wildcard blend, first on the parent, then in the active reference."""
+    from native_machine import CLONES
+    u = native.u
+    ids = list(range(100))
+    ids[48], ids[49] = 49, 48
+    wait = [[]]*5
+    sequence = [[], [49], *wait, [4], *wait, [3], *wait, [1], *wait, [49], *wait]
+    u.mem_map(0x940000, 0xb000)
+    try:
+        for phase, sync, priority, flags, order in itertools.product(
+                (False, True), range(4), (-1, 0, 1), (0xd00, 0xf00), ([2, 0, 3, 1], [1, 3, 2, 0])):
+            fields = [80, 84] if phase else [80]
+            mapping = [len(fields)*i+j for i in order for j in range(len(fields))]
+            wild = dict(edges=[(48, 32, 0, flags)], parent=priority, fade=True,
+                        fields=fields)
+            owners = []
+            def observe(u, address, size, data):
+                record = u.reg_read(x.UC_X86_REG_RDI)
+                node, owner = struct.unpack("<QQ", u.mem_read(record+88, 16))
+                if node in CLONES:
+                    owners.append((node, owner))
+            site = native.base + 0xaf15be
+            hook = u.hook_add(UC_HOOK_CODE, observe, begin=site, end=site)
+            try:
+                result = scenario(native, -1, -1, 4, .375, 1, .0625, sequence,
+                                  markers=2, outer_sync=bool(sync & 1), inner_sync=bool(sync & 2),
+                                  wild=wild, link=ids, rates=mapping)
+            finally:
+                u.hook_del(hook)
+            assert dict(owners) == dict(zip(CLONES[:5], [0x131000]*4+[0x941010]))
+            assert all(owner == (0x941010 if node == CLONES[4] else 0x131000) for node, owner in owners)
+            yield result
+    finally:
+        u.mem_unmap(0x940000, 0xb000)
 
 
 def nested_targets(native):

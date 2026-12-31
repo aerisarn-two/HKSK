@@ -477,6 +477,45 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void LinkedWildcardBindsTimingInTheMachineThatPlaysTheEffect()
+    {
+        var root = Machine();
+        var child = Machine();
+        child.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 2, m_toStateId = 0 }] };
+        root.m_states[1].m_generator = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
+        child.m_wildcardTransitions = new() { m_transitions = [new()
+        {
+            m_eventId = 7, m_toStateId = 1, m_flags = 0xd00,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "duration", m_variableIndex = 0, m_bitIndex = -1 }]
+            } }
+        }] };
+        static hkbBehaviorGraph File(hkbStateMachine machine, string[] variables) => new()
+        {
+            m_rootGenerator = machine, m_data = new()
+            {
+                m_stringData = new() { m_eventNames = Enumerable.Range(0, 91).Select(i => $"event{i}").ToArray(),
+                    m_variableNames = variables },
+                m_variableInfos = [new() { m_type = 4 }, new() { m_type = 4 }]
+            }
+        };
+        var links = new BehaviorLinks(File(root, ["fast", "slow"]), _ => File(child, ["slow", "fast"]));
+        links.Words.Set(0, .125f);
+        links.Words.Set(1, .5f);
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, links.Words, _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), links.EventId, links: links);
+        player.Step(.0625f, [7]);
+        Assert.Equal(.125f, Assert.Single(player.Runtime.ActiveDurations));
+        player.Step(.125f, []);
+        player.Step(.0625f, [2, 7]);
+        Assert.Equal(.5f, Assert.Single(player.Runtime.Nested!.ActiveDurations));
+    }
+
+    [Fact]
     public void LinkedChildAcceptsPrivateEventsAndSharesTheParentsRateByName()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1,

@@ -386,7 +386,7 @@ public sealed class MachineRuntime
 
     // AD01B0 enters a dormant child by transitioning its live parent.
     // AF4A70 looks for an effect by destination, not by triggering event.
-    internal Edge EnterGlobal(int target, int entry, Edge global, Variables owner)
+    internal Edge EnterGlobal(int target, int entry, Edge global)
     {
         // AD0362 calls AF4A70 directly. Neither the priority nor the
         // uninterruptible bit of the incumbent blocks this route.
@@ -417,8 +417,9 @@ public sealed class MachineRuntime
         var best = any != null && (localEdge == null || any.m_priority > localEdge.m_priority) ? any : localEdge;
         var source = best != null && best.m_priority > global.m_priority ? best : global;
         var effect = source.m_transition;
-        if (source == global && owner != variables && effect?.m_variableBindingSet?.m_bindings.Count > 0)
-            throw new NotSupportedException("Cross-file global effect bindings are not verified.");
+        // AF15BA assigns the effect record to this live ancestor's graph,
+        // even for a template from a dormant reference. Binding indices
+        // therefore use this machine's word table, unlike the owner guard.
         ValidateEffect(effect, graphClocks: true);
         return Start(new(new Edge
         {

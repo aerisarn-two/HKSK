@@ -241,8 +241,12 @@ disables the condition for local dispatch.
 Native comparisons cover one and two dormant levels along direct machine
 chains, including a reference, one dormant owner, flags `0x400`, `0x500`,
 `0xc00`, `0xd00`, `0xf00`, `0x2c00` or `0x2d00`, no pending ancestor transition and a cut or
-blend. A same-file blend can bind `duration` and `toGeneratorStartTimeFraction`
-to REAL words. The live ancestor substitutes its own effect only at a
+blend. A blend can bind `duration` and `toGeneratorStartTimeFraction`
+to REAL words. Across a reference the effect uses the **playing machine's**
+variable table (`AF15BA`), even if the template came from the other file.
+For example, slot 0 can mean `fast` on the parent during global entry
+and `slow` on the child when the same wildcard fires locally.
+The live ancestor substitutes its own effect only at a
 strictly higher priority. An already active owner needs the local wildcard bit. Routes
 through arbitrary selector and blender arms remain outside this lookup.
 
@@ -1480,6 +1484,7 @@ when `/tmp` is a RAM filesystem.
 | `AD0999`, `ACFF9D`, `ACFFB3` | [Conditional global entries](native_nested.py): 864 schedules, 22,464 exact steps and 50,366 ordered deliveries. The probe checks the context graph and reads the native condition result: 1,248 true and 864 false. Includes equal priorities, a lower-priority true condition, changing INT32 values, linked event IDs and two dormant levels. |
 | `ACFFDC`, `AD022D`, `AF7339`, `AF8D6A` | [Competing siblings](native_nested.py): 720 schedules, 22,320 exact steps, 74,716 deliveries, 1,152 condition decisions, 864 global index stores and 1,280 consumed indices. Both owners entered the routing path together 288 times: 96 cuts bypassed the first activation, 96 retained one fade and 96 retained two. Includes synchronized effects, 1,008 seeks and 28,968 published clocks. |
 | `AF4A70`, `ADBA30`, `B1C160` | [Bound global effects](native_nested.py): 120 schedules, 2,856 exact steps, 1,114 duration/remaining pairs, 452 start fractions, 312 seeks, 3,970 clocks and 9,602 deliveries. Includes two dormant levels, parent overrides, `0xf00` and 78 frames with simultaneous live timings. |
+| `AF15BA`, `B1ECD2` | [Linked effect scope](native_nested.py): 96 schedules, 2,976 exact steps, 832 ancestor duration/remaining pairs, 416 fractions, 336 seeks, 4,000 clocks and 6,924 deliveries. Two variable permutations, swapped event IDs, parent overrides and a local return using the child table. Checks the graph pointer on all five effect activations per schedule. |
 | `AF7258`, `AF7339`, `AF8D6A` | [Global nested targets](native_nested.py): 192 schedules, 6,336 exact steps, 7,552 clocks, 23,928 ordered deliveries and 960 consumed indices. Includes 384 dormant entries, 192 local returns, reversed state arrays, linked event IDs, conditional edges and synchronized effects. |
 | `ACFFDC`, `AF133C`, `B2A240` | [Wrapped global siblings](native_nested.py): 432 schedules, 6,480 exact steps, 27,444 deliveries, 6,816 BOOL writes, 2,304 lifecycle calls and 7,560 clocks. Includes a third machine as source, shared and distinct latches, cloned and in-place modifiers, bound durations and all three explicit event masks. |
 | `AF4AE8`, `AF4B2C`, `AF58D3` | [Parent effect selection](native_nested.py): 240 schedules, 8,640 exact steps and 23,268 deliveries. Of 720 entries, 296 cut, 260 synchronized and 164 used an independent fade. Includes differing local and wildcard guards, unrelated event IDs, trigger windows, disabled conditions and linked owners. |

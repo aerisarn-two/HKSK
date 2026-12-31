@@ -1403,6 +1403,7 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
+                        linked != null && durationInput ? "AF15BA linked effect scope" :
                         interruptGlobal ? "AD0362 global interruption" : eventless ? "AD0A70 eventless registration" :
                         parentEffects ? "AF56F0 parent effect" :
                         nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
@@ -3677,6 +3678,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("parentEffects"), rig, Check);
         Graphs(data.GetProperty("eventlessGlobals"), rig, Check);
         Graphs(data.GetProperty("interruptGlobals"), rig, Check);
+        Graphs(data.GetProperty("linkedEffects"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4553,7 +4555,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 482 : 460) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 483 : 461) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

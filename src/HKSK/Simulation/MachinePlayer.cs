@@ -438,7 +438,7 @@ public sealed class MachinePlayer
             }
             int entry = route.Edge.m_toStateId;
             deferredEntries[owner] = entry;
-            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, words);
+            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge);
             // The outgoing machine belongs to the previous state. A second
             // transition must not cascade through it after a first cut.
             Runtime.Nested = null;
@@ -518,9 +518,8 @@ public sealed class MachinePlayer
                         entry = new(node.ParentState, entry);
                         node = parent;
                     }
-                    var words = links?.Of(selected.Owner.Machine).Words ?? variables;
-                    var started = live != null ? live.EnterGlobal(node.ParentState, entry, selected.Edge, words) :
-                        Runtime.EnterGlobal(node.ParentState, entry.State, selected.Edge, words);
+                    var started = live != null ? live.EnterGlobal(node.ParentState, entry, selected.Edge) :
+                        Runtime.EnterGlobal(node.ParentState, entry.State, selected.Edge);
                     global = new(selected.Owner.Machine.m_name, node.Parent!.Machine.m_name,
                         started.m_toStateId, started.m_transition?.m_name);
                     if (live == null) (edge, below) = (started, entry.Child);
