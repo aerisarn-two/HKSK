@@ -15,6 +15,7 @@ public sealed class BlenderBindings
     private readonly Variables variables;
     private readonly List<(int Index, string Path, int Child)> copies = [];
     private readonly List<(int Index, string Path)>[] clipCopies;
+    private readonly Dictionary<int, float> fractions = [];
     public IEnumerable<int> Indices => copies.Select(c => c.Index)
         .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
@@ -37,10 +38,19 @@ public sealed class BlenderBindings
                 else copies.Add((index, b.m_memberPath, child));
             }
         }
+        void Clip(hkbClipGenerator clip, int slot)
+        {
+            if (clip.m_mode == 2)
+            {
+                fractions.Add(slot, clip.m_userControlledTimeFraction);
+                Add(clip, slot, "playbackSpeed", "startTime", "userControlledTimeFraction");
+            }
+            else Add(clip, slot, "playbackSpeed", "startTime");
+        }
         if (generator is hkbClipGenerator direct)
         {
             clipCopies = [[]];
-            Add(direct, 0, "playbackSpeed", "startTime");
+            Clip(direct, 0);
             return;
         }
         if (generator is hkbManualSelectorGenerator selector)
@@ -59,7 +69,7 @@ public sealed class BlenderBindings
                 copies.Add((index, b.m_memberPath, -1));
             }
             for (int i = 0; i < selector.m_generators.Count; i++)
-                if (selector.m_generators[i] is hkbClipGenerator clip) Add(clip, i, "playbackSpeed", "startTime");
+                if (selector.m_generators[i] is hkbClipGenerator clip) Clip(clip, i);
             return;
         }
         var root = (hkbBlenderGenerator)generator;
@@ -73,7 +83,7 @@ public sealed class BlenderBindings
             var child = root.m_children[i];
             Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
             Add(child.m_boneWeights, i);
-            if (child.m_generator is hkbClipGenerator clip) Add(clip, i, "playbackSpeed", "startTime");
+            if (child.m_generator is hkbClipGenerator clip) Clip(clip, i);
         }
     }
 
@@ -83,8 +93,9 @@ public sealed class BlenderBindings
         return ManualSelection.Read(node, variables);
     }
 
-    internal void CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation>? order)
+    internal float? CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation>? order)
     {
+        float? fraction = fractions.TryGetValue(slot, out var stored) ? stored : null;
         foreach (var (index, path) in clipCopies[slot])
         {
             float value = variables.Real(index);
@@ -94,6 +105,7 @@ public sealed class BlenderBindings
                     throw new NotSupportedException($"Expected a bound playback speed >= .001 for child {slot}.");
                 rate = value;
             }
+            else if (path == "userControlledTimeFraction") fraction = value;
             else
             {
                 if (!(value >= 0 && value <= duration))
@@ -102,6 +114,7 @@ public sealed class BlenderBindings
             }
             order?.Add(new(BlenderAction.Copy, index));
         }
+        return fraction;
     }
 
     internal BlenderInputs Copy(BlenderInputs previous, List<BlenderOperation> order)

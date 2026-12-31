@@ -1,5 +1,6 @@
 """Synthetic, fully populated hkbGeneratorOutput fixtures for the AE differential check."""
 import hashlib
+import itertools
 import json
 import math
 import struct
@@ -194,11 +195,13 @@ class Tracks:
             self.native.call((0x53ff70, 0x53ffc0)[i], NODE, r8=OUTPUT + i*16, xmm1=t)
         return [t, *struct.unpack("<3f4x4f", self.u.mem_read(OUTPUT, 32))]
 
-    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1):
+    def clock(self, duration, start, rate, loop, steps, reference=None, scale=1, fractions=None):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         self.put(clip, "Q", self.native.base + 0x19e3418)
         self.put(clip + 0x64, "f", rate)
-        self.put(clip + 0x72, "B", loop)
+        self.put(clip + 0x72, "B", 2 if fractions else loop)
+        if fractions:
+            self.put(clip + 0xf8, "f", start/duration)
         self.put(clip + 0x88, "Q", control)
         self.put(clip + 0xf0, "f", start)
         self.put(control, "Q", self.native.base + 0x1a09e38)
@@ -228,7 +231,9 @@ class Tracks:
         for i, (t, once) in enumerate(cues):
             self.put(triggers + 64 + i*32, "f4xI13xB", t, i, once)
         result = []
-        for dt in steps:
+        for i, dt in enumerate(steps):
+            if fractions:
+                self.put(clip + 0x6c, "f", fractions[i])
             self.put(queue, "QIIII", queue + 64, 128, 0, 0, 0)
             self.native.call(0xae8210, clip, CONTEXT, xmm2=dt)
             time, elapsed = struct.unpack("<ff", self.u.mem_read(clip + 0xf0, 8))
@@ -238,7 +243,7 @@ class Tracks:
             motion = struct.unpack("<12f", self.u.mem_read(clip + 0xb0, 48))
             result.append([time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion])
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
-                    reference=reference, scale=scale)
+                    reference=reference, scale=scale, fractions=fractions)
 
     def reentry(self, loop, start, rate, at, modes, dt, keys):
         clip, control, effect = 0x138000, 0x138200, NODE + 16
@@ -389,6 +394,14 @@ class Tracks:
         return self.result()
 
 
+def controlled_clocks(native):
+    fractions = [.25, .75, .25, 0, 0, 1, 1.25, -.1, .63, .36, .8, .25]
+    for duration, start, rate, reference in itertools.product((1, 41/30), (0, .75, 1), (.6, 1.73),
+            (None, [[0,0,0,0],[.5,.1,0,.4],[.25,.7,.2,1.3]])):
+        yield Tracks(native, [IDENTITY]).clock(duration, duration*start, rate, 0,
+            [.1, 1/30]*6, reference, 1.3, fractions)
+
+
 def track_vectors(native):
     weights, blends, transitions = [], [], []
     for flags in (0, 4, 8, 16, 20, 48, 56):
@@ -461,6 +474,7 @@ def track_vectors(native):
               for rate in (.0001, .6, 1, 1.73)
               for reference, scale in ((None, 1), ([[0,0,0,0],[.5,.1,0,.4],[.25,.7,.2,1.3]], .7),
                                        ([[0,0,0,0],[.5,-.4,.05,-.8],[.8,-.4,.2,-.8]], 1.3))]
+    clocks.extend(controlled_clocks(native))
     collections = [Tracks(native, [IDENTITY]).collect(
         [[.24, 2, .27, .54, 1], [.37, .4, .7, 1, 0], [.6, 1, 0, 1, 0], [.9, .8, 1.2, 0, 1]],
         offset, flags) for offset in (-.05, 0, .04, .2) for flags in (0, 4, 8, 12)]

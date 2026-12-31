@@ -43,11 +43,12 @@ public sealed class BlenderPlayer
     {
         public readonly MotionClip Clip = clip;
         public float Rate = (float)clip.Rate, Start = (float)clip.Start;
+        public float? Fraction;
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
         public override void Copy(List<BlenderOperation> order) =>
-            bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
+            Fraction = bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
     }
 
     // The descriptor is persistent; AF10B0 creates a live machine only
@@ -498,7 +499,8 @@ public sealed class BlenderPlayer
             else
             {
                 var leaf = (Leaf)node;
-                leaf.Clock = new(leaf.Clip, leaf.Start == leaf.Clip.Animation.Duration ? 0 : leaf.Start);
+                leaf.Clock = new(leaf.Clip, leaf.Fraction is float fraction ? ClipClock.ControlledStart(leaf.Clip, fraction)
+                    : leaf.Start == leaf.Clip.Animation.Duration ? 0 : leaf.Start);
                 leaf.Delta = BoneTransform.Identity;
                 leaf.Speed = 0;
             }
@@ -651,7 +653,8 @@ public sealed class BlenderPlayer
             double before = c.Clock.Local;
             long cycles = c.Clock.Cycles;
             int first = events.Count;
-            if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
+            if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
+            else if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.
             MotionPlayer.Emit(events, first, suppressed, cue);
             c.Modifiers?.Run(ModifierPass.Update, suppressed);

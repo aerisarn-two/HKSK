@@ -97,6 +97,31 @@ public sealed class ClipClock
         Finished = false;
     }
 
+    // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
+    // on update only. Don't extrapolate a pose for invalid activation data.
+    internal static float ControlledStart(MotionClip clip, float fraction)
+    {
+        if (clip.Loop || !(fraction >= 0 && fraction <= 1))
+            throw new NotSupportedException($"Expected a non-cyclic clip and an initial fraction in [0,1] on {clip.Name}.");
+        return clip.Animation.Duration * fraction;
+    }
+
+    /// <summary>Mode 2: sample an externally supplied fraction without advancing the acyclic clock.</summary>
+    public void SetFraction(float fraction, List<Crossing> events, float scale = 1)
+    {
+        if (!float.IsFinite(fraction)) throw new ArgumentOutOfRangeException(nameof(fraction));
+        float end = ControlledStart(clip, Math.Clamp(fraction, 0, 1));
+        // AE9F35 sorts the endpoints, not the triggers. A backwards
+        // sweep visits regular cues in exactly the same order as forwards.
+        float lo = Math.Min(Local, end), hi = Math.Max(Local, end);
+        foreach (var cue in clip.Cues)
+            if (!cue.Once && lo <= (float)cue.Time && (float)cue.Time < hi)
+                events.Add(new(clip.Name, cue.Name, cue.Time));
+        Extracted = clip.Reference?.Delta(Local, end, 0, scale) ?? BoneTransform.Identity;
+        Local = end;
+        Finished = false;
+    }
+
     public void Advance(float dt, float rate, List<Crossing> events, float scale = 1)
     {
         if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))

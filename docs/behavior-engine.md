@@ -404,6 +404,15 @@ Direct state clips and blender leaves use the same REAL binding reader.
 this update; the new start affects subsequent synchronization, not the
 live local time. Each layer owns its copied values.
 
+Mode 2 uses a different time source. `AEB484` initializes local time from
+`userControlledTimeFraction` without folding the last key back to zero.
+`AE82FD` clamps subsequent inputs. For uncropped clips `AEA1E8` multiplies
+the previous and current fractions by the duration with no wrap. `AE9F35`
+orders the two endpoints before testing regular triggers; `AE8441` skips
+the acyclic clock and `AE8539` saves the new fraction. Reverse scrubbing
+therefore traverses the same cues in the same order as forward scrubbing,
+but the extracted reference delta remains directional.
+
 `hkbModifierGenerator` can also wrap a leaf or group below a blender
 descriptor. During `AD0EA0`, map the blender step to the outermost
 wrapper, then through each intervening clock. During `ACBF23`, run the

@@ -114,12 +114,13 @@ public sealed class MotionPlayer
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Start = (float)(clip?.Start ?? 0);
+        public float? Fraction;
         public BlenderBindings? Inputs;
         public void CopyInputs()
         {
             if (Inputs == null) return;
             float rate = (float)Rate;
-            Inputs.CopyClip(0, ref rate, ref Start, Clip.Animation.Duration, null);
+            Fraction = Inputs.CopyClip(0, ref rate, ref Start, Clip.Animation.Duration, null);
             Rate = rate;
         }
 
@@ -371,7 +372,8 @@ public sealed class MotionPlayer
             if (inputs != null)
             {
                 layer.CopyInputs();
-                start ??= layer.Start == clip.Animation.Duration ? 0 : layer.Start;
+                start ??= layer.Fraction is float fraction ? ClipClock.ControlledStart(clip, fraction)
+                    : layer.Start == clip.Animation.Duration ? 0 : layer.Start;
             }
             layer.Clock = new(clip, start);
             layer.Time = layer.Clock.Local;
@@ -914,7 +916,8 @@ public sealed class MotionPlayer
                 // AD0EA0 has already mapped the delta with the previous
                 // publication. The local advance consumes this pass's inputs.
                 layer.CopyInputs();
-                clock.Advance(step, (float)layer.Rate, events);
+                if (layer.Fraction is float fraction) clock.SetFraction(fraction, events);
+                else clock.Advance(step, (float)layer.Rate, events);
                 layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
             }
             if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);

@@ -105,6 +105,37 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ControlledClipReversesAcrossRegularCuesWithoutCompletingOrAdvancingElapsed()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine();
+        var words = Variables.Of(("fraction", 1f));
+        graph.m_states[0].m_generator = new hkbClipGenerator
+        {
+            m_mode = 2,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "userControlledTimeFraction", m_variableIndex = 0, m_bitIndex = -1 }]
+            }
+        };
+        var player = new MachinePlayer(graph, words, _ => new("scrub", rig, new()
+        {
+            Duration = 2, TrackCount = 1, FrameCount = 2, FrameDuration = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity with { Translation = new(0, 0, 8) }]
+        }, loop: false, cues: [new("41", .5), new("42", 1), new("43", 2), new("44", 0, true)]), int.Parse);
+        Assert.Equal(8, player.Snapshot().Local[0].Translation.Z);
+        words.Set(0, .25f);
+        var reverse = player.Step(.1f, []);
+        Assert.Equal([41, 42], reverse.After.Select(e => e.EventId));
+        Assert.Equal(2, reverse.Pose.Local[0].Translation.Z);
+        Assert.Equal(0f, reverse.DestinationElapsed);
+        Assert.Empty(player.Step(.1f, []).After);
+        words.Set(0, 2f);
+        Assert.Equal([41, 42], player.Step(.1f, []).After.Select(e => e.EventId));
+    }
+
+    [Fact]
     public void ArmAlarmFollowsItsOwnCueAndPrecedesTheNextClipEvenOnRetirement()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

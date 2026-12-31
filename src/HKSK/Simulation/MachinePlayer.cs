@@ -205,7 +205,7 @@ public sealed class MachinePlayer
     {
         if (ActiveGenerators.Unwrap(state.m_generator) is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
-        BlenderBindings? inputs = clip.m_variableBindingSet?.m_bindings.Count > 0 ? new(clip, variables) : null;
+        BlenderBindings? inputs = clip.m_mode == 2 || clip.m_variableBindingSet?.m_bindings.Count > 0 ? new(clip, variables) : null;
         return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
     }
 

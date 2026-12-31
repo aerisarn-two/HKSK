@@ -292,18 +292,23 @@ internal static class NativeComparison
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
             bool bound = test.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object;
+            bool controlled = bound && direct.TryGetProperty("controlled", out _);
             if (bound)
             {
                 variables = Variables.Of(direct.GetProperty("initial").EnumerateArray()
                     .Select((value, j) => ($"v{j}", value.GetSingle())).ToArray());
-                string[] fields = direct.GetProperty("start").GetBoolean() ? ["playbackSpeed", "startTime"] : ["playbackSpeed"];
+                string[] fields = controlled ? ["userControlledTimeFraction"] :
+                    direct.GetProperty("start").GetBoolean() ? ["playbackSpeed", "startTime"] : ["playbackSpeed"];
                 for (int j = 0; j < nodes.Length; j++)
+                {
+                    if (controlled) nodes[j].m_mode = 2;
                     nodes[j].m_variableBindingSet = new()
                     {
                         m_indexOfBindingToEnable = -1,
                         m_bindings = fields.Select((path, k) => new hkbVariableBindingSetBinding
                             { m_memberPath = path, m_variableIndex = fields.Length * j + k, m_bitIndex = -1 }).ToList()
                     };
+                }
             }
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             test.TryGetProperty("modifiers", out var spec);
@@ -324,6 +329,17 @@ internal static class NativeComparison
             if (trees)
             {
                 var groups = tree.GetProperty("groups").Deserialize<int[][]>()!;
+                if (tree.TryGetProperty("controlled", out _))
+                {
+                    controlled = true;
+                    nodes[1].m_mode = nodes[2].m_mode = 2;
+                    nodes[2].m_userControlledTimeFraction = .375f;
+                    nodes[1].m_variableBindingSet = new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_bitIndex = -1, m_memberPath = "userControlledTimeFraction", m_variableIndex = 1 }]
+                    };
+                }
                 if (tree.TryGetProperty("rates", out var rates) && rates.GetBoolean())
                     for (int j = 0; j < nodes.Length; j++)
                         nodes[j].m_variableBindingSet = new()
@@ -1038,10 +1054,10 @@ internal static class NativeComparison
                         check("60022 BOOL writes", result.Writes[j].Value ? 1 : 0, expected[3][j].GetInt32(), 0);
                     if (!trees && !nested) continue;
                 }
-                else if (!nested && !scalar && !bound) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
+                else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested || bound)
                 {
-                    string label = bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
+                    string label = controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
                         : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
                     if (!nested && (!wrapped || selectors != null))
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
@@ -2160,14 +2176,16 @@ internal static class NativeComparison
                 row.GetProperty("loop").GetInt32() != 0, row.GetProperty("start").GetSingle(),
                 row.GetProperty("rate").GetSingle(), cues: cues, reference: samples == null ? null :
                     new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))));
-            var clock = new ClipClock(clip);
+            bool controlled = row.TryGetProperty("fractions", out var fractions) && fractions.ValueKind == JsonValueKind.Array;
+            var clock = new ClipClock(clip, controlled ? clip.Start : null);
             int i = 0;
             foreach (var dt in row.GetProperty("steps").EnumerateArray())
             {
                 List<Crossing> events = [];
-                clock.Advance(dt.GetSingle(), (float)clip.Rate, events, row.GetProperty("scale").GetSingle());
+                if (controlled) clock.SetFraction(fractions[i].GetSingle(), events, row.GetProperty("scale").GetSingle());
+                else clock.Advance(dt.GetSingle(), (float)clip.Rate, events, row.GetProperty("scale").GetSingle());
                 var native = row.GetProperty("result")[i++];
-                Check("59253 time", clock.Local, native[0].GetSingle());
+                Check(controlled ? "59253 controlled" : "59253 time", clock.Local, native[0].GetSingle());
                 Check("59253 elapsed", clock.Elapsed, native[1].GetSingle());
                 Check("59253 finished", clock.Finished ? 1 : 0, native[2].GetInt32());
                 Check("59253 queued", events.Select(e => e.Event).SequenceEqual(
@@ -2461,7 +2479,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 286 : 276) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 290 : 280) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

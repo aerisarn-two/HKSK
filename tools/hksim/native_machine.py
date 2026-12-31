@@ -205,6 +205,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         from native_blender import bind_reals
         put(SM + 0x7c, "i", -1)
         fields = [[0x64, 0x60] if direct["start"] else [0x64] for _ in clips]
+        if direct.get("controlled"):
+            fields = [[0x6c]]*len(clips)
         words, count = bind_reals(put, graph, clips, fields, 0x13f300)
         put(words, f"{count}f", *direct["initial"])
     if tree:
@@ -222,6 +224,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
         bound = clips if tree.get("rates") else []
         fields = [[0x58 if s else 0x4c] for s in selectors] + [[0x64]]*len(bound)
+        if tree.get("controlled"):
+            bound = [clips[1]]
+            fields.append([0x6c])
         words, count = bind_reals(put, graph, nodes + bound, fields, 0x13f300)
         for i, selector in enumerate(selectors):
             if selector:
@@ -280,6 +285,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
                 [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
+    if (tree or direct or {}).get("controlled"):
+        for node in clips[1:3] if tree else clips:
+            put(node+0x72, "B", 2)
+            put(node+0x6c, "f", .375)
     if nested:
         from native_nested import install
         probe = install(native, graph, states, nested)
@@ -498,8 +507,29 @@ def tree_machine_vectors(native):
             yield from controls[1:]
 
 
+def controlled_vectors(native):
+    """Mode 2: activation takes the current input, later updates can run backwards."""
+    for tree, dt, mode, seconds, initial in itertools.product(
+            (False, True), (.1, 1/30), (1, 2, 3), (0, .25), (0, .6, 1)):
+        if not seconds and mode != 1:
+            continue
+        shapes = [(d, r, []) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        control = [0, .75, 1, .5, .25, .25, 0, .6, .875, 1, .125]
+        def values(i):
+            if tree:
+                return [control[i % len(control)], control[(i+2) % len(control)]]
+            return [control[(i+j*3) % len(control)] for j in range(4)]
+        frames = [([1] if i in (1, 15) else [], dt, values(i)) for i in range(26)]
+        yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18), (1, 24)], frames, [0, .125, .2, 0],
+                          loop=False, seconds=seconds, mode=mode, sync=shapes, flags=[0]*4,
+                          tree=dict(groups=[[1, 2]], states=[0, -1, 3, 0], blendFlags=16,
+                                    initial=[initial, initial], controlled=True) if tree else None,
+                          direct=None if tree else dict(start=False, initial=[initial]*4, controlled=True))
+
+
 def bound_vectors(native):
     """Direct state leaves: old sync records map the delta before new REAL copies."""
+    yield from controlled_vectors(native)
     for loop, dt, start, markers, schedule in itertools.product(
             (False, True), (1/30, .1), (False, True), range(3), ((3, 12), (2, 4), (2, 2))):
         shapes = [(d, 1, [(0, .125), (1, d*.675)][:markers]) for d in (1, 1.2, 1.375, 2)]

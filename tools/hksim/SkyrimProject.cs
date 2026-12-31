@@ -91,7 +91,7 @@ internal sealed class SkyrimProject
 
     private MotionClip DirectClip(hkbClipGenerator g, Dictionary<string, MotionClip> clips, bool liveInputs = false)
     {
-        RequirePaths(g, liveInputs ? ["playbackSpeed", "startTime"] : []);
+        RequirePaths(g, liveInputs ? ["playbackSpeed", "startTime", "userControlledTimeFraction"] : []);
         if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
             throw new NotSupportedException($"Clip event payload on {g.m_name}.");
         var clip = Read(g.m_name, liveInputs);
@@ -234,7 +234,8 @@ internal sealed class SkyrimProject
     public MotionClip Read(string name, bool liveInputs = false)
     {
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
-        if (g.m_mode is not (0 or 1) || g.m_flags != 0 || g.m_cropStartAmountLocalTime != 0 ||
+        bool supportedMode = g.m_mode is 0 or 1 || liveInputs && g.m_mode == 2;
+        if (!supportedMode || g.m_flags != 0 || g.m_cropStartAmountLocalTime != 0 ||
             g.m_cropEndAmountLocalTime != 0 || g.m_enforcedDuration != 0)
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
