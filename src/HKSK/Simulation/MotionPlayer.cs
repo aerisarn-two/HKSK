@@ -247,7 +247,7 @@ public sealed class MotionPlayer
     internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Nested?.Player.HasSourcePose == true);
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
-        .SelectMany(l => l.Tree?.Matches ?? []);
+        .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
 
     internal bool DispatchModifiers(int id, List<ModifierEvent> trace, out ChildDispatch? received)
     {
@@ -539,17 +539,19 @@ public sealed class MotionPlayer
         {
             l.Tree?.RefreshSync();
             if (l.Nested is { PendingRebuild: false } childMachine)
+            {
+                foreach (var inner in childMachine.Player.layers) inner.Tree?.RefreshSync();
                 childMachine.Player.RefreshSync([]);
+            }
         }
         layers.Add(next);
-        if (next.Nested is { } child)
-            ActivationChanged?.Invoke(child.Player.Destination!, true);
-        else if (next.Tree is { } tree)
+        var initial = next.Nested?.Player.layers[^1] ?? next;
+        if (initial.Tree is { } tree)
         {
             foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
-        else ActivationChanged?.Invoke(next.Clip, true);
+        else ActivationChanged?.Invoke(initial.Clip, true);
         // A single event can select edges at both levels. AF10B0
         // synchronizes the surviving child first, then the parent once.
         if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
@@ -666,23 +668,35 @@ public sealed class MotionPlayer
     {
         var clock = PublishedClock with { Local = seconds };
         clock = clock with { Local = clock.MapTo(clock) };
-        Seek(layers.Count - 1, clock);
-        return clock;
+        return Seek(layers.Count - 1, clock);
 
-        void Seek(int index, GraphClock target)
+        GraphClock Seek(int index, GraphClock target)
         {
             var layer = layers[index];
             if (index > 0)
             {
                 var pair = layer.Sync ?? throw new NotSupportedException("Cannot seek an unsynchronized inner effect.");
                 var (source, destination) = pair.Seek(target.Local);
-                Seek(index - 1, source);
+                pair.PublishSource(Seek(index - 1, source));
                 target = destination;
             }
             var child = layer.SeekThroughWrappers(target);
-            seeked?.Invoke(layer.Clip, child.Local);
-            layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, child.Local));
-            layer.Time = layer.Clock.Local;
+            if (layer.Tree is { } tree)
+            {
+                tree.SeekFromEffect(child.Local, seeked);
+                layer.SeekClocks![^1] = tree.Sync;
+            }
+            else
+            {
+                seeked?.Invoke(layer.Clip, child.Local);
+                layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, child.Local));
+                layer.Time = layer.Clock.Local;
+            }
+            // A selector and its selected child alias the clock. The last
+            // phase round trip becomes the effect's input for the next step.
+            if (index == 0) return layer.SeekClocks![0];
+            layer.Sync!.PublishDestination(layer.SeekClocks![0]);
+            return layer.Sync.Parent;
         }
     }
 
@@ -737,7 +751,7 @@ public sealed class MotionPlayer
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
-        bool retiringBranch = false)
+        bool retiringBranch = false, float? frameTime = null)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -787,15 +801,16 @@ public sealed class MotionPlayer
             layer.SeekClocks = null;
             if (layer.Nested is { } child)
             {
-                var pose = child.Advance(step, suppressed[i], i < retire, updates, CueRaised);
+                child.Player.Seeked = Seeked;
+                var pose = child.Advance(step, frameTime ?? (float)dt, suppressed[i], i < retire, updates, CueRaised);
                 events.AddRange(pose.Crossings);
                 layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
                 continue;
             }
             if (layer.Tree is { } tree)
             {
-                var current = tree.Advance(step, (float)dt, events, updates, i < retire);
-                if (i >= retire)
+                var current = tree.Advance(step, frameTime ?? (float)dt, events, updates, retiringBranch || i < retire);
+                if (!retiringBranch && i >= retire)
                 {
                     foreach (int j in current.Activated) ActivationChanged?.Invoke(tree.ClipAt(j), true);
                     foreach (var seek in current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
@@ -833,7 +848,7 @@ public sealed class MotionPlayer
                 continue;
             }
             var clip = l.Clip;
-            l.Speed = (l.Time - l.Before) / dt;
+            l.Speed = (l.Time - l.Before) / (frameTime ?? dt);
             if (l.Clock == null && clip.Cues.Count > 0)
             {
                 double a = Math.Floor(l.Before / clip.Duration);

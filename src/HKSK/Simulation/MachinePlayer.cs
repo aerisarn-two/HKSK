@@ -145,7 +145,7 @@ public sealed class MachinePlayer
     private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
-        new(machine, entry, variables, Clip, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate);
+        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;

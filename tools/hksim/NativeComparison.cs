@@ -530,7 +530,7 @@ internal static class NativeComparison
                     m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 98 },
                     m_states = Enumerable.Range(0, 2).Select(j => new hkbStateMachineStateInfo
                     {
-                        m_enable = true, m_stateId = 22 + 10*j, m_generator = nodes[j+1],
+                        m_enable = true, m_stateId = 22 + 10*j, m_generator = trees ? states[j+1] : nodes[j+1],
                         m_enterNotifyEvents = new() { m_events = [new() { m_id = 60+j }] },
                         m_exitNotifyEvents = new() { m_events = [new() { m_id = 62+j }] },
                         m_transitions = new() { m_transitions = [new()
@@ -668,7 +668,7 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check("58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
+                    check(trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
                     for (int j = 0; j < result.Seeks.Length; j++)
                         check("59259 nested seek", result.Seeks[j].SyncSeconds, seekRow[j][1].GetSingle(), 0);
                     foreach (var delivery in deliveries.Zip(observed[1].EnumerateArray()))
@@ -952,7 +952,7 @@ internal static class NativeComparison
                 {
                     string label = interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
                         : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
-                    if ((!wrapped && !nested) || selectors != null)
+                    if (!nested && (!wrapped || selectors != null))
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
                     if (entries.Length != row[13].GetArrayLength())
@@ -2337,7 +2337,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 256 : 246) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 257 : 247) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

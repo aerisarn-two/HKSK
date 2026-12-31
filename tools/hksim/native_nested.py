@@ -46,7 +46,7 @@ class Probe:
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339)]
 
-    def begin(self):
+    def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
         if self.modifier:
             self.modifier.begin()
@@ -90,7 +90,7 @@ class Probe:
             self.native.u.hook_del(hook)
 
 
-def install(native, graph, clips, spec):
+def install(native, graph, states, spec):
     put, u = native.movement.put, native.u
     u.mem_write(0x134000, bytes(4096))
     put(SM + 0x7c, "i", -1)
@@ -110,7 +110,7 @@ def install(native, graph, clips, spec):
         state = CHILD + 0x200 + i*0x200
         put(CHILD + 0x110 + i*8, "Q", state)
         put(CHILD + 0x150 + 16*(key >> 4), "QQ", key, i)
-        put(state + 0x50, "QQ", state + 0x80, clips[1+i])
+        put(state + 0x50, "QQ", state + 0x80, states[1+i])
         put(state + 0x68, "ifB", key, 1, True)
         put(state + 0x90, "QII", state + 0xa0, 1, 1)
         put(state + 0xd0, "iiiihh", 2, 32 if not i else 22, -1, -1, 0, 0)
@@ -121,10 +121,10 @@ def install(native, graph, clips, spec):
             put(state + 0x40 + 8*side, "Q", events)
             put(events + 16, "QII", events + 32, 1, 1)
             put(events + 32, "i", 60 + i + 2*side)
-    modifier, child, destination = None, CHILD, clips[3]
+    modifier, child, destination = None, CHILD, states[3]
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
-        modifier = DriveProbe(native, graph, [CHILD, *clips[1:]], spec["wrapper"], extra=clips[:1])
+        modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
         child, first, second, destination = modifier.wrappers
         put(CHILD+0x258, "Q", first)
         put(CHILD+0x458, "Q", second)
@@ -135,7 +135,7 @@ def install(native, graph, clips, spec):
         from native_modifiers import wrap
         # A parent latch can own movement with two unbound child timers.
         # With unwrapped parent, observe the child's own bindings and gates.
-        nodes, timers = wrap(native, graph, clips[1:3], spec["timers"], 0x135600)
+        nodes, timers = wrap(native, graph, states[1:3], spec["timers"], 0x135600)
         if modifier:
             assert not timers.words and not timers.gates
             timers.close()
@@ -218,6 +218,41 @@ def vectors(native):
         yield scenario(native, 32, -1, 4, .25, mode, .0625, sequence, True, wrapper=wrapper,
                        markers=markers, outer_sync=True, inner_sync=True)
     native.u.mem_unmap(0x924000, 4096)
+    yield from trees(native)
+
+
+def trees(native):
+    # The parent has two single-clip states. The nested machine owns
+    # the two middle trees; their parameters change even on retirement.
+    layouts = (None, [True, True], [True, False], [False, True])
+
+    def replay(selectors, flags, markers, seconds, mode, fx, target, dt, sequence):
+        spec = dict(target=target, guard=-1, event=4, seconds=seconds, childFade=bool(seconds),
+                    wrapper=None, timers=None)
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        control = [0, .25, 1, .6, 0, .75, .9, 1, 0]
+        tree = dict(groups=[[1, 4], [2, 5]], states=[0, -1, -2, 3], blendFlags=flags, initial=[.5]*2)
+        if selectors:
+            tree["selectors"] = selectors
+        frames = [(ids, dt, [control[(i+j*3) % len(control)] for j in range(2)])
+                  for i, ids in enumerate(sequence)]
+        return graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, 0, .125],
+                           seconds=seconds, mode=mode, flags=[fx]*4, sync=shapes, nested=spec, tree=tree)
+
+    for selectors, flags, markers, early, seconds, mode in itertools.product(
+            layouts, (16, 17), (0, 2), (False, True), (0, .25), (1, 2, 3)):
+        if not seconds and (early or mode != 1):
+            continue
+        sequence = [[], [1]] + ([] if early else [[]]*6) + [[2], [], [4]] + [[]]*8
+        for fx in ([0, 2] if flags == 17 and seconds else [0]):
+            yield replay(selectors, flags, markers, seconds, mode, fx, 22, .0625, sequence)
+    # Seek the inner effect twice before its first update. With one
+    # marker an aliased selector writes back a different low bit.
+    for selectors, markers, target, dt, sequence in itertools.product(
+            layouts, range(3), (22, 32), (1/30, .1),
+            ([[1, 2], [], [4]], [[1], [2, 4]], [[1], [4], [2]], [[1], [], [], [2], [], [], [], [4]])):
+        yield replay(selectors, 17, markers, .25, 1, 2, target, dt, [[], []]+sequence+[[]]*10)
 
 
 def synchronized(native):

@@ -464,7 +464,8 @@ body positions and pelvis velocity, including under selectors.
 [Ragdoll control traces](docs/behavior-engine.md#ragdoll-control-tracks)
 show per-bone drives, keyframe masks and track fractions both before and
 after transition blending. For a saved
-machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines),
+machine with direct clips, blender trees or a [child machine](tools/hksim/README.md#nested-machines)
+with its own live trees and modifier chains,
 [`events` replay](tools/hksim/README.md#machine-event-replay) selects
 transitions from external events, clip cues, state notifications, timer
 alarms, event counters, BOOL rising edges, [ragdoll contacts](docs/behavior-engine.md#ragdoll-contact-listeners)

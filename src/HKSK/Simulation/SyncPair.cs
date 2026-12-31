@@ -22,6 +22,7 @@ internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
         (Parent.ChildStep(left, dt), Parent.ChildStep(right, dt));
 
     public void PublishDestination(GraphClock clock) => right = clock;
+    public void PublishSource(GraphClock clock) => left = clock;
 
     // ACDFE0 seeks the previous stack first, then the destination.
     public (GraphClock Source, GraphClock Destination) Seek(float seconds)

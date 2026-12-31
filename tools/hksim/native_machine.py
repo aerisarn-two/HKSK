@@ -266,7 +266,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
     if nested:
         from native_nested import install
-        probe = install(native, graph, clips, nested)
+        probe = install(native, graph, states, nested)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         native.call(0xae7b20, states[0], CONTEXT)

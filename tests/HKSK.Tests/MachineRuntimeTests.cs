@@ -142,6 +142,48 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ChildEffectUsesTheSelectorArmsPublishedClocksAfterOuterSeek()
+    {
+        static Edge Blend(int id) => new() { m_eventId = id, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f, m_flags = 2, m_eventMode = 1 } };
+        var parent = Machine(Blend(1));
+        var child = Machine(Blend(2));
+        parent.m_states[0].m_generator!.m_name = "standing";
+        parent.m_states[1].m_generator = child;
+        static hkbClipGenerator Clip(string name) => new() { m_name = name };
+        child.m_states[0].m_generator = new hkbManualSelectorGenerator
+        {
+            m_selectedGeneratorIndex = 1, m_generators = [Clip("unused1"), Clip("walk")]
+        };
+        child.m_states[1].m_generator = new hkbManualSelectorGenerator
+        {
+            m_selectedGeneratorIndex = 0, m_generators = [Clip("trot"), Clip("unused2")]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            var (duration, rate, start) = g.m_name switch
+            {
+                "walk" => (.875f, 1.1f, 0f),
+                "trot" => (1.375f, 1.3f, .2f),
+                _ => (1f, 1f, 0f)
+            };
+            return new(g.m_name, rig, new()
+            {
+                Duration = duration, TrackCount = 1, FrameCount = 2, FrameDuration = duration,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }, loop: true, start: start, rate: rate, points: [new("0", .125)]);
+        }
+        var player = new MachinePlayer(parent, Variables.Empty, Resolve, int.Parse);
+        player.Step(1f / 30, []);
+        player.Step(1f / 30, []);
+        var step = player.Step(1f / 30, [1, 2]);
+        Assert.Equal(["walk", "trot"], step.Activated);
+        Assert.Equal(["walk", "trot", "walk", "trot"], step.Seeks.Select(s => s.Clip));
+        Assert.Equal([.035256624f, .026515186f, .0333333f], step.ClipUpdates.Select(u => u.Delta));
+    }
+
+    [Fact]
     public void ParentWriterPreservesChildFadeFractionsAndChildGateRoutesItsAlarm()
     {
         var child = Machine(new Edge { m_eventId = 12, m_toStateId = 1,

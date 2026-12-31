@@ -364,7 +364,8 @@ immediately but the clip advances on the next step. See the [two-state
 recovery control](../tools/hksim/README.md#pose-matching).
 
 `MachinePlayer` also schedules [one nested machine](../tools/hksim/README.md#nested-machines)
-with direct clips and independent or synchronized transitions. `Nested` shows the live
+with direct clips, blender/selector trees and independent or synchronized
+transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
 the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
@@ -378,6 +379,11 @@ Parent event suppression also applies to the child's cues and alarms.
 The child composes its drive tracks before the parent's modifier runs.
 The parent resets the on-fractions of the tracks it writes to one while
 retaining any partial fractions on the other tracks.
+When the parent seeks a child effect, both input clocks can change on
+the way back up: a selector aliases its active arm's clock. Use the
+published result even if the request and actual seek differ by only one
+float step. Refresh surviving trees on a parent rebuild before computing
+the next mapped delta.
 
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
