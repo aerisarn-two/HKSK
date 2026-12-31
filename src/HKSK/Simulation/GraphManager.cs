@@ -42,6 +42,9 @@ public sealed class GraphManager
     public ActorChannels BindActorChannels(ActorGraphWords? attached, float actorScale,
         IEnumerable<string>? offered = null) => ActorChannels.Bind(graphs, attached, actorScale, offered);
 
+    internal HKSK.Engine.VariableSpace? SelectedWords(int selected) =>
+        (uint)selected < graphs.Length ? graphs[selected].Player.GraphWords.Space : null;
+
     /// <summary>BC0C90: send a resolved project name to every active
     /// wrapper immediately. Returns the number that consumed the event.
     /// A name match alone is insufficient. Does not advance or publish.</summary>

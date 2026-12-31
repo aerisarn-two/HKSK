@@ -74,6 +74,9 @@ class Native:
                                             ("Actor", 0x191c018, 6, 0x6b5500),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0x79, 0x6b6300),
+                                            ("Actor", 0x191b548, 0x20, 0x2fa0a0),
+                                            ("Actor", 0x191b548, 0x48, 0x671bf0),
+                                            ("TESNPC", 0x185ec20, 0x20, 0x146790),
                                             ("Actor", 0x191b548, 0x99, 0x6879a0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
@@ -464,6 +467,11 @@ class Native:
                            (0x3bb060, 0xce25f0), (0x6e1cf1, 0x687c20), (0x6e1d52, 0x6e2250),
                            (0x6e2380, 0x700c80), (0x700cb6, 0x44ab10), (0x44ab14, 0x44b0a0),
                            (0x6e1dd0, 0x2f60c0), (0x6e1ddb, 0x5503f0),
+                           (0x74bffb, 0x2fcb40), (0x2fcb50, 0x2eeb00), (0x6b638c, 0x726150),
+                           (0x6b6406, 0x687c20), (0x6b6484, 0x687c20), (0x6b64d2, 0x6b13d0),
+                           (0x6b64f4, 0x5503f0), (0x550473, 0x54d4c0), (0x6b6500, 0x285a30),
+                           (0x6b149c, 0xbd3350), (0x6b14bc, 0xbd3350), (0x6b14dc, 0xbd3350),
+                           (0x225aeb, 0xeb0f90), (0x225b03, 0xeb0f90), (0x225b1b, 0xeb0f90),
                            (0x3b90ff, 0x3b78d0), (0x3b7907, 0x4a6e70), (0x3b79de, 0x3b78d0),
                            (0x6dfce4, 0x6e2250), (0x6dfdae, 0x6e2250), (0x6e22ed, 0x10b9f0),
                            (0x6e291b, 0x553580), (0x55358e, 0x5554f0), (0x5555a8, 0xbd31d0),
@@ -536,6 +544,9 @@ class Native:
                        (0xbc2000, 0xbc4000), (0x7c6000, 0x7c8000), (0x6af000, 0x6b0000),
                        (0x3b7000, 0x3bc000), (0x24a000, 0x24b000), (0x4a6000, 0x4a8000),
                        (0x3be000, 0x3bf000), (0x44a000, 0x44c000),
+                       (0x146000, 0x147000), (0x185e000, 0x185f000), (0x2ee000, 0x2ef000),
+                       (0x671000, 0x672000), (0x726000, 0x727000), (0x3336000, 0x3337000),
+                       (0x54d000, 0x54e000), (0x2fc000, 0x2fd000),
                        (0x6df000, 0x6e3000), (0x66f000, 0x670000), (0x7d7000, 0x7d8000),
                        (0x54f000, 0x551000), (0x21a0000, 0x21a1000), (0x3243000, 0x3244000),
                        (0x10b000, 0x10c000), (0x700000, 0x701000), (0x191e000, 0x191f000),
@@ -883,6 +894,8 @@ def collect(native, args, output):
     result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
     result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))
     result["actionFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True))
+    from native_update import update_data
+    result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
     from native_channels import channels
     result["channels"] = list(channels(native))

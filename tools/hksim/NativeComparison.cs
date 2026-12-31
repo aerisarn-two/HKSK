@@ -3912,6 +3912,33 @@ internal static class NativeComparison
     private static GraphManager ChannelManager(Variables[] words) =>
         new(words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, slot: i, variables: v), [])).ToArray());
 
+    private static void ActorUpdateCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        string[] names = ["bIsSynced", "bSpeedSynced", "bDisableInterp"];
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool Flag(string key) => row.GetProperty(key).GetBoolean();
+            int Int(string key) => row.GetProperty(key).GetInt32();
+            var words = row.GetProperty("values").EnumerateArray().Select((mask, j) =>
+                Variables.Of(names.Take(row.GetProperty("counts")[j].GetInt32()).Select((name, k) =>
+                    (name, BitConverter.Int32BitsToSingle((mask.GetInt32() >> k & 1) * 256))).ToArray())).ToArray();
+            ActionActor actor = new(Flag("available") ? ChannelManager(words) : null, null, null, false,
+                new(Int("sit"), Life: Int("life"), Knock: Int("knock")), Flag("flag4"));
+            var update = ActorUpdate.Prepare(actor, Int("selected"), new(row.GetProperty("flags").GetUInt32(),
+                Flag("force"), Int("weapon"), Flag("keyword"), Flag("loaded"), Flag("distant"), Flag("full"),
+                row.GetProperty("age").ValueKind == JsonValueKind.Null ? null : unchecked((uint)Int("age")),
+                Flag("interacting"), Flag("mounted"), Flag("jobs"), Flag("predict")));
+            var frame = update.Apply(new(.03125f, null, 0));
+            int[] actual = [frame.BoneLimit, frame.Force ? 1 : 0, frame.AllowPrediction ? 1 : 0,
+                frame.UseDistance ? 1 : 0, update.Jobs ? 1 : 0, update.WrapperFlag ? 1 : 0];
+            if (!Enumerable.Range(0, update.PredictionReads).SequenceEqual(row.GetProperty("reads").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Actor prediction reads: {row}.");
+            check("6B6300 update data", update.NextFlags, row.GetProperty("after").GetUInt32(), 0);
+            for (int j = 0; j < actual.Length; j++)
+                check("6B6300 update data", actual[j], row.GetProperty("result")[j].GetInt32(), 0);
+        }
+    }
+
     private static void ChannelBindingCases(JsonElement cases, Action<string, double, double, double> check)
     {
         string Name(JsonElement j) => ChannelNames[j.GetInt32()];
@@ -6311,6 +6338,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("embeddedActors"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
+        ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
         ChannelBindingCases(data.GetProperty("channelBindings"), Check);
@@ -6693,7 +6721,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 644 : 622) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 645 : 623) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

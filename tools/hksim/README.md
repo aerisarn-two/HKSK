@@ -1789,6 +1789,26 @@ when the graph ran, then feed the selected `Output.Process` to the next
 the native zero-agent registry and externally set synchronization flags.
 This tests that particular call order; outer frame scheduling is separate.
 
+Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
+manager selection and `ActorUpdateInput` (including the result of the
+default-object keyword query and extra-data lookup). Pass `Enabled` to
+the graph gate, use `Apply` on each wrapper's scene frame and retain
+`NextFlags` even if the gate fails. `2FCB40` tests the base NPC flag;
+`6B6300` adds Actor `+204` bits 17 and 29 or a keyword match with weapon
+state 9, then clears bit 17. Inhibition disables the job request and
+selects `65535` bones. Otherwise SitSleep 3 takes the configured count
+(5 here), then bit 23 selects 3, otherwise the limit is zero.
+
+`6B13D0` requires prediction enabled and SitSleep zero. It checks the
+**selected** wrapper's `bIsSynced`, `bSpeedSynced`, `bDisableInterp`
+in that order, stopping at the first nonzero word. Missing slots,
+no selection and no manager do not veto prediction. Loaded scene nodes
+use distance unless node flag 20 is set without race flag 7. A process
+stamp can also enable distance: compare the unsigned counter difference
+strictly below the saved threshold. The job and `+249` flags are
+reported separately from synchronous simulation. The viewer, keyword,
+handle, extra-data and locking services are supplied in the fixture.
+
 Use `GraphManager.StepNpc` for the Actor post-channel callback. The
 `6B63F0` fragment of Actor slot `+3C8` stores `Actor+E0` at frame `+20`.
 `BC07B1` invokes it after both projects have their new words and **before**
@@ -2710,6 +2730,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
+| `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
