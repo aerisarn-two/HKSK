@@ -297,9 +297,11 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
             continue
         put(group + 0x50, "QII", group + 96, 2, 2)
         children = [timer, latch] if spec["reverse"] else [latch, timer]
+        targets = [("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")]
         if "branches" in spec:
             for j, config in enumerate(spec["branches"]):
                 inner = root + 0x80 + 0x100*j
+                targets.append((f"branch{j}", inner, str(len(gates))))
                 gates.append(inner)
                 native.u.mem_write(inner, bytes(104))
                 put(inner, "Q", native.base+0x19e0040)
@@ -333,9 +335,6 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
-        targets = [("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")]
-        if "branches" in spec:
-            targets.extend((f"branch{j}", inner, str(gates.index(inner))) for j, inner in enumerate(children))
         if "gate" in spec:
             targets.append(("gate", child, str(i)))
         for key, node, name in targets:
