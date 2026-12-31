@@ -521,6 +521,71 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DirectionalAttackSeeksInReverseAndRetiresAfterTheNewArmsPublish()
+    {
+        static hkbStateMachine Arm(string name)
+        {
+            var arm = Machine();
+            arm.m_name = name;
+            arm.m_states = [arm.m_states[0]];
+            arm.m_states[0].m_generator = new hkbClipGenerator { m_name = name };
+            arm.m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "isActive", m_bitIndex = -1, m_variableIndex = 2 }]
+            };
+            return arm;
+        }
+        static hkbVariableBindingSet Input(int index) => new()
+        {
+            m_indexOfBindingToEnable = -1,
+            m_bindings = [new() { m_memberPath = "blendParameter", m_bitIndex = -1, m_variableIndex = index }]
+        };
+        var directions = new hkbBlenderGenerator
+        {
+            m_flags = 49, m_indexOfSyncMasterChild = -1, m_maxCyclicBlendParameter = 1,
+            m_variableBindingSet = Input(1),
+            m_children = [
+                new() { m_generator = Arm("forward"), m_worldFromModelWeight = 1 },
+                new() { m_generator = Arm("left"), m_weight = .75f, m_worldFromModelWeight = 1 },
+                new() { m_generator = Arm("right"), m_weight = .25f, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var root = Machine();
+        root.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_variableBindingSet = Input(0),
+            m_children = [
+                new() { m_generator = Arm("standing"), m_worldFromModelWeight = 1 },
+                new() { m_generator = directions, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = 4 }, new() { m_type = 4 }, new() { m_type = 0 }] }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        words.Set(0, 1f);
+        words.Set(1, .5f);
+        var change = player.Step(.125f, []);
+        Assert.Equal("standing", Assert.Single(change.ClipUpdates).Clip);
+        Assert.Equal(["left", "right"], change.Activated);
+        Assert.Equal(["left", "right", "right", "left"], change.Seeks.Select(s => s.Clip));
+        Assert.Equal([.125f, .125f], player.ActiveClocks.Select(c => c.Local));
+        Assert.Equal([1, 1, 1, 0], change.MachineWrites.Select(w => w.Value));
+        Assert.False(words.Bool(2));
+        var next = player.Step(.125f, []);
+        Assert.Equal(["left", "right"], next.ClipUpdates.Select(u => u.Clip));
+        Assert.Empty(next.Seeks);
+        Assert.True(words.Bool(2));
+    }
+
+    [Fact]
     public void CueBypassesLatchWithoutRestartingTheSharedAttackMachine()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1,

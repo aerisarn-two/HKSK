@@ -1,0 +1,33 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "werewolfbehavior.hkx",
+  "machine": "MovementBehavior00",
+  "initial": "Behavior03",
+  "variables": { "Direction": 0, "SampledSpeed": 0 },
+  "events": {
+    "4": ["AttackStartLeft"],
+    "36": ["AttackStartRight"]
+  },
+  "variableFrames": {
+    "8": { "SampledSpeed": 130, "Direction": 0.425 },
+    "12": { "SampledSpeed": 350, "Direction": 0.25 },
+    "17": { "Direction": 0.95 },
+    "21": { "SampledSpeed": 150, "Direction": 0.55 },
+    "26": { "SampledSpeed": 0 },
+    "32": { "SampledSpeed": 330, "Direction": 0.125 },
+    "39": { "SampledSpeed": 0 },
+    "40": { "SampledSpeed": 130, "Direction": 0.425 },
+    "44": { "SampledSpeed": 350, "Direction": 0.25 },
+    "49": { "Direction": 0.95 },
+    "53": { "SampledSpeed": 150, "Direction": 0.55 },
+    "58": { "SampledSpeed": 0 },
+    "64": { "SampledSpeed": 330, "Direction": 0.125 },
+    "71": { "SampledSpeed": 0 }
+  },
+  "randomState": 37,
+  "changes": [],
+  "frames": 116,
+  "hz": 30,
+  "agent": {},
+  "trace": true
+}

@@ -310,7 +310,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_node(native, node, children)
             else:
                 flags_for_node = tree.get("groupFlags", {}).get(str(index), tree["blendFlags"])
-                blender_node(native, node, children, flags_for_node, [.7, 1])
+                blender_node(native, node, children, flags_for_node, [.7]+[1]*(len(children)-1))
                 if tree.get("subtract") == index:
                     put(node+0x5c, "B", 1)
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
@@ -419,7 +419,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         if "parallel" in nested:
             # MachineWords owns the first six output words.
             config = nested["parallel"]
-            words = probe.modifier.words+24 if config.get("selector") or config.get("split") or "hands" in config else None
+            words = probe.modifier.words+24 if any(k in config for k in ("selector", "split", "directions", "hands")) else None
     if overlays:
         from native_sparse import EffectProbe
         probe = EffectProbe(tracks, graph, clips, overlays)

@@ -101,6 +101,24 @@ public static class ActiveGenerators
         node is hkbBlenderGenerator pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_variableBindingSet == null);
 
+    // Speed selects between a standing machine and a cyclic ladder of
+    // directional machines. Their output bindings can alias the same word.
+    internal static hkbStateMachine? DirectionalTarget(hkbGenerator? node)
+    {
+        if (node is not hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
+                m_subtractLastChild: false, m_children: [
+                    { m_generator: hkbStateMachine standing, m_variableBindingSet: null },
+                    { m_generator: hkbBlenderGenerator { m_flags: 49, m_indexOfSyncMasterChild: -1,
+                        m_subtractLastChild: false } directions, m_variableBindingSet: null }] } ||
+            directions.m_children.Count < 2) return null;
+        static bool Direct(hkbStateMachine m) => m.m_wildcardTransitions?.m_transitions.Count is null or 0 &&
+            m.m_randomTransitionEventId == -1 && m.m_states.All(s => s.m_generator is hkbClipGenerator &&
+                s.m_transitions?.m_transitions.Count is null or 0);
+        return Direct(standing) && directions.m_children.All(c => c.m_variableBindingSet == null &&
+            c.m_generator is hkbStateMachine { m_states.Count: 1 } arm && Direct(arm))
+            ? (hkbStateMachine)directions.m_children[^1].m_generator! : null;
+    }
+
     internal static bool SelectsMachines(hkbGenerator? node) =>
         node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
         !ReferenceEquals(a, b);
@@ -159,6 +177,7 @@ public static class ActiveGenerators
             return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
         if (OverlayBasis(node) is { } basis) return basis;
         if (SplitBasis(node) is hkbStateMachine attack) return attack;
+        if (DirectionalTarget(node) is { } direction) return direction;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
         // A clip has no descriptor to overwrite the first arm's entry.

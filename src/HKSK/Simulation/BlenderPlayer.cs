@@ -321,13 +321,16 @@ public sealed partial class BlenderPlayer
     private readonly Branch root;
     private readonly MachineArm[] arms;
     private bool MachinePair => arms.Length == 2;
-    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
+    internal bool Directional { get; }
+    private MachineArm[] liveDirections = [];
+    internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
     internal bool TookMachine => arms is [{ Transferred: true }];
     internal bool WrappedMachine => arms is [{ Wrapper: not null }];
-    internal List<(MotionClip Clip, float Seconds)> InitialMachineSeeks { get; } = [];
+    internal List<(MotionClip Clip, float Seconds)> MachineSeeks { get; } = [];
+    private void RecordSeek(MotionClip clip, float seconds) => MachineSeeks.Add((clip, seconds));
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
     private readonly HashSet<hkbModifier> exclusive = new(ReferenceEqualityComparer.Instance);
     internal bool SharesModifiers(StateModifiers group) => exclusive.Overlaps(group.ExclusiveNodes);
@@ -496,6 +499,9 @@ public sealed partial class BlenderPlayer
         bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
             manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
+        bool directional = create != null && ActiveGenerators.DirectionalTarget(root) != null;
+        if (directional && entry != null)
+            throw new NotSupportedException($"Forced directional machine entry on {root.m_name}.");
         List<MachineArm> machines = [];
         var split = ActiveGenerators.SplitBasis(root);
         int group = 0, leaf = 0;
@@ -528,7 +534,7 @@ public sealed partial class BlenderPlayer
                 controls?.Add(clip, result);
                 return result;
             }
-            if (node is hkbStateMachine machine && (pair || ReferenceEquals(machine, targetMachine)))
+            if (node is hkbStateMachine machine && (pair || directional || ReferenceEquals(machine, targetMachine)))
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
@@ -676,16 +682,17 @@ public sealed partial class BlenderPlayer
             manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
             targetMachine!.m_states.Any(s =>
                 s.m_generator is hkbClipGenerator or hkbManualSelectorGenerator && seen.Contains(s.m_generator));
-        return new(top, modifiers, machines.ToArray(), owner, transfer) { SavedRoot = root };
+        return new(top, modifiers, machines.ToArray(), owner, transfer, directional) { SavedRoot = root };
     }
 
     private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
-        MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false)
+        MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false, bool directional = false)
     {
         this.root = root;
         cyclicWrapper = root.Cyclic != null ? root :
             root.Split && root.Children[1] is Branch { Children: [_, Branch { Cyclic: not null } nested] } ? nested : null;
         TransfersControls = transfersControls;
+        Directional = directional;
         createModifiers = modifiers;
         arms = machineArms ?? [];
         List<int> indices = [];
@@ -727,6 +734,17 @@ public sealed partial class BlenderPlayer
         }
         leaves = Validate(root).OrderBy(l => l.Index).ToArray();
         VariableIndices = indices.Distinct().ToArray();
+        if (Directional)
+        {
+            // Only selected arms may draw a start state. Infer the rig from
+            // the first actual activation, which need not be the first slot.
+            List<BlenderOperation> order = [];
+            Reconcile(order, null, null);
+            rig = Machines[0].Player.Rig;
+            reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
+            Current = Publish(0, order, []);
+            return;
+        }
         if (MachinePair)
         {
             // There are no direct leaves from which to infer the skeleton.
@@ -860,7 +878,7 @@ public sealed partial class BlenderPlayer
     // immediately above the machine maps it using the child's last clock.
     internal float MachineStep(int index)
     {
-        var arm = index == 0 ? FirstLiveArm : arms[index];
+        var arm = Directional ? liveDirections[index] : index == 0 ? FirstLiveArm : arms[index];
         return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, []) ?? arm.Step;
     }
 
@@ -925,7 +943,8 @@ public sealed partial class BlenderPlayer
     }
 
     // ACDFE0 visits the selected subtree in reverse active-record order.
-    private static void Seek(Node node, float syncTime, List<BlenderOperation> order, Branch? sharedParent = null)
+    private static void Seek(Node node, float syncTime, List<BlenderOperation> order, Branch? sharedParent = null,
+        Action<MotionClip, float>? machineSeek = null)
     {
         node.Sync = node.Sync with { Local = syncTime };
         if (node.Modifiers != null)
@@ -938,6 +957,11 @@ public sealed partial class BlenderPlayer
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
             c.Clock.Seek(syncTime, c.Rate, c.Start);
+            return;
+        }
+        if (node is MachineArm machine && machineSeek != null)
+        {
+            node.Sync = machine.Live!.Player.SeekMachine(syncTime, machineSeek, false);
             return;
         }
         if (node is MachineArm)
@@ -955,7 +979,7 @@ public sealed partial class BlenderPlayer
             var parent = sharedParent?.Slots.Contains(b.Slots[j]) == true ? sharedParent.Sync : b.Sync;
             // ACE14A copies sync seconds if either side lacks a frequency.
             Seek(child, parent.Frequency == 0 || child.Sync.Frequency == 0
-                ? parent.Local : parent.MapTo(child.Sync), order);
+                ? parent.Local : parent.MapTo(child.Sync), order, machineSeek: machineSeek);
             // ACE0D4 and ACE10A resolve to the same storage for a selector.
             // Its child's phase round trip overwrites the original seek.
             if (b.Selector != null) b.Sync = child.Published;
@@ -1111,9 +1135,10 @@ public sealed partial class BlenderPlayer
                             i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);
-                            if (child is MachineArm arm)
+                            if (Directional) Seek(child, seconds, order, machineSeek: RecordSeek);
+                            else if (child is MachineArm arm)
                                 child.Sync = arm.Live!.Player.SeekMachine(seconds, b.Fresh ?
-                                    (clip, at) => InitialMachineSeeks.Add((clip, at)) : arm.Live.Player.Seeked, false);
+                                    RecordSeek : arm.Live.Player.Seeked, false);
                             else Seek(child, seconds, order);
                         }
                     }
@@ -1390,7 +1415,17 @@ public sealed partial class BlenderPlayer
     private void Reconcile(List<BlenderOperation> order, SharedLeaves? shared, Action<MotionClip, bool>? activation)
     {
         List<Node> next = [];
+        if (Directional) MachineSeeks.Clear();
         Rebuild(root, next, order, shared);
+        if (Directional)
+        {
+            liveDirections = next.OfType<MachineArm>().ToArray();
+            Machines = Array.ConvertAll(liveDirections, arm => arm.Live!);
+            if (Machines.Select(m => m.Player.Destination).Distinct().Count() != Machines.Length)
+                throw new NotSupportedException($"Shared directional clips on {root.Name}.");
+            foreach (var arm in liveDirections)
+                if (arm.Fresh) activation?.Invoke(arm.Live!.Player.Destination!, true);
+        }
         if (MachineLast && activation != null)
             foreach (var leaf in next.OfType<Leaf>())
                 if (leaf.Fresh) activation(leaf.Clip, true);
@@ -1405,7 +1440,7 @@ public sealed partial class BlenderPlayer
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;
-        if (arms.Length > 0)
+        if (!Directional && arms.Length > 0)
         {
             if (Parallel && Machines.Length == 0)
                 Machines = arms[1].Borrowed ? [arms[0].Live!] : [arms[0].Live!, arms[1].Live!];

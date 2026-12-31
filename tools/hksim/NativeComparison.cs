@@ -438,6 +438,7 @@ internal static class NativeComparison
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
+            bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
                 ? path.GetString() : null;
             bool sharedOverlay = nested && hierarchy.TryGetProperty("sharedOverlay", out _);
@@ -918,6 +919,7 @@ internal static class NativeComparison
                     else wordNames.Add("start");
                     if (selectedMachine) wordNames.Add("slot");
                     if (splitMachine) wordNames.Add("speed");
+                    if (directional) wordNames.AddRange(["speed", "direction"]);
                     if (repeatedMachine) wordNames.Add("weight");
                     if (hands != null) wordNames.AddRange(["outer", "inner"]);
                     variables = Variables.Of(new hkbBehaviorGraph
@@ -1045,6 +1047,31 @@ internal static class NativeComparison
                                 ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? primary : alternative).ToArray()
                                 : [child, other];
                         }
+                        else if (directional)
+                        {
+                            var speedBlend = (hkbBlenderGenerator)states[1];
+                            var compass = (hkbBlenderGenerator)speedBlend.m_children[1].m_generator!;
+                            speedBlend.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
+                            speedBlend.m_children[0].m_worldFromModelWeight = 1;
+                            compass.m_variableBindingSet!.m_bindings[0].m_variableIndex = 7;
+                            compass.m_maxCyclicBlendParameter = 1;
+                            variables.Space.RandomState = config.GetProperty("seed").GetUInt32();
+                            child.m_startStateMode = 2;
+                            child.m_states[0].m_probability = 1;
+                            child.m_states[1].m_probability = config.GetProperty("probability").GetSingle();
+                            foreach (var state in child.m_states) state.m_transitions = null;
+                            for (int j = 0; j < compass.m_children.Count; j++)
+                            {
+                                var arm = Inner($"direction{j}", 97-j, 64+j*4, 16, false, nodes[3+j], nodes[3+j]);
+                                arm.m_states = [arm.m_states[0]];
+                                arm.m_states[0].m_transitions = null;
+                                arm.m_variableBindingSet = Outputs(4, ["isActive"]);
+                                var desc = compass.m_children[j];
+                                desc.m_generator = arm;
+                                desc.m_weight = config.GetProperty("directions")[j].GetSingle();
+                                desc.m_worldFromModelWeight = 1;
+                            }
+                        }
                         else if (splitMachine)
                         {
                             var blend = (hkbBlenderGenerator)states[1];
@@ -1161,7 +1188,7 @@ internal static class NativeComparison
                         else owner.m_children[0].m_generator = latch;
                     }
                     else owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
-                    graph.m_states[2].m_generator = unwrap ? owner : nodes[parallel ? 5 : 3];
+                    graph.m_states[2].m_generator = unwrap ? owner : nodes[directional ? 0 : parallel ? 5 : 3];
                     if (transfer != null)
                     {
                         var next = (hkbBlenderGenerator)states[5];
@@ -1371,7 +1398,7 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
-                else if (selectedMachine || hands != null || splitMachine)
+                else if (selectedMachine || hands != null || splitMachine || directional)
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
@@ -1548,7 +1575,10 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, machineCopies.Count(), 0);
+                        if (directional && variables.Space.RandomState != copies[5].GetUInt32())
+                            throw new InvalidDataException($"Directional RNG step {i}: native {copies[5]}, managed {variables.Space.RandomState}.");
                         if (parallel) check(hands != null ? "65198 machine selector pose" :
+                            directional ? "65198 directional machine pose" :
                             unwrap ? "65198 unwrapped machine pose" :
                             splitMachine ? "65198 split machine pose" :
                             repeatedMachine ? "65198 repeated machine pose" :
@@ -1570,7 +1600,12 @@ internal static class NativeComparison
                         !(child?.Pending ?? []).SequenceEqual(observed[6].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Child pending targets step {i}: native {observed[6]}, managed {JsonSerializer.Serialize(child)}.");
                     bool siblings = selectedMachine || hierarchy.TryGetProperty("sibling", out _);
-                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, "common" or "source" => 3, _ => throw new InvalidDataException(name) };
+                    static int Level(string name) => name switch
+                    {
+                        "child" => 1, "grand" or "sibling" or "direction0" => 2,
+                        "common" or "source" or "direction1" => 3, "direction2" => 4,
+                        _ => throw new InvalidDataException(name)
+                    };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
                         for (var c = e.Child; c is { } item; c = item.Sibling)
@@ -1599,7 +1634,7 @@ internal static class NativeComparison
                     {
                         var live = child;
                         // State 3 is the oldest source, then 1, then 2.
-                        foreach (int level in new[] { 2, 1, 3 })
+                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : new[] { 2, 1, 3 })
                         {
                             if (observed[0][level-1].ValueKind == JsonValueKind.Null) continue;
                             if (live == null || Level(live.Machine) != level || !Matches(live, observed[0][level-1])) return false;
@@ -1607,8 +1642,8 @@ internal static class NativeComparison
                         }
                         return live == null;
                     }
-                    if ((wrappedGlobals ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
-                        (!wrappedGlobals && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
+                    if ((wrappedGlobals || directional ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
+                        (!wrappedGlobals && !directional && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
@@ -1621,6 +1656,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
+                        directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
                         hands != null ? $"58510 machine selector {hands}" : repeatedMachine ? "58510 repeated machine" :
@@ -3858,6 +3894,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("splitMachines"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
+        Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
         Graphs(data.GetProperty("sharedOverlays"), rig, Check);
         Graphs(data.GetProperty("machineReentry"), rig, Check);
@@ -4809,7 +4846,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 535 : 513) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 537 : 515) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

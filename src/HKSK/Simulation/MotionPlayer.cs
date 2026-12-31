@@ -982,7 +982,7 @@ public sealed class MotionPlayer
         {
             if (!tree.TookMachine && !tree.MachineLast)
                 foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
-            foreach (var (clip, seconds) in tree.InitialMachineSeeks) Seeked?.Invoke(clip, seconds);
+            foreach (var (clip, seconds) in tree.MachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null)
                 foreach (int i in tree.Current.Active)
                     if (tree.ClipAt(i) != retained) ActivationChanged?.Invoke(tree.ClipAt(i), true);
@@ -1458,7 +1458,9 @@ public sealed class MotionPlayer
             if (work.Owner.FinishHandoff(frameTime ?? (float)dt, work.Order, work.Events, shared, ActivationChanged))
                 continue;
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
-            if (old != work.Owner.Machines)
+            if (work.Owner.Directional)
+                foreach (var (clip, seconds) in work.Owner.MachineSeeks) Seeked?.Invoke(clip, seconds);
+            else if (old != work.Owner.Machines)
                 foreach (var arm in work.Owner.Machines) NotifyInitial(arm.Player.layers[^1]);
             if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);

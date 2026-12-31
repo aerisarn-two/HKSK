@@ -12,7 +12,7 @@ COMMON = 0x962010
 
 
 def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False, extra_arm=False, transfer=False, pairs=False):
+                third=False, extra_arm=False, transfer=False, pairs=False, directions=()):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -43,6 +43,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if directions:
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, *directions]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, count-1, -1, -1)
+        return
     if extra_arm:
         order = [SM, CHILD, COMMON, GRAND] if extra_arm == 1 else [SM, CHILD, GRAND, COMMON]
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == order
@@ -256,8 +260,11 @@ class ParallelJob(MachineWords):
         self.transfer = config.get("transfer")
         self.split = config.get("split")
         self.unwrap = "unwrap" in config
+        self.directional = "directions" in config
         put = native.movement.put
         inputs = [blend] if config.get("selector") or self.split else []
+        if self.directional:
+            inputs = [blend, 0x13ac20]
         if "hands" in config:
             inputs += [0x13ac20, 0x13ae00]
         for i, node in enumerate(inputs):
@@ -269,7 +276,7 @@ class ParallelJob(MachineWords):
             table = 0x13fa00+i*256
             put(node+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
-            member, kind = (0x4d, 11) if self.split else (0x59, 3)
+            member, kind = (0x4d, 11) if self.split or self.directional else (0x59, 3)
             put(table+80, "iiiibBBBB", member, 0, 0, slot, -1, 0, kind, 4, 0)
             if "repeated" in config:
                 # The first machine descriptor copies a REAL weight. The
@@ -329,6 +336,8 @@ class ParallelJob(MachineWords):
         value, = struct.unpack("<f", self.native.u.mem_read(self.pose.output+176, 4))
         rotation = struct.unpack("<4f", self.native.u.mem_read(self.pose.output+96, 16))
         result = [*super().snapshot(), value, rotation, self.turns.copy()]
+        if self.directional:
+            result.append(struct.unpack("<I", self.native.u.mem_read(0x131564, 4))[0])
         if self.latch:
             assert all(slot == 4 for slot, _ in self.writes[before:])
             result.append(len(self.writes)-before)
@@ -433,6 +442,7 @@ def install(native, graph, states, spec, tracks):
     extra_arm = overlay and overlay["machine"]
     parallel = "parallel" in spec
     mixed = spec.get("parallel", {}).get("mixed", False)
+    directions = []
     if sibling:
         machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
         destination = GRAND
@@ -474,7 +484,7 @@ def install(native, graph, states, spec, tracks):
             put(descriptor+0x30, "Q", arm)
         if parallel:
             config = spec["parallel"]
-            if not mixed:
+            if not mixed and "directions" not in config:
                 machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
             put(child+16, "Q", 0)
             other = states[3] if mixed else GRAND
@@ -535,7 +545,27 @@ def install(native, graph, states, spec, tracks):
             else:
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, config.get("world", 0))
-                if config.get("split"):
+                if "directions" in config:
+                    # The final saved descriptor, not the greatest key, owns
+                    # the nested state lookup. All directions share word 4.
+                    directions = [GRAND, COMMON, COMMON+4096]
+                    put(graph+0x78, "Q", graph+0x560)
+                    put(graph+0x560, "II", config["seed"], config["seed"])
+                    put(CHILD+0x86, "B", 2)
+                    put(CHILD+0x46c, "f", config["probability"])
+                    for j in range(2):
+                        put(CHILD+0x250+j*0x200, "Q", 0)
+                    put(descriptor+64, "ff", 0, 1)
+                    put(0x13ac20+0x50, "ff", 0, 1)
+                    for j, node in enumerate(directions):
+                        machine(native, node, [states[3+j]]*2, 97-j, 16, 64+j*4, False)
+                        put(node+0x98, "I", 1)
+                        put(node+0x138, "I", 1)
+                        native.u.mem_write(node+0x170, b"\xff"*16)
+                        put(node+0x250, "Q", 0)
+                        put(node+16, "Q", 0x13f900)
+                        put(0x13ac20+384+128*j+48, "Q8xff", node, config["directions"][j], 1)
+                elif config.get("split"):
                     from native_tree import blender_node
                     pair = 0x13b800
                     native.u.mem_write(pair, bytes(704))
@@ -563,7 +593,7 @@ def install(native, graph, states, spec, tracks):
                 for parent in (CHILD, GRAND):
                     put(parent+0x258, "Q", COMMON)
                     put(parent+0x250, "Q", 0)
-            destination = states[5]
+            destination = states[0] if directions else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
                 # tree. The blend itself still owns the input binding.
@@ -721,7 +751,7 @@ def install(native, graph, states, spec, tracks):
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
                 spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
-                deep and spec["grand"].get("pairs", False))
+                deep and spec["grand"].get("pairs", False), directions)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
@@ -732,6 +762,8 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if directions:
+        probe.nodes.extend(directions[1:])
     probe.competing = "other" in spec.get("wild", {})
     probe.track_pending = "initiate" in spec.get("wild", {})
     if "guards" in spec.get("wild", {}):
@@ -1426,6 +1458,33 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
             variant = dict(spec, parallel=dict(config, pair=pair)) if repeated else spec
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
+
+
+def directional_machines(native):
+    """Speed ladder with a random standing machine and a cyclic direction ladder."""
+    native.u.mem_map(COMMON-16, 8192)
+    try:
+        for dt, marks, mode, loop, reverse, seed in itertools.product(
+                (1/30, .0625), (0, 2), (1, 2, 3), (False, True), (False, True), (37, 1973)):
+            keys = [0, .75, .375] if reverse else [0, .375, .75]
+            tree = dict(groups=[[1, -2], [3, 4, 5]], states=[0, -1, 2, 3, 4, 5],
+                        blendFlags=17, groupFlags={"1": 49}, initial=[0, 0])
+            config = dict(master=-1, event=16, fade=False, masks=[], directions=keys,
+                          seed=seed, probability=.25 if reverse else 1)
+            spec = dict(target=-1, guard=-1, event=4, seconds=.1875, childFade=False,
+                        wrapper=None, timers=None, arm=True, parallel=config,
+                        machineWords=dict(fields=["isActive"], mode=0))
+            shapes = [(d, r, [(0, .125), (1, d*.675)][:marks]) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            inputs = [(0, 0), (.375, .125), (1, .375), (.75, .5), (1, .75),
+                      (.5, .875), (.25, 0), (0, .625), (1, .5), (.625, .75), (.5, .9)]
+            events = {1: [1], 23: [4]}
+            frames = [(events.get(i, []), dt, inputs[(i//2 + (3 if seed == 1973 else 0)) % len(inputs)])
+                      for i in range(32)]
+            yield graph_steps(native, [(0, 5), (.175, 15)], frames, [0, .125, .2, .25, .3, 0],
+                              loop=loop, seconds=.1875, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 8192)
 
 
 def split_machines(native, unwrap=False):

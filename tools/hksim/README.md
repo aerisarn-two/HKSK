@@ -1307,6 +1307,31 @@ between a cue-driven bypass and retirement the native visitor also reports
 zero movement weight. The fixtures use a single independent locomotion
 clip; the stock replay combines this with separately tested cyclic playback.
 
+### Directional attack machines
+
+[werewolf-directional.json](cases/werewolf-directional.json) uses the same
+project. A flags-17 speed blender selects a random standing machine and a
+flags-49 directional blender with eight single-state machines. `AttackStartLeft`
+lands a `HitFrame` on row 16. `AttackStartRight` interrupts it on row 37,
+before the first `AttackStop`. On row 41 six attack poses contribute:
+three at 1.23333 s and three at 0.16667 s. The left attack retires on row 44,
+the second hit arrives on row 48 and `AttackStop` on row 70. All 116
+movement requests resolve.
+
+The saved order matters. On the right, the 0.5 direction precedes 0.375.
+When both enter, the compass seeks its new children in descriptor order;
+the outer seek then traverses them in reverse. Only actual activation of
+the standing machine draws a random state. Each running machine writes
+`IsAttacking` independently. An outgoing direction can clear that word
+after a new direction has set it. Do not treat it as a reference count.
+
+The native test isolates one speed blender with three directions, ordered
+and permuted keys, both loop modes and three event masks. It checks the
+random word, ordered writes, seeks, lifecycle, deliveries, updates,
+movement weights and generated pose. The two-attack replay is a stock
+integration case. Directional arms require direct clips without internal
+transitions; forced nested entry and external seeks are unsupported.
+
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and unverified sharing layouts are rejected.
