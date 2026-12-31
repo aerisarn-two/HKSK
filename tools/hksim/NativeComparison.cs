@@ -1713,7 +1713,7 @@ internal static class NativeComparison
         static RagdollSample Sample(JsonElement f) => new(
             Enumerable.Range(0, 3).ToDictionary(i => i, i => V(f[3][i])),
             new Dictionary<int, Vector3> { [0] = V(f[4]) });
-        static hkbPoseMatchingGenerator Match(int first, int count, JsonElement controls) => new()
+        static hkbPoseMatchingGenerator Match(int first, int count, JsonElement controls, float[][]? groups) => new()
         {
             m_name = first.ToString(), m_indexOfSyncMasterChild = -1,
             m_worldFromModelRotation = Quaternion.Identity, m_blendSpeed = first == 0 ? 1 : 8,
@@ -1721,13 +1721,29 @@ internal static class NativeComparison
             m_startPlayingEventId = 13, m_startMatchingEventId = 11,
             m_rootBoneIndex = 0, m_otherBoneIndex = 1, m_anotherBoneIndex = 2,
             m_children = Enumerable.Range(first, count).Select(i => new hkbBlenderGeneratorChild
-                { m_generator = new hkbClipGenerator { m_name = i.ToString() },
+                { m_generator = Candidate(i, groups),
                     m_worldFromModelWeight = controls[i][1].GetSingle() }).ToList()
         };
+        static hkbGenerator Candidate(int i, float[][]? groups)
+        {
+            if (groups == null) return new hkbClipGenerator { m_name = i.ToString() };
+            int first = groups.Take(i).Sum(g => Math.Max(g.Length, 1));
+            if (groups[i].Length == 0) return new hkbClipGenerator { m_name = first.ToString() };
+            return new hkbBlenderGenerator
+            {
+                m_name = $"candidate{i}", m_indexOfSyncMasterChild = -1,
+                m_children = groups[i].Select((w, j) => new hkbBlenderGeneratorChild
+                {
+                    m_weight = w, m_worldFromModelWeight = j == 0 ? 1 : 0,
+                    m_generator = new hkbClipGenerator { m_name = (first+j).ToString() }
+                }).ToList()
+            };
+        }
         foreach (var test in cases.EnumerateArray())
         {
             var controls = test.GetProperty("controls");
             var starts = test.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
+            var groups = test.TryGetProperty("groups", out var layout) ? layout.Deserialize<float[][]>() : null;
             MotionClip Resolve(hkbClipGenerator clip)
             {
                 int id = int.Parse(clip.m_name);
@@ -1742,7 +1758,7 @@ internal static class NativeComparison
             }
             var selector = new hkbManualSelectorGenerator
             {
-                m_name = "selector", m_generators = [Match(0, 2, controls), Match(2, 4, controls)],
+                m_name = "selector", m_generators = [Match(0, 2, controls, groups), Match(2, (groups?.Length ?? 6)-2, controls, groups)],
                 m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
                     m_bindings = [new() { m_bitIndex = -1, m_memberPath = "selectedGeneratorIndex" }] }
             };
@@ -2337,16 +2353,25 @@ internal static class NativeComparison
                 .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), BoneTransform.Identity)).ToArray() };
             List<MatchPoints> points = [];
             var starts = activation.TryGetProperty("starts", out var times) ? times.Deserialize<float[]>() : null;
+            var groups = activation.TryGetProperty("groups", out var layout) ? layout.Deserialize<float[][]>() : null;
+            List<MotionClip> motions = [];
             foreach (var first in activation.GetProperty("poses").EnumerateArray())
             {
-                var motion = new MotionClip("candidate", sourceRig, new()
+                motions.Add(new MotionClip("candidate", sourceRig, new()
                 {
                     Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = sourceRig.Count,
                     TrackToBone = Enumerable.Range(0, sourceRig.Count).Reverse().Select(i => (short)i).ToArray(),
                     Transforms = [.. first.EnumerateArray().Select(Read).Reverse(),
                         .. Enumerable.Repeat(BoneTransform.Identity, sourceRig.Count)]
-                }, loop: false, start: starts?[points.Count] ?? 0);
-                var mapped = mapper.Candidate(motion);
+                }, loop: false, start: starts?[motions.Count] ?? 0));
+            }
+            int offset = 0;
+            while (offset < motions.Count)
+            {
+                var weights = groups?[points.Count];
+                var mapped = weights is not { Length: > 0 } ? mapper.Candidate(motions[offset]) :
+                    mapper.Candidate(weights.Select((w, j) => (motions[offset+j], w)).ToArray());
+                offset += Math.Max(1, weights?.Length ?? 0);
                 Mapped("59575 candidate pose", activation.GetProperty("mapped")[points.Count], mapped);
                 points.Add(MatchPoints.Read(matcher, mapped.Select(t => t.Translation).ToArray()));
             }

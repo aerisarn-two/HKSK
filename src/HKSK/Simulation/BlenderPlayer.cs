@@ -176,6 +176,7 @@ public sealed class BlenderPlayer
         public hkbManualSelectorGenerator? Selector;
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
+        public bool CandidateGroup;
         public RagdollInput? Bodies;
         public MatchPoints[] Candidates = [];
         public MatchState? State => Matcher is { } m ? new(Name, Children[m.Current].Name, m.Current,
@@ -208,7 +209,7 @@ public sealed class BlenderPlayer
                     throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
                 return;
             }
-            if (Children.Length < (Matching != null ? 1 : 2) || master < -1 || master >= Children.Length ||
+            if (Children.Length < (Matching != null || CandidateGroup ? 1 : 2) || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
@@ -308,29 +309,50 @@ public sealed class BlenderPlayer
     {
         if (node.m_children.Count != candidates.Count)
             throw new NotSupportedException($"Expected one mapped candidate per unbound independent child on {node.m_name}.");
-        int leaf = 0;
-        var branch = MatchingBranch(node, -1, c => new Leaf(leaf++, resolve(c), null, 0));
+        int leaf = 0, group = -1;
+        var branch = MatchingBranch(node, -1, c => new Leaf(leaf++, resolve(c), null, 0), () => --group);
         branch.Matcher = new(node, up, candidates, world);
         return new(branch);
     }
 
-    private static Branch MatchingBranch(hkbPoseMatchingGenerator node, int index, Func<hkbClipGenerator, Leaf> resolve)
+    private static Branch MatchingBranch(hkbPoseMatchingGenerator node, int index,
+        Func<hkbClipGenerator, Leaf> resolve, Func<int> nextGroup)
     {
         if (node.m_flags != 0 || node.m_indexOfSyncMasterChild != -1 || node.m_subtractLastChild ||
             node.m_variableBindingSet?.m_bindings.Count > 0)
             throw new NotSupportedException($"Expected an unbound independent matcher on {node.m_name}.");
         var branch = new Branch(index, node.m_name, 0, -1, 0, 0, new(node.m_referencePoseWeightThreshold,
             0, [], node.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), null) { Matching = node };
-        branch.Children = node.m_children.Select(c =>
+        Leaf Clip(hkbGenerator? generator)
         {
-            if (c.m_generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
-                c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
-                throw new NotSupportedException($"Expected unbound clip children on {node.m_name}.");
+            if (generator is not hkbClipGenerator clip || clip.m_variableBindingSet?.m_bindings.Count > 0 ||
+                clip.m_mode is not (0 or 1))
+                throw new NotSupportedException($"Expected unbound ordinary clips on {node.m_name}.");
             var child = resolve(clip);
             if (child.Clip.Reference != null)
                 throw new NotSupportedException($"Expected no embedded motion on {clip.m_name}.");
+            return child;
+        }
+        Node Candidate(hkbGenerator? generator)
+        {
+            if (generator is not hkbBlenderGenerator b) return Clip(generator);
+            if (b.GetType() != typeof(hkbBlenderGenerator) || b.m_flags != 0 || b.m_indexOfSyncMasterChild != -1 ||
+                b.m_referencePoseWeightThreshold != 0 || b.m_subtractLastChild || b.m_variableBindingSet?.m_bindings.Count > 0 ||
+                b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights != null))
+                throw new NotSupportedException($"Expected a fixed independent candidate blender on {node.m_name}.");
+            return new Branch(nextGroup(), b.m_name, 0, -1, 0, 0, new(0, 0,
+                b.m_children.Select(c => c.m_weight).ToArray(), b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), null)
+            {
+                CandidateGroup = true, Children = b.m_children.Select(c => (Node)Clip(c.m_generator)).ToArray()
+            };
+        }
+        branch.Children = node.m_children.Select(c =>
+        {
+            if (c.m_variableBindingSet?.m_bindings.Count > 0 || c.m_boneWeights?.m_variableBindingSet?.m_bindings.Count > 0)
+                throw new NotSupportedException($"Expected unbound matcher children on {node.m_name}.");
+            var child = Candidate(c.m_generator);
             child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
-            return (Node)child;
+            return child;
         }).ToArray();
         return branch;
     }
@@ -387,10 +409,16 @@ public sealed class BlenderPlayer
             if (node is hkbPoseMatchingGenerator match)
             {
                 if (ragdoll == null) throw new NotSupportedException($"Supply ragdoll inputs for {match.m_name}.");
-                var matching = MatchingBranch(match, --group, c => (Leaf)Visit(c, null, 0));
+                var matching = MatchingBranch(match, --group, c => (Leaf)Visit(c, null, 0), () => --group);
                 matching.Bodies = ragdoll;
-                matching.Candidates = matching.Children.Cast<Leaf>().Select(c =>
-                    MatchPoints.Read(match, ragdoll.Mapper.Candidate(c.Clip).Select(t => t.Translation).ToArray())).ToArray();
+                matching.Candidates = matching.Children.Select(c =>
+                {
+                    var pose = c is Branch blend
+                        ? ragdoll.Mapper.Candidate(blend.Children.Cast<Leaf>().Select((leaf, i) =>
+                            (leaf.Clip, GeneratorBlend.Weight(blend.Inputs.Keys[i], false))).ToArray())
+                        : ragdoll.Mapper.Candidate(((Leaf)c).Clip);
+                    return MatchPoints.Read(match, pose.Select(t => t.Translation).ToArray());
+                }).ToArray();
                 return matching;
             }
             if (node is not hkbBlenderGenerator b)
@@ -710,11 +738,19 @@ public sealed class BlenderPlayer
                 if (b.Frozen)
                     foreach (int i in b.Slots)
                     {
-                        var child = (Leaf)b.Children[i];
+                        var child = b.Children[i];
                         child.Sync = GraphClock.Inactive;
                         if (i != matcher.Current || !matcher.ResetPending) continue;
-                        order.Add(new(BlenderAction.Seek, child.Index));
-                        child.Clock.SeekMatchStart();
+                        // B04CD7 -> ACDFE0 visits the selected subtree in
+                        // reverse record order, preserving elapsed times.
+                        void Reset(Leaf leaf)
+                        {
+                            order.Add(new(BlenderAction.Seek, leaf.Index));
+                            leaf.Clock.SeekMatchStart();
+                        }
+                        if (child is Leaf direct) Reset(direct);
+                        else if (child is Branch group)
+                            foreach (int slot in group.Slots.Reverse()) Reset((Leaf)group.Children[slot]);
                         matcher.ResetConsumed();
                     }
             }

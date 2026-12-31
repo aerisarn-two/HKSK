@@ -598,8 +598,9 @@ bone-to-body permutation. Supply the three world XYZ positions in one
 coordinate system and the pelvis linear velocity in physics units.
 The loader uses the character's model up and selects the forward mapper
 by the ragdoll instance's skeleton and animation bone names. This path
-requires unit character scale, simple or chain mappings and unbound direct clip
-children with fixed starts and no embedded motion. It replays externally
+requires unit character scale and simple or chain mappings. Each candidate
+can be a direct clip or a fixed independent blender of ordinary clips
+with fixed starts and no embedded motion. It replays externally
 supplied bodies; it does not integrate physics or apply controller events.
 Read `blender.nodes[].match` or `machine.matches` for the current clip,
 best candidate, delay, error, mode, pending reset and raw child weights.
@@ -613,11 +614,11 @@ Selector re-entry creates fresh matching state, even for an arm that was
 playing when it last deactivated. A cut replacing only the wrapper does
 not deactivate the selector. The matcher keeps the event it just received.
 
-`native_recovery.py` exercises AE 58510 with 36 selector schedules and
-the same 36 under a single-state machine, using actual matcher clones,
+`native_recovery.py` exercises AE 58510 with 48 selector schedules and
+the same 48 under a single-state machine, using actual matcher clones,
 temporary candidate graphs and synthetic rigid bodies. The comparison
-covers 3,744 snapshots, 4,372 active clocks, 4,296 updates, 260 seeks and
-1,264 event deliveries. An additional historical check used 81aw's six
+covers 4,992 snapshots, 6,524 active clocks, 6,424 updates, 380 seeks and
+1,620 event deliveries. An additional historical check used 81aw's six
 first poses, forward mapper, duration, trigger times and IDs. At 30 Hz
 with `GetUpStart` on step 10, each clip sent its first two events on row
 34 and `GetUpEnd` on row 72. In the selector case the step-15 event goes
@@ -679,16 +680,17 @@ the saved root, not a native comparison of the entire project.
 The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
 and forwards the incoming visitor weights to **each active leaf**, ignoring
-both its matching weight and `worldFromModelWeight`. The 4,372 playing
-entries agree exactly, including 628 two-leaf snapshots and zero world
+both its matching weight and `worldFromModelWeight`. An ordinary blender
+under a matcher still applies its own child weights. The 6,524 playing
+entries agree exactly, including 56 four-leaf snapshots and zero world
 weight controls. In the example, row 19 draws a 0.2667/0.7333 pose. Both
 pre-step entries in row 20 have weight 1. Neither clip has a movement block.
 
 Use `MachinePlayer.Collect(offset, poseWeight, motionWeight)` or
 `BlenderPlayer.Collect(cache, offset, poseWeight, motionWeight)` to replay
-an incoming parent contribution. Across all 96 schedules, the second
+an incoming parent contribution. Across all 120 schedules, the second
 native visit of each row used one of `(0,0)`, `(0,1)`, `(1,0)`, `(.1,.8)`
-or `(.75,.125)`. All 5,812 entries matched, including 1,168 with both inputs
+or `(.75,.125)`. All 7,964 entries matched, including 1,584 with both inputs
 zero. The visitor still emits them; the movement request ignores entries
 with zero movement weight.
 
@@ -698,8 +700,8 @@ a clip resolver, character up, one `MatchPoints` per child in ragdoll model
 space and the initial world-space body positions. `MatchPoints.Read` indexes
 the **ragdoll** skeleton, in root/other/another order. `StepMatching` takes
 the next sample, pelvis linear velocity in physics units and ordered event
-IDs. This API supports an isolated, independent root with unbound clip
-children, fixed starts and no embedded motion. It requires a live initial
+IDs. This API supports an isolated, independent root with the same child
+restrictions as machine replay. It requires a live initial
 pose. The lower-level `PoseMatcher.Update` accepts a null pose after activation
 to model driver loss: weights keep moving without a new search.
 
@@ -709,8 +711,9 @@ the delay expires. A different best starts at zero seconds; switching
 requires **more** than the interpolated delay and **at least** the minimum
 pelvis speed. The raw weights can sum to less than one during an interruption.
 `startPlayingEventId` stops searching; the first update still uses the
-previous frozen clocks. Returning to matching seeks only the selected
-clip to sync time zero and preserves elapsed time. `AE912E` adds the
+previous frozen clocks. Returning to matching seeks the selected candidate's
+active clips to sync time zero in reverse record order and preserves elapsed
+time. `AE912E` adds the
 stored start. An exact end start folds to the first key on activation
 (`AEB524`) but stays at the last key on this seek (`AE916A`).
 
@@ -738,14 +741,23 @@ offset, and `BED1AE` rebuilds the interior links without scaling their
 translations. The endpoint keeps its prior mapping. Both directions
 must have nonzero length and the destination end must descend from the start.
 
+For a fixed candidate blender, pass `(MotionClip, weight)` pairs to
+`Candidate`. `B045EC` generates one local pose for the entire candidate
+before mapping. `B232CC` → `AA8547` multiplies by the rounded reciprocal
+of total weight. The incoming matcher mask does not set the inner weights.
+Use flags zero, no master, zero reference threshold and distinct, unbound
+clips with no inner masks. This covers the single-arm layout in chaurus.
+Wolf also shares a face clip with a character-property bone mask; that
+layout remains unsupported.
+
 `native_mapper.py` compares all 96 mappers in `Skyrim - Animations.bsa`,
-including both directions for dragon and vampire brute, and 68 synthetic
-controls. The 4,254 source and 4,322 target transforms agree exactly.
+including both directions for dragon and vampire brute, and 98 synthetic
+controls. The 4,434 source and 4,532 target transforms agree exactly.
 It also executes `B04330` from
 entry through return with no prebuilt utility, including temporary graph
 creation, activation, real clip generation with reversed track bindings,
-deactivation, disposal, mapping and candidate insertion. Across 60 activations
-the 2,312 mapped transforms and 138 keys match exactly. The clips contain
+deactivation, disposal, mapping and candidate insertion. Across 90 activations
+the 2,942 mapped transforms and 228 keys match exactly. The clips contain
 two synthetic frames, using stock skeleton data for 48 of the activations.
 The output pass `ACDD80` normalizes the rotations **again** after clip
 sampling, even at time zero.

@@ -4,7 +4,7 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_blender import bind_reals
-from native_mapper import sample
+from native_mapper import candidate_groups, sample
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, OUTPUT
 from native_tree import selector_binding, selector_node
 
@@ -57,7 +57,7 @@ def handoff(tracks, graph, root, sm, table, state, bones, alarm, source_count, t
 
 
 def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None,
-           starts=None):
+           starts=None, groups=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -72,11 +72,15 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
         words, _ = bind_reals(put, graph, [root], [[0x58]], root+1024)
         selector_binding(put, root+1024, 0, 3)
         u.mem_write(other, bytes(u.mem_read(NODE, 240)))
+        if groups:
+            # Keep the new blenders outside both the selector and the matcher clones.
+            candidate_groups(native, arena, clips, groups)
         for i, matcher in enumerate((NODE, other)):
+            count = 2 if groups else 2+2*i
             put(matcher+40, "B", 1)
-            put(matcher+96, "QII", arena+8192+16*i, 2+2*i, 2+2*i)
+            put(matcher+96, "QII", arena+8192+16*i, count, count)
             put(matcher+176, "fff", 8 if i else 1, .2, .06 if i else .2)
-            for j in range(2+2*i):
+            for j in range(count):
                 desc, = read(arena+8192+16*i+8*j, "Q")
                 put(desc, "Q", native.base+0x19de0e8)  # B01269 hkbBlenderGeneratorChild
                 put(desc+40, "B", 1)
@@ -176,6 +180,9 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             clocks = []
             for j in range(count-2):
                 clip, = read(records+144*j+88, "Q")
+                if read(clip, "Q")[0] == native.base+0x19de110:
+                    continue
+                assert read(clip, "Q")[0] == native.base+0x19e3418
                 clocks.append([*read(clip+112, "h"), *read(clip+240, "ff")])
             matcher, = read(records+144*(count-2)+88, "Q")
             assert matcher not in (NODE, other) and read(matcher, "Q")[0] == native.base+0x19de8b0
@@ -241,6 +248,11 @@ def vectors(native):
                 rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls, starts=starts)
                 yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
                            starts=starts)
+                groups = [[], [1], [1, .5], [.25, 1]]
+                rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls,
+                              starts=starts, groups=groups)
+                yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
+                           starts=starts, groups=groups)
         # A cold replacement matcher loses the playing event on the cut.
         # Both event passes, changes of slot, moving targets and varied rates.
         alarm = (.5, .125, 0)[k%3]

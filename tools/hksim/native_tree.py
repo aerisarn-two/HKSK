@@ -11,7 +11,7 @@ from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 def blender_node(native, node, children, flags, world):
     put = native.movement.put
     n = len(children)
-    assert 2 <= n <= 3
+    assert 1 <= n <= 3
     put(node, "Q", native.base + 0x19de110)
     put(node + 0x28, "B", 1)
     put(node + 0x50, "ffhH", -1, 1, -1, flags)

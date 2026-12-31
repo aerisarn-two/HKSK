@@ -128,6 +128,45 @@ public sealed class PoseMatchingTests
     }
 
     [Fact]
+    public void MatcherScoresOneBlendedPoseAndSeeksItsLeavesInReverseOrder()
+    {
+        var rig = new Skeleton { Name = "test", Bones = Enumerable.Range(0, 3)
+            .Select(i => new Bone(i.ToString(), -1, BoneTransform.Identity)).ToArray() };
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            var p = clip.m_name == "overlay" ? B : A;
+            var pose = new[] { p.Root, p.Another, p.Other }.Select(t => BoneTransform.Identity with { Translation = t });
+            return new(clip.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1, Transforms = [.. pose, .. pose]
+            }, loop: false, start: clip.m_startTime);
+        }
+        var node = Node();
+        node.m_children[1].m_generator = new hkbBlenderGenerator
+        {
+            m_name = "mixture", m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "base" }, m_weight = .25f, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "overlay", m_startTime = .375f }, m_weight = .75f }
+            ]
+        };
+        static Vector3 Mix(Vector3 a, Vector3 b) => .25f * a + .75f * b;
+        var bodies = new RagdollInput(IdentityMapper(), Vector3.UnitZ, new(
+            new Dictionary<int, Vector3> { [0] = Mix(A.Root, B.Root), [1] = Mix(A.Another, B.Another),
+                [2] = Mix(A.Other, B.Other) }, new Dictionary<int, Vector3> { [0] = Vector3.Zero }));
+        var player = BlenderPlayer.FromGenerator(node, Variables.Of(), Resolve, bodies);
+        Assert.Equal("mixture", Assert.Single(player.Matches).Clip);
+        Assert.Equal(Mix(A.Root, B.Root), player.Current.Pose.Local[0].Translation);
+        player.StepEvents(.0625f, [13], int.Parse);
+        player.StepEvents(.0625f, [], int.Parse);
+        var reset = player.StepEvents(.0625f, [11], int.Parse);
+        Assert.Equal([2, 1], reset.Seeks.Select(s => s.Child));
+        Assert.Equal([0, .375], reset.Pose.Clocks.Select(s => s.Local));
+        Assert.Equal([.125f, .125f], reset.Elapsed);
+        Assert.Equal([.25f, 0f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+    }
+
+    [Fact]
     public void MatchingFreezesTheNextUpdateAndSeeksOnlyTheCurrentClipWithoutRewindingElapsed()
     {
         var node = Node();

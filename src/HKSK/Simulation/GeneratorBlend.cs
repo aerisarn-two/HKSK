@@ -80,7 +80,9 @@ public static class GeneratorBlend
         {
             if (total == 0) return reference;
             if (total < threshold) Add(reference, threshold - total);
-            return new(translation / total, Quaternion.Normalize(rotation), scale / total);
+            // B232CC -> AA8547 and B23333: multiply by the rounded reciprocal.
+            float inverse = 1 / total;
+            return new(translation * inverse, MotionClip.Unit(rotation), scale * inverse);
         }
     }
 

@@ -7,7 +7,7 @@ from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
 
 
 def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, chains=(), activation=None, schedule=None,
-           starts=None):
+           starts=None, groups=None):
     n, m = len(parents), len(target)
     assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
     assert len(pairs) <= 128 and len(missing) <= m and len(chains) <= 32
@@ -46,11 +46,32 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         # fixture. Keep pointer targets (indices, locks and pairs) outside
         # the character and context area.
         clone, poses, bones = activation
-        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts)
+        result["activation"] = activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts, groups)
     return result
 
 
-def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts):
+def candidate_groups(native, arena, clips, groups):
+    """Empty weights denote a direct clip; otherwise build a fixed independent group."""
+    from native_tree import blender_node
+    put = native.movement.put
+    first = 0
+    for i, weights in enumerate(groups):
+        node = clips[first]
+        if weights:
+            # Tail of this clip's 16 KiB block, after two 100-bone dense keys.
+            node = arena+0x4000*(i+1)+0x3010
+            blender_node(native, node, clips[first:first+len(weights)], 0, [1, 0, 0])
+            for j, weight in enumerate(weights):
+                desc = node+384+128*j
+                put(desc, "Q", native.base+0x19de0e8)
+                put(desc+40, "B", 1)
+                put(desc+64, "f", weight)
+        put(arena+8448+128*i+48, "Q", node)
+        first += len(weights) or 1
+    assert first == len(clips)
+
+
+def activate(native, tracks, clone, poses, bones, parents, target, reference, schedule, starts, groups):
     """Run the entire B04330, including temporary graph creation and disposal."""
     graph, arena = 0x131000, 0x9d0000
     n, m, count = len(parents), len(target), len(poses)
@@ -111,6 +132,11 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
             put(keys+48*j, "12f", *t)
             put(keys+48*(j+n), "12f", *IDENTITY)
 
+    if groups:
+        assert schedule is None
+        candidate_groups(native, arena, clips, groups)
+        count = len(groups)
+        put(NODE+104, "II", count, count)
     mapped = []
     def insert(u, addr, size, data):
         p = u.reg_read(x.UC_X86_REG_RDX)
@@ -138,7 +164,7 @@ def activate(native, tracks, clone, poses, bones, parents, target, reference, sc
     keys = [struct.unpack("<4f", u.mem_read(start+32*i, 16)) for i in range(count)]
     assert struct.unpack("<Q", u.mem_read(CHARACTER+88, 8))[0] == graph
     u.mem_unmap(arena, 0x20000)
-    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys, starts=starts)
+    return dict(clone=bool(clone), poses=poses, bones=bones, mapped=mapped, keys=keys, starts=starts, groups=groups)
 
 
 def unpack(data):
@@ -192,6 +218,12 @@ def vectors(native, archive):
             varied = sample(native, *args, activation=(keep, [pose]*len(starts), [0, 4, 1]), starts=starts)
             varied["getUp"] = []
             yield varied
+            for w in (0, .125, .33, .75, 1):
+                poses = [pose] + [pose, list(reversed(pose))]*2
+                blended = sample(native, *args, activation=(keep, poses, [0, 4, 1]),
+                                 starts=starts, groups=[[1], [1, w], [w, .75]])
+                blended["getUp"] = []
+                yield blended
     # Non-contiguous links, branching side bones and a shared end/start.
     # Deliberately leave some end slots in the reference pose.
     for i in range(48):
