@@ -249,8 +249,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             templates = [0x13bc00+256*i for i in range(4)]
             for template in templates:
                 put(template+0x5a, "B", direct.get("endMode", 0))
-            words, count = bind_reals(put, graph, templates, [[0x50]]*4, 0x13f300)
+            fields = direct.get("effectFields", [0x50])
+            words, count = bind_reals(put, graph, templates, [fields]*4, 0x13f300)
             hook = resolved_effects(native)
+            if 0x54 in fields:
+                bound_effect = "fraction"
         else:
             words, count = bind_reals(put, graph, clips, fields, 0x13f300)
         put(words, f"{count}f", *direct["initial"])
@@ -509,7 +512,11 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
             ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
             if bound_effect:
-                durations.append(struct.unpack("<f44xf", u.mem_read(effect + 0x50, 52)))
+                if bound_effect == "fraction":
+                    duration, fraction, remaining = struct.unpack("<ff40xf", u.mem_read(effect + 0x50, 52))
+                    durations.append((duration, remaining, fraction))
+                else:
+                    durations.append(struct.unpack("<f44xf", u.mem_read(effect + 0x50, 52)))
         row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
                updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
         if words or getattr(probe, "collect", False):
@@ -580,6 +587,59 @@ def deadline_vectors(native):
         yield graph_steps(native, [(0, 5), (.25, 25)], frames, [0, .125, .2, .3], loop=loop,
                           seconds=.75, mode=1, sync=shapes, flags=[2 if sync else 0]*4,
                           direct=dict(effect=True, start=False, endMode=end, initial=[.625]*4))
+
+
+def fraction_vectors(native):
+    """B1BF8D: independent seeks with bound effect or destination fields and wrapper chains."""
+    native.u.mem_map(0x924000, 4096)
+    for loop, dt, fraction, schedule in itertools.product(
+            (False, True), (1/30, .0625), (.25, .8125, 1), ((2, 14), (3, 5), (2, 2))):
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        events = [([1]*schedule.count(i), dt) for i in range(24)]
+        for fields in ([84], [80, 84], [84, 80], None):
+            def values(step):
+                result = []
+                for j in range(4):
+                    if fields:
+                        phase = fraction if step in schedule else .5 if step % 2 else 0
+                        result.extend(phase if field == 84 else .3125 for field in fields)
+                    else:
+                        result.extend(([.75, 1, 1.4, .45, 1.1][(step+j)%5], [.125, .375, 0, .25][(step//3+j)%4]))
+                return result
+            direct = dict(start=not fields, initial=values(-1))
+            if fields:
+                direct.update(effect=True, effectFields=fields)
+            frames = [(e, t, values(i)) for i, (e, t) in enumerate(events)]
+            yield graph_steps(native, [(0, 5), (.37, 18)], frames, [0, .125, .2, .3], loop=loop,
+                              seconds=.375, mode=1, sync=shapes, flags=[0]*4, direct=direct,
+                              fraction=0 if fields else fraction)
+        for depth in (1, 3):
+            spec = dict(alarm=.125, event=60, reverse=False, slot=2)
+            if depth > 1:
+                spec["depth"] = depth
+            yield graph_steps(native, [(0, 5), (.37, 18)], [(e, t, 0) for e, t in events],
+                              [0, .125, .2, .3], loop=loop, seconds=.375, mode=1, sync=shapes,
+                              flags=[0]*4, modifiers=spec, fraction=fraction)
+    native.u.mem_unmap(0x924000, 4096)
+
+
+def tree_fractions(native):
+    """Seek synchronized blender subtrees, skip inactive records and test flag 2 precedence."""
+    for layout, loop, dt, markers, schedule, sync in itertools.product(
+            range(4), (False, True), (1/30, .0625), (False, True), ((2,), (2, 4), (2, 2)), (False, True)):
+        if layout == 0 and sync:
+            continue
+        shapes = [(d, r, [(0, .125), (1, d*.675)] if markers else [])
+                  for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.5, 1.1))]
+        groups = [[1, -2], [2, 4]] if layout == 2 else [[1, 2]]
+        tree = dict(groups=groups, states=[0, -1, 3, 0], blendFlags=16 if layout == 0 else 17,
+                    initial=[.5]*len(groups))
+        if layout == 3:
+            tree.update(selectors=[True], initial=[0])
+        frames = [([1]*schedule.count(i), dt, [(i//4) % 2] if layout == 3 else
+                   [[.5, .25, 1, .75, .125][(j+i//3)%5] for j in range(len(groups))]) for i in range(20)]
+        yield graph_steps(native, [(0, 5), (.37, 18)], frames, [0, .125, .2, .3, .15], loop=loop,
+                          seconds=.375, mode=1, sync=shapes, flags=[2 if sync else 0]*4, tree=tree, fraction=.625)
 
 
 def dormant_vectors(native):

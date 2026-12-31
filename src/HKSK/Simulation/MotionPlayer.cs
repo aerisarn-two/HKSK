@@ -13,14 +13,21 @@ public enum TransitionEvents { Default, Both, IgnoreFrom, IgnoreTo }
 
 // Shared by the machine record and its motion layer, never by saved effect
 // templates or different activations of the same transition.
-internal sealed class EffectTiming(Variables variables, int index, float seconds, int endMode)
+internal sealed class EffectTiming(Variables variables, int index, int fractionIndex, float seconds, float fraction, int endMode)
 {
     public float Value { get; private set; } = seconds;
+    public float Fraction { get; private set; } = fraction;
     public float? Deadline { get; private set; }
     public bool UsesClock => endMode != 0;
 
     public void Copy()
     {
+        if (fractionIndex >= 0)
+        {
+            Fraction = variables.Real(fractionIndex);
+            if (!(Fraction >= 0 && Fraction <= 1))
+                throw new InvalidDataException($"Invalid bound destination start fraction: {Fraction}.");
+        }
         if (index < 0) return;
         float value = variables.Real(index);
         if (!float.IsFinite(value) || value < 0)
@@ -45,6 +52,7 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 {
     internal EffectTiming? Live { get; init; }
     internal float CurrentSeconds => Live?.Value ?? (float)Seconds;
+    internal float CurrentFraction => Live?.Fraction ?? (float)StartFraction;
     internal float Remaining(float age) => Live?.Deadline ?? CurrentSeconds - age;
 
     public static Fade FromEffect(hkbBlendingTransitionEffect effect) => FromMachine(effect, false);
@@ -218,6 +226,7 @@ public sealed class MotionPlayer
             return SeekClocks[^1];
         }
         public float Remaining;
+        public bool SeekOnEntry;
     }
 
     private readonly List<Layer> layers = [];
@@ -573,8 +582,6 @@ public sealed class MotionPlayer
             throw new NotSupportedException("Additive mixer transitions require native clocks.");
         if (!nativeClocks && fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
             throw new NotSupportedException("Sparse normal transitions require native clocks.");
-        if (inputs != null && fade is { StartFraction: not 0 })
-            throw new NotSupportedException("Bound destinations require a zero start fraction.");
         if (markers != null && fade?.Timing != Timing.Markers)
             throw new ArgumentException("Marker selection requires marker synchronization.");
         if (entry.HasValue && (fade?.Timing != Timing.Independent || !(entry >= 0 && entry <= destination.Duration)))
@@ -606,16 +613,9 @@ public sealed class MotionPlayer
             return;
         }
         var next = Create(destination, entry, inputs);
-        if (entry == null && fade.StartFraction != 0)
-        {
-            if (nativeClocks)
-            {
-                float seconds = GraphClock.From(destination, 0).Period * (float)fade.StartFraction;
-                Seeked?.Invoke(destination, seconds);
-                next.Seek(seconds);
-            }
-            else next.Time = destination.Duration * fade.StartFraction;
-        }
+        next.SeekOnEntry = entry == null && fade.Timing == Timing.Independent;
+        if (!nativeClocks && entry == null && fade.StartFraction != 0)
+            next.Time = destination.Duration * fade.StartFraction;
         next.Modifiers = modifiers;
         next.Fade = fade;
         next.TargetState = targetState;
@@ -635,9 +635,9 @@ public sealed class MotionPlayer
                 if (markers != null && Points(previous.Clip).Select(p => p.Name).Intersect(
                     Points(destination).Select(p => p.Name)).Count() != markers.Count)
                     throw new ArgumentException("Expected distinct markers present in both clips.");
-                if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) || fade.StartFraction != 0 ||
+                if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) ||
                     Math.Abs(previous.Rate) < .001 || Math.Abs(next.Rate) < .001)
-                    throw new NotSupportedException("Native sync requires absolute rates >= .001 and no start fraction.");
+                    throw new NotSupportedException("Native sync requires absolute rates >= .001.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
                 next.Sync = new(fade.Timing == Timing.Duration ? [] : markers);
@@ -665,6 +665,8 @@ public sealed class MotionPlayer
 
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers)
     {
+        if (fade != null && !(fade.StartFraction >= 0 && fade.StartFraction <= 1))
+            throw new NotSupportedException("Invalid nested destination start fraction.");
         if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) ||
             layers.Any(l => ReferenceEquals(l.Machine?.Saved, nested.Saved)) ||
             (nested.Player.DestinationModifiers is { } inner &&
@@ -675,7 +677,8 @@ public sealed class MotionPlayer
             Deactivate(layers.Count);
             layers.Clear();
         }
-        var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
+        var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
+            SeekOnEntry = fade?.Timing == Timing.Independent };
         if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
         Append(next);
     }
@@ -687,12 +690,16 @@ public sealed class MotionPlayer
             throw new NotSupportedException("Expected disjoint machines on the same rig.");
         if (tree.Machine is { } machine && layers.Any(l => ReferenceEquals(l.Machine?.Saved, machine.Saved)))
             throw new NotSupportedException("Expected distinct active child machines.");
-        if (fade != null && (fade.StartFraction != 0 ||
+        if (fade != null && (!(fade.StartFraction >= 0 && fade.StartFraction <= 1) ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
-            throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
-        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState, Modifiers = modifiers };
+            throw new NotSupportedException("Invalid blending effect for a blender destination.");
+        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
+            SeekOnEntry = fade?.Timing == Timing.Independent };
         var previous = layers.FindLast(l => l.Tree?.SavedRoot != null && ReferenceEquals(l.Tree.SavedRoot, tree.SavedRoot) &&
             l.Modifiers == modifiers);
+        var shared = SharedArms(tree);
+        if (fade is { Timing: Timing.Independent, StartFraction: not 0 } && (shared != null || tree.Machine != null))
+            throw new NotSupportedException("Destination fraction seeks require a disjoint tree without machine arms.");
         if (previous != null)
         {
             if (tree.SavedRoot is not hkbBlenderGenerator || fade is { Timing: not Timing.Independent } ||
@@ -703,7 +710,6 @@ public sealed class MotionPlayer
             foreach (var layer in layers)
                 if (layer == previous || layer.RepeatedBy == previous) layer.RepeatedBy = next;
         }
-        var shared = SharedArms(tree);
         if (previous != null && fade?.Reentry == Reentry.Reset)
         {
             tree.Reset(shared!, ActivationChanged);
@@ -727,9 +733,9 @@ public sealed class MotionPlayer
 
     private static void ConnectTree(Layer from, Layer to)
     {
-        if (to.Fade is not { Timing: Timing.Markers, StartFraction: 0 } ||
+        if (to.Fade is not { Timing: Timing.Markers } ||
             from.Tree?.Sync.Frequency == 0 || to.Tree?.Sync.Frequency == 0)
-            throw new NotSupportedException("Expected synchronized trees and no destination start fraction.");
+            throw new NotSupportedException("Expected synchronized trees.");
         if (from.Clips.Concat(to.Clips).Any(c => Math.Abs(c.Rate) < .001))
             throw new NotSupportedException("Expected leaves with absolute rates >= .001.");
         to.Sync = new();
@@ -951,6 +957,28 @@ public sealed class MotionPlayer
         }
     }
 
+    private void SeekDestination(Layer layer, GraphClock destination, float seek)
+    {
+        if (layer.Modifiers != null)
+            seek = layer.SeekThroughWrappers(destination with { Local = seek }).Local;
+        GraphClock published;
+        if (layer.Nested is { } nested)
+            published = nested.Player.SeekMachine(seek, Seeked);
+        else if (layer.Tree is { } tree)
+        {
+            tree.SeekFromEffect(seek, Seeked);
+            published = tree.Sync;
+        }
+        else
+        {
+            Seeked?.Invoke(layer.Clip, seek);
+            layer.Seek(seek);
+            return;
+        }
+        if (layer.SeekClocks is { } clocks) clocks[^1] = published;
+        else layer.Sync?.PublishDestination(published);
+    }
+
     // Rebuild and post-update both refresh sync info, children first.
     private void RefreshSync(ReadOnlySpan<float> steps)
     {
@@ -962,6 +990,15 @@ public sealed class MotionPlayer
             var layer = layers[i];
             if (layer.Sync == null)
             {
+                // B1C300 tests age on every rebuild. An independent seek
+                // uses the destination's published period, after input copies.
+                if (nativeClocks && layer.SeekOnEntry && layer.Age == 0 && layer.Fade!.CurrentFraction != 0)
+                {
+                    layer.SeekClocks = null;
+                    var target = layer.Published(null);
+                    if (target.Frequency != 0)
+                        SeekDestination(layer, target, target.Period * layer.Fade.CurrentFraction);
+                }
                 if (layer.Fade?.Live is { UsesClock: true } timing)
                     timing.Publish(SourceClock(layers[i - 1], null), layer.Age);
                 continue;
@@ -974,27 +1011,7 @@ public sealed class MotionPlayer
             if (layer.Age == 0)
             {
                 if (layer.Sync.Initialize(source, destination) is float seek)
-                {
-                    if (layer.Modifiers != null)
-                        seek = layer.SeekThroughWrappers(destination with { Local = seek }).Local;
-                    if (layer.Nested is { } nested)
-                    {
-                        var clock = nested.Player.SeekMachine(seek, Seeked);
-                        if (layer.SeekClocks is { } clocks) clocks[^1] = clock;
-                        else layer.Sync.PublishDestination(clock);
-                    }
-                    else if (layer.Tree is { } tree)
-                    {
-                        tree.SeekFromEffect(seek, Seeked);
-                        if (layer.SeekClocks is { } clocks) clocks[^1] = tree.Sync;
-                        else layer.Sync.PublishDestination(tree.Sync);
-                    }
-                    else
-                    {
-                        Seeked?.Invoke(layer.Clip, seek);
-                        layer.Seek(seek);
-                    }
-                }
+                    SeekDestination(layer, destination, seek);
                 layer.Fade!.Live?.Publish(layer.Sync.Parent, layer.Age);
                 continue;
             }

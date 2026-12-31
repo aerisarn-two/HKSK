@@ -383,6 +383,23 @@ the outgoing animation's remaining seconds gives a different result.
 These modes require `MachinePlayer` and distinct direct controls for
 clip-to-clip fades. The saved 1HM attack release uses mode 2.
 
+`MachinePlayer` also accepts a graph REAL `toGeneratorStartTimeFraction`
+in [0,1], alone or alongside `duration` in either order. The copied value
+can change on every update (`ActiveStartFractions`); the independent seek
+only runs at age zero (`B1C300`). Two events before the first update can
+seek the same destination twice. `B1BF8D` multiplies its **published period**
+by the fraction and calls `ACDFE0`; a zero fraction or inactive destination
+clock skips the seek. Flag 2 takes the synchronization path instead. The
+stock `weapChangeTransition` uses both bindings, but its destination crosses
+an `hkbBehaviorReferenceGenerator`. The fraction tests use native synthetic
+graphs with local destinations.
+
+`B1C26E` and `B1C2CA` test **both** published frequencies every time a
+synchronized effect rebuilds. If a nested destination now aliases an
+independent effect, its clock goes inactive and `B1BE90` clears the
+parent clock as well. The next update passes raw seconds through both
+levels. This differs from a blender omitting one inactive timing input.
+
 States can also own disjoint blender trees with independent or synchronized
 transitions. In the latter case the effect maps its seek to the destination
 tree clock, then through the active descendants. `MachineFrame.Seeks`

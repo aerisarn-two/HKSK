@@ -320,13 +320,19 @@ internal static class NativeComparison
             var flags = test.GetProperty("flags").Deserialize<ushort[]>();
             bool bound = test.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object;
             bool durationInput = bound && direct.TryGetProperty("effect", out _);
+            int[] effectFields = durationInput && direct.TryGetProperty("effectFields", out var fieldsIn)
+                ? fieldsIn.Deserialize<int[]>()! : [80];
             int endMode = durationInput && direct.TryGetProperty("endMode", out var end) ? end.GetInt32() : 0;
             hkbBlendingTransitionEffect? Effect(int i) => seconds == 0 ? null : new()
             {
                 m_variableBindingSet = !durationInput ? null : new()
                 {
                     m_indexOfBindingToEnable = -1,
-                    m_bindings = [new() { m_memberPath = "duration", m_variableIndex = i, m_bitIndex = -1 }]
+                    m_bindings = effectFields.Select((field, j) => new hkbVariableBindingSetBinding
+                    {
+                        m_memberPath = field == 80 ? "duration" : "toGeneratorStartTimeFraction",
+                        m_variableIndex = effectFields.Length * i + j, m_bitIndex = -1
+                    }).ToList()
                 },
                 m_endMode = (sbyte)endMode, m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
                 m_selfTransitionMode = test.GetProperty("reentry").GetSByte(),
@@ -881,6 +887,8 @@ internal static class NativeComparison
                         if (remaining != row[14][j][1].GetSingle())
                             throw new InvalidDataException($"Step {i} effect {j} mode {endMode} sync {sync}, frame {frame}: native {row}, managed remaining {remaining:R}.");
                         check($"B1C160 remaining {endMode}", remaining, row[14][j][1].GetSingle(), 0);
+                        if (effectFields.Contains(84))
+                            check("B1BF8D bound fraction", player.Runtime.ActiveStartFractions.ElementAt(j), row[14][j][2].GetSingle(), 0);
                     }
                 }
                 bool enter = entered.SequenceEqual(row[6].Deserialize<int[]>()!);
@@ -3840,7 +3848,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 410 : 388) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 411 : 389) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

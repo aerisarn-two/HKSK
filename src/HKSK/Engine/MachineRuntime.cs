@@ -82,6 +82,7 @@ public sealed class MachineRuntime
     public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
     public IEnumerable<float> ActiveAges => active.Select(p => p.Age);
     public IEnumerable<float> ActiveDurations => active.Select(p => p.Fade.CurrentSeconds);
+    public IEnumerable<float> ActiveStartFractions => active.Select(p => p.Fade.CurrentFraction);
     public IEnumerable<float> ActiveRemaining => active.Select(p => p.Fade.Remaining(p.Age));
     internal Fade? StartedFade => active.LastOrDefault()?.Fade;
     public bool TryDequeue(out int eventId) => notifications.TryDequeue(out eventId);
@@ -184,13 +185,16 @@ public sealed class MachineRuntime
                 throw new NotSupportedException($"Expected a blending effect: {edge.m_transition.m_name}");
             if (edge.m_transition?.m_variableBindingSet is { m_bindings.Count: > 0 } set)
             {
-                var b = set.m_bindings[0];
-                if (set.m_bindings.Count != 1 || set.m_indexOfBindingToEnable != -1 ||
-                    b.m_memberPath != "duration" || b.m_bitIndex != -1 ||
-                    b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
-                    (uint)b.m_variableIndex >= variables.Count ||
-                    variables.TypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL)
-                    throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
+                HashSet<string> fields = [];
+                foreach (var b in set.m_bindings)
+                {
+                    if (set.m_indexOfBindingToEnable != -1 || !fields.Add(b.m_memberPath) ||
+                        !(b.m_memberPath == "duration" || graphClocks && b.m_memberPath == "toGeneratorStartTimeFraction") ||
+                        b.m_bitIndex != -1 || b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
+                        (uint)b.m_variableIndex >= variables.Count ||
+                        variables.TypeOf(b.m_variableIndex) != VariableType.VARIABLE_TYPE_REAL)
+                        throw new NotSupportedException($"Unsupported effect binding: {b.m_memberPath}");
+                }
             }
             if (edge.m_transition is hkbBlendingTransitionEffect blend &&
                 Fade.FromMachine(blend, graphClocks).Timing != Timing.Independent && !graphClocks)
@@ -324,12 +328,14 @@ public sealed class MachineRuntime
             }
             var effect = (hkbBlendingTransitionEffect)e.m_transition;
             var fade = Fade.FromMachine(effect, true);
-            int index = effect.m_variableBindingSet?.m_bindings.FirstOrDefault()?.m_variableIndex ?? -1;
-            if (index >= 0 || effect.m_endMode != 0)
+            if (effect.m_variableBindingSet is { m_bindings.Count: > 0 } || effect.m_endMode != 0)
             {
-                var input = new EffectTiming(variables, index, effect.m_duration, effect.m_endMode);
+                int Index(string field) => effect.m_variableBindingSet?.m_bindings
+                    .FirstOrDefault(b => b.m_memberPath == field)?.m_variableIndex ?? -1;
+                var input = new EffectTiming(variables, Index("duration"), Index("toGeneratorStartTimeFraction"),
+                    effect.m_duration, effect.m_toGeneratorStartTimeFraction, effect.m_endMode);
                 input.Copy();
-                fade = fade with { Seconds = input.Value, Live = input };
+                fade = fade with { Seconds = input.Value, StartFraction = input.Fraction, Live = input };
             }
             active.Add(new(e, candidate.Returning, Current.m_stateId, fade));
         }

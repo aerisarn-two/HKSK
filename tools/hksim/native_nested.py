@@ -232,7 +232,7 @@ def install(native, graph, states, spec):
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None):
+             grand=None, sibling=None, fraction=0):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
@@ -245,10 +245,22 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
         starts.append(.3)
     return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
-                       starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec)
+                       starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec, fraction=fraction)
+
+
+def fraction_vectors(native):
+    """ACDFE0 through aliased machine records, including independent interruptions."""
+    for target, dt, markers, wrapped, outer, inner, route in itertools.product(
+            (22, 32), (1/30, .1), (0, 2), (False, True), (False, True), (False, True), range(3)):
+        wait = [[]] * (int(.25/dt) + 2)
+        sequence = ([[1], *wait, [2], *wait, [4]], [[1], [2], [4]], [[1, 2], [4]])[route]
+        wrapper = dict(slot=0, alarm=0, event=4, latch=True, reverse=False) if wrapped else None
+        yield scenario(native, target, -1, 4, .25, 1, dt, [[], *sequence, *wait], True,
+                       wrapper=wrapper, markers=markers, outer_sync=outer, inner_sync=inner, fraction=.625)
 
 
 def vectors(native):
+    yield from fraction_vectors(native)
     yield from sibling_machines(native)
     yield from sibling_arms(native)
     yield from wrapped_arms(native)

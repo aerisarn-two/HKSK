@@ -101,7 +101,7 @@ internal sealed class NestedMachine
     {
         var pending = this.pending!;
         var fade = Runtime.StartedFade;
-        if (Runtime.Current.m_stateId != pending.m_toStateId || fade is { StartFraction: not 0 })
+        if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
         var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);
         int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?

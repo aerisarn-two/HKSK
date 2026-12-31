@@ -269,12 +269,9 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
         var generator = ActiveGenerators.Unwrap(state.m_generator);
-        if (player.HasMachines || generator is hkbStateMachine)
-        {
-            if (fade is { StartFraction: not 0 } ||
-                (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
-                throw new NotSupportedException("Nested machines require immediate state changes and no start fraction.");
-        }
+        if ((player.HasMachines || generator is hkbStateMachine) &&
+            (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
+            throw new NotSupportedException("Nested machines require immediate state changes.");
         if (generator is hkbStateMachine nested)
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
@@ -311,8 +308,6 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Cannot share a live wrapped clip.");
         if ((!same || player.ActiveTransitions > 0) && player.IsActive(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
-        if (state.m_generator is hkbModifierGenerator && fade is { StartFraction: not 0 })
-            throw new NotSupportedException("Wrapped destinations require a zero start fraction.");
         // AF133C publishes new outputs before B2A240 clears retiring branches.
         var modifiers = Activate(state.m_generator);
         // B1BB97 copies the child's sync record. Blend re-entry resets the

@@ -7,11 +7,17 @@ internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
     public GraphClock Parent { get; private set; }
     public IReadOnlyCollection<string>? Markers => markers;
 
+    // B1C26E/B1C2CA require both clocks on every rebuild. In particular,
+    // a child machine may now alias an independent, zero-frequency effect.
+    private GraphClock Blend(float weight, GraphClock? previous) =>
+        left.Frequency == 0 || right.Frequency == 0 ? GraphClock.Inactive :
+        GraphClock.Blend([left, right], [1 - weight, weight], previous);
+
     public float? Initialize(GraphClock source, GraphClock destination)
     {
         left = source;
         right = destination;
-        Parent = GraphClock.Blend([left, right], [1, 0], null);
+        Parent = Blend(0, null);
         if (Parent.Frequency == 0) return null; // B1BE90: no destination seek
         // 59960 -> 60047 -> 58357: seek on an age-zero rebuild.
         right = right with { Local = Parent.MapTo(right) };
@@ -39,6 +45,6 @@ internal sealed class SyncPair(IReadOnlyCollection<string>? markers = null)
         right = destination;
         float total = age + remaining;
         float w = total == 0 ? 0 : Math.Min(age / total, 1);
-        Parent = GraphClock.Blend([left, right], [1 - w, w], Parent.Advanced(step));
+        Parent = Blend(w, Parent.Advanced(step));
     }
 }

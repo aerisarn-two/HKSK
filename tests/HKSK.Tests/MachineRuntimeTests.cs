@@ -78,6 +78,37 @@ public sealed class MachineRuntimeTests
         Assert.Equal(.75f, effect.m_duration);
     }
 
+    [Fact]
+    public void DestinationFractionIsCopiedLiveButSeeksOnlyAtAgeZero()
+    {
+        var effect = new hkbBlendingTransitionEffect
+        {
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [
+                    new() { m_memberPath = "toGeneratorStartTimeFraction", m_variableIndex = 0, m_bitIndex = -1 },
+                    new() { m_memberPath = "duration", m_variableIndex = 1, m_bitIndex = -1 }]
+            }
+        };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_transition = effect });
+        graph.m_states[1].m_transitions = new() { m_transitions =
+            [new Edge { m_eventId = 2, m_toStateId = 2, m_transition = effect }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("fraction", .25f), ("blend", .5f));
+        var player = new MachinePlayer(graph, words, g => new(graph.m_states.Single(s => s.m_generator == g).m_stateId.ToString(),
+            rig, new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }, rate: 2), int.Parse);
+        var first = player.Step(.0625f, [1, 2]);
+        Assert.Equal([new ClipSeek("1", .125f), new ClipSeek("1", .125f), new ClipSeek("2", .125f)], first.Seeks);
+        words.Set(0, .875f);
+        var second = player.Step(.0625f, []);
+        Assert.Empty(second.Seeks);
+        Assert.Equal([.875f, .875f], player.Runtime.ActiveStartFractions);
+        Assert.Equal(.5f, player.ActiveClocks.Single(c => c.Clip == "2").Local);
+        Assert.Equal(0, effect.m_toGeneratorStartTimeFraction);
+    }
+
     [Theory]
     [InlineData(1, .125f, .1875f)]
     [InlineData(2, .125f, .0625f)]

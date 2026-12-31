@@ -78,7 +78,8 @@ step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
 state on entry. Use direct clips or [live blender and selector trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
-children. Use zero destination start fraction. A cut
+children. Use zero destination start fraction for shared trees or
+trees with machine arms. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
 Synchronized effects require synchronized tree roots with leaf rates of magnitude at least .001.
@@ -89,8 +90,12 @@ report creation. `machine.destinationElapsed` is null for a tree.
 Direct state clips accept graph REAL `playbackSpeed` (magnitude at least .001)
 and `startTime` (within the clip). The initial values are copied at
 activation. Updating `startTime` moves the synchronization origin without
-restarting the clip. Bound destinations require zero start fraction and
-distinct generators for fades.
+restarting the clip. Use distinct generators for fades to bound clips.
+Independent fades can seek the destination with a fixed or graph REAL
+`toGeneratorStartTimeFraction` in [0,1]. `machine.startFractions` reports
+current inputs; `machine.seeks` records actual seeks. Changing the input
+after the fade has advanced does not scrub the clip. A zero-frequency
+destination ignores the fraction. Synchronization overrides it.
 
 Machine clips and tree leaves also accept mode 2, with a
 stored or graph REAL `userControlledTimeFraction`. Activate in [0,1];
@@ -151,8 +156,8 @@ A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with
 their own modifier chains. A fade can keep both child machines active.
-Use distinct active machines, immediate state changes and
-zero destination start fraction. Child transitions must start on dispatch.
+Use distinct active machines and immediate state changes.
+Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires rate magnitudes of at least .001.
 
@@ -266,7 +271,7 @@ Use a timer, `BSIsActiveModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, `hkbDampingModifier`, `hkbTwistModifier`, `BSLookAtModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
-or a list of these, with zero destination start fraction. Use distinct nodes
+or a list of these. Use distinct nodes
 across active branches except for fixed-enabled `BSIsActiveModifier` nodes
 directly owned by wrappers, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
@@ -537,7 +542,7 @@ fixed playback and agent traces. It supports independent single/loop/ping-pong c
 distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Set `nativeClocks:true`
 for synchronized fades between distinct single-play, looping or ping-pong generators at fixed
-rates, without a destination start fraction. Interrupted fades may mix
+rates. Synchronization takes precedence over a start fraction. Interrupted fades may mix
 independent and synchronized effects. `Duration` removes all markers.
 `Markers` follows the first active child's shared IDs in order, including
 repeats. A continuous two-child
@@ -1146,6 +1151,8 @@ also require Python `lz4`. No game code is shipped.
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |
 | `B1B81D`, `B1BB97`, `B00220` | 336 shared-generator graph scenarios, 7,584 elapsed clocks and 2,142 echo records exact. All four re-entry modes, single/loop playback, both event passes, flags 0/2 and three event modes. |
 | 59947 `B1B750`, 59950 `B1B7F0`, `B1BFA6` → 58357 `ACDFE0` → 59259 `AE90A0` | 93 graph cases with independent effects, up to three concurrent transitions, event masks, interruptions, retirement and positive destination start fractions. |
+| `B1BF8D`, `B1C300` | 216 schedules with effect bindings, bound destinations or one/three wrappers. 5,184 exact steps, 1,506 copied fractions, 504 seeks and 8,808 clip updates. 168 tree schedules add 3,360 steps, 944 seeks and 7,573 clip updates across independent and synchronized blenders, nested groups and selectors. |
+| `B1C26E`, `B1C2CA`, `B1BE90` | 192 nested-machine schedules with a nonzero fraction and all four independent/synchronized combinations. 2,784 exact steps, 9,134 deliveries, 5,974 clip updates, 3,190 effect updates and 608 seeks. |
 | 58383 `AD0EA0` → 58544 `ADC520` → 58546 `ADC8D0` | 36,348 clip and 11,036 effect deltas exact at update entry. 136 single synchronized fades, 135 synchronized interruption schedules, 108 mixed schedules and 96 capacity cases, up to three concurrent effects. |
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders, 180 distinct transition stacks of depth 1–3 and 16 shared effects. Peak pose/movement weight error 5.97e−8 over 556 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
