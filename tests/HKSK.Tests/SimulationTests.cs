@@ -1,5 +1,7 @@
 using System.Numerics;
+using HKFBX.Hkx;
 using HKFBX.Model;
+using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
 using Xunit;
@@ -24,6 +26,22 @@ public sealed class SimulationTests
             FrameDuration = duration / (keys.Length - 1), Transforms = keys,
             RootMotion = motion ?? RootMotion.None
         }, points: points, cues: cues);
+    }
+
+    [CorpusFact]
+    public void Draugr2GSIdleFillsTheLastBoneAfterCharacterScaling()
+    {
+        var skeleton = HkxAnimationFile.ReadSkeleton(Corpus.Path_("actors", "draugr", "character assets", "skeleton.hkx"));
+        var path = Corpus.Path_("actors", "draugr", "animations", "2gsidle.hkx");
+        UncompressedAnimation.Read(path, out _, out _, out var binding);
+        var clip = MotionClip.FromSpline("2GS_Idle", skeleton, binding!, fillMissing: true).WithPlayback(.15, .8, []);
+        Assert.Equal(83, clip.Spline!.TrackCount);
+        var pose = clip.Generate(.15, BoneTransform.Identity, BoneTransform.Identity, .75f);
+        Assert.True(pose.Has(83));
+        Assert.Equal(skeleton.Bones[83].ReferencePose, pose.Local[83]);
+        Assert.Equal(new Vector3(.75f), pose.Local[0].Scale);
+        var frame = new MotionPlayer(clip, nativeClocks: true).Step(.1);
+        Assert.Equal(skeleton.Bones[83].ReferencePose, frame.Local[83]);
     }
 
     [Fact]

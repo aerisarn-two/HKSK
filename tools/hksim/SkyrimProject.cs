@@ -237,7 +237,7 @@ internal sealed class SkyrimProject
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
         bool supportedMode = g.m_mode is 0 or 1 || liveInputs && g.m_mode == 2;
         bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
-        if (!supportedMode || (g.m_flags & ~16) != 0 || g.m_enforcedDuration != 0 ||
+        if (!supportedMode || (g.m_flags & ~(8 | 16)) != 0 || g.m_enforcedDuration != 0 ||
             cropped && (!liveInputs || g.m_mode != 0 || g.m_variableBindingSet?.m_bindings.Count > 0))
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
@@ -280,7 +280,7 @@ internal sealed class SkyrimProject
         var markers = points.OrderBy(p => p.Time);
         var clip = spline != null
             ? MotionClip.FromSpline(name, Rig, spline, g.m_mode == 1, start, speed, markers, cues,
-                cache, reference, movement.ToFbx())
+                cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0)
             : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
                 start, speed, markers, cues, cache, reference);
         return cropped ? clip.WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime) : clip;

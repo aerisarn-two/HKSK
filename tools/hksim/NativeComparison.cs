@@ -1571,15 +1571,41 @@ internal static class NativeComparison
         }
     }
 
+    private static Skeleton AnimationRig(hkaSkeleton source) =>
+        new() { Name = source.m_name, Bones = source.m_referencePose.Select((t, i) =>
+            new Bone(source.m_bones[i].m_name, source.m_parentIndices[i], new BoneTransform(
+                new(t.M11, t.M12, t.M13), new(t.M21, t.M22, t.M23, t.M24), new(t.M31, t.M32, t.M33)))).ToArray() };
+
+    private static int FilledClip(JsonElement data)
+    {
+        HavokFile File(int index) => HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(data[index].GetBytesFromBase64()));
+        var rig = AnimationRig(File(2).All<hkaSkeleton>().Single(s => s.m_bones.Count == data[4].GetInt32()));
+        var clip = MotionClip.FromSpline(data[1].GetString()!, rig, File(3).All<hkaAnimationBinding>().Single(),
+            fillMissing: true);
+        int count = 0;
+        foreach (var row in data[5].EnumerateArray())
+        {
+            var pose = clip.Generate(row[0].GetSingle(), BoneTransform.Identity, BoneTransform.Identity, row[1].GetSingle());
+            var raw = row[2].GetBytesFromBase64();
+            if (raw.Length != rig.Count*48) throw new InvalidDataException("Invalid filled pose.");
+            for (int i = 0; i < rig.Count; i++)
+            {
+                float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
+                var want = new BoneTransform(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
+                if (!pose.Has(i) || pose.Local[i] != want)
+                    throw new InvalidDataException($"{clip.Name}@{row[0]} bone {i}: {pose.Local[i]} vs {want}");
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static void Wolf(JsonElement data)
     {
         var files = data[1].EnumerateArray().Select(raw =>
             HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
         var mapping = files[3].All<hkaSkeletonMapper>().Single(m => m.m_mapping.m_skeletonA!.m_bones.Count == 50).m_mapping;
-        var source = mapping.m_skeletonA!;
-        var rig = new Skeleton { Name = source.m_name, Bones = source.m_referencePose.Select((t, i) =>
-            new Bone(source.m_bones[i].m_name, source.m_parentIndices[i], new BoneTransform(
-                new(t.M11, t.M12, t.M13), new(t.M21, t.M22, t.M23, t.M24), new(t.M31, t.M32, t.M33)))).ToArray() };
+        var rig = AnimationRig(mapping.m_skeletonA!);
         var clips = files.Take(3).Select((file, i) =>
         {
             var binding = file.All<hkaAnimationBinding>().Single();
@@ -1750,11 +1776,16 @@ internal static class NativeComparison
     public static int Splines()
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
-        int wolf = 0, rejected = 0;
+        int wolf = 0, rejected = 0, filled = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "fill")
+            {
+                filled += FilledClip(row);
+                continue;
+            }
             if (row[0].GetString() == "wolf")
             {
                 Wolf(row);
@@ -1814,8 +1845,9 @@ internal static class NativeComparison
         }
         Console.WriteLine($"C4CA00 splines: {files} files, {samples} samples, {transforms} transforms, " +
             $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files, {rejected} rejected poses.");
-        return (files, samples, transforms, scalars, nonfinite, affected, wolf) ==
-            (6126, 19894, 1550171, 34787, 1866, 59, 1) ? 0 : 1;
+        Console.WriteLine($"59257 flag 8: {filled} exact local transforms.");
+        return (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled) ==
+            (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266) ? 0 : 1;
     }
 
     public static int Bank(string directory)

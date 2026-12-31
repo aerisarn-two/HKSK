@@ -22,7 +22,7 @@ class Tracks:
         self.native = native
         self.u = native.u
         self.count = len(reference)
-        assert 0 < self.count <= 50
+        assert 0 < self.count <= 86
         self.u.mem_write(NODE, bytes(0xb000))
         self.put(CONTEXT, "Q", CHARACTER)
         self.put(CHARACTER + 0x50, "Q", CHARACTER + 0x100)
@@ -119,6 +119,7 @@ class Tracks:
 
     def output(self, address, values=None, additive=False):
         n = self.count
+        assert n <= 50 or (n <= 86 and address == 0x13b000 and values is None)
         p = address + 16
         self.put(address, "QQ", p, 0)
         self.put(p, "II", 160 + n*48 + 16, 3)
@@ -245,7 +246,7 @@ class Tracks:
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
                     reference=reference, scale=scale, fractions=fractions)
 
-    def bound_clip(self, binding, time):
+    def bound_clip(self, binding, time, output=OUTPUT):
         self.put(0x138088, "Q", 0x138200)
         self.put(0x1380b0, "12f", *IDENTITY)
         self.put(0x1380f0, "f", time)
@@ -253,7 +254,7 @@ class Tracks:
         self.put(CHARACTER+0x22, "h", -1)
         self.put(CHARACTER+0x140, "Q", 0x138800)
         self.put(0x1388a8, "f", 1)
-        self.output(OUTPUT)
+        self.output(output)
 
     def reentry(self, loop, start, rate, at, modes, dt, keys=None, binding=None):
         clip, control, effect = 0x138000, 0x138200, NODE + 16

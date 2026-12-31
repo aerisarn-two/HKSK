@@ -10,26 +10,68 @@ from native_tracks import Tracks, IDENTITY, CONTEXT, OUTPUT
 from reference_audit import inspect, members, payload
 
 
+def relocate(native, raw, data):
+    start, objects, links = inspect(raw)
+    anim, = (i for i, t in objects.items() if t == "hkaSplineCompressedAnimation")
+    binding, = (i for i, t in objects.items() if t == "hkaAnimationBinding")
+    body = bytearray(raw[start:])
+    struct.pack_into("<Q", body, anim, native.base + 0x1a0bb88)
+    for field in (88, 104, 152):
+        struct.pack_into("<Q", body, anim+field, data + links[anim+field])
+    struct.pack_into("<Q", body, binding+24, data+anim)
+    if binding+32 in links:
+        struct.pack_into("<Q", body, binding+32, data+links[binding+32])
+    assert len(body) < 0x10000
+    native.u.mem_write(data, bytes(body))
+    return data+binding
+
+
+def fill(native, assets, stream):
+    """AE8BCA flag 8: normal reference bones vs additive identity."""
+    for key, names, n in (("draugr", ("mtidle", "2hmidle", "2gsidle"), 84),
+                          ("riekling", ("lip_dst", "lip_th"), 86),
+                          ("rig", ("wolf_face_offset",), 50)):
+        rig = assets[key]
+        start, objects, links = inspect(rig)
+        skel, = (i for i, t in objects.items() if t == "hkaSkeleton" and
+                 struct.unpack_from("<I", rig, start+i+64)[0] == n)
+        ref = list(struct.iter_unpack("<12f", rig[start+links[skel+56]:][:48*n]))
+        for name in names:
+            raw = assets[name]
+            binding = relocate(native, raw, 0x1010000)
+            anim, = struct.unpack("<Q", native.u.mem_read(binding+24, 8))
+            duration, tracks = struct.unpack("<fI", native.u.mem_read(anim+20, 8))
+            rows = []
+            for i in range(9):
+                time = f32(duration*i/8)
+                for flags in (0, 8):
+                    # The normal 0x137000 output would overlap the clip at 0x138000.
+                    output = 0x13b000
+                    f = Tracks(native, ref)
+                    f.bound_clip(binding, time, output)
+                    f.put(0x138073, "B", flags)
+                    scale = (1, .75, 1.25)[i%3]
+                    f.put(0x1388a8, "f", scale)
+                    native.offset(0)
+                    native.call(0xae87d0, 0x138000, CONTEXT, 0, output, limit=300000)
+                    local = output+176
+                    bits = int.from_bytes(native.u.mem_read(local+48*n, 16), "little") & ((1 << (n+1))-1)
+                    if flags or tracks == n:
+                        assert bits == (1 << (n+1))-1
+                    else:
+                        assert not bits >> n and bits.bit_count() == tracks
+                    if flags:
+                        rows.append([time, scale, base64.b64encode(native.u.mem_read(local, 48*n)).decode()])
+            stream.write(json.dumps(["fill", name, base64.b64encode(rig).decode(),
+                                     base64.b64encode(raw).decode(), n, rows]).encode()+b"\n")
+
+
 def wolf(native, assets, stream):
     """Two normal recovery clips and a shared, sparsely bound additive clip."""
     data = 0x1010000
     names = ("getupleft", "getupright", "wolf_face_offset")
     files = [assets[name] for name in names]
-    def relocate(raw, data):
-        start, objects, links = inspect(raw)
-        anim, = (i for i, t in objects.items() if t == "hkaSplineCompressedAnimation")
-        binding, = (i for i, t in objects.items() if t == "hkaAnimationBinding")
-        body = bytearray(raw[start:])
-        struct.pack_into("<Q", body, anim, native.base + 0x1a0bb88)
-        for field in (88, 104, 152):
-            struct.pack_into("<Q", body, anim+field, data + links[anim+field])
-        struct.pack_into("<Q", body, binding+24, data+anim)
-        if binding+32 in links:
-            struct.pack_into("<Q", body, binding+32, data+links[binding+32])
-        assert len(body) < 0x10000
-        native.u.mem_write(data, bytes(body))
-        return data+binding
-    bindings = [relocate(raw, data+0x10000*i) for i, raw in enumerate(files)]
+    bindings = [relocate(native, raw, data+0x10000*i) for i, raw in enumerate(files)]
     def generate(binding, time):
         f = Tracks(native, [IDENTITY]*50)
         f.bound_clip(binding, time)
@@ -126,6 +168,14 @@ def samples(native, archive, stream):
                 if not name.endswith(".hkx"):
                     continue
                 raw = payload(source, *entry)
+                if name == "meshes/actors/draugr/character assets/skeleton.hkx":
+                    assets["draugr"] = raw
+                if name == "meshes/actors/dlc02/riekling/character assets/skeleton.hkx":
+                    assets["riekling"] = raw
+                folder, _, filename = name.rpartition("/")
+                if (folder == "meshes/actors/draugr/animations" and filename[:-4] in ("mtidle", "2hmidle", "2gsidle") or
+                        folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("lip_dst", "lip_th")):
+                    assets[filename[:-4]] = raw
                 if name.startswith("meshes/actors/canine/animations/"):
                     assets[name.split("/")[-1][:-4]] = raw
                 if name == "meshes/actors/canine/character assets wolf/skeleton.hkx":
@@ -168,6 +218,7 @@ def samples(native, archive, stream):
                     stream.write(json.dumps([name, base64.b64encode(raw).decode(), rows]).encode()+b"\n")
                     count += 1
         assert count == 6126, count
+        fill(native, assets, stream)
         wolf(native, assets, stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)

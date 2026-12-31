@@ -12,7 +12,7 @@ public sealed class MotionClip
 {
     private sealed record Asset(SampledAnimation? Dense, RootMotion Root, SplineSampler? Spline = null,
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
-        float CropStart = 0, float CropEnd = 0);
+        float CropStart = 0, float CropEnd = 0, bool FillMissing = false);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -45,11 +45,12 @@ public sealed class MotionClip
             loop, start, rate, points, cues, cache, reference) { }
 
     /// <summary>Sample a Skyrim spline binding directly. A sparse additive binding
-    /// needs a normal base in a blender before it can produce a complete pose.</summary>
+    /// needs a normal base in a blender before it can produce a complete pose.
+    /// Clip flag 8 fills absent tracks from the rig (identity for additive deltas).</summary>
     public static MotionClip FromSpline(string name, Skeleton rig, hkaAnimationBinding binding,
         bool loop = true, double start = 0, double rate = 1, IEnumerable<SyncPoint>? points = null,
         IEnumerable<Cue>? cues = null, CacheSampler? cache = null, AnimatedReference? reference = null,
-        RootMotion? rootMotion = null)
+        RootMotion? rootMotion = null, bool fillMissing = false)
     {
         if (binding.m_animation is not hkaSplineCompressedAnimation animation || binding.m_blendHint is not (0 or 1))
             throw new NotSupportedException($"Expected a normal or additive spline binding on {name}.");
@@ -58,7 +59,8 @@ public sealed class MotionClip
         var root = rootMotion ?? RootMotion.None;
         var annotations = UncompressedAnimation.Annotations(animation);
         return new(name, rig, new Asset(null, root, sampler, map, binding.m_blendHint == 1,
-            new(() => sampler.Grid(map, annotations, root))), loop, start, rate, points, cues, cache, reference);
+            new(() => sampler.Grid(map, annotations, root)), FillMissing: fillMissing),
+            loop, start, rate, points, cues, cache, reference);
     }
 
     public MotionClip WithPlayback(double start, double rate, IEnumerable<SyncPoint> points) =>
@@ -96,7 +98,7 @@ public sealed class MotionClip
         if (Spline is { } spline)
         {
             var map = asset.Mapping!;
-            if (spline.TrackCount > rig.Count || (!Additive && spline.TrackCount != rig.Count) ||
+            if (spline.TrackCount > rig.Count || (!Additive && !asset.FillMissing && spline.TrackCount != rig.Count) ||
                 (map.Length > 0 && map.Length != spline.TrackCount) ||
                 map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Length)
                 throw new InvalidDataException($"Invalid spline track binding in {name}.");
@@ -140,6 +142,13 @@ public sealed class MotionClip
                     throw new InvalidDataException($"Invalid spline transform in {Name} at {local}, track {i}.");
                 pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
             }
+            if (asset.FillMissing && valid != null)
+                for (int i = 0; i < valid.Length; i++)
+                {
+                    if (valid[i]) continue;
+                    var value = Additive ? BoneTransform.Identity : Rig.Bones[i].ReferencePose;
+                    pose[i] = weight == 1 ? value : Blend(pose[i], value, weight);
+                }
             return;
         }
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
@@ -181,15 +190,20 @@ public sealed class MotionClip
             throw new ArgumentOutOfRangeException();
         var pose = new BoneTransform[Rig.Count];
         Sample(time, pose, 1, resolved: true);
+        // BF06E0 scales sampled translations; AE8BC6 scales only a normal
+        // root. AE8BFC fills holes afterwards, without rescaling them.
         if (scale != 1)
             for (int i = 0; i < pose.Length; i++)
+            {
+                if (valid != null && !valid[i]) continue;
                 pose[i] = new(pose[i].Translation * scale, pose[i].Rotation,
-                    i == 0 ? pose[i].Scale * scale : pose[i].Scale);
+                    i == 0 && !Additive ? pose[i].Scale * scale : pose[i].Scale);
+            }
         return Output(GeneratorBlend.Compose(world, delta), delta, pose);
     }
 
     internal GeneratorPose Output(BoneTransform world, BoneTransform delta, BoneTransform[] local) =>
-        new(world, delta, local, Additive, valid?.ToArray());
+        new(world, delta, local, Additive, asset.FillMissing ? null : valid?.ToArray());
 
     /// <summary>Dense pose path, AE 64112: hemisphere correction and normalized linear interpolation.</summary>
     public static BoneTransform Blend(BoneTransform a, BoneTransform b, float t) =>

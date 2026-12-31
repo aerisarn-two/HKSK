@@ -27,7 +27,8 @@ For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play/looping
-animations with flags 0 or 16 and no enforced duration. Trimming is supported for
+animations with flags 0, 8 (fill missing bones), 16 (ignore slot annotations)
+or their combination, and no enforced duration. Trimming is supported for
 fixed single-play matcher controls (see below). Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
@@ -996,6 +997,15 @@ in a fixed two-child matcher blender. `PoseFrame.Publish(rig)` normalizes
 the final world and local rotations (`ACDE1C`, `ACDEC2`) and rebuilds model
 transforms. `MachinePlayer` already publishes its result. Keep intermediate
 generator poses private until the last modifier and effect have run.
+
+`MotionClip.FromSpline(..., fillMissing: true)` implements clip flag 8.
+`AE8BFC` → `AECE40` → `AECD20` fills absent normal bones from the rig and
+absent additive deltas with identity **after** scaling the sampled tracks.
+For example, `2GS_Idle` on the 84-bone draugr supplies 83 tracks. Its last
+bone retains the reference translation even at character scale 0.75.
+Three draugr idles, two single-track Riekling mouth shapes and the wolf
+overlay yielded 4,266 exact transforms over nine phases at three scales.
+The Riekling and wolf comparisons toggle the flag as a controlled input.
 
 The stock differential runs both wolf get-ups and the shared face clip:
 9,750 bound transforms exact, 7,500 masked/unmasked blender results with
