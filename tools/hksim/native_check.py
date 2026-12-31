@@ -985,8 +985,9 @@ def collect(native, args, output):
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
     result["taggedTypes"] = list(movement_types(native, tagged=True))
-    from native_notify import notifications
+    from native_notify import notifications, fading_notifications
     result["notifications"] = list(notifications(native))
+    result["fadingNotifications"] = list(fading_notifications(native))
     from native_actions import action_graphs
     result["actionGraphs"] = list(action_graphs(native))
     result["managedActors"] = list(synced(native, managed=True))

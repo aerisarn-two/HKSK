@@ -4375,6 +4375,10 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var words = test.TryGetProperty("actions", out var actions) ? ActionWords(actions) : null;
+            bool fading = test.TryGetProperty("fade", out var fade);
+            if (fading && fade.GetProperty("bound").GetBoolean())
+                words = Enumerable.Range(0, 2).Select(_ =>
+                    Variables.Of(Enumerable.Range(0, 4).Select(j => ($"v{j}", 1f)).ToArray())).ToArray();
             bool movement = test.TryGetProperty("movt", out _);
             bool tagged = test.TryGetProperty("tags", out _);
             if (movement)
@@ -4386,7 +4390,8 @@ internal static class NativeComparison
             bool partial = test.TryGetProperty("bones", out var bones);
             var live = test.TryGetProperty("writers", out _) ? new LiveFeet[] { new(test), new(test) } : null;
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
-                new GraphBinding(WrapperPlayer(false, .35f, test, i, live?[i].Words ?? words?[i]), EventNames(test, i, limit.GetInt32()))
+                new GraphBinding(WrapperPlayer(false, .35f, test, i, live?[i].Words ?? words?[i], fading ? fade : null),
+                    EventNames(test, i, limit.GetInt32()))
                 {
                     SceneFeet = live?[i].Binding,
                     BoneLevels = partial ? [new(300*300, 3), new(675*675, 2, false)] : [],
@@ -4410,6 +4415,11 @@ internal static class NativeComparison
                             check("BCF2A6 state tags", words![j].Word(0), m.GetProperty("states")[j].GetInt32(), 0);
                         else words![j].Set(0, m.GetProperty("states")[j].GetInt32());
                 }
+                else if (row.TryGetProperty("rates", out var rates))
+                {
+                    for (int i = 0; i < bindings.Length; i++)
+                        for (int j = 0; j < words![i].Count; j++) words[i].Set(j, rates[i][j].GetSingle());
+                }
                 else if (words != null) CheckActions(actions, row.GetProperty("action"), manager, words, Pending, check);
                 if (row.TryGetProperty("calls", out var calls))
                     foreach (var call in calls.EnumerateArray())
@@ -4419,6 +4429,22 @@ internal static class NativeComparison
                         Pending(call);
                     }
                 var result = manager.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
+                if (fading)
+                {
+                    var steps = result.Updates.SelectMany((u, slot) => (u?.ClipUpdates ?? [])
+                        .Select(c => (slot, int.Parse(c.Clip), c.Delta)));
+                    if (!steps.SequenceEqual(row.GetProperty("steps").EnumerateArray().Select(c =>
+                            (c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle()))))
+                        throw new InvalidDataException($"Manager clips {index}: {string.Join(",", steps)} vs {row.GetProperty("steps")}.");
+                    for (int j = 0; j < bindings.Length; j++)
+                    {
+                        var ages = bindings[j].Player.Runtime.ActiveAges;
+                        var expectedAges = row.GetProperty("ages")[j];
+                        if (!ages.SequenceEqual(expectedAges.Deserialize<float[]>()!))
+                            throw new InvalidDataException($"Manager effects {index}:{j}: {string.Join(",", ages)} vs {expectedAges}.");
+                        check("BC0C90 live fades", ages.Count(), expectedAges.GetArrayLength(), 0);
+                    }
+                }
                 if (manager.MovementTypes != null)
                     CheckMovementTypes(row.GetProperty("movt"), manager.MovementTypes.Current, result.MovementVisits, check);
                 if (tagged)
@@ -7103,6 +7129,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("movementTypes"), Check);
         ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
+        ManagerCases(data.GetProperty("fadingNotifications"), Check);
         ManagerCases(data.GetProperty("actionGraphs"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
@@ -7479,7 +7506,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 674 : 652) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 675 : 653) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

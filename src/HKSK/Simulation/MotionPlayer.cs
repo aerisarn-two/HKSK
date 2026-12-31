@@ -1547,7 +1547,7 @@ public sealed class MotionPlayer
             var layer = layers[i];
             var next = layer.Clock!.Extracted;
             float weight = (float)layer.Weight;
-            world = GeneratorBlend.BlendRoot(world, GeneratorBlend.Compose(character, next), weight);
+            world = GeneratorBlend.TransitionWorld(world, GeneratorBlend.Compose(character, next), layer.Fade!, weight);
             delta = GeneratorBlend.BlendRoot(delta, next, weight);
         }
         return (world with { Rotation = MotionClip.Unit(world.Rotation) }, delta);

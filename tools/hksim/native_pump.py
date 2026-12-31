@@ -37,6 +37,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             extend_output(native, address)
     passes, steps, events, discarded, updates = [], [], [], [], []
     deltas = []
+    if manager:
+        fade = manager.get("fade")
     moving = fade and "references" in fade
 
     def get(at, fmt):
@@ -49,9 +51,14 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         elif r == 0xaf2940:
             passes[-1].append(get(u.reg_read(x.UC_X86_REG_R8), "i")[0])
         elif r == 0xae8210:
-            steps.append((u.reg_read(x.UC_X86_REG_RCX)-0x13c010)//0x210)
+            clip = u.reg_read(x.UC_X86_REG_RCX)
             if fade:
-                deltas.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0])
+                delta = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0]
+                if manager:
+                    steps.append((clip, delta))
+                    return
+                deltas.append(delta)
+            steps.append((clip-0x13c010)//0x210)
         elif r == 0xacbc60:
             updates.append(struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))[0])
         elif r == 0xbccf69:
@@ -82,8 +89,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             # graph_steps offsets non-marker trigger IDs by the clip index.
             for i in range(4):
                 put(0x139000+(i+1)*0x500+80, "i", 1+i if i < 3 else 45)
-            scan = ActiveDeadlines(native, graph, [0x13c010+i*0x210 for i in range(4)])
-            hooks.append(scan.hook)
+            if not manager:
+                scan = ActiveDeadlines(native, graph, [0x13c010+i*0x210 for i in range(4)])
+                hooks.append(scan.hook)
             if moving:
                 from native_manager import attach_references
                 attach_references(native, wrapper, 0, fade["references"])

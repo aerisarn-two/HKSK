@@ -610,11 +610,11 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
         => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
 
-    private void CheckWrapper(bool updating = false)
+    private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0)
             throw new NotSupportedException("Wrapper replay requires local state transitions.");
-        bool fades = updating && states.Values.Any(s =>
+        bool fades = states.Values.Any(s =>
             s.m_transitions?.m_transitions.Any(t => t.m_transition != null) == true);
         foreach (var state in states.Values)
         {
@@ -623,9 +623,9 @@ public sealed class MachinePlayer
                 clip.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "playbackSpeed") != false :
                 WrapperClip(node);
             if (!supported || state.m_transitions?.m_transitions.Any(t => t.m_flags != 0 ||
-                t.m_transition != null && (!fades || t.m_transition is not hkbBlendingTransitionEffect
-                    { m_flags: 0 or 2, m_endMode: 0, m_variableBindingSet: null, m_toGeneratorStartTimeFraction: 0,
-                      m_selfTransitionMode: 0, m_duration: > 0 })) == true)
+                t.m_transition != null && t.m_transition is not hkbBlendingTransitionEffect
+                    { m_flags: 0 or 1 or 2 or 3 or 4 or 6, m_endMode: 0, m_variableBindingSet: null,
+                      m_toGeneratorStartTimeFraction: 0, m_selfTransitionMode: 0, m_duration: > 0 }) == true)
                 throw new NotSupportedException("Expected unbound cuts or direct looping wrapper fades.");
         }
     }
@@ -652,7 +652,7 @@ public sealed class MachinePlayer
     internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump,
         IReadOnlyList<LegFeedback>? footDriver = null)
     {
-        CheckWrapper(updating: true);
+        CheckWrapper();
         return StepCore(dt, [], null, true, null, default, footDriver, true, suppressEvents, beforePump);
     }
 

@@ -69,3 +69,21 @@ def notifications(native):
         if k % 2:
             config.update(references=references(k), carry=k % 4 == 1)
         yield dict(**config, rows=list(schedule(native, 900, .03125, .35, False, False, config)))
+
+
+def fading_notifications(native):
+    """Interrupt up to three effects per wrapper before or between generations."""
+    from native_manager import references
+    for k in range(14):
+        first = dict(Go=1, Other=2, Again=3, Unused=6)
+        second = dict(Go=1, Other=3, Again=2, Unused=7)
+        for flags in (0, 1, 4, 2, 3, 6):
+            fade = dict(seconds=.21875, mode=1+k%3, flags=flags, bound=bool(k & 1),
+                        markers=[.09375, .625] if flags & 2 else [])
+            config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
+                          shared=False, mute=k % 4 < 2, references=references(4+k), carry=bool(k & 2),
+                          fade=fade, notify=dict(seed=k, layouts=[first, second]))
+            rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
+            jobs = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
+            assert rows == jobs
+            yield dict(**config, rows=rows)

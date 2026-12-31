@@ -1924,7 +1924,9 @@ tracks (indices 0–11); it does not generate track 12.
 before interpolation. On generation, `AE8881` composes the clip delta with
 the **absolute** character frame. For a fade, compose each leaf first and
 blend those absolute frames in effect order. Blend the extracted deltas
-separately. Composing a single blended delta changes the float32 results.
+separately. Effect flag 1 selects the destination world, flag 4 the
+source world. Neither overrides track 1. Composing a single blended
+delta changes the float32 results.
 Graph finalization normalizes track 0's
 rotation; track 1 retains the raw extracted delta. Reuse preserves both
 buffered tracks, even when interpolation produces a new character position
@@ -1937,12 +1939,15 @@ the preceding publication. This path does not change AnimationData requests.
 the resolved project spelling. Every active wrapper looks up the name in
 its own event table, independently of selection or subscription. The return
 value counts **consuming wrappers**, not name matches. `BCF690` calls
-`ACC300` → `ACFC70` immediately: successive calls can take successive cuts
-before the next update. Entry and exit notifications append to the existing
+`ACC300` → `ACFC70` immediately: successive calls can take cuts or stack
+fades before the next update. Entry and exit notifications append to the existing
 `MachinePlayer.PendingEvents` FIFO. A reused pose leaves that queue intact.
 The next actual update advances the new control before pumping the queue.
-The [fixture](native_notify.py) covers direct cuts with null input payloads,
-no linked managers and no scene event listener.
+The [fixture](native_notify.py) covers direct clip cuts and up to three
+simultaneous looping clip fades with null input payloads, no linked managers
+and no scene event listener. The two wrappers use different event tables,
+clip triggers and prediction distances. Both synchronous and job generation
+see the same effect stack after the pump.
 
 #### Actor channels
 
@@ -3053,6 +3058,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |
 | `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,144 ordered actions. 13,440 graph words, 463 mover speed inputs and 23,520 actor components exact. |
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
+| `BC0C90`, `BC0680`, `C41730` | [Notifications during fades](native_notify.py): 84 paired schedules, 3,360 frames, 2,160 named calls (147 consumed once, 150 twice), 4,719 updates, 7,464 clip steps, 3,441 internal deliveries, 1,077 subscriber events. Exact ages, queues, states, roots and poses on both routes, including 261 publications with three effects and 255 reuses during fades. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |

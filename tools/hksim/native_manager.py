@@ -28,6 +28,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
     manager, array, storage, stub = (scratch+i for i in (0x30000, 0x30100, 0x30200, 0x30600))
     wrappers = (arena, scratch)
     shift = scratch+0x10000-0x131000
+    fade = config.get("fade")
+    clips = {0x13c010+i*shift+0x210*j: (i, j) for i in range(2) for j in range(4)}
     saved = [(base+r, bytes(u.mem_read(base+r, 8))) for r in (0x17c8440, 0x326fb78)]
 
     def get(at, fmt="Q"):
@@ -184,6 +186,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 probe.prepare(step)
             extra = {}
+            if fade and fade["bound"]:
+                extra["rates"] = [[(.625, 1, 1.375, .875)[(step//3+i+j)%4] for j in range(4)] for i in range(2)]
+                for i, rates in enumerate(extra["rates"]):
+                    put(0x13f400+i*shift, "4f", *rates)
             if feet:
                 feet.prepare(step, config["feet"])
             if movt:
@@ -230,7 +236,13 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 native.call(0xbc0680, manager, frame, limit=600000)
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
-            assert len(events) == 2 and len(steps) == len(updates)
+            assert len(events) == 2
+            if fade:
+                extra["steps"] = [[*clips[clip], delta] for clip, delta in steps]
+                extra["ages"] = [[get(get(0x13b000+d+40*i)[0]+0x84, "f")[0]
+                                  for i in range(get(SM+d+0xb8, "I")[0])] for d in (0, shift)]
+            else:
+                assert len(steps) == len(updates)
             jobs = extra["feedback"]["update"]["result"][4] if config.get("prepared") else config["jobs"]
             assert jobs_seen == ([0xc41730, 0xacd1d0] if jobs else [0xacd1d0])*len(updates)
             if movt and not feedback:
