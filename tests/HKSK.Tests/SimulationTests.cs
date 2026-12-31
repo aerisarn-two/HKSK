@@ -27,6 +27,35 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ProxyStopsAtFirstImpactBeforeResolvingTheRemainingSlide()
+    {
+        ProxyPlane floor = new(Vector3.UnitZ, 0, new(0, 0, .5f));
+        Vector3 velocity = new(3, 0, -1.5f);
+        var partial = ProxySimplex.Solve(new(0, 0, .125f), velocity, .125f, 0, 10, [floor]);
+        Assert.Equal(.0625f, partial.Elapsed);
+        Assert.Equal(velocity, partial.Velocity);
+        Assert.False(partial.Interactions[0].Touched);
+        var full = ProxySimplex.Solve(new(0, 0, .125f), velocity, .125f, .125f, 10, [floor]);
+        Assert.Equal(new Vector3(.375f, 0, .0625f), full.Position);
+        Assert.Equal(new Vector3(3, 0, .5f), full.Velocity);
+        Assert.True(full.Interactions[0].Touched);
+        Assert.Equal(.0625f, full.Interactions[0].Time);
+    }
+
+    [Fact]
+    public void SlidingAlongTwoWallsCanEndInAMovingCorner()
+    {
+        ProxyPlane[] walls = [new(Vector3.UnitX, 0), new(Vector3.UnitY, 0)];
+        var edge = ProxySimplex.Solve(default, new(-1, -2, -3), .125f, .125f, 10, walls);
+        Assert.Equal(new Vector3(0, 0, -3), edge.Velocity);
+        var corner = ProxySimplex.Solve(default, new(-1, -2, -3), .125f, .125f, 10,
+            [.. walls, new(Vector3.UnitZ, 0, Vector3.UnitZ)]);
+        Assert.Equal(Vector3.UnitZ, corner.Velocity);
+        Assert.Equal(new Vector3(0, 0, .125f), corner.Position);
+        Assert.All(corner.Interactions, c => Assert.Equal(.125f, c.Time));
+    }
+
+    [Fact]
     public void ControllerFrameSplitsAtFiftyMillisecondsWithoutDoublingVelocity()
     {
         var frame = new ControllerFrame(.05f, new(3, 1, 0), 0);

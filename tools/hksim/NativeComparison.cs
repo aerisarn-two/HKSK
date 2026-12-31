@@ -3817,6 +3817,33 @@ internal static class NativeComparison
         }
     }
 
+    private static void SimplexCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            var planes = test.GetProperty("planes").EnumerateArray().Select(p => new ProxyPlane(V(p),
+                p[3].GetSingle(), V(p, 4), p[7].GetSingle(), p[8].GetSingle(), p[9].GetSingle(),
+                p[10].GetSingle(), p[11].GetInt32())).ToArray();
+            var result = ProxySimplex.Solve(V(test.GetProperty("position")), V(test.GetProperty("velocity")),
+                test.GetProperty("dt").GetSingle(), test.GetProperty("minimum").GetSingle(),
+                test.GetProperty("limit").GetSingle(), planes);
+            var expected = test.GetProperty("result");
+            if (result.Position != V(expected) || result.Velocity != V(expected, 3) || result.Elapsed != expected[6].GetSingle())
+                throw new InvalidDataException($"Simplex step: {test}, managed {result}");
+            check("C2CF30 simplex step", result.Elapsed, expected[6].GetSingle(), 0);
+            int i = 0;
+            foreach (var contact in test.GetProperty("contacts").EnumerateArray())
+            {
+                var hit = result.Interactions[i++];
+                if (hit != new PlaneInteraction(contact[0].GetInt32() != 0, contact[1].GetSingle(),
+                    contact[2].GetSingle(), contact[3].GetInt32()))
+                    throw new InvalidDataException($"Simplex contact {i}: {test}, managed {hit}");
+                check("C2D310 plane interaction", hit.Time, contact[1].GetSingle(), 0);
+            }
+        }
+    }
+
     private static void ControllerFrames(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -3959,6 +3986,7 @@ internal static class NativeComparison
         GroundCases(data.GetProperty("ground"), Check);
         SupportCases(data.GetProperty("support"), Check);
         ControllerFrames(data.GetProperty("controllerFrames"), Check);
+        SimplexCases(data.GetProperty("simplex"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5024,7 +5052,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 546 : 524) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 548 : 526) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
