@@ -2750,7 +2750,7 @@ internal static class NativeComparison
         static GeneratorPose Pose(JsonElement values, bool additive = false, ulong? mask = null)
         {
             var t = values.EnumerateArray().Select(Read).ToArray();
-            return new(t[0], t[1], t[2..], additive, mask is ulong m ?
+            return new(t[0], t[1], t[2..], additive, mask is ulong m && (m >> (t.Length-2) & 1) == 0 ?
                 Enumerable.Range(0, t.Length-2).Select(i => (m >> i & 1) != 0).ToArray() : null);
         }
         void Compare(string path, GeneratorPose pose, JsonElement result)
@@ -3325,6 +3325,15 @@ internal static class NativeComparison
                 row.GetProperty("subtract").GetBoolean());
             Compare("59528 " + row.GetProperty("types").GetString(), pose, row.GetProperty("result"));
         }
+        void ExactLocals(string name, GeneratorPose pose, JsonElement result)
+        {
+            Compare(name, pose, result);
+            if ((pose.Valid == null) != ((result.GetProperty("valid").GetUInt64() >> pose.Local.Length & 1) != 0))
+                throw new InvalidDataException($"{name}: dense pose flag mismatch");
+            for (int i = 0; i < pose.Local.Length; i++)
+                if (pose.Has(i) && pose.Local[i] != Read(result.GetProperty("tracks")[i+2]))
+                    throw new InvalidDataException($"{name} bone {i}: {pose.Local[i]} vs {result.GetProperty("tracks")[i+2]}");
+        }
         foreach (var row in data.GetProperty("sparsePoses").EnumerateArray())
         {
             if (row.TryGetProperty("children", out var inputs))
@@ -3334,30 +3343,31 @@ internal static class NativeComparison
                         c.GetProperty("valid").GetUInt64()),
                     c.GetProperty("weight").GetSingle(), Mask: c.GetProperty("mask").Deserialize<float[]>())).ToArray();
                 var reference = row.GetProperty("reference").EnumerateArray().Select(Read).ToArray();
-                var blended = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle());
-                bool overlay = row.TryGetProperty("overlays", out var kinds);
-                var want = row.GetProperty("result");
-                Compare(overlay ? "59528 overlays" : "59528 sparse", blended, want);
-                if (overlay)
-                    for (int i = 0; i < reference.Length; i++)
-                        if (blended.Has(i) && blended.Local[i] != Read(want.GetProperty("tracks")[i+2]))
-                            throw new InvalidDataException($"Overlay {kinds} bone {i}: {blended.Local[i]} vs {want.GetProperty("tracks")[i+2]}");
+                bool subtract = row.TryGetProperty("base", out var normal);
+                var blended = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle(), subtract);
+                ExactLocals(subtract ? "60043 difference" : row.TryGetProperty("overlays", out _) ? "59528 overlays" :
+                    "59528 sparse", blended, row.GetProperty("result"));
+                if (subtract)
+                {
+                    var body = Pose(normal.GetProperty("tracks"), mask: normal.GetProperty("valid").GetUInt64());
+                    var nested = GeneratorBlend.Generate([new(body, 1), new(blended, .57f)], reference);
+                    ExactLocals("59528 difference overlay", nested, row.GetProperty("nested"));
+                }
                 continue;
             }
-            var source = Pose(row.GetProperty("source"), mask: row.GetProperty("valid").GetUInt64());
+            bool hints = row.TryGetProperty("additive", out var additive);
+            var source = Pose(row.GetProperty("source"), hints && additive.GetBoolean(), row.GetProperty("valid").GetUInt64());
             foreach (var layer in row.GetProperty("layers").EnumerateArray())
             {
                 var fade = Fade.FromEffect(new hkbBlendingTransitionEffect {
                     m_blendCurve = layer.GetProperty("curve").GetSByte(), m_flags = layer.GetProperty("flags").GetUInt16()
                 });
-                var dest = Pose(layer.GetProperty("dest"), mask: layer.GetProperty("valid").GetUInt64());
+                var dest = Pose(layer.GetProperty("dest"), hints && layer.GetProperty("additive").GetBoolean(),
+                    layer.GetProperty("valid").GetUInt64());
                 source = GeneratorBlend.Transition(source, dest, fade,
                     layer.GetProperty("age").GetSingle(), layer.GetProperty("remaining").GetSingle());
                 var result = layer.GetProperty("result");
-                Compare("59952 sparse", source, result);
-                for (int i = 0; i < source.Local.Length; i++)
-                    if (source.Has(i) && source.Local[i] != Read(result.GetProperty("tracks")[i+2]))
-                        throw new InvalidDataException($"Sparse effect bone {i}: {source.Local[i]} vs {result.GetProperty("tracks")[i+2]}");
+                ExactLocals(hints ? "59952 additive" : "59952 sparse", source, result);
             }
         }
         foreach (var chain in data.GetProperty("transitions").EnumerateArray())
@@ -3452,7 +3462,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 365 : 343) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 374 : 352) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

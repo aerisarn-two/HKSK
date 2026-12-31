@@ -62,6 +62,41 @@ def vectors(native):
             yield dict(source=tracks(0), valid=pair[0], layers=layers)
 
 
+def differences(native):
+    """Consume the exact pass output, including the dense-path bit, in a sparse parent."""
+    for n in (4, 33, 46):
+        def tracks(k):
+            return [transform((k+1)*.19 + j*.013, (.41*j + k*.7) % 4, (k+j) % 3,
+                              -1 if (k+j) % 5 == 0 else 1) for j in range(n+2)]
+
+        reference = tracks(4)[2:]
+        full = (1 << (n+1))-1
+        a = sum(1 << i for i in range(n) if i % 4 in (0,1))
+        b = sum(1 << i for i in range(n) if i % 4 in (1,2))
+        masks = ((a,b), (full,b), (a,full), (0,b), (a,0), (a,(full >> 1)^a), (full,full))
+        for pair, w, masked, kinds in itertools.product(masks, (0,.23,1), (False,True), ("NS","NNS","NAS")):
+            children = [dict(tracks=tracks(i), valid=pair[1] if k == "S" else pair[0] if not i else b,
+                             weight=w if k == "S" else .45, additive=k == "A",
+                             mask=([0,.4,1,.2] if masked else [])) for i,k in enumerate(kinds)]
+            threshold = .67 if masked else 0
+            result = Tracks(native, reference).blender(children, threshold, subtract=True)
+            parent = [dict(tracks=tracks(3), valid=a, weight=1), dict(result, weight=.57)]
+            nested = Tracks(native, reference).blender(parent)
+            yield dict(children=children, threshold=threshold, reference=reference, result=result,
+                       overlays=kinds, base=parent[0], nested=nested)
+        for pair, age, kinds in itertools.product(masks, (0,.23,1), ("AAAA","AAAN","ANAA","NAAA")):
+            source, valid, hint = tracks(0), pair[0], kinds[0] == "A"
+            layers = []
+            for i, bits in enumerate((pair[1], a, b)):
+                dest, delta = tracks(i+1), kinds[i+1] == "A"
+                options = dict(age=age, remaining=1-age, curve=i, flags=(0, 1, 4)[i])
+                result = Tracks(native, reference).transition([dest, source], validity=[bits,valid],
+                                                              additive=[delta,hint], **options)
+                layers.append(dict(dest=dest, valid=bits, additive=delta, result=result, **options))
+                source, valid, hint = result["tracks"], result["valid"], result["additive"]
+            yield dict(source=tracks(0), valid=pair[0], additive=kinds[0] == "A", layers=layers)
+
+
 def riekling(native, assets, stream):
     """Keep live output pointers across clip, blender, interrupted effects and graph publication."""
     from native_spline import reference, relocate

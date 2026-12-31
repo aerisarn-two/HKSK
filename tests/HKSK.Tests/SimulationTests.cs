@@ -134,6 +134,26 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SparseSubtractionCanPopulateEveryBoneWithoutSettingTheDenseFlag()
+    {
+        var id = BoneTransform.Identity;
+        var rest = id with { Translation = new(0, 10, 0) };
+        var other = id with { Translation = new(0, 14, 0) };
+        GeneratorPose body = new(id, id, [rest, default], Valid: [true, false]);
+        GeneratorPose offset = new(id, id, [default, other], Valid: [false, true]);
+        var difference = GeneratorBlend.Generate([new(body, 1), new(offset, .5f)], [rest, rest], subtractLast: true);
+        Assert.True(difference.Additive);
+        Assert.Equal(-2, difference.Local[1].Translation.Y);
+        var parent = GeneratorBlend.Generate([new(body, 1), new(difference, .5f)], [rest, rest]);
+        Assert.True(parent.Has(1));
+        Assert.Equal(9, parent.Local[1].Translation.Y);
+        var effect = GeneratorBlend.Transition(difference, difference, new(1), .5f, .5f);
+        Assert.True(effect.Additive);
+        Assert.Null(effect.Valid);
+        Assert.False(GeneratorBlend.Transition(body, effect, new(1), 1, 0).Additive);
+    }
+
+    [Fact]
     public void TrimKeepsLateAnnotationsAndFlag16OnlySkipsTheSlotEvents()
     {
         var saved = new hkbClipGenerator

@@ -127,13 +127,17 @@ public sealed class RagdollMapper
         new(parent.Translation + Rotate(child.Translation, parent.Rotation),
             Multiply(parent.Rotation, child.Rotation), parent.Scale * child.Scale);
 
+    internal static Vector3 InverseScale(Vector3 scale)
+    {
+        var r = Vector3.One / scale;
+        return r + r - r * scale * r;
+    }
+
     internal static BoneTransform Relative(BoneTransform parent, BoneTransform child)
     {
         var q = Quaternion.Conjugate(parent.Rotation);
-        var r = Vector3.One / parent.Scale;
-        var inverse = r + r - r * parent.Scale * r;
         return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q),
-            Multiply(q, child.Rotation), child.Scale * inverse);
+            Multiply(q, child.Rotation), child.Scale * InverseScale(parent.Scale));
     }
 
     private static BoneTransform[] Model(short[] parents, ReadOnlySpan<BoneTransform> local)

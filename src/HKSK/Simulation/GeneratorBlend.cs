@@ -3,7 +3,9 @@ using HKFBX.Model;
 
 namespace HKSK.Simulation;
 
-/// <summary>Tracks 0, 1 and 2. A false validity bit makes the corresponding local value unspecified.</summary>
+/// <summary>Tracks 0, 1 and 2. Null validity denotes the native dense bit.
+/// A sparse pass can set every bone bit without setting the dense bit.
+/// A false validity bit makes the corresponding local value unspecified.</summary>
 public sealed record GeneratorPose(BoneTransform World, BoneTransform Extracted, BoneTransform[] Local,
     bool Additive = false, bool[]? Valid = null)
 {
@@ -114,7 +116,9 @@ public static class GeneratorBlend
     {
         var b = MotionClip.Blend(value, other, w);
         var inverse = Quaternion.Conjugate(b.Rotation);
-        return Compose(value, new(Vector3.Transform(-b.Translation, inverse), inverse, Vector3.One / b.Scale));
+        // B25FCB: refine RCPPS before composing the inverse on the right.
+        return RagdollMapper.Compose(value, new(-RagdollMapper.Rotate(b.Translation, inverse),
+            inverse, RagdollMapper.InverseScale(b.Scale)));
     }
 
     public static GeneratorPose Generate(BlendChild[] active, BoneTransform[] reference,
@@ -135,20 +139,21 @@ public static class GeneratorBlend
         {
             var c = active[0];
             var valid = Enumerable.Range(0, n).Select(i => c.Pose.Has(i) && Mask(c, i) > 0).ToArray();
-            return c.Pose with { Valid = valid, World = c.WorldWeight == 0 ? origin : c.Pose.World,
+            return c.Pose with { Valid = valid.Contains(false) ? valid : null, World = c.WorldWeight == 0 ? origin : c.Pose.World,
                 Extracted = c.WorldWeight == 0 ? BoneTransform.Identity : c.Pose.Extracted };
         }
         const float epsilon = 1.1920929e-7f;
-        if (subtractLast && active.Any(c => c.Pose.Valid?.Contains(false) == true))
-            throw new NotSupportedException("Subtraction requires complete input poses.");
         bool additive = active.All(c => c.Pose.Additive);
+        var contributors = active.AsSpan(0, active.Length - (subtractLast ? 1 : 0));
         // B23DC6 sets validity independently of the per-bone mask.
         // B22D9B resolves the dense bit before mixed additive overlays.
-        bool[]? present = active.Any(c => c.Pose.Additive == additive && c.Weight > epsilon &&
-            c.Pose.Valid?.Contains(false) != true) ? null : new bool[n];
+        bool dense = false;
+        foreach (var c in contributors)
+            if (c.Pose.Additive == additive && c.Weight > epsilon && c.Pose.Valid == null) dense = true;
+        bool[]? present = dense ? null : new bool[n];
         var sums = new Sum[n];
         Sum worldSum = default, motion = default;
-        foreach (var c in active.AsSpan(0, active.Length - (subtractLast ? 1 : 0)))
+        foreach (var c in contributors)
         {
             if (c.Pose.Additive || c.Weight <= epsilon) continue;
             float w = c.Weight * c.WorldWeight;
@@ -161,6 +166,7 @@ public static class GeneratorBlend
                 sums[i].Add(c.Pose.Local[i], c.Weight * Mask(c, i));
             }
         }
+        if (present != null && !present.Contains(false)) present = null;
         var local = new BoneTransform[n];
         for (int i = 0; i < n; i++)
             local[i] = additive ? BoneTransform.Identity : sums[i].Finish(reference[i], threshold, present == null || present[i]);
@@ -169,7 +175,7 @@ public static class GeneratorBlend
             if (!c.Pose.Additive || c.Weight <= epsilon) continue;
             // B244C2 sets the pass flag for a dense overlay. Only the
             // sparse loop (B24CEA) adds individual bits to a normal base.
-            bool extend = present != null && c.Pose.Valid?.Contains(false) == true;
+            bool extend = present != null && c.Pose.Valid != null;
             for (int i = 0; i < n; i++)
             {
                 if (!c.Pose.Has(i)) continue;
@@ -178,11 +184,16 @@ public static class GeneratorBlend
                 local[i] = MotionClip.Blend(local[i], target, c.Weight * Mask(c, i));
             }
         }
+        if (additive && present != null && !present.Contains(false)) present = null;
         if (subtractLast)
         {
             var c = active[^1];
             for (int i = 0; i < n; i++)
-                if (c.Pose.Has(i)) local[i] = Subtract(local[i], c.Pose.Local[i], c.Weight * Mask(c, i));
+            {
+                if (!c.Pose.Has(i)) continue;
+                if (present != null && c.Pose.Valid != null) present[i] = true;
+                local[i] = Subtract(local[i], c.Pose.Local[i], c.Weight * Mask(c, i));
+            }
         }
         return new(subtractLast || additive ? BoneTransform.Identity : worldSum.Finish(origin, threshold),
             subtractLast ? BoneTransform.Identity : motion.Finish(BoneTransform.Identity, threshold),
@@ -213,9 +224,9 @@ public static class GeneratorBlend
         float age, float remaining, float offset = 0, bool sameGenerator = false)
     {
         if (sameGenerator) return to;
-        if (from.Additive || to.Additive || from.Local.Length != to.Local.Length ||
+        if (from.Local.Length != to.Local.Length ||
             from.Valid is { } a && a.Length != from.Local.Length || to.Valid is { } b && b.Length != to.Local.Length)
-            throw new NotSupportedException("Transition requires two normal poses on one rig.");
+            throw new ArgumentException("Transition requires two poses on one rig.");
         float t = fade.PoseWeight(age, remaining, offset);
         var local = from.Local.ToArray();
         var valid = TransitionLocals(local, from.Valid?.ToArray(), to.Local, to.Valid, t);
@@ -223,6 +234,6 @@ public static class GeneratorBlend
         {
             RootSource.From => from.World, RootSource.To => to.World,
             _ => MotionClip.Blend(from.World, to.World, t)
-        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local, Valid: valid);
+        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local, from.Additive && to.Additive, valid);
     }
 }

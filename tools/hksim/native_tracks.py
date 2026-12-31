@@ -414,7 +414,7 @@ class Tracks:
         return self.result()
 
     def transition(self, inputs, age, remaining, curve=0, flags=0, same=False, offset=0, mode=0, reenter=False,
-                   validity=None):
+                   validity=None, additive=(False, False)):
         self.put(NODE + 0x48, "B", mode)
         self.put(NODE + 0x88, "B", reenter)
         self.put(NODE + 0x58, "HBB", flags, 0, curve)
@@ -431,7 +431,7 @@ class Tracks:
             assert reset == int(reenter and mode == 2 and i == 0)
             address = OUTPUT + 0x1000*(i+1)
             self.put(INPUTS + i*8, "Q", address)
-            self.output(address, inputs[i])
+            self.output(address, inputs[i], additive[i])
             if validity is not None:
                 self.put(address + 176 + self.count*48, "Q", validity[i])
         self.output(OUTPUT)

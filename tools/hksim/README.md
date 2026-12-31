@@ -1113,6 +1113,18 @@ without extending that result. The overlay comparison covers 900 mixed
 and additive-only generator outputs with 13,236 exact local transforms.
 An additive-only result still needs a normal parent before measurement.
 
+`GeneratorBlend.Generate(..., subtractLast: true)` consumes an active
+normal final child. `B24F70` composes the inverse of the weighted target
+on the right. Like sparse overlays, a sparse subtraction can set every
+individual bone bit without setting the dense flag. `GeneratorPose.Valid`
+preserves this distinction: null means dense. It affects which bones the
+next parent can add. The comparison checks 378 differences and their
+parents (8,382 and 7,338 exact local transforms). `GeneratorBlend.Transition`
+uses the same local interpolation for normal and additive inputs. At
+`AED8CA`–`AED8E0` only two additive inputs propagate the hint, independent
+of fade weight. 756 interrupted effect stages match all 18,012 valid
+transforms. These tests supply generator outputs directly.
+
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file
 order. It evaluates the compressed curves at the requested time, before

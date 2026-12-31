@@ -284,6 +284,7 @@ class Native:
                            (0x53ff82, 0x5400c0), (0x53ffd7, 0x540360), (0x5404dd, 0xef8b30),
                            (0xb22815, 0xb24f70), (0xb22a3f, 0xb23f30),
                            (0xb248a3, 0xaa2410), (0xb24b9d, 0xaa2410), (0xb24df1, 0xaa2410),
+                           (0xb259ee, 0xb26400), (0xb25cce, 0xb26400), (0xb26089, 0xb26400), (0xb2639d, 0xb26400),
                            (0xb1b7c3, 0xb1bff0), (0xb1bfde, 0xb1c160),
                            (0xb1ba33, 0xb1bab0), (0xb1ba03, 0xb29c00),
                            (0xb29d44, 0xad7280), (0xb1bd71, 0xb26820),
@@ -611,6 +612,7 @@ if __name__ == "__main__":
     result["clocks"].extend(native_mirror.clocks(native))
     import native_sparse
     result["sparsePoses"] = list(native_sparse.vectors(native))
+    result["sparsePoses"].extend(native_sparse.differences(native))
     result["clips"].extend(native_sparse.interleaved(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
