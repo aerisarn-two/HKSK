@@ -553,7 +553,8 @@ try
         clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.PingPong, c.Mirrored, c.Points,
             c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null, c.Extraction,
             spline = c.Spline != null, transformTracks = c.TrackCount, c.CropStart, c.CropEnd, c.EnforcedDuration,
-            cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,
+            behavior = project?.Sources[c.Name].Behavior, cacheName = project?.Sources[c.Name].CacheName,
+            cacheIndex = project?.Sources[c.Name].Binding.CacheIndex, denseIndex = project?.Sources[c.Name].Binding.DenseIndex,
             additive = project?.Additive.Contains(c.Name) == true }),
         simulationMs = watch.Elapsed.TotalMilliseconds, runs, trace
     };

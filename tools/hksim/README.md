@@ -265,6 +265,16 @@ state 10 and the referenced `WeapEquipRoot` consumes index 0 for state
 `MT_JumpFall` and `CrossBow_IdleHeld` at row 96. This tests routing
 with a supplied event, not the game's permission to equip in midair.
 
+Two saved generators can share a cache key without sharing a clock.
+`clips[].behavior` and `cacheName` identify the file and original
+AnimationData name. The first resolved generator keeps its name in
+the trace. Later collisions append `@file.hkx`, then `#2`, `#3`, etc.
+These are run-local labels. [linked-idle-clocks.json](cases/linked-idle-clocks.json)
+on `defaultmale.hkx` overlaps `1HM_Idle` from `1hm_behavior.hkx` with
+`1HM_Idle@weapequip.hkx`. At row 211 they read 0.866667 and 0.033333 s
+respectively, both using cache key 23 (dense index 24). They overlap
+again on the return at row 253.
+
 The ancestor's lookup at `AF4A70` searches by destination, ignoring
 event IDs. It checks the trigger interval and the ancestor's own condition
 unless `0x100` disables it. Both calls pass a null nested source, so an

@@ -15,13 +15,14 @@ internal sealed class SkyrimProject
     private readonly string stem;
     private readonly string folder;
     private readonly GraphEditor graph;
+    private readonly Dictionary<hkbBehaviorGraph, string> behaviorNames = new(ReferenceEqualityComparer.Instance);
     private readonly IHavokObject[] nodes;
     private BehaviorLinks? links;
     private BoneMirror? mirror;
     public Skeleton Rig { get; }
     public List<string> Bindings { get; } = [];
     public HashSet<string> Additive { get; } = [];
-    public Dictionary<string, MovementBinding> Movements { get; } = [];
+    public Dictionary<string, (string Behavior, string CacheName, MovementBinding Binding)> Sources { get; } = [];
     public TransitionEvents DefaultEvents => (TransitionEvents)project.ProjectFile!.Data.m_defaultEventMode;
     private readonly Dictionary<string, float> values = [];
     private readonly HashSet<string> used = [];
@@ -41,6 +42,9 @@ internal sealed class SkyrimProject
             throw new InvalidDataException($"Behavior {behavior} is not loaded by {stem}. Loaded files: " +
                 string.Join(", ", project.Behaviors.Select(b => Path.GetFileName(b.File.Path))));
         graph = new GraphEditor(selected.File);
+        foreach (var behaviorFile in project.Behaviors)
+            if (behaviorFile.File.First<hkbBehaviorGraph>() is { } owner)
+                behaviorNames.Add(owner, Path.GetFileName(behaviorFile.File.Path));
         nodes = graph.Reachable().ToArray();
     }
 
@@ -98,7 +102,7 @@ internal sealed class SkyrimProject
     {
         RequirePaths(g, liveInputs ? ["playbackSpeed", "startTime", "userControlledTimeFraction"] : []);
         var clip = Read(g, liveInputs);
-        if (Additive.Contains(g.m_name) && !(liveInputs && clip.Additive))
+        if (Additive.Contains(clip.Name) && !(liveInputs && clip.Additive))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
         clips.Add(clip.Name, clip);
         return clip;
@@ -268,8 +272,18 @@ internal sealed class SkyrimProject
 
     private MotionClip Read(hkbClipGenerator g, bool liveInputs)
     {
+        var owner = links?.Owner(g) ?? graph.Graph;
+        var data = owner.m_data ?? throw new InvalidDataException($"Missing graph data on {g.m_name}.");
+        string behavior = behaviorNames[owner];
+        // Distinct saved generators can have the same AnimationData key.
+        // Only disambiguate their trace labels, never their cache lookup.
         string name = g.m_name;
-        var data = links?.Owner(g).m_data ?? graph.Data;
+        if (Sources.ContainsKey(name))
+        {
+            string qualified = $"{name}@{behavior}";
+            name = qualified;
+            for (int i = 2; Sources.ContainsKey(name); i++) name = $"{qualified}#{i}";
+        }
         var events = data.m_stringData!.m_eventNames;
         bool supportedMode = g.m_mode is 0 or 1 or 3 || liveInputs && g.m_mode == 2;
         bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
@@ -291,11 +305,11 @@ internal sealed class SkyrimProject
         };
         if (hint == 1) Additive.Add(name);
         else if (hint != 0) throw new NotSupportedException($"Unsupported blend hint {hint} on {name}.");
-        var entry = project.Data.Block.Clips.SingleOrDefault(c => c.Name == name)
-            ?? throw new InvalidDataException($"Missing cache entry: {name}.");
+        var entry = project.Data.Block.Clips.SingleOrDefault(c => c.Name == g.m_name)
+            ?? throw new InvalidDataException($"Missing cache entry: {g.m_name}.");
         // The agent looks up the clip name, even if the animation path points elsewhere.
         var binding = AnimationMovement.Resolve(project.Data, entry);
-        Movements.Add(name, binding);
+        Sources.Add(name, (behavior, g.m_name, binding));
         var movement = binding.Movement;
         List<SyncPoint> points = [];
         List<Cue> cues = [];
