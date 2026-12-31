@@ -187,7 +187,7 @@ public sealed class ClipClock
             if (cue.Once) continue;
             float t = (clip.CropStart + Math.Min((float)cue.Time, clip.CueDuration)) - clip.CropStart;
             if (lo <= t && (t < hi || (inclusive && t == hi)))
-                events.Add(new(clip.Name, cue.Name, cue.Time));
+                events.Add(cue.Crossing(clip.Name));
         }
     }
 
@@ -244,7 +244,7 @@ public sealed class ClipClock
             // 59271 runs after regular triggers on a separate elapsed clock.
             foreach (var cue in clip.Cues)
                 if (cue.Once && Elapsed <= (float)cue.Time && (float)cue.Time < elapsed)
-                    events.Add(new(clip.Name, cue.Name, cue.Time));
+                    events.Add(cue.Crossing(clip.Name));
         }
         // AEA340: once already finished, flag 1 repeats the final dt
         // of embedded motion. This window does not use playback speed.

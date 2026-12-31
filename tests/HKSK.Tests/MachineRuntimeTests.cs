@@ -235,6 +235,7 @@ public sealed class MachineRuntimeTests
             m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
         var child = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
         child.m_states[1].m_exitNotifyEvents!.m_events[0].m_id = 1;
+        child.m_states[1].m_exitNotifyEvents!.m_events[0].m_payload = new hkbStringEventPayload { m_data = "child exit" };
         root.m_states[0].m_generator = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
         var destination = (hkbClipGenerator)child.m_states[1].m_generator!;
         destination.m_variableBindingSet = new()
@@ -273,6 +274,7 @@ public sealed class MachineRuntimeTests
         var exit = player.Step(.125f, [7]);
         Assert.Equal(new[] { 30, links.EventId("childOnly"), 21, 90 }, exit.After.Select(e => e.EventId));
         Assert.True(exit.After[1].SkippedRoot);
+        Assert.Equal("child exit", exit.After[1].Payload);
         Assert.Equal(1, exit.After[1].Child!.Value.LocalEventId);
     }
 

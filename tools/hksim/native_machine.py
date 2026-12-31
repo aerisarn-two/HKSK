@@ -80,7 +80,7 @@ def allocator(native):
 
 
 def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, change=99, sync_start=None,
-            tracks=None, choice=None):
+            tracks=None, choice=None, payloads=None):
     t = tracks or Tracks(native, [IDENTITY])
     put, u = t.put, native.u
     t.graph([SM, *CLONES])
@@ -165,6 +165,8 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
         if choice:
             row.append(struct.unpack("<I", u.mem_read(0x131564, 4))[0])
         return row
+    if payloads:
+        payloads.install()
     native.call(0xaf2340, SM, CONTEXT)
     rows = [snapshot()]
     def effects():
@@ -221,13 +223,17 @@ def resolved_effects(native):
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
-                trace_modes=False, cycle=4):
+                trace_modes=False, cycle=4, payloads=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
-    machine(native, edges, [], seconds=seconds, capacity=capacity, tracks=tracks)
+    if payloads:
+        assert not (nested or modifiers or overlays)
+        probe = NotificationProbe(native, payloads)
+    machine(native, edges, [], seconds=seconds, capacity=capacity, tracks=tracks,
+            payloads=probe if payloads else None)
     u, put = native.u, native.movement.put
     graph, clip = 0x131000, 0x13c010
     put(CONTEXT + 8, "Q", 0)
@@ -394,15 +400,96 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                            probe if modifiers or nested or overlays else None,
+                            probe if modifiers or nested or overlays or payloads else None,
                             trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4)
     if bound_effect:
         u.hook_del(hook)
+    if payloads:
+        result["payloads"] = payloads
     return result | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
         pingPong=ping_pong, assets=probe.assets if overlays else None, traceModes=trace_modes, cycle=cycle)
+
+
+class NotificationProbe:
+    """Track the second qword in the 24-byte FIFO and at AF2940."""
+    def __init__(self, native, payloads):
+        self.native, self.payloads = native, payloads
+        self.delivered = []
+        self.values = {0: None}
+
+    def install(self, child=None):
+        u, put = self.native.u, self.native.movement.put
+        if child is None:
+            slots = [NOTIFY + 64*(i//2) + 32 + 16*(i%2) for i in range(16)] + [SM+0x48]
+        else:
+            slots = [child+0x320+state*0x200+side*64 for state in range(2) for side in range(2)]
+            slots.append(child+0x48)
+            # Two authored triggers on each of the child's two clips.
+            slots.extend(0x13e800+256*k+72+32*j for k in (1, 2) for j in range(2))
+            for slot in slots[6::2]:
+                put(slot+17, "B", 1)  # second cue is elapsed-time (acyclic)
+        for i, (slot, (event, text)) in enumerate(zip(slots, self.payloads, strict=True)):
+            ptr = 0
+            if text is not None:
+                ptr = NOTIFY+1024+64*i
+                put(ptr, "Q8xQ", self.native.base+0x19dd3d8, ptr+24)
+                raw = text.encode("ascii")+b"\0"
+                assert len(raw) <= 40
+                u.mem_write(ptr+24, raw)
+                self.values[ptr] = text
+            put(slot, "i4xQ", event, ptr)
+        at = self.native.base+0xaf2940
+        self.hook = u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at)
+
+    def read(self, record):
+        key, = struct.unpack("<Q", self.native.u.mem_read(record+8, 8))
+        return self.values[key]
+
+    def observe(self, u, address, size, data):
+        self.delivered.append(self.read(u.reg_read(x.UC_X86_REG_R8)))
+
+    def begin(self):
+        self.delivered.clear()
+
+    def snapshot(self):
+        head, _, count = struct.unpack("<III", self.native.u.mem_read(QUEUE+12, 12))
+        return [self.delivered.copy(), [self.read(QUEUE+64+24*((head+i) % 128)) for i in range(count)]]
+
+    def close(self):
+        self.native.u.hook_del(self.hook)
+
+
+def notification_vectors(native):
+    for duplicate, shift, fade, mode in itertools.product((False, True), range(4), (0, .25), (1, 2, 3)):
+        if not fade and mode != 1:
+            continue
+        values = (None, "", "Camera3rd [Cam3]", "DLC02AnimObjectHeart")
+        payloads = [(20+i//4+10*((i//2)%2)+20*(i%2 and not duplicate), values[(i+shift)%4])
+                    for i in range(16)] + [(99, values[shift])]
+        frames = [([1, 20] if i in (1, 4, 9, 15, 21, 28) else [30, 99], .0625) for i in range(34)]
+        yield graph_steps(native, [(.125, 20), (.375, 30)], frames, [0, .125, 0, .25],
+                          seconds=fade, mode=mode, payloads=payloads)
+    from native_nested import scenario
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for partial, mode, shift, target in itertools.product((False, True), range(4), range(4), (22, 32)):
+            ids = list(range(100))
+            for a, b in ((2, 23), (60, 40), (61, 41), (62, 42), (63, 43), (98, 88)):
+                ids[a], ids[b] = ids[b], ids[a]
+            if partial:
+                ids[10], ids[61], ids[98] = 100, 101, 102
+            fade = .1875 if mode else 0
+            wait = [[]]*5
+            sequence = [[], [1], *wait, [23, 40], *wait, [4], *wait, [3], *wait]
+            events = [60, 62, 61, 63, 98] + [e+(k if fade else 0) for k in (1, 2) for e in (5, 10)]
+            payloads = [(e, values[(i+shift)%4]) for i, e in enumerate(events)]
+            yield scenario(native, target, -1, 4, fade, mode or 1, .0625, sequence,
+                           bool(fade), cues=[(.25, 5), (.3125, 10)], link=ids, payloads=payloads)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):

@@ -1,0 +1,13 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "H2H_AttackLeft_Moving_Behavior",
+  "initial": "H2H_LeftHook",
+  "variables": { "i1stPerson": 1 },
+  "events": {},
+  "frames": 45,
+  "hz": 30,
+  "agent": {},
+  "trace": true,
+  "changes": []
+}

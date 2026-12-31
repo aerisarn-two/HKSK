@@ -91,7 +91,13 @@ public sealed class MachineRuntime
     public IEnumerable<float> ActiveStartFractions => active.Select(p => p.Fade.CurrentFraction);
     public IEnumerable<float> ActiveRemaining => active.Select(p => p.Fade.Remaining(p.Age));
     internal Fade? StartedFade => active.LastOrDefault()?.Fade;
-    public bool TryDequeue(out int eventId) => notifications.Queue.TryDequeue(out eventId);
+    public bool TryDequeueEvent(out GraphEvent item) => notifications.Queue.TryDequeue(out item);
+    public bool TryDequeue(out int eventId)
+    {
+        bool found = TryDequeueEvent(out var item);
+        eventId = item.EventId;
+        return found;
+    }
 
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
 
@@ -128,6 +134,7 @@ public sealed class MachineRuntime
             throw new NotSupportedException($"Expected an integer state sync variable: {sync}");
 
         states = machine.m_states.ToDictionary(s => s.m_stateId);
+        GraphEvents.Payload(machine.m_eventToSendWhenStateOrTransitionChanges);
         foreach (var state in states.Values)
         {
             if (Playback(state) == null || state.m_listeners.Count > 0 ||
@@ -137,9 +144,8 @@ public sealed class MachineRuntime
                 (tag.m_variableBindingSet?.m_bindings.Count > 0 || !variables.Space.Has("iState") ||
                  variables.Space.TypeOf("iState") != VariableType.VARIABLE_TYPE_INT32))
                 throw new NotSupportedException($"Expected an unbound tag and integer iState: {state.m_name}");
-            if ((state.m_enterNotifyEvents?.m_events ?? []).Concat(state.m_exitNotifyEvents?.m_events ?? [])
-                .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
-                throw new NotSupportedException("State notification payloads require a graph event queue.");
+            foreach (var e in (state.m_enterNotifyEvents?.m_events ?? []).Concat(state.m_exitNotifyEvents?.m_events ?? []))
+                GraphEvents.Payload(e);
         }
         local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested, links));
         wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested, links);
@@ -261,14 +267,14 @@ public sealed class MachineRuntime
 
     // AF9570 clears the low bit of +102. The child may keep updating and
     // entering states during the fade, but cannot exit the same state twice.
-    internal void Exit(Queue<int> output, bool cascade = false)
+    internal void Exit(Queue<GraphEvent> output, bool cascade = false)
     {
         if (!entered) return;
         // AF41C9 translates through the exiting machine's graph. Cascading
         // exits share FIFO order, not the initiating machine's symbol table.
         var events = new GraphEvents(output, notifications.Scope);
         foreach (var e in Current.m_exitNotifyEvents?.m_events ?? [])
-            if (e.m_id != -1) events.Enqueue(e.m_id);
+            events.Notify(e);
         Tag(false);
         entered = false;
         if (cascade) Nested?.Exit(output, cascade: true);
@@ -283,7 +289,7 @@ public sealed class MachineRuntime
         foreach (var c in local[target.m_stateId]) c.Reset();
         foreach (var c in wild) c.Reset();
         foreach (var e in target.m_enterNotifyEvents?.m_events ?? [])
-            if (e.m_id != -1) notifications.Enqueue(e.m_id);
+            notifications.Notify(e);
         Tag(true);
         entered = true;
     }
@@ -473,8 +479,7 @@ public sealed class MachineRuntime
             pending.Clear();
             started = Start(next);
         }
-        int notify = machine.m_eventToSendWhenStateOrTransitionChanges.m_id;
-        if (changed && notify != -1) notifications.Enqueue(notify);
+        if (changed) notifications.Notify(machine.m_eventToSendWhenStateOrTransitionChanges);
         changed = false;
         Publish(ModifierPass.Update);
         return started;

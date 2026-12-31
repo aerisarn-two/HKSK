@@ -368,7 +368,7 @@ try
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
-            name = project!.EventName(e.EventId), e.EventId, e.SkippedRoot, e.TargetState, e.Effect, e.Child
+            name = project!.EventName(e.EventId), e.EventId, e.Payload, e.SkippedRoot, e.TargetState, e.Effect, e.Child
         }).ToArray();
         var measure = new Continuity(pose, plan.ContactZ);
         var track = material == null ? null : new MaterialTrack(material);
@@ -460,7 +460,8 @@ try
                         destinationElapsed = step?.DestinationElapsed, destinationEchoes = step?.DestinationEchoes,
                         pending = machine.Runtime.PendingTargets.ToArray(),
                         before = Dispatch(step?.Before), initiatedOnUpdate = step?.InitiatedOnUpdate,
-                        after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray()
+                        after = Dispatch(step?.After), queued = step?.Queued.Select(project!.EventName).ToArray(),
+                        pendingEvents = step?.PendingEvents
                     },
                     worldFromIdentity = Transform(pose.WorldFromIdentity), extracted = Transform(pose.Extracted),
                     root = Matrix(pose.Root), model = pose.Model.Select(Matrix).ToArray()

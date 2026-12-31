@@ -125,7 +125,10 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 }
 
 public readonly record struct ClockSample(string Clip, double Local, double Weight, double Rate);
-public readonly record struct Crossing(string Clip, string Event, double Local, bool Suppressed = false);
+public readonly record struct Crossing(string Clip, string Event, double Local, bool Suppressed = false)
+{
+    public string? Payload { get; init; }
+}
 public readonly record struct PlayingClip(string Clip, float PoseWeight, PlayingMotion Motion);
 public readonly record struct ActiveEffect(int? TargetState, bool Done, bool LinkedToPrevious = true);
 public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] Model,
@@ -1283,7 +1286,7 @@ public sealed class MotionPlayer
                     {
                         if (cycle > 0 && (cue.Once || !clip.Loop)) continue;
                         double t = cycle * clip.Duration + cue.Time;
-                        if (t > l.Before && t <= l.Time) events.Add(new(clip.Name, cue.Name, cue.Time, suppressed[i]));
+                        if (t > l.Before && t <= l.Time) events.Add(cue.Crossing(clip.Name, suppressed[i]));
                     }
             }
             var travel = l.Clock == null ? clip.Delta(l.Before, l.Time) : clip.Travel(l.Before, l.Time, wraps);

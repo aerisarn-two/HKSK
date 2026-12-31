@@ -5,7 +5,12 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
-public readonly record struct Cue(string Name, double Time, bool Once = false);
+public readonly record struct Cue(string Name, double Time, bool Once = false)
+{
+    public string? Payload { get; init; }
+    internal Crossing Crossing(string clip, bool suppressed = false) =>
+        new(clip, Name, Time, suppressed) { Payload = Payload };
+}
 
 /// <summary>Embedded motion only. The AnimationData visitor is independent of this policy.</summary>
 public enum ExtractionMode { Normal, ContinueAtEnd, Ignore }

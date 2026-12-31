@@ -444,6 +444,11 @@ def install(native, graph, states, spec, tracks):
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
+    elif "payloads" in spec:
+        from native_machine import NotificationProbe
+        assert modifier is None
+        modifier = NotificationProbe(native, spec["payloads"])
+        modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
     if common:
         probe.nodes.append(COMMON)
@@ -495,12 +500,14 @@ def reference(native, graph, child, ids, rates):
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None, wild=None):
+             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None, wild=None, payloads=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
     if link is not None:
         spec["link"] = link
+    if payloads:
+        spec["payloads"] = payloads
     if machine_words:
         spec["machineWords"] = machine_words
     if wild:

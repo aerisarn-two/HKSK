@@ -70,10 +70,27 @@ public sealed class BehaviorLinks
     }
 }
 
+/// <summary>One event in the replay namespace. Null means no payload; an
+/// empty string is a present hkbStringEventPayload.</summary>
+public readonly record struct GraphEvent(int EventId, string? Payload = null);
+
 // ACFC70 translates separately for every active record; a missing name skips
 // that record, not its descendants. Outgoing notifications use the reverse map.
-internal readonly record struct GraphEvents(Queue<int> Queue, BehaviorLinks.Scope? Scope)
+internal readonly record struct GraphEvents(Queue<GraphEvent> Queue, BehaviorLinks.Scope? Scope)
 {
     public int Local(int id) => Scope?.Local.GetValueOrDefault(id, -1) ?? id;
-    public void Enqueue(int id) => Queue.Enqueue(Scope == null ? id : Scope.Global[id]);
+    public void Enqueue(int id, string? payload = null) =>
+        Queue.Enqueue(new(Scope == null ? id : Scope.Global[id], payload));
+
+    public static string? Payload(hkbEventBase e) => e.m_payload switch
+    {
+        null => null,
+        hkbStringEventPayload p when p.GetType() == typeof(hkbStringEventPayload) && p.m_data != null => p.m_data,
+        _ => throw new NotSupportedException($"Unsupported notification payload: {e.m_payload.GetType().Name}.")
+    };
+
+    public void Notify(hkbEventBase e)
+    {
+        if (e.m_id != -1) Enqueue(e.m_id, Payload(e));
+    }
 }

@@ -8,6 +8,7 @@ namespace HKSK.Simulation;
 /// <summary>One FIFO delivery, including ignored and repeated events.</summary>
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect)
 {
+    public string? Payload { get; init; }
     public ChildDispatch? Child { get; init; }
     public bool SkippedRoot { get; init; }
 }
@@ -30,6 +31,7 @@ public readonly record struct MachineWrite(string Machine, ModifierPass Pass, st
 public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, DispatchResult[] Before,
     int? InitiatedOnUpdate, DispatchResult[] After, int[] Queued, int PeakDepth)
 {
+    public GraphEvent[] PendingEvents { get; init; } = [];
     /// <summary>Actual update order, including children retired before the final snapshot.</summary>
     public ClipUpdate[] ClipUpdates { get; init; } = [];
     public ClipSeek[] Seeks { get; init; } = [];
@@ -86,7 +88,7 @@ public sealed class MachinePlayer
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
-    private readonly Queue<int> queue = [];
+    private readonly Queue<GraphEvent> queue = [];
     private readonly BehaviorLinks? links;
     private readonly GraphEvents events;
     private readonly MotionPlayer player;
@@ -192,7 +194,7 @@ public sealed class MachinePlayer
         {
             int id = links?.EventId(cue.Event) ?? eventIndex(cue.Event);
             if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
-            queue.Enqueue(id);
+            queue.Enqueue(new(id, cue.Payload));
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
@@ -309,7 +311,7 @@ public sealed class MachinePlayer
 
     private void EnqueueNotifications()
     {
-        while (Runtime.TryDequeue(out int id)) queue.Enqueue(id);
+        while (Runtime.TryDequeueEvent(out var item)) queue.Enqueue(item);
     }
 
     private void Apply(hkbStateMachineTransitionInfo? edge)
@@ -382,7 +384,7 @@ public sealed class MachinePlayer
         var batch = new DispatchResult[queue.Count];
         for (int i = 0; i < batch.Length; i++)
         {
-            int id = queue.Dequeue();
+            var (id, payload) = queue.Dequeue();
             int local = events.Local(id);
             bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
             var edge = local < 0 ? null : Runtime.Dispatch(local);
@@ -400,7 +402,8 @@ public sealed class MachinePlayer
                 }
                 if (selected != null) edge = Runtime.EnterGlobal(selected.State, selected.Edge);
             }
-            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received, SkippedRoot = local < 0 };
+            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name)
+                { Child = received, SkippedRoot = local < 0, Payload = payload };
             Apply(edge);
             CommitChildren();
             if (rebuild) player.RebuildModifiers(edge != null || received?.Transitioned == true);
@@ -461,7 +464,7 @@ public sealed class MachinePlayer
         foreach (int id in external)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(id);
-            queue.Enqueue(id);
+            queue.Enqueue(new(id));
         }
         var before = DispatchBatch();
         player.CaptureSourcePoses(characterPose);
@@ -490,8 +493,11 @@ public sealed class MachinePlayer
             after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
-        return new(pose.Publish(player.Rig), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
+        var pending = queue.ToArray();
+        return new(pose.Publish(player.Rig), entries, before, initiated?.m_toStateId, after,
+            Array.ConvertAll(pending, e => e.EventId), peak)
         {
+            PendingEvents = pending,
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             MachineWrites = machineWrites.ToArray(),

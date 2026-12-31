@@ -37,6 +37,7 @@ class Native:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
         for tag, table, slot, function in (("JumpAnimEventHandler", 0x19385f8, 1, 0x7cf1e0),
+                                            ("hkbStringEventPayload", 0x19dd3d8, 0, 0xae5670),
                                             ("bhkCharacterStateOnGround", 0x1a92808, 8, 0x10c82d0),
                                             ("bhkCharacterStateJumping", 0x1a92640, 8, 0x10c8030),
                                             ("bhkCharacterStateInAir", 0x1a925c8, 8, 0x10c7cc0),
@@ -663,6 +664,8 @@ def collect(native, args, output):
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
     write_groups(output, result, ("clocks", "reentries", "clips"))
+    from native_machine import notification_vectors
+    result["machineNotifications"] = list(notification_vectors(native))
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns

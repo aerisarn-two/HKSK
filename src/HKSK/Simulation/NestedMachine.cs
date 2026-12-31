@@ -43,7 +43,7 @@ internal sealed class NestedMachine
         { Child = Player.NestedState, Sibling = sibling };
 
     public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, StateClip> clip,
-        TreeFactory tree, TransitionEvents mode, Queue<int> queue,
+        TreeFactory tree, TransitionEvents mode, Queue<GraphEvent> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
@@ -103,8 +103,8 @@ internal sealed class NestedMachine
 
     private void Drain(bool suppressed)
     {
-        while (Runtime.TryDequeue(out int id))
-            if (!suppressed) Events.Queue.Enqueue(id);
+        while (Runtime.TryDequeueEvent(out var item))
+            if (!suppressed) Events.Queue.Enqueue(item);
     }
 
     public ChildDispatch Dispatch(int id)

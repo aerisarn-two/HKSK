@@ -97,8 +97,6 @@ internal sealed class SkyrimProject
     private MotionClip DirectClip(hkbClipGenerator g, Dictionary<string, MotionClip> clips, bool liveInputs = false)
     {
         RequirePaths(g, liveInputs ? ["playbackSpeed", "startTime", "userControlledTimeFraction"] : []);
-        if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
-            throw new NotSupportedException($"Clip event payload on {g.m_name}.");
         var clip = Read(g, liveInputs);
         if (Additive.Contains(g.m_name) && !(liveInputs && clip.Additive))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
@@ -309,7 +307,7 @@ internal sealed class SkyrimProject
             string tag = events[t.EventId];
             uint flags = data.m_eventInfos[t.EventId].m_flags;
             if ((flags & 2) != 0) points.Add(new(tag, syncTime));
-            if ((flags & 1) == 0) cues.Add(new(tag, t.Time, t.Acyclic));
+            if ((flags & 1) == 0) cues.Add(t.Cue(tag));
         }
         var cache = movement == null ? null : CacheSampler.FromBlock(movement);
         var start = Value(g, "startTime", g.m_startTime);

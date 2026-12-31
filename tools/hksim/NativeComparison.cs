@@ -13,6 +13,21 @@ internal static class NativeComparison
     private static hkbStateMachineEventPropertyArray Notify(int id) =>
         new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
 
+    private static void InstallPayloads(hkbStateMachine machine, JsonElement payloads)
+    {
+        var slots = machine.m_states.SelectMany(s => s.m_enterNotifyEvents!.m_events
+            .Concat(s.m_exitNotifyEvents!.m_events)).Cast<hkbEventBase>()
+            .Append(machine.m_eventToSendWhenStateOrTransitionChanges);
+        int j = 0;
+        foreach (var slot in slots)
+        {
+            var value = payloads[j++];
+            slot.m_id = value[0].GetInt32();
+            if (value[1].GetString() is string text)
+                slot.m_payload = new hkbStringEventPayload { m_data = text };
+        }
+    }
+
     private static hkbGenerator Wrap(hkbGenerator child, JsonElement spec, int index)
     {
         static hkbVariableBindingSet Binding(string path) => new()
@@ -401,6 +416,8 @@ internal static class NativeComparison
             bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
+            JsonElement childPayloads = default;
+            bool linkedNotifications = nested && hierarchy.TryGetProperty("payloads", out childPayloads);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -750,10 +767,14 @@ internal static class NativeComparison
                         return new SyncPoint(id.ToString(), p[1].GetSingle());
                     })
                         : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
-                    cues: test.GetProperty("cues").EnumerateArray().Select(c =>
+                    cues: test.GetProperty("cues").EnumerateArray().Select((c, j) =>
                     {
                         int id = c[1].GetInt32() + (seconds == 0 ? 0 : index);
-                        return new Cue((linked != null && index is 1 or 2 ? linked[id] : id).ToString(), c[0].GetSingle());
+                        string name = (linked != null && index is 1 or 2 ? linked[id] : id).ToString();
+                        if (!linkedNotifications || index is not (1 or 2)) return new Cue(name, c[0].GetSingle());
+                        var value = childPayloads[5 + 2*(index-1) + j];
+                        if (value[0].GetInt32() != id) throw new InvalidDataException("Trigger slot.");
+                        return new Cue(name, c[0].GetSingle(), j == 1) { Payload = value[1].GetString() };
                     }),
                     enforcedDuration: enforced?[index] ?? 0,
                     additive: driveArms && index == 4 && spec.TryGetProperty("additive", out _) ||
@@ -799,6 +820,7 @@ internal static class NativeComparison
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
                     trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                if (linkedNotifications) InstallPayloads(child, childPayloads);
                 if (hierarchy.TryGetProperty("wild", out var wild))
                 {
                     graph.m_wildcardTransitions = new() { m_transitions =
@@ -1005,6 +1027,8 @@ internal static class NativeComparison
             }
             else if (seconds == 0 && !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
+            bool notifications = test.TryGetProperty("payloads", out var payloads);
+            if (notifications) InstallPayloads(graph, payloads);
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
                 cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
                     ? new SpeedProjectBlock() : speedBlock,
@@ -1088,6 +1112,18 @@ internal static class NativeComparison
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
                 bool after = result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!);
+                if (notifications || linkedNotifications)
+                {
+                    var observed = linkedNotifications ? row[14][5] : row[13];
+                    var delivered = result.Before.Concat(result.After).SelectMany(e =>
+                        Enumerable.Repeat(e.Payload, (e.SkippedRoot ? 0 : 1) + (e.Child.HasValue ? 1 : 0))).ToArray();
+                    if (!delivered.SequenceEqual(observed[0].Deserialize<string?[]>()!) ||
+                        !result.PendingEvents.Select(e => e.Payload).SequenceEqual(observed[1].Deserialize<string?[]>()!))
+                        throw new InvalidDataException($"Notification step {i}: native {observed}, managed " +
+                            JsonSerializer.Serialize(new { delivered, result.PendingEvents }));
+                    check(linkedNotifications ? "AF2940 linked payloads" : "AF2940 notification payloads", delivered.Length,
+                        observed[0].GetArrayLength(), 0);
+                }
                 var entered = result.Activated.Select(int.Parse).ToArray();
                 var exited = result.Deactivated.Select(int.Parse).ToArray();
                 var updates = result.ClipUpdates.Select(e => int.Parse(e.Clip)).ToArray();
@@ -3404,6 +3440,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
+        Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("machineBranches"), rig, Check);
@@ -4335,7 +4372,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 465 : 443) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 467 : 445) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

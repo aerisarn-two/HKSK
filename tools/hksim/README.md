@@ -86,6 +86,17 @@ the overlay one last time and removes it. Only `MT_Jump` supplies
 movement. It emits `JumpFall` on row 25; the synthetic host does not
 transition. For the falling branch use state ID 2 and `ModifierGenerator00`.
 
+For the saved parent, run [root-jumps.json](cases/root-jumps.json) on
+the same project. This starts `0_master.hkx` at `RootBehaviorGraph`
+state 14. Equip finishes on row 44. The standing sequence enters 0, 2,
+4 and 14 on rows 55, 79, 99 and 100. `BlendJump` changes to .8 on row 99
+and back to .6 at retirement on row 124. The directional sequence enters
+1 on row 141. Row 150 delivers two `JumpFallDirectional` events; only
+the first enters 3. Row 185 enters 5 before update and returns to 14
+after `JumpLandEnd`. The last landing controls retire on row 203.
+Both landings are external inputs. This tests the saved root machine
+and active descendants, not scene contact or the game event pump.
+
 Run [attack release](cases/attack-release.json) on
 `meshes/actors/character/defaultmale.hkx`. The request on step 2 waits
 for `InitiateWinBegin` on row 7. The transition starts on row 8 with
@@ -144,6 +155,17 @@ Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
 `pending` alongside the clip crossings. `activated` and `deactivated`
 include even the clips that entered and left within a single frame.
+Entry, exit and change notifications and authored clip triggers retain
+`hkbStringEventPayload` through both passes. `payload` on a crossing or
+delivery distinguishes no payload (`null`) from an empty string (`""`).
+`pendingEvents` preserves the FIFO records for the next step; `queued`
+lists just their names. IDs remap by file, independently of the payload.
+Use `MachineRuntime.TryDequeueEvent` for the full record in flat replay.
+For example, [left-hook.json](cases/left-hook.json) on `defaultmale.hkx`
+delivers `HitFrame` with `payload: "Left"` on row 16. The preceding
+`SoundPlay.WPNSwingUnarmed` is a single saved event name on row 14.
+Game-side response parsing and effects are outside these dispatches.
+
 `machine.seeks` lists every leaf seek in execution order, in sync seconds
 before the clip's rate and start are applied. `machine.clipUpdates` shows
 the mapped step before multiplication by the new playback speed.
@@ -1363,6 +1385,7 @@ when `/tmp` is a RAM filesystem.
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| `AF41A3`, `AF2831`, `AF2940` | [Notification payloads](native_machine.py): 32 flat and 64 linked schedules, 2,688 steps, 7,088 ordered machine deliveries and 96 pending records exact. Includes 1,680 deliveries with a string (560 empty), repeated IDs with different payloads, cascading exits, partial child maps and regular and elapsed-time child cues. The probe reads the payload pointer at `+8` in the 24-byte FIFO and in the receiving machine's event. |
 | `AD0EA0`, `ADBA30`, `AE8210`, `AE90A0` | 180 direct bound schedules, single and loop, cuts and overlapping effects. 4,320 exact steps, 5,508 clip deltas, 1,188 effect deltas and 84 seeks. 5,292 playing entries, peak weight error 1.79e−7. |
 | `AF130D`, `B1B750`, `B1BA56`, `B1C160` | 180 independent and synchronized REAL duration schedules, 4,320 steps, 1,845 exact duration and remaining-time pairs (102 negative remainders), 6,585 clip updates, 2,265 effect updates, 210 seeks. 6,165 playing entries, peak weight error 1.79e−7. Clone binding offsets are pre-resolved. |
 | `B1C160`, `B1C330` | Source end and capped duration: 144 schedules, 4,608 steps, 963 mode-1 and 454 mode-2 exact deadlines, 6,235 clip updates and 1,627 effect updates. Includes interrupted synchronized effects and inactive source clocks. |

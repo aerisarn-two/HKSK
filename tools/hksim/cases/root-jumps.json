@@ -1,0 +1,32 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "RootBehaviorGraph",
+  "initial": "Default_Behavior",
+  "variables": {
+    "currentDefaultState": 10,
+    "iRightHandType": 1,
+    "iLeftHandType": 0,
+    "iSyncIdleLocomotion": 0,
+    "iSyncTurnState": 1,
+    "i1stPerson": 0,
+    "IsFirstPerson": 0,
+    "iRightHandEquipped": 12
+  },
+  "variableFrames": {
+    "140": { "Direction": 0.35 },
+    "148": { "Direction": 0.625 }
+  },
+  "randomState": 12345,
+  "events": {
+    "54": ["JumpStandingStart"],
+    "98": ["JumpLand"],
+    "140": ["JumpDirectionalStart"],
+    "184": ["JumpLandDirectional"]
+  },
+  "frames": 220,
+  "hz": 30,
+  "agent": {},
+  "trace": true,
+  "changes": []
+}
