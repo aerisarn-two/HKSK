@@ -117,11 +117,18 @@ internal sealed class StateModifiers
                 node is hkbModifierList or hkbEventDrivenModifier;
             if (node is hkbEventDrivenModifier branch && !container)
             {
-                if (bound || bindings.Count != 0 || !node.m_enable || branch.m_modifier == null ||
+                if (property.HasValue || bindings.Count != 0 || !bound && !node.m_enable || branch.m_modifier == null ||
                     branch.m_activateEventId < -1 || branch.m_deactivateEventId < -1)
-                    throw new NotSupportedException($"Expected a fixed enabled inner gate: {node.m_name}.");
+                    throw new NotSupportedException($"Unsupported inner gate: {node.m_name}.");
                 var child = new ModifierScope(branch);
+                if (bound)
+                    child.Control = new(node, () => words.Bool(enable), enables, context, (pass, _, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) child.Reset();
+                    });
                 Add(branch.m_modifier, child);
+                if (bound && child.Generators.Count != 0)
+                    throw new NotSupportedException($"Unsupported dynamic generation container on {node.m_name}.");
                 scope.Include(child);
                 return;
             }

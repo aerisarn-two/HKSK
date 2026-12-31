@@ -334,6 +334,8 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         if i:
             fields.append((timer, *native.modifier_roles["resetAlarm"]))
         targets = [("timer", timer, str(i)), ("latch", latch, f"latch{i}"), ("list", group, f"list{i}")]
+        if "branches" in spec:
+            targets.extend((f"branch{j}", inner, str(gates.index(inner))) for j, inner in enumerate(children))
         if "gate" in spec:
             targets.append(("gate", child, str(i)))
         for key, node, name in targets:
@@ -343,7 +345,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 enabled[node] = name
                 put(node + 0x30, "Q", spec.get("userData", 0))
                 put(node + 0x48, "B", spec["stored"])
-                if key in ("list", "gate") or (key == "timer" and not i):
+                if key in ("list", "gate", "branch0", "branch1") or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
     timers.extend(extra_timers)
     if "armOutput" in spec:
@@ -464,7 +466,29 @@ def container_vectors(native):
         yield from (zero, preset, cloned)
 
 
+def bound_branches(native):
+    """A BOOL-driven gate inside a fixed list, alongside a second event gate."""
+    native.u.mem_map(0x922000, 4096)
+    try:
+        for index, default, initial, fade, reverse, clone in itertools.product(
+                (0, 1), (False, True), (0, 1), (None, 0, 2), (False, True), (False, True)):
+            spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, branches=[[7, 8, default], [8, 7, not default]],
+                        enable=[f"branch{index}"], container="branch", shared=False, stored=1-initial, initial=initial,
+                        first=True, clone=clone, userData=0)
+            values = [0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1]
+            sequence = [[7], [], [8], [7, 8], [1, 7], [8], [], [1, 8], [7], [8, 7], [],
+                        [7, 8], [1], [8], [7], [], [8], []]
+            frames = [(events, .0625, [i % 2, values[i]]) for i, events in enumerate(sequence)]
+            shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+            yield graph_steps(native, [(0, 5), (.31, 7)], frames, [0, .2, .125, .25],
+                              seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=1,
+                              sync=shapes, modifiers=spec)
+    finally:
+        native.u.mem_unmap(0x922000, 4096)
+
+
 def branch_vectors(native):
+    yield from bound_branches(native)
     shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
               (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
     for pair, outer, reverse, fade, mode in itertools.product(

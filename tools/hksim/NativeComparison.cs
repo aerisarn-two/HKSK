@@ -280,6 +280,7 @@ internal static class NativeComparison
                 hkbModifier node = target.GetString() switch
                 {
                     "timer" => timer, "latch" => latch, "list" => list, "gate" => wrapped.m_modifier!,
+                    "branch0" => list.m_modifiers[0], "branch1" => list.m_modifiers[1],
                     _ => throw new InvalidDataException()
                 };
                 node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
@@ -1401,7 +1402,7 @@ internal static class NativeComparison
                             JsonSerializer.Serialize(new { result.Timers, result.Writes, result.ModifierEvents }));
                     string metric = spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
                         armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
-                        spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
+                        spec.TryGetProperty("branches", out _) ? enables ? "58510 bound inner gates" : "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
@@ -3993,7 +3994,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 416 : 394) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 417 : 395) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

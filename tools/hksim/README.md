@@ -496,8 +496,9 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
 * `machine.modifierEvents` records each event received by a state-local
   `hkbEventDrivenModifier`, including its active bit before and after the
   handler. A gate can surround the modifier or its whole list. Lists
-  can contain multiple fixed-enabled gates, including under another
-  gate. Their children write to the same wrapper output in list order.
+  can contain multiple gates, including under another gate. A gate
+  inside a fixed list can bind `enable` to a graph BOOL for update-only
+  children. Their children write to the same wrapper output in list order.
   A closed gate listens for activation; an open one listens for
   deactivation. Equal IDs toggle. `-1` disables that direction. Reopening
   starts the timer at zero without restarting the underlying animation.
@@ -1546,7 +1547,11 @@ first enabled default update. It then persists across re-entry.
 The same default update is installed on `hkbEventDrivenModifier`. Its
 `enable` member controls whether `B09B60` receives events; the separate
 active bit controls child membership. `B09AC0` restores `activeByDefault`
-on activation. An in-place change at update rebuilds the surviving branches at
+on activation. `bound_branches` places a bound gate next to a fixed
+one, reversing their timer and latch children. The 96 cloned and in-place
+schedules match 1,728 steps, 12,044 gate deliveries, 1,202 timer updates,
+3,106 output writes and 1,752 enable operations after initialization.
+An in-place change at update rebuilds the surviving branches at
 `ACC1C2`: a newly selected timer starts at zero and first advances on
 the following step. A change during dispatch rebuilds between events.
 
