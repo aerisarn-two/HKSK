@@ -9,12 +9,15 @@ namespace HKSK.Simulation;
 /// world-space displacement, not the translation of a relative transform.</summary>
 public readonly record struct WorldPublication(BoneTransform Character, Matrix4x4 Event)
 {
-    /// <summary>Publish track 0 for a character with a finite unit-scale
+    internal static bool Uniform(Vector3 scale) =>
+        scale.X > 0 && float.IsFinite(scale.X) && scale.X == scale.Y && scale.X == scale.Z;
+
+    /// <summary>Publish track 0 for a character with a positive uniform-scale
     /// frame. Pass Character as the previous frame on the next publication.</summary>
     public static WorldPublication Publish(BoneTransform previous, BoneTransform worldFromModel)
     {
-        if (previous.Scale != Vector3.One || worldFromModel.Scale != Vector3.One)
-            throw new NotSupportedException("Expected unit-scale character frames.");
+        if (!Uniform(previous.Scale) || !Uniform(worldFromModel.Scale))
+            throw new NotSupportedException("Expected positive uniform character scales.");
         if (!float.IsFinite(previous.Translation.LengthSquared()) ||
             !float.IsFinite(worldFromModel.Translation.LengthSquared()))
             throw new InvalidDataException("Invalid world translation.");

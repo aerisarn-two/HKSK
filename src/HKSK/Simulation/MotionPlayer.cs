@@ -1375,9 +1375,9 @@ public sealed class MotionPlayer
             // AF175D retains the synchronized modifier edge as +78, even
             // though the direct destination enumerates the shared tree first.
             if (layer.UnwrappedBy != null)
-                layer.UnwrappedBy.Tree!.MapSteps(step, suppressed[i+1], overlaySuppressed);
+                layer.UnwrappedBy.Tree!.MapSteps(step, suppressed[i+1], overlaySuppressed, zeroGraphStep);
             else if (layer.RepeatedBy == null && (i == 0 || layers[i-1].UnwrappedBy != layer))
-                layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed);
+                layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed, zeroGraphStep);
         }
         beforeRestart = null;
         // 59950 enumerates the destination before the source. 58329
@@ -1540,14 +1540,19 @@ public sealed class MotionPlayer
     // Blending deltas and composing once changes both translation and rotation.
     internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
     {
-        var delta = layers[0].Clock!.Extracted;
-        var world = GeneratorBlend.Compose(character, delta);
+        (BoneTransform, BoneTransform) Tracks(Layer layer)
+        {
+            if (layer.Tree != null) return layer.Tree.WrapperRoot(character);
+            var motion = layer.Clock!.Extracted;
+            return (GeneratorBlend.Compose(character, motion), motion);
+        }
+        var (world, delta) = Tracks(layers[0]);
         for (int i = 1; i < layers.Count; i++)
         {
             var layer = layers[i];
-            var next = layer.Clock!.Extracted;
+            var (absolute, next) = Tracks(layer);
             float weight = (float)layer.Weight;
-            world = GeneratorBlend.TransitionWorld(world, GeneratorBlend.Compose(character, next), layer.Fade!, weight);
+            world = GeneratorBlend.TransitionWorld(world, absolute, layer.Fade!, weight);
             delta = GeneratorBlend.BlendRoot(delta, next, weight);
         }
         return (world with { Rotation = MotionClip.Unit(world.Rotation) }, delta);

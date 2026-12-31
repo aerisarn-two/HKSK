@@ -945,6 +945,7 @@ def collect(native, args, output):
     result["synced"] = list(synced(native))
     result["published"] = list(synced(native, publish=True))
     result["interpolated"] = list(interpolated(native))
+    result["scaledPublication"] = list(interpolated(native, scaled=True))
     from native_cadence import deadlines, active_deadlines, cadence
     result["deadlines"] = list(deadlines(native))
     result["cadence"] = list(cadence(native))
@@ -975,6 +976,7 @@ def collect(native, args, output):
     result["pump"] = list(pump(native))
     result["fadingPump"] = list(fading_pump(native))
     result["fadingPump"].extend(fading_pump(native, moving=True))
+    result["pairPump"] = list(fading_pump(native, moving=True, pairs=True))
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
@@ -988,6 +990,7 @@ def collect(native, args, output):
     from native_notify import notifications, fading_notifications
     result["notifications"] = list(notifications(native))
     result["fadingNotifications"] = list(fading_notifications(native))
+    result["pairNotifications"] = list(fading_notifications(native, pairs=True))
     from native_actions import action_graphs
     result["actionGraphs"] = list(action_graphs(native))
     result["managedActors"] = list(synced(native, managed=True))

@@ -35,7 +35,7 @@ public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
 /// <summary>2FDEB0 consumes the one-shot actor flag even on a skipped graph call.</summary>
 public readonly record struct NpcGraphUpdate(ActorUpdate Prepared, ActorGraphFrame? Frame);
 
-/// <summary>BC0680 with independent direct-clip machines, dense local prefixes,
+/// <summary>BC0680 with independent wrapper machines, dense local prefixes,
 /// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
 {

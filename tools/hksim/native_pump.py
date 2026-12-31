@@ -40,6 +40,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
     if manager:
         fade = manager.get("fade")
     moving = fade and "references" in fade
+    pairs = fade and fade.get("pairs")
 
     def get(at, fmt):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -81,6 +82,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             from native_cadence import ActiveDeadlines
             options = dict(seconds=fade["seconds"], mode=fade["mode"], flags=[fade["flags"]]*4,
                            markers=fade["markers"], direct=dict(start=False, initial=[1]*4) if fade["bound"] else None)
+            if pairs:
+                options.update(direct=None, tree=dict(groups=[[0, 1], [2, 3]], states=[-1, -2, -1, -2],
+                                                      blendFlags=17, rates=True, initial=[.5]*2+[1]*4))
         else:
             options = {}
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
@@ -88,7 +92,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         if fade:
             # graph_steps offsets non-marker trigger IDs by the clip index.
             for i in range(4):
-                put(0x139000+(i+1)*0x500+80, "i", 1+i if i < 3 else 45)
+                put(0x139000+(i+1)*0x500+80, "i", 1+i if i < (1 if pairs else 3) else 45)
             if not manager:
                 scan = ActiveDeadlines(native, graph, [0x13c010+i*0x210 for i in range(4)])
                 hooks.append(scan.hook)
@@ -149,7 +153,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             if fade:
                 if fade["bound"]:
                     extra["rates"] = [(.625, 1, 1.375, .875)[(step//2+i)%4] for i in range(4)]
-                    put(0x13f400, "4f", *extra["rates"])
+                    if pairs:
+                        extra["rates"] = pair_parameters(step) + extra["rates"]
+                    put(0x13f400, f"{len(extra['rates'])}f", *extra["rates"])
                 scan.sample()
                 extra["horizon"] = scan.samples[-1]
                 if moving and not fade["carry"] and step % 3 != 1:
@@ -173,9 +179,13 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
                     extra["roots"] = [get(p+get(p+20+j*16, "h")[0], "12f") for j in range(2)]
                     extra["world"] = get(world, "12f")
                     extra["event"] = events[0]
+            if pairs:
+                scan.sample()
+                extra["after"] = scan.samples[-1]
             yield dict(state=state, force=bool(get(frame+0x2a, "B")[0]),
                        passes=passes.copy(), steps=steps.copy(), updates=updates.copy(),
-                       pose=get(pose, "12f"), discarded=discarded.copy(), local=get(0x13c010+state*0x210+0xf0, "f")[0],
+                       pose=get(pose, "12f"), discarded=discarded.copy(),
+                       local=extra["after"][1][0][1] if pairs else get(0x13c010+state*0x210+0xf0, "f")[0],
                        **extra)
     finally:
         for hook in hooks:
@@ -195,17 +205,24 @@ def pump(native):
                            rows=list(schedule(native, distance, dt, trigger, cycle, forced)))
 
 
-def fading_pump(native, moving=False):
+def pair_parameters(step):
+    values = (.25, .6, .75, .4, .5, .25, 1, 0, .5)
+    return [values[(step+j) % len(values)] for j in range(2)]
+
+
+def fading_pump(native, moving=False, pairs=False):
     from native_manager import references
     for distance in (0, 530, 900):
         for dt in (.03125, .055):
             for mode in (1, 2, 3):
                 for flags in (0, 2):
-                    for bound in (False, True):
+                    for bound in ((True,) if pairs else (False, True)):
                         for trigger, seconds in ((.125, .21875), (.35, .1875)):
                             fade = dict(seconds=seconds, mode=mode, flags=flags, bound=bound,
                                         markers=[.09375, .625] if flags else [])
                             if moving:
                                 fade.update(references=references(4*mode)[int(bound)], carry=trigger == .125)
+                            if pairs:
+                                fade["pairs"] = True
                             yield dict(distance=distance, dt=dt, trigger=trigger, cycle=False, fade=fade,
                                        rows=list(schedule(native, distance, dt, trigger, False, True, fade=fade)))

@@ -3911,11 +3911,12 @@ internal static class NativeComparison
         };
         if (fade is { } fx)
         {
+            bool pairs = fx.TryGetProperty("pairs", out _);
             foreach (var state in machine.m_states)
             {
                 int i = state.m_stateId;
                 var edge = state.m_transitions!.m_transitions.Single();
-                edge.m_eventId = i == 3 ? 45 : i+1;
+                edge.m_eventId = i >= (pairs ? 1 : 3) ? 45 : i+1;
                 edge.m_transition = new hkbBlendingTransitionEffect
                 {
                     m_duration = fx.GetProperty("seconds").GetSingle(), m_eventMode = fx.GetProperty("mode").GetSByte(),
@@ -3925,7 +3926,23 @@ internal static class NativeComparison
                     state.m_generator!.m_variableBindingSet = new()
                     {
                         m_indexOfBindingToEnable = -1,
-                        m_bindings = [new() { m_memberPath = "playbackSpeed", m_variableIndex = i, m_bitIndex = -1 }]
+                        m_bindings = [new() { m_memberPath = "playbackSpeed", m_variableIndex = i + (pairs ? 2 : 0), m_bitIndex = -1 }]
+                    };
+            }
+            if (pairs)
+            {
+                var clips = machine.m_states.Select(s => s.m_generator).ToArray();
+                for (int j = 0; j < 2; j++)
+                    machine.m_states[j].m_generator = machine.m_states[j+2].m_generator = new hkbBlenderGenerator
+                    {
+                        m_name = $"pair{j}", m_flags = 17, m_indexOfSyncMasterChild = -1,
+                        m_variableBindingSet = new()
+                        {
+                            m_indexOfBindingToEnable = -1,
+                            m_bindings = [new() { m_bitIndex = -1, m_memberPath = "blendParameter", m_variableIndex = j }]
+                        },
+                        m_children = [new() { m_generator = clips[2*j], m_worldFromModelWeight = .7f },
+                            new() { m_generator = clips[2*j+1], m_weight = 1, m_worldFromModelWeight = 1 }]
                     };
             }
         }
@@ -4377,8 +4394,7 @@ internal static class NativeComparison
             var words = test.TryGetProperty("actions", out var actions) ? ActionWords(actions) : null;
             bool fading = test.TryGetProperty("fade", out var fade);
             if (fading && fade.GetProperty("bound").GetBoolean())
-                words = Enumerable.Range(0, 2).Select(_ =>
-                    Variables.Of(Enumerable.Range(0, 4).Select(j => ($"v{j}", 1f)).ToArray())).ToArray();
+                words = Enumerable.Range(0, 2).Select(_ => WrapperWords(fade)).ToArray();
             bool movement = test.TryGetProperty("movt", out _);
             bool tagged = test.TryGetProperty("tags", out _);
             if (movement)
@@ -4442,7 +4458,8 @@ internal static class NativeComparison
                         var expectedAges = row.GetProperty("ages")[j];
                         if (!ages.SequenceEqual(expectedAges.Deserialize<float[]>()!))
                             throw new InvalidDataException($"Manager effects {index}:{j}: {string.Join(",", ages)} vs {expectedAges}.");
-                        check("BC0C90 live fades", ages.Count(), expectedAges.GetArrayLength(), 0);
+                        check(fade.TryGetProperty("pairs", out _) ? "BC0C90 synchronized pairs" : "BC0C90 live fades",
+                            ages.Count(), expectedAges.GetArrayLength(), 0);
                     }
                 }
                 if (manager.MovementTypes != null)
@@ -4542,6 +4559,12 @@ internal static class NativeComparison
         }
     }
 
+    private static Variables WrapperWords(JsonElement fade)
+    {
+        int first = fade.TryGetProperty("pairs", out _) ? 2 : 0;
+        return Variables.Of(Enumerable.Range(0, first+4).Select(j => ($"v{j}", j < first ? .5f : 1f)).ToArray());
+    }
+
     private static void PumpCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -4550,27 +4573,33 @@ internal static class NativeComparison
             bool cycle = test.GetProperty("cycle").GetBoolean();
             float trigger = test.GetProperty("trigger").GetSingle();
             bool fading = test.TryGetProperty("fade", out var fade);
-            var words = fading && fade.GetProperty("bound").GetBoolean()
-                ? Variables.Of(Enumerable.Range(0, 4).Select(j => ($"v{j}", 1f)).ToArray()) : Variables.Empty;
+            var words = fading && fade.GetProperty("bound").GetBoolean() ? WrapperWords(fade) : Variables.Empty;
             var player = WrapperPlayer(cycle, trigger, variables: words, fade: fading ? fade : null);
             GraphManager manager = new(new GraphBinding(player, []));
             GraphFrame frame = new(test.GetProperty("dt").GetSingle(), new Vector3(test.GetProperty("distance").GetSingle(), 0, 0), 80);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
                 for (int j = 0; j < words.Count; j++) words.Set(j, row.GetProperty("rates")[j].GetSingle());
-                float deadline = player.Deadline();
-                if (fading)
+                void Scan(JsonElement scan)
                 {
-                    var scan = row.GetProperty("horizon");
+                    float deadline = player.Deadline();
                     if (deadline != scan[0].GetSingle() || !player.ActiveHorizons.Select(c =>
                             (int.Parse(c.Clip), c.Horizon.Local, c.Horizon.Speed)).SequenceEqual(scan[1].EnumerateArray()
                             .Select(c => (c[0].GetInt32(), c[1].GetSingle(), c[2].GetSingle()))))
                         throw new InvalidDataException($"Wrapper deadline {index}: {deadline} vs {scan}.");
                 }
+                if (fading) Scan(row.GetProperty("horizon"));
                 var result = manager.Step(0, new GraphInput(frame with { Force = row.GetProperty("force").GetBoolean() },
                     row.TryGetProperty("input", out var input) ? Read(input) : null));
                 var p = result.Publications[0];
                 var update = result.Updates[0];
+                if (row.TryGetProperty("after", out var after))
+                {
+                    Scan(after);
+                    if (update?.Pose.Clocks.Any(c => !double.IsFinite(c.Rate)) == true)
+                        throw new InvalidDataException($"Nonfinite wrapper rate {index}.");
+                    check("BCEDB0 synchronized pairs", player.ActiveClocks.Count(), after[1].GetArrayLength(), 0);
+                }
                 var steps = row.GetProperty("updates");
                 var batches = row.GetProperty("passes");
                 if (steps.GetArrayLength() != (update == null ? 0 : 1) ||
@@ -4760,6 +4789,8 @@ internal static class NativeComparison
                 Transform("BCC7E0 character locals", local[i], i < p.Pose.Local.Length ? p.Pose.Local[i] : default);
             character = p.World.Character;
             Transform("BCB640 character", row.GetProperty("character"), character);
+            if (character.Scale != Vector3.One)
+                check("BCB780 character scale", character.Scale.X, row.GetProperty("character")[8].GetSingle(), 0);
             var d = p.World.Event;
             Match("BDA400 transform event", row.GetProperty("event"), d.M11, d.M21, d.M31,
                 d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43);
@@ -7114,12 +7145,14 @@ internal static class NativeComparison
         ChannelCases(data.GetProperty("channels"), Check);
         ChannelBindingCases(data.GetProperty("channelBindings"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
+        PublicationCases(data.GetProperty("scaledPublication"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
         CadenceCases(data.GetProperty("zeroCadence"), Check);
         SceneCases(data.GetProperty("sceneBones"), Check);
         PumpCases(data.GetProperty("pump"), Check);
         PumpCases(data.GetProperty("fadingPump"), Check);
+        PumpCases(data.GetProperty("pairPump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
@@ -7130,6 +7163,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("taggedTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
         ManagerCases(data.GetProperty("fadingNotifications"), Check);
+        ManagerCases(data.GetProperty("pairNotifications"), Check);
         ManagerCases(data.GetProperty("actionGraphs"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
@@ -7506,7 +7540,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 675 : 653) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 678 : 656) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

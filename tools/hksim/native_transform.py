@@ -316,7 +316,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
         u.mem_unmap(arena, 0x5000)
 
 
-def interpolated(native):
+def interpolated(native, scaled=False):
     """BCC7E0 with two populated generator outputs. Supply the temporary
     output pool, thread identity and an observing event sink."""
     u, base, put = native.u, native.base, native.movement.put
@@ -366,7 +366,8 @@ def interpolated(native):
                 for j, address in enumerate((older, newer)):
                     k = i+step+j
                     data = [track(k*.5+b, k*(.17+b*.04), (k+b) % 3, (-1)**k) for b in range(9)]
-                    data[0][8:11] = [1]*3
+                    scale = (.5, .875, 1.25, 2, .99999994)[k % 5] if scaled else 1
+                    data[0][8:11] = [scale]*3
                     if i % 5 == 0:
                         data[1][8:11] = [1e-5]*3
                     tracks.output(address, data)

@@ -1666,10 +1666,14 @@ at each delivery and movement update.
 
 `WorldPublication.Publish(previous, worldFromModel)` models the source
 of these events. Use the actual character frame and absolute generator
-output track 0, both at unit scale. Feed `Character` back on the next
+output track 0, both with positive uniform scales. Feed `Character` back on the next
 publication and pass `Event` to `Receive`. `BCB640` normalizes the new
 character quaternion, subtracts world positions and computes the change
 in rotation using the full cofactor inverse of the previous basis.
+`BCB780` copies the scale into the character. It can drift by a few
+float32 steps even from unit inputs because blender normalization uses
+a rounded reciprocal. Preserve it for subsequent clip composition. Varying
+only the scale left all 480 transform events unchanged in the paired test.
 The identity-frame diagnostic `worldFromIdentity` is not a sequence of
 absolute scene frames.
 
@@ -1709,7 +1713,7 @@ returned `World.Character` and `Weights` for the next publication.
   request leaves both weights and the character locals untouched, yet
   still publishes the current world frame. `Pose.Local` then has length 0.
 
-This boundary assumes unit-scale world tracks, no ragdoll gate or scene
+This boundary assumes positive uniform world scales, no ragdoll gate or scene
 foot pass, and already populated dense normal outputs.
 
 #### Graph cadence and trigger horizon
@@ -1806,7 +1810,8 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts and looping clip fades with embedded reference motion.
+direct clip cuts and fades between looping clips or synchronized clip
+pairs with embedded reference motion.
 The partial-prefix fixture uses cuts. Set `GraphBinding.BoneLevels` in native table order. Distinguish
 `GraphPublication.Requested` from `BufferedLocals.Length` (last generation)
 and `Output.Pose.Local.Length` (published prefix after interpolation).
@@ -3059,6 +3064,7 @@ when `/tmp` is a RAM filesystem.
 | `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,144 ordered actions. 13,440 graph words, 463 mover speed inputs and 23,520 actor components exact. |
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
 | `BC0C90`, `BC0680`, `C41730` | [Notifications during fades](native_notify.py): 84 paired schedules, 3,360 frames, 2,160 named calls (147 consumed once, 150 twice), 4,719 updates, 7,464 clip steps, 3,441 internal deliveries, 1,077 subscriber events. Exact ages, queues, states, roots and poses on both routes, including 261 publications with three effects and 255 reuses during fades. |
+| `BC0C90`, `BC0680`, `C41730` | [Synchronized pairs under notification](native_notify.py): 84 paired schedules with changing speed and blend inputs, 3,360 frames, 4,644 updates and 10,242 clip steps. Exact queues, states, poses, 2,517 internal deliveries, 738 subscriber events and 6,720 world frames including 6,610 non-unit scales. Synchronous and job routes identical. |
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
@@ -3071,11 +3077,13 @@ when `/tmp` is a RAM filesystem.
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
+| `BCB780`, `BCBD0B` | Repeated all 480 publications with changing uniform scales from 0.5 to 2, including the float immediately below 1. Character scales and all 5,760 event components exact. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
 | `BE0460` → `ACE3B0`, `BE04BB` after graph rebuild | [Active deadlines](native_cadence.py): 120 schedules, 3,432 exact scans including 156 zero deadlines, 7,248 ordered controls with exact times and rates. Includes nested fades, interrupted synchronized blenders, changing REAL inputs and silent markers. |
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `BCEDB0`, `AD0F64`, `AED200`, `BCF480` | [Fading wrappers](native_pump.py): 288 schedules, 11,520 frames, 8,828 updates (652 zero), 11,402 clip steps, 3,718 FIFO batches and 6,086 ordered deliveries. All deadlines, active controls, effect ages and buffered/published locals exact. Includes 204 reuses during fades and 5,760 publications with exact embedded tracks, character frames and transform events. |
+| `BCEDB0`, `BE03D0`, `AD0EA0`, `BCF480` | [Synchronized pairs](native_pump.py): 72 schedules, 2,880 frames, 2,175 updates (168 zero), 4,416 clip steps, 732 batches and 1,374 deliveries. Exact pre/post deadlines, 5,703 post-publication controls, root tracks and local transforms. Includes 534 single-arm and 201 four-arm publications. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
 | `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |
@@ -3375,7 +3383,12 @@ controls before the next binding copy, including outgoing sources.
 The [wrapper fixture](native_pump.py) covers unbound clip cuts and
 direct looping clips with fixed duration effects, independent or marker
 synchronized, including interrupted fades and REAL `playbackSpeed`
-bindings. It runs one bone with either an identity frame or a moving
+bindings. The flags-17 blender route accepts two direct looping clips,
+no explicit master, zero reference threshold and fixed descriptors.
+Vary `blendParameter` and the clip speeds with graph-local REAL words.
+The single-arm shortcut copies its world frame for a nonzero movement
+weight. With both arms active, normalize their weighted absolute frames.
+The fixture runs one bone with either an identity frame or a moving
 character. The foot writer described above uses cuts.
 
 In `A → child → B → A → child → B`, a looping direct clip can return

@@ -610,6 +610,16 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
         => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
 
+    private static bool LoopingArm(hkbGenerator? node) =>
+        node is hkbClipGenerator { m_mode: 1 } clip &&
+        clip.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "playbackSpeed") != false;
+
+    private static bool WrapperPair(hkbGenerator? node) =>
+        node is hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
+            m_subtractLastChild: false, m_referencePoseWeightThreshold: 0, m_children.Count: 2 } pair &&
+        pair.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "blendParameter") != false &&
+        pair.m_children.All(c => c.m_variableBindingSet == null && c.m_boneWeights == null && LoopingArm(c.m_generator));
+
     private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0)
@@ -619,9 +629,7 @@ public sealed class MachinePlayer
         foreach (var state in states.Values)
         {
             var node = MachineRuntime.Playback(state);
-            bool supported = fades ? node is hkbClipGenerator { m_mode: 1 } clip &&
-                clip.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "playbackSpeed") != false :
-                WrapperClip(node);
+            bool supported = fades ? LoopingArm(node) || WrapperPair(node) : WrapperClip(node);
             if (!supported || state.m_transitions?.m_transitions.Any(t => t.m_flags != 0 ||
                 t.m_transition != null && t.m_transition is not hkbBlendingTransitionEffect
                     { m_flags: 0 or 1 or 2 or 3 or 4 or 6, m_endMode: 0, m_variableBindingSet: null,

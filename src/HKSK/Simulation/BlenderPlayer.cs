@@ -895,7 +895,7 @@ public sealed partial class BlenderPlayer
     }
 
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
-    internal void MapSteps(float dt, bool suppressed, bool? overlaySuppressed = null)
+    internal void MapSteps(float dt, bool suppressed, bool? overlaySuppressed = null, bool zeroGraphStep = false)
     {
         SetSuppression(suppressed);
         if (overlaySuppressed.HasValue) ((Leaf)root.Children[1]).CueSuppressed = overlaySuppressed.Value;
@@ -905,7 +905,7 @@ public sealed partial class BlenderPlayer
             var node = active[j];
             if (node.Mirror != null) continue;
             if (node.Modifiers != null && node is not MachineArm)
-                node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought);
+                node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought, zeroGraphStep);
             if (node is Leaf leaf)
             {
                 // AF1732 overwrites suppression for every parent. AF175D
@@ -929,7 +929,7 @@ public sealed partial class BlenderPlayer
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
-                    child.Step = b.Frozen ? 0 : b.Synchronized || i == b.Master
+                    child.Step = zeroGraphStep || b.Frozen ? 0 : b.Synchronized || i == b.Master
                         ? b.Sync.ChildStep(child.Published, b.Step) : b.Step;
                 }
         }
@@ -1180,6 +1180,24 @@ public sealed partial class BlenderPlayer
         return (pose, delta);
     }
 
+    // The local pose and track 1 are independent of the character frame.
+    // Rebuild only track 0, with the single-slot bypass in GeneratorBlend.Generate.
+    internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
+    {
+        GeneratorBlend.Sum sum = default;
+        var extracted = Current.Pose.Extracted!.Value;
+        foreach (int i in root.Slots)
+        {
+            if (root.Children[i] is not Leaf leaf || leaf.Clip.Additive)
+                throw new NotSupportedException("Expected normal clip arms for a wrapper blender.");
+            float w = root.Inputs.WorldWeights[i];
+            var world = GeneratorBlend.Compose(character, leaf.Clock.Extracted);
+            if (root.Slots.Length == 1) return (w == 0 ? character : world, extracted);
+            if (root.Weights[i] > 1.1920929e-7f) sum.Add(world, root.Weights[i] * w);
+        }
+        return (sum.Finish(character, 0), extracted);
+    }
+
     private (GeneratorPose Pose, BoneTransform Delta) ChildPose(Node node, float weight, float[] weights,
         List<ClockSample> clocks, bool generateModifiers)
     {
@@ -1399,7 +1417,7 @@ public sealed partial class BlenderPlayer
             c.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
             long wraps = c.Clock.Cycles - cycles;
             c.Delta = c.Clip.Travel(before, c.Clock.Local, wraps);
-            c.Speed = (wraps * (double)c.Clip.PlayDuration + c.Clock.Local - before) / frameTime;
+            c.Speed = frameTime == 0 ? 0 : (wraps * (double)c.Clip.PlayDuration + c.Clock.Local - before) / frameTime;
         }
         graphEvents?.AddRange(events);
         return (order, events);

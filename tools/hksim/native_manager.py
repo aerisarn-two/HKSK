@@ -3,7 +3,7 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_machine import QUEUE, SM, STUB
-from native_pump import schedule
+from native_pump import pair_parameters, schedule
 from native_tracks import transform
 
 
@@ -92,9 +92,14 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
         put(sink+24, "Q", sink)
         put(w+0x68, "Q8xI", sink+24, 1)
     put(scratch+0x6a0, "f", 0)
-    # Leave the already activated first clip and its sorted triggers alone.
+    # Activation has already sorted both arms of an initial blender.
+    # Retarget the transition cue, not the first array slot or a sync point.
     for j in range(1, 4):
-        put(0x13e840+256*j+shift, "f", .125)
+        array = 0x13e800+256*j+shift
+        data, count = get(array+16, "QI")
+        transition = 1+j if fade else 1
+        slot, = [data+32*k for k in range(count) if get(data+32*k+8, "i")[0] == transition]
+        put(slot, "f", .125)
     trace, sent, jobs_seen, requested = [], [], [], []
 
     def observe(u, at, size, _):
@@ -176,7 +181,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 put(w+0x243, "B", (muted >> i) & 1)
                 if step % 3 != 1 and not config.get("carry"):
                     track = transform(.75*step+i, .11*step+.25*i, (step//4+i)%3)
-                    track[8:11] = [1]*3
+                    scale = (.5, .875, 1.25, 2)[(step+i) % 4] if fade and fade.get("pairs") else 1
+                    track[8:11] = [scale]*3
                     put(w+0x900, "12f", *track)
                     inputs.append(get(w+0x900, "12f"))
                 else:
@@ -189,7 +195,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if fade and fade["bound"]:
                 extra["rates"] = [[(.625, 1, 1.375, .875)[(step//3+i+j)%4] for j in range(4)] for i in range(2)]
                 for i, rates in enumerate(extra["rates"]):
-                    put(0x13f400+i*shift, "4f", *rates)
+                    if fade.get("pairs"):
+                        rates[:0] = pair_parameters(step+i)
+                    put(0x13f400+i*shift, f"{len(rates)}f", *rates)
             if feet:
                 feet.prepare(step, config["feet"])
             if movt:
