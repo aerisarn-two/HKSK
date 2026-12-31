@@ -114,6 +114,10 @@ class Native:
                                             ("bhkQuadOrientationController", 0x1a92d08, 9, 0x10ca590),
                                             ("bhkBipedOrientationController", 0x1a8ab30, 4, 0x10a08a0),
                                             ("bhkBipedOrientationController", 0x1a8ab30, 7, 0x10a09b0),
+                                            ("BGSFootIkRaycastInterfaceDB", 0x18e9d20, 1, 0x54ac90),
+                                            ("BGSFootIkRaycastInterfaceDB", 0x18e9d20, 2, 0x54aef0),
+                                            ("CachedRaycastData", 0x18e9d40, 1, 0x54b1e0),
+                                            ("CachedRaycastData", 0x18e9d40, 2, 0x54af00),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
             if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
                 raise ValueError(tag)
@@ -308,6 +312,9 @@ class Native:
                            (0x2b050b, 0x30de30), (0x2af0d8, 0x2ad1c0), (0x2af0f2, 0x2ad160),
                            (0x6770cc, 0x2f0ef0), (0x67710a, 0x722110), (0x67711d, 0x6c2c50),
                            (0x1096cf8, 0x107c870), (0x1096e86, 0xaa7180),
+                           (0x54ad64, 0xce25f0), (0x54af42, 0x54b280), (0x54af67, 0x107cb70),
+                           (0x54b03b, 0x1096bd0), (0x54b0ad, 0x10542d0), (0x54b2ad, 0x17ebe0),
+                           (0x54b2f8, 0x675310), (0x1098b9c, 0xb9ddf0), (0xad565d, 0xad7f70),
                            (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
@@ -700,7 +707,8 @@ class Native:
                        (0xaf0000, 0xafa000), (0xad2000, 0xad4000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
-                       (0x541000, 0x542000), (0x548000, 0x54b000), (0x2fb000, 0x2fc000),
+                       (0x541000, 0x542000), (0x548000, 0x54c000), (0x2fb000, 0x2fc000),
+                       (0x107c000, 0x107d000),
                        (0x7aa000, 0x7ac000), (0x18f000, 0x190000), (0x1d6000, 0x1d7000),
                        (0x1230000, 0x1233000), (0x11d6000, 0x11d7000), (0x120e000, 0x120f000),
                        (0x1210000, 0x1211000), (0x1213000, 0x1214000), (0x1216000, 0x1217000),
@@ -1055,6 +1063,8 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
+    from native_foot_cast import casts
+    result["footCast"] = list(casts(native))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:

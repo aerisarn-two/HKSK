@@ -7373,6 +7373,7 @@ internal static class NativeComparison
         FootDriverCases(data.GetProperty("footDriver"), Check);
         FootDriverCases(data.GetProperty("footAlignment"), Check);
         FootDriverCases(data.GetProperty("footScale"), Check);
+        FootCastCases(data.GetProperty("footCast"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
@@ -7399,7 +7400,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 667 : 645) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 669 : 647) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7493,6 +7494,56 @@ internal static class NativeComparison
 
     private static FootControlTrack? FootTrack(JsonElement row) => row.ValueKind == JsonValueKind.Null ? null :
         new(row[1].Deserialize<float[]>()!, row[0].GetSingle());
+
+    private static FootRayScene RayScene(JsonElement row, Action<int, FootRay> visit)
+    {
+        static FootRayHit? Hit(JsonElement hit) => hit.ValueKind == JsonValueKind.Null ? null :
+            new(hit[0].GetSingle(), new Vector3(hit[1].Deserialize<float[]>()!));
+        var bodies = row.GetProperty("shapes").EnumerateArray().Select((s, i) =>
+        {
+            var m = s[1].Deserialize<float[]>()!;
+            return new FootRayShape(s[0].GetUInt32(), new(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0,
+                m[6], m[7], m[8], 0, m[9], m[10], m[11], 1), ray =>
+                {
+                    visit(i, ray);
+                    return Hit(s[2]);
+                });
+        }).ToArray();
+        return new(row.GetProperty("race").Deserialize<uint?>() ?? 0, row.GetProperty("filter").GetUInt32(),
+            row.GetProperty("proxy").GetBoolean() ? bodies : null,
+            row.GetProperty("world").GetBoolean() ? _ => Hit(row.GetProperty("worldHit")) : null);
+    }
+
+    private static void FootCastCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        int index = 0;
+        FootRayScene scene = null!;
+        SkyrimFootCaster caster = new(() => scene);
+        foreach (var row in cases.EnumerateArray())
+        {
+            var trace = row.GetProperty("trace");
+            void Visit(int n, int target, FootRay ray)
+            {
+                var call = trace[n];
+                var expected = new FootRay(V(call[1]), V(call[1], 3), call[1][6].GetUInt32());
+                if (target != call[0].GetInt32() || ray != expected)
+                    throw new InvalidDataException($"Foot cast {index}:{n} {target} {ray} vs {call}.");
+                check("1096BD0 foot candidates", target, call[0].GetInt32(), 0);
+            }
+            int visits = 0;
+            scene = RayScene(row, (id, segment) => Visit(++visits, id, segment));
+            var ray = row.GetProperty("ray");
+            var hit = caster.Cast(new(V(ray), V(ray, 3), row.GetProperty("mask").Deserialize<uint?>()));
+            if (caster.LastQuery is { } query) Visit(0, caster.UsedPhantom ? -2 : -1, query);
+            var result = row.GetProperty("hit");
+            FootRayHit? expected = result.ValueKind == JsonValueKind.Null ? null : new(result[0].GetSingle(), V(result, 1));
+            if (hit != expected || visits + (caster.LastQuery.HasValue ? 1 : 0) != trace.GetArrayLength())
+                throw new InvalidDataException($"Foot cast {index} {hit} vs {expected}: {trace}.");
+            check("54AF00 cached ray", caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
+            if (++index % 4 == 0) caster.ClearHits();
+        }
+    }
 
     private static void FootDriverCases(JsonElement cases, Action<string, double, double, double> check)
     {

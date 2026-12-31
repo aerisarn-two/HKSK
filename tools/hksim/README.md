@@ -1869,6 +1869,31 @@ array for subsequent writers. The [driver comparison](native_scene_foot.py) runs
   Z-up poses, positive uniform world scale, independent legs, vertical
   offset, hip gain and supplied ray hits.
 
+For a registered NPC proxy, use `new SkyrimFootCaster(resolve).Cast`
+as the ray callback. `resolve` supplies a `FootRayScene` per ray. Skyrim
+installs `BGSFootIkRaycastInterfaceDB` at `54A7F6`; a cached character
+lookup (`54AC90`) still refreshes the actor, race and controller at
+`54B280` on **each** probe. Its scale accessor `54AEF0` returns one.
+
+* `CachedRaycastData` discards the modifier filter (`54B1E0`), converts
+  the segment to Havok units and combines the controller's upper 16 bits
+  with layer 43. `107CB70` sets the mask to `0x10002200E`.
+* Actor `+1F8` race bit 17 selects the world callback. Otherwise use
+  the type-2 phantom when available. Supply `null` for an unavailable
+  phantom and an empty collection for a phantom with no candidates.
+  A phantom miss does not retry the world.
+* Supply candidates in native sorted order. `1096BD0` walks backwards,
+  filters each pair at `107C870`, casts in shape space, keeps the first
+  equal fraction and rotates the closest normal back. Bit 14 vetoes a
+  candidate even with group zero. Otherwise a zero group on either side
+  bypasses the mask. Nonzero groups must differ and the layer must be
+  1, 2, 3, 13, 17 or 32.
+* `54B11E` rejects a nonpositive world Z normal **after** reduction.
+  An upward surface farther away cannot rescue that ray. `AnyHit`
+  stays set across misses until `ClearHits()`. The fixture supplies
+  handle resolution, an existing database entry, sorted candidate lists,
+  local shape hits and world hits. It excludes rigid-body controllers.
+
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
 before interpolation. On generation, `AE8881` composes the clip delta with
 the **absolute** character frame. Graph finalization normalizes track 0's
@@ -3022,6 +3047,7 @@ when `/tmp` is a RAM filesystem.
 | `AD4A90` → `AD4DA0`, `AD5030`, `AD5AC0`, `AD6220` | [Driver alignment](native_scene_foot.py): 448 schedules, 7,168 frames, 40,000 rays including 1,792 lateral misses (896 occupied slots), 23,552 support points and normals, 77,824 exact locals. Direct and batched calls identical. |
 | `AD262A`, `AD42B0`, `AD8720`, `AD84B0`, `AD3FDD` | [Driver scaling and prefixes](native_scene_foot.py): 80 schedules, 1,280 frames including 960 shortened poses and 800 sparse inputs (200 missing roots). Direct and batched calls identical; 6,400 rays, 3,840 leg records, 6,496 locals and validity bits exact. |
 | `BC0680` → `B0A8D0`, `BCCD60` / `AECA70` → `AD2300` → `B27910` | [Live scene IK](native_manager.py): 24 paired schedules, 1,920 publications, 1,295 updates, 1,112 writer calls, 1,194 driver inputs, 1,005 solves (234 on reuse), 2,010 rays and 70 ungrounded events. Synchronous and job routes identical; 6,219 buffered and 5,711 published locals exact. |
+| `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
