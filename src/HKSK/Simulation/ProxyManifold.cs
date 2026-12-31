@@ -33,6 +33,10 @@ public readonly record struct ProxySurface(uint MaterialId, int Layer, Vector3 L
 public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlopeCosine, float KeepDistance,
     float RecoverySpeed, float MaxSurfaceSpeed, float Static, float ExtraUp, float ExtraDown, float Dynamic)
 {
+    /// <summary>1097D28: controller +218 bit 12 preserves dynamic friction
+    /// on accepted steps without taking the bit-11 ChaseBip path.</summary>
+    public bool PreserveStepFriction { get; init; }
+
     public ProxyPlane Extract(ProxyPoint point, float timeTravelled = 0)
     {
         var body = point.Body;
@@ -120,7 +124,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
                     tryStep = true;
                     canJump |= mode == previousMode;
                     plane = Tilt(plane, 1);
-                    planes[i] = chaseBip ? plane : plane with { Dynamic = 0 };
+                    planes[i] = chaseBip || PreserveStepFriction ? plane : plane with { Dynamic = 0 };
                 }
             }
             else

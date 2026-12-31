@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False, scheduled=False, ordinary=False):
+           prepared=False, scheduled=False, ordinary=False, physical=None):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -16,6 +16,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
     u.mem_map(arena, 0x5000)
     actor, process, middle, high, controller, graph, cell, event, stubs, strings, player = (
         arena+i for i in (0, 0x400, 0x600, 0xa00, 0x1000, 0x1500, 0x1600, 0x1700, 0x2000, 0x2400, 0x3000))
+    if physical:
+        controller = physical.controller
     put(actor, "Q", base+0x191b548)
     put(actor+0x1a, "B", 0x3e)
     put(actor+0x38, "Q", graph)
@@ -161,6 +163,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             if not feedback:
                 hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b61c0, end=base+0x6b61c0))
         for i in range(0, 252, 9 if managed else 1):
+            interval = .0625 if physical and i//9 % 3 == 2 else .03125
             if managed:
                 from native_pump import schedule as graph_schedule
                 config = dict(actor=actor, first=i % 2, mask=i % 4, mute=False, jobs=bool(i % 2),
@@ -176,8 +179,10 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                             config.update(actions=layout["actions"], notify=layout["notify"])
                             if prepared:
                                 profile = profiles[i//9 % len(profiles)]
-                                config.update(profile, prepared=True, jobs=True, scheduled=scheduled, ordinary=ordinary)
-                schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
+                                config.update(profile, prepared=True, jobs=True, scheduled=scheduled, ordinary=ordinary,
+                                              physical=physical)
+                config["interval"] = interval
+                schedule = graph_schedule(native, 900, interval, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
             put(controller+0x24c, "ff", -.4, .1)
@@ -193,14 +198,19 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             life = (sit+fly) % 9 if i >= 126 else 0
             knock = (1, 2, 3, 4, 5, 7)[i % 6] if i >= 189 else 0
             state = sit << 14 | fly << 18 | life << 21 | knock << 25
+            if physical:
+                state &= ~0x3c000  # standing
             put(actor+0xc8, "I", state)
             for step in range(40 if managed else 8):
-                dt = .03125 if managed else (1/30, .117, .55)[(step+i) % 3]
+                dt = interval if managed else (1/30, .117, .55)[(step+i) % 3]
                 no_sim = not ordinary and (step % 8 in (1, 2, 5)) != (i//63 % 2 == 1)
                 blocked = step % 8 == 4 or (step == 0 and i % 2 == 0)
                 veto = (i+step) % 7 == 0
                 pending = flags() & 64 if scheduled else 0
-                put(controller+0x218, "I", (int(no_sim) << 17) | pending)
+                if physical:
+                    physical.prepare(step)
+                else:
+                    put(controller+0x218, "I", (int(no_sim) << 17) | pending)
                 put(process+0x137, "B", blocked)
                 put(controller+0x31d, "B", veto)
                 put(controller+0x314, "I", 1)
@@ -268,6 +278,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                 if scheduled:
                     if ordinary:
                         extra["post"] = row["feedback"]["update"]["post"]
+                    if physical:
+                        extra["physics"] = physical.snapshot()
                     yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
                                veto=veto, state=state, before=before, previous=previous, pendingTilt=bool(pending),
                                stored=floats(high+0x418, 6), flags=flags(), final=floats(actor+0x48, 3),

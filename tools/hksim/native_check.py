@@ -301,6 +301,9 @@ class Native:
                            (0x6be83b, 0x1066290), (0x6bea43, 0x6c0470), (0x1098849, 0xaa7180),
                            (0x10988d0, 0xb9dda0), (0xb9ddb7, 0xb65eb0),
                            (0x689c78, 0x1064d20), (0x689cc6, 0x5535a0),
+                           (0x689fef, 0x6740b0), (0x68a00c, 0x54abe0), (0x10ca8eb, 0x1096bd0),
+                           (0x1096cf8, 0x107c870), (0x1096e86, 0xaa7180),
+                           (0x689cde, 0x1c8530), (0x689d93, 0x1c8530),
                            (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
                            (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
                            (0x6b21f2, 0x7dd840), (0x7dd869, 0x675310), (0x7dd894, 0x54abe0),
@@ -628,7 +631,8 @@ class Native:
                        (0x672000, 0x673000), (0x728000, 0x729000), (0x6bd000, 0x6be000),
                        (0x685000, 0x686000), (0x38c000, 0x38d000), (0x679000, 0x67a000),
                        (0x69b000, 0x69c000), (0xcc9000, 0xccc000),
-                       (0x1097000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
+                       (0x1096000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
+                       (0x21a3000, 0x21a4000),
                        (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
                        (0x1063000, 0x1064000), (0x1099000, 0x109a000), (0x1868000, 0x1869000),
@@ -959,6 +963,8 @@ def collect(native, args, output):
     result["processLists"] = list(process_lists(native))
     result["ordinaryFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True,
                                               actions=True, prepared=True, scheduled=True, ordinary=True))
+    from native_physical import physical
+    result["physicalFeedback"] = list(physical(native))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))

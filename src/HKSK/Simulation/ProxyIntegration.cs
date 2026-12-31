@@ -56,6 +56,7 @@ public readonly record struct ProxyAdvance(float MinimumTime, ProxyPlane[] Const
     public Vector3 ControllerNormal { get; init; }
     public bool TryStep { get; init; }
     public bool CanJump { get; init; }
+    public bool PotentialSupport { get; init; }
 }
 
 public readonly record struct ProxyResult(Vector3 Position, Vector3 Velocity, Vector3 PreviousDisplacement,
@@ -145,6 +146,7 @@ public static class ProxyIntegration
             {
                 Refreshed = refreshed, Manifold = accepted, OrientationContacts = notifications.ToArray(),
                 ControllerNormal = contacts.Normal, TryStep = contacts.TryStep, CanJump = contacts.CanJump,
+                PotentialSupport = contacts.Count != 0,
                 OrientationAnchors = orientation == null ? [] : orientation.Anchors.ToArray()
             });
         }

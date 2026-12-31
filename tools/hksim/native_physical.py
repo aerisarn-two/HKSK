@@ -1,0 +1,104 @@
+"""Ordinary movement and animation workers sharing a live quadruped proxy."""
+from contextlib import closing
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_proxy import proxy_scene, with_materials
+from native_stride import run
+from native_transform import synced
+
+
+def physical(native):
+    with proxy_scene(native, True) as scene:
+        worker = PhysicalWorker(native, scene)
+        try:
+            with closing(with_materials(native, run(native, scene, True, None, False, worker))) as frames:
+                worker.frames = frames
+                yield from synced(native, managed=True, embedded=True, feedback=True, actions=True,
+                                  prepared=True, scheduled=True, ordinary=True, physical=worker)
+        finally:
+            worker.close()
+
+
+class PhysicalWorker:
+    def __init__(self, native, scene):
+        self.native, self.scene = native, scene
+        self.controller = scene.controller
+        self.actor = 0x1840000
+        base, u, put = native.base, native.u, native.movement.put
+        self.saved = [(base+r, bytes(u.mem_read(base+r, 8))) for r in (0x32303b8, 0x32432d4, 0x32432dc)]
+        put(base+0x32303b8, "Q", scene.arena+0x5800)
+        put(scene.arena+0x58c0, "Q", 1)  # skip secondary terrain-height correction
+        put(base+0x32432d4, "fIfI", 4096**2, 0, 2048**2, 0)
+        u.mem_write(scene.stub+160, bytes.fromhex("4889c8 c3"))
+        # 1096BD0: one already sorted candidate with identity world basis.
+        candidate = scene.arena+0x5d00
+        put(scene.phantom+0x1a0, "QI", candidate, 1)
+        put(candidate+8, "Q", candidate+16)
+        put(candidate+16, "Q8xQ", candidate+80, candidate+96)
+        put(candidate+80, "Q", scene.table)
+        put(candidate+96, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+        put(scene.table+0x58, "Q", scene.stub+17)
+        self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=base+r, end=base+r) for r in
+                      (0x14e68f0, 0x689c78, 0x689c7d, 0x67d148, 0x17eed0, 0x1096cf8, 0x1096df3)]
+        u.ctl_remove_cache(base+0x689370, base+0x68a445)
+
+    def observe(self, u, at, size, _):
+        r = at-self.native.base
+        get = self.scene.read
+        if r == 0x1096cf8:
+            u.reg_write(x.UC_X86_REG_RAX, 1)
+            u.reg_write(x.UC_X86_REG_RIP, at+size)
+        elif r == 0x1096df3:
+            ray = u.reg_read(x.UC_X86_REG_R8)
+            hit = u.reg_read(x.UC_X86_REG_R9)
+            fraction = self.row["fractions"][len(self.row["rays"])]
+            self.row["rays"].append(get(ray, "3f4x3f"))
+            self.row["phantomRays"] += 1
+            self.native.movement.put(u.reg_read(x.UC_X86_REG_RDX), "B", fraction is not None)
+            if fraction is not None:
+                self.native.movement.put(hit, "5f", 0, 0, 1, 0, fraction)
+            u.reg_write(x.UC_X86_REG_RIP, at+size)
+        elif r == 0x14e68f0:
+            u.reg_write(x.UC_X86_REG_RAX, self.row["force"])
+            u.reg_write(x.UC_X86_REG_RIP, self.scene.stub+17)
+        elif r == 0x17eed0:
+            u.reg_write(x.UC_X86_REG_RAX, self.scene.arena+0x5c00)
+            u.reg_write(x.UC_X86_REG_RIP, self.scene.stub+17)
+        elif r == 0x689c78:
+            assert u.reg_read(x.UC_X86_REG_RCX) == self.controller
+            self.row["inputs"] = get(u.reg_read(x.UC_X86_REG_RDX), "8fB")
+        elif r == 0x689c7d:
+            self.row["status"] = u.reg_read(x.UC_X86_REG_RAX) & 0xffffffff
+        else:
+            self.row["integrated"] = get(self.controller+0x218, "I")[0]
+
+    def prepare(self, step):
+        self.row = next(self.frames)
+        self.row["phantomRays"] = 0
+        assert self.row["frame"] == step
+        if not step:
+            self.native.movement.put(self.actor+0x54, "3f", 0, 0, 0)
+        self.row["force"] = (step+self.row["scene"]) % 3 == 0
+
+    def attach(self, feedback, actions):
+        put = self.native.movement.put
+        assert feedback.actor == self.actor
+        put(feedback.root, "Q", feedback.root+16)
+        put(feedback.root+16+0x28, "Q", self.scene.stub+160)
+        put(actions.defaults+0xbf9, "BB", 1, 1)
+        put(actions.defaults+0x1e8, "QQ", actions.forms, actions.forms+64)
+
+    def snapshot(self):
+        c, get = self.controller, self.scene.read
+        assert bool(self.row["events"]) == ("inputs" in self.row)
+        self.row.update(actor=get(self.actor+0x54, "3f"), output=get(c+0x90, "3f"),
+                        timers=get(c+0x224, "3f"), mode=get(c+0x200, "i")[0],
+                        pending=get(c+0x21c, "i")[0], tilt=get(c+0x24c, "3f"),
+                        phantom=get(self.scene.phantom+0xf0, "3f4x3f4x3f4x3f"))
+        return self.row
+
+    def close(self):
+        for hook in self.hooks:
+            self.native.u.hook_del(hook)
+        for at, value in self.saved:
+            self.native.u.mem_write(at, value)

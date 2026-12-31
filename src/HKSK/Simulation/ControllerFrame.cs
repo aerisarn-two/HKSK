@@ -11,6 +11,7 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
 {
     /// <summary>+1C, read from the actor's process for nonzero displacement.</summary>
     public float MovementSpeed { get; init; }
+    public bool FollowRagdoll { get; init; }
 
     public ControllerPlan Plan()
     {

@@ -19,18 +19,21 @@ public readonly record struct NpcMovementState(int SitSleep = 0, int Fly = 0, in
             throw new NotSupportedException("Unsupported NPC movement state.");
     }
 
-    // 6740B0, 67CE22, 67CF2E. Controller tilt consumes X/Y instead
+    // 6740B0 receives an absolute angle, including on the post-controller path.
+    internal float SetYaw(float previous, float yaw)
+    {
+        if (Knock != 0 || !(Life is 0 or 4 or 7 or 8 || Life == 6 && SitSleep != 0)) return previous;
+        if (!(Math.Abs(yaw) <= 10000)) throw new NotSupportedException("Large actor yaw.");
+        while (yaw < 0) yaw += MathF.Tau;
+        while (yaw > MathF.Tau) yaw -= MathF.Tau;
+        return yaw;
+    }
+
+    // 67CE22, 67CF2E. Controller tilt consumes X/Y instead
     // of applying or even clamping the actor pitch on this update.
     internal Vector3 Turn(Vector3 angles, Vector3 delta, bool controllerTilt)
     {
-        float yaw = angles.Z;
-        if (Knock == 0 && (Life is 0 or 4 or 7 or 8 || Life == 6 && SitSleep != 0))
-        {
-            yaw += delta.Z;
-            if (!(Math.Abs(yaw) <= 10000)) throw new NotSupportedException("Large actor yaw.");
-            while (yaw < 0) yaw += MathF.Tau;
-            while (yaw > MathF.Tau) yaw -= MathF.Tau;
-        }
+        float yaw = SetYaw(angles.Z, angles.Z + delta.Z);
         float max = SitSleep is >= 1 and <= 4 ? 40 * .01745329238474369f : MathF.PI / 2;
         return new(controllerTilt ? angles.X : Math.Clamp(angles.X + delta.X, -MathF.PI / 2, max), angles.Y, yaw);
     }

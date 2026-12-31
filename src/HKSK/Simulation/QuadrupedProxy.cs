@@ -12,7 +12,11 @@ public readonly record struct ProxyBox(Matrix4x4 Frame, Vector3 HalfExtents, flo
 /// TiltFraction returns a fraction along a ray. Both use null for a miss.</summary>
 public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<ProxyCastHit>> Cast,
     Func<int, ProxyBox> Box, Func<int, uint> Material, Func<uint, bool> IsStairs,
-    Func<Vector3, Vector3, float?> GroundNormalZ, Func<Vector3, Vector3, float?> TiltFraction);
+    Func<Vector3, Vector3, float?> GroundNormalZ, Func<Vector3, Vector3, float?> TiltFraction)
+{
+    /// <summary>10CA8EB: separate cast service for controller bit 18.</summary>
+    public Func<Vector3, Vector3, float?>? PhantomTiltFraction { get; init; }
+}
 
 public readonly record struct ProxySubstep(bool Refreshed, ControllerContact Contact, ControllerResult Dispatch,
     ProxyResult Integration, float?[] Heights);
@@ -21,8 +25,8 @@ public readonly record struct ProxyFrameResult(QuadrupedProxy State, ControllerP
     ProxySubstep[] Steps, MoveFinishResult? Finish);
 
 /// <summary>Persistent quadruped, from controller input to move finish.
-/// Start with the current phantom and manifold. The first step refreshes
-/// support. Use the returned State for subsequent frames.</summary>
+/// Start with the current phantom and manifold. Without a ground cache
+/// the first step refreshes support. Retain State for subsequent frames.</summary>
 public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vector3 Velocity,
     Vector3 PreviousDisplacement, IReadOnlyList<ProxyContact> Manifold, ControllerTilt Tilt, ControllerYaw Yaw = default)
 {
@@ -39,6 +43,37 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
     private ControllerContact Contact { get; init; }
     private Vector3 SurfaceVelocity { get; init; }
     private bool Supported { get; init; }
+
+    /// <summary>Seed an existing ground controller before the first job.
+    /// The stored anchors precede the new frame's phantom rotation. The
+    /// resolved support bit is independent of surface and contact flags.</summary>
+    public QuadrupedProxy WithGroundCache(ControllerContact contact, bool supported, Vector3 surfaceVelocity,
+        QuadrupedTilt orientation)
+    {
+        if (Controller.Mode != ControllerMode.Grounded || !float.IsFinite(surfaceVelocity.LengthSquared()) ||
+            !float.IsFinite(contact.Normal.LengthSquared()) || !Enum.IsDefined(contact.Surface))
+            throw new InvalidDataException("Expected a grounded controller and finite cached support.");
+        return this with { Contact = contact, Supported = supported, SurfaceVelocity = surfaceVelocity,
+            Orientation = orientation.NextPass() };
+    }
+
+    /// <summary>10645E0 may run before a skipped movement job.</summary>
+    public QuadrupedProxy RequestJump(CharacterJump request) => this with { Pending = request };
+
+    // 1065A4B clears bit 12 after integration, including the movement bypass.
+    internal uint IntegratedFlags(uint flags, bool still, bool hitPending)
+    {
+        uint result = flags & ~0x0100378cu;
+        if (TryStep) result |= 4;
+        if (!still) result |= 8;
+        if (hitPending) result |= 128;
+        if (Supported) result |= 256;
+        if (Contact.Potential) result |= 512;
+        if (Contact.CanJump) result |= 1024;
+        if (Controller.Jumping) result |= 8192;
+        if (Surface.OnStairs) result |= 1u << 24;
+        return result;
+    }
 
     public ProxyFrameResult Step(ControllerFrame frame, ProxyScene scene, MoveFinishActor actor,
         CharacterJump? request = null, float acrobatics = 0, Func<float, float>? adjustFallDamage = null)
@@ -60,7 +95,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
         var (contact, speed, supported) = (Contact, SurfaceVelocity, Supported);
         var steps = new ProxySubstep[plan.Count];
         var geometry = Body.Geometry;
-        var settings = Body.Settings;
+        var settings = frame.FollowRagdoll ? Body.Settings with { PreserveStepFriction = true } : Body.Settings;
         var controller = Controller;
         bool hit = false;
         bool CanStep(ProxyContact c)
@@ -91,7 +126,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
                 contact = support.Contact;
                 speed = support.SurfaceVelocity;
             }
-            var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, speed);
+            var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, speed, FollowRagdoll: frame.FollowRagdoll);
             var dispatch = controller.Step(contact, movement,
                 ProxyMoveFinish.Position(phantom, Body.Offset), input, scene.Gravity, plan.StepDelta,
                 request, scene.GroundNormalZ, acrobatics: acrobatics, initialVelocity: Impulse.Rate,
@@ -108,6 +143,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             contact = contact with
             {
                 Normal = last.ControllerNormal,
+                Potential = contact.Potential || integration.Advances.Any(a => a.PotentialSupport),
                 CanJump = contact.CanJump || integration.Advances.Any(a => a.CanJump)
             };
             manifold = last.Manifold;

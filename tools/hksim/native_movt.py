@@ -192,7 +192,8 @@ class MovementTypes:
         if self.tagged:
             data.update(writes=self.writes, sampled=self.sampled, after=[self.get(ptr, "i")[0] for ptr in self.words])
             if self.feedback:
-                data["immediate"] = self.immediate if self.feedback.ran else 0
+                # Direct air actions can change tags even if no wrapper ran.
+                data["immediate"] = self.immediate if self.feedback.ran else len(self.writes)
         return data
 
     def close(self):

@@ -30,10 +30,13 @@ public readonly record struct ActorFrameResult(ControllerFrame Input, ProxyFrame
 public readonly record struct ActorFrame(float Delta, Vector3 Displacement, float Yaw, float TiltDelta,
     float MovementSpeed, bool Refresh = true, bool QuickSim = false, float PitchMultiplier = 10)
 {
+    public bool FollowRagdoll { get; init; }
+
     public ControllerFrame Input(bool tryStep, bool player) =>
         new(Delta, Displacement, Yaw, tryStep, QuickSim, ForceSupport: player || Refresh)
         {
-            MovementSpeed = RagdollMapper.Dot(Displacement, Displacement) > 0 ? MovementSpeed : 0
+            MovementSpeed = RagdollMapper.Dot(Displacement, Displacement) > 0 ? MovementSpeed : 0,
+            FollowRagdoll = FollowRagdoll
         };
 
     public ActorFrameResult Step(QuadrupedProxy proxy, ProxyScene scene, MoveFinishActor actor,

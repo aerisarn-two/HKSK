@@ -16,6 +16,8 @@ class Feedback:
         self.high = high
         self.prepared = config.get("prepared", False)
         self.jobs = None
+        self.physical = config.get("physical")
+        self.interval = config.get("interval", .03125)
         u, base, put = native.u, native.base, native.movement.put
         self.stub, cache, self.actions = arena+0x1000, arena+0x1100, arena+0x1200
         install_mover(native, self.actor, arena+0x1400, arena+0x1800, arena+0x1b00, self.stub)
@@ -133,6 +135,8 @@ class Feedback:
                          height=height, race=race)
         self.ran = None
         if self.jobs:
+            if self.physical:
+                self.physical.attach(self, actions)
             self.data["displacement"] = self.jobs.run(k)
         else:
             self.native.call(0x2fdeb0, self.actor, xmm1=.03125, limit=1200000)
@@ -153,6 +157,8 @@ class Feedback:
         put(self.words[self.seed % 2]+24, "ii", sync, speed_sync)
         self.command = ((.24, -.1, -2.6, 0, .35, -.15, -.4), (-.7, .33, .85, 5, -.8, .2, .001),
                         (.125, 0, 0, 47.8, 0, 0, .02), (0, 0, 2.71, 3, -.25, -.1, .2))[k % 4]
+        if self.physical and k % 4 == 2:
+            self.command = (.125, 0, 0, 90, 0, 0, .02)
         self.trace, self.observed = [], []
         if self.prepared:
             force, ran = self.prepare(k, actions, enabled)

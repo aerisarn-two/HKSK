@@ -110,7 +110,7 @@ class ActorJobs:
         put(base+0x3245540, "Q", self.row)
         put(base+0x324f0b0, "Q", base+0x192e6b8)  # IMovementMotionDrivenControl absent
         put(base+0x31a5720, "Q", arena+256)  # ordinary timer
-        put(base+0x3275608, "f", .03125)
+        put(base+0x3275608, "f", feedback.interval)
         # Handle lookup, scene preparation and work after the graph call.
         self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=base+r, end=base+r) for r in
                       (0x78990b, 0x789939, 0x789941, 0x789949, 0x789963, 0x78996e,
@@ -125,7 +125,7 @@ class ActorJobs:
             self.trace.append(r)
             if r in (0x67c380, 0x2fdeb0):
                 assert u.reg_read(x.UC_X86_REG_RCX) == self.actor
-                assert u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff == bits(.03125)
+                assert u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff == bits(self.feedback.interval)
             return
         if r == 0x78990b:
             assert self.feedback.get(u.reg_read(x.UC_X86_REG_RCX), "I")[0] == 42
@@ -133,6 +133,8 @@ class ActorJobs:
             self.native.movement.put(self.actor+0x28, "I", 11)
         elif r == 0x67d142:
             self.displacement = self.feedback.get(u.reg_read(x.UC_X86_REG_R8), "3f")
+            if self.feedback.physical:
+                return
         u.reg_write(x.UC_X86_REG_RIP, at+size)
 
     def run(self, k):
@@ -157,16 +159,19 @@ class ActorJobs:
 
     def run_ordinary(self, k):
         # 6E5100 supplies zero. Let the worker return through 67BDB1;
-        # observe the physical input at Actor +640 without integrating it.
+        # observe the physical input at Actor +640, optionally integrating it.
         put, get = self.native.movement.put, self.feedback.get
         self.displacement = None
         global_flag = k % 3 == 1
         put(self.native.base+0x323042c, "I", int(global_flag))
         controller = get(self.feedback.middle+0x250)[0]
         initial = (int(k % 4 == 2) << 18) | (int(k % 5 == 3) << 20)
-        put(controller+0x218, "I", initial)
+        if self.feedback.physical:
+            initial = get(controller+0x218, "I")[0]
+        else:
+            put(controller+0x218, "I", initial)
         put(self.feedback.high+0x1f4, "f", 1)
-        self.native.call(0x789320, 0, limit=100000)
+        self.native.call(0x789320, 0, limit=1000000)
         assert get(self.feedback.high+0x1fc, "i")[0] == -1
         assert get(self.feedback.high+0x1f4, "I")[0] == 0xff7fffff
         self.feedback.data["post"] = dict(initial=initial, globalFlag=global_flag,

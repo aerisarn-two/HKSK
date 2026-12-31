@@ -4034,7 +4034,8 @@ internal static class NativeComparison
     {
         var world = row.GetProperty("inputs")[i];
         bool zero = row.TryGetProperty("distance", out var distance);
-        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force,
+        float delta = row.TryGetProperty("dt", out var dt) ? dt.GetSingle() : .03125f;
+        return new(new(delta, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force,
                 BoneLimit: zero ? 0 : ushort.MaxValue, UseDistance: !zero || distance.GetBoolean()),
             world.ValueKind == JsonValueKind.Null ? null : Read(world),
             (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
@@ -4621,6 +4622,8 @@ internal static class NativeComparison
 
     private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
     {
+        NpcBody body = default;
+        uint controller = 0;
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
         string[] prefix = [.. names, "bIsSynced", "bSpeedSynced"];
         BoneTransform[] locals = [];
@@ -4685,6 +4688,7 @@ internal static class NativeComparison
             NpcJobFlags postFlags = default;
             NpcJobState after = default;
             MovementSelection? ordinaryMove = null;
+            int direct = 0;
             int mask = row.GetProperty("sources").GetInt32();
             bool[] sources = [(mask & 1) != 0, (mask & 2) != 0];
             bool veto = row.GetProperty("veto").GetBoolean();
@@ -4725,10 +4729,40 @@ internal static class NativeComparison
                             NpcJobActor entry = new(0, 2, true, blocked, true, true, 7, 0);
                             var plan = NpcJobPlan.Build([42], new Dictionary<uint, NpcJobActor> { [42] = entry }, new(dt));
                             var current = new NpcJobState(angles, tilt, previous, motion);
-                            if (plan[0].Delta is { } move)
-                                (ordinaryMove, current) = current.Move(move, scale, getter, Mover, actor, blocked, veto);
-                            postFlags = new NpcJobFlags(policy.Flags, post.GetProperty("initial").GetUInt32())
-                                .AfterMovement(ordinaryMove, policy.SceneFlag20, post.GetProperty("globalFlag").GetBoolean());
+                            NpcJobFlags initial = new(policy.Flags, post.GetProperty("initial").GetUInt32());
+                            bool global = post.GetProperty("globalFlag").GetBoolean();
+                            if (row.TryGetProperty("physics", out var physics))
+                            {
+                                if (row.GetProperty("start").GetBoolean())
+                                {
+                                    body = new(StrideProxy(physics), new(default, -500, 100));
+                                    controller = physics.GetProperty("flags").GetUInt32();
+                                }
+                                if (controller != initial.Controller) throw new InvalidDataException($"Controller carry at {index}.");
+                                var (scene, verify) = StrideScene(physics);
+                                var height = physics.GetProperty("jump");
+                                var request = height.ValueKind == JsonValueKind.Number ?
+                                    CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
+                                var physical = body.Move(current, plan[0].Delta, scale, getter, Mover, actor, queue, scene,
+                                    initial, dt, physics.GetProperty("force").GetBoolean(), policy.SceneFlag20, global,
+                                    veto, request, physics.GetProperty("acrobatics").GetSingle());
+                                (ordinaryMove, body, current, postFlags) = (physical.Movement, physical.Body,
+                                    physical.Next, physical.Flags);
+                                controller = postFlags.Controller;
+                                verify(physical.Simulation?.Proxy);
+                                CheckPhysical(physics, physical, initial, check);
+                                if (physical.AirAction is { } air)
+                                {
+                                    compare(air);
+                                    direct++;
+                                }
+                            }
+                            else
+                            {
+                                if (plan[0].Delta is { } move)
+                                    (ordinaryMove, current) = current.Move(move, scale, getter, Mover, actor, blocked, veto);
+                                postFlags = initial.AfterMovement(ordinaryMove, policy.SceneFlag20, global);
+                            }
                             check("67BD2D post movement", postFlags.Actor, post.GetProperty("flags").GetUInt32(), 0);
                             if (inputs.Any(s => s.Frame.Delta != plan[1].Delta))
                                 throw new InvalidDataException("Animation delta mismatch.");
@@ -4779,7 +4813,7 @@ internal static class NativeComparison
                     if (!result.Graphs.Deliveries.SequenceEqual(sent) || batches.Length != expectedBatches.GetArrayLength() ||
                         batches.Where((b, j) => !b.Select(e => e.EventId).SequenceEqual(expectedBatches[j].Deserialize<int[]>()!)).Any())
                         throw new InvalidDataException($"NPC feedback deliveries at {index}.");
-                    check("BC07B1 action feedback", result.ActionResults.Length, action.GetProperty("calls").GetArrayLength(), 0);
+                    check("BC07B1 action feedback", result.ActionResults.Length, action.GetProperty("calls").GetArrayLength()-direct, 0);
                 }
             }
             else result = manager.StepActor(Flag("enabled"), Flag("available"), channels, input, source, inputs);
@@ -4806,7 +4840,7 @@ internal static class NativeComparison
                 (noSim ? 1 << 17 : 0) | (selected!.Value.SetControllerBit12 ? 4096 : 0) | (last.Next.TiltPending ? 64 : 0);
             if (scheduled) check("60EF30 movement before animation", flags, row.GetProperty("flags").GetInt32(), 0);
             if (!observed.SequenceEqual(expected) || row.GetProperty("flags").GetInt32() != flags)
-                throw new InvalidDataException($"Feedback mover or flags at {index}.");
+                throw new InvalidDataException($"Feedback mover or flags at {index}: {flags:X} vs {row.GetProperty("flags").GetInt32():X}.");
             if (observed.Count != 0) check("67C631 feedback mover", observed[0], expected[0], 0);
             void Match(string key, params float[] actual)
             {
@@ -5010,14 +5044,120 @@ internal static class NativeComparison
         }
     }
 
+    private static void CheckPhysical(JsonElement test, NpcPhysicalFrame result, NpcJobFlags initial,
+        Action<string, double, double, double> check)
+    {
+        var state = result.Body.Proxy;
+        var position = result.Body.Actor.Position;
+        var m = state.Phantom;
+        var v = state.Controller.Motion.Velocity;
+        void Match(string key, params float[] actual)
+        {
+            var expected = test.GetProperty(key);
+            for (int j = 0; j < actual.Length; j++)
+            {
+                float value = expected[j].GetSingle();
+                if (actual[j] != value)
+                    throw new InvalidDataException($"Physical scene {test.GetProperty("scene")}:{test.GetProperty("frame")} {key}[{j}] {actual[j]} vs {value}.");
+                check("689370 physical feedback", actual[j], value, 0);
+            }
+        }
+        Match("actor", position.X, position.Y, position.Z);
+        Match("output", v.X, v.Y, v.Z);
+        Match("timers", state.Yaw.Rate, state.Yaw.Time, state.TiltTime);
+        Match("tilt", state.Tilt.Pitch, state.Tilt.Roll, state.Tilt.Gain);
+        Match("phantom", m.M11,m.M12,m.M13, m.M21,m.M22,m.M23, m.M31,m.M32,m.M33, m.M41,m.M42,m.M43);
+        if ((int)state.Controller.Mode != test.GetProperty("mode").GetInt32() ||
+            (state.Pending.HasValue ? 1 : 11) != test.GetProperty("pending").GetInt32() ||
+            test.GetProperty("events").GetArrayLength() != (result.Simulation.HasValue ? 1 : 0))
+            throw new InvalidDataException($"Physical controller state: {test}.");
+        if (result.Simulation is not { } simulation) return;
+        var input = simulation.Input;
+        var angles = result.Movement!.Value.Output.Angles;
+        Match("inputs", input.Delta, angles.X, angles.Y, input.Yaw, input.Displacement.X,
+            input.Displacement.Y, input.Displacement.Z, input.MovementSpeed, input.ForceSupport ? 1 : 0);
+        var frame = simulation.Proxy;
+        check("689370 physical feedback", initial.ControllerAfterCall(result.Movement.Value, frame),
+            test.GetProperty("integrated").GetUInt32(), 0);
+        var e = frame.Finish!.Value.EventPosition;
+        if (!new[] { e.X, e.Y, e.Z }.SequenceEqual(test.GetProperty("events")[0].Deserialize<float[]>()!) ||
+            (frame.Steps.Any(s => s.Dispatch.Hit) ? 2 : 0) != test.GetProperty("status").GetInt32())
+            throw new InvalidDataException($"Physical move finish: {test}.");
+        CheckStrideSteps(test, frame, check, default, input.FollowRagdoll);
+    }
+
+    private static QuadrupedProxy StrideProxy(JsonElement test)
+    {
+        var geometry = QuadListener.Geometry;
+        var settings = new ProxyManifold(geometry.NormalThreshold, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var flags = test.GetProperty("flags").GetInt32();
+        bool impulses = test.TryGetProperty("offer", out _);
+        bool drop = test.TryGetProperty("clearance", out var clearance) && clearance.GetSingle() > .05f;
+        var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
+            new(.125f, -.25f, .375f), settings, 1, (RotationFlags)(flags & 0x6000001));
+        QuadrupedProxy proxy = new(body, Matrix4x4.CreateTranslation(0, 0, 1.25f), default, default,
+            drop ? [] : [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, new(default, default, default, 5)))],
+            new(0, 0, .25f), new(.75f, .065f))
+            { Forward = -Vector3.UnitY, RotationCenter = impulses ? new(1, -3, 5) : default,
+              PushCount = impulses ? test.GetProperty("scene").GetUInt32() % 3 : 0 };
+        if (!test.TryGetProperty("cached", out var cached) || !cached.GetBoolean()) return proxy;
+        return proxy.WithGroundCache(new(SurfaceSupport.Supported, false, false, Vector3.UnitZ,
+            geometry.NormalThreshold, false), true, default, new(geometry, proxy.Phantom));
+    }
+
+    private static (ProxyScene Scene, Action<ProxyFrameResult?> Verify) StrideScene(JsonElement test)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        float F(string name) => test.GetProperty(name).GetSingle();
+        bool jumping = test.TryGetProperty("jump", out _);
+        var start = new Vector3(0, 0, 1.25f);
+        var floor = new ProxyHalfSpace(start, Vector3.UnitZ, jumping ? F("clearance") : .05f);
+        var fixedBody = new ProxyBody(default, default, default, 5);
+        var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
+        int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0;
+        InvalidDataException Error(string what) =>
+            new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
+        IEnumerable<ProxyCastHit> Cast(ProxySweep q)
+        {
+            var expected = test.GetProperty("casts")[casts++];
+            if (q != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
+                throw Error($"cast {casts} {q}");
+            yield return floor.CastSphere(q, .075f, .25f, 0, fixedBody);
+            yield return wall.CastSphere(q, .075f, .25f, 1, fixedBody);
+        }
+        ProxyBox Box(int id)
+        {
+            if (id != 1) throw Error("floor step");
+            boxes++;
+            return new(Matrix4x4.CreateTranslation(F("wall")+.75f, 0, F("top")-.5f), new(.475f, .975f, .475f), .025f);
+        }
+        float? Ray(Vector3 from, Vector3 to, bool ground)
+        {
+            int i = ground ? probes++ : rays++;
+            var ray = test.GetProperty(ground ? "probes" : "rays")[i];
+            if (from != V(ray) || to != V(ray, 3)) throw Error($"ray {i} {from} -> {to}");
+            if (ground) return jumping && test.GetProperty("miss").GetBoolean() ? null : 1;
+            var f = test.GetProperty("fractions")[i];
+            return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
+        }
+        var scene = new ProxyScene(new(0, 0, -9.81f), Cast, Box,
+            id => id == 1 && test.GetProperty("stairs").GetBoolean() ? 899511101u : 3741512247u,
+            id => id == 899511101, (a, b) => Ray(a, b, true), (a, b) => Ray(a, b, false))
+            { PhantomTiltFraction = (a, b) => { phantom++; return Ray(a, b, false); } };
+        void Verify(ProxyFrameResult? frame)
+        {
+            if ((frame?.Steps.Length ?? 0) != test.GetProperty("steps").GetArrayLength() ||
+                boxes != test.GetProperty("tests").GetArrayLength() || casts != test.GetProperty("casts").GetArrayLength() ||
+                probes != test.GetProperty("probes").GetArrayLength() || rays != test.GetProperty("rays").GetArrayLength() ||
+                test.TryGetProperty("phantomRays", out var count) && phantom != count.GetInt32())
+                throw Error($"counts {frame?.Steps.Length} {boxes} {casts} {probes} {rays} {phantom}");
+        }
+        return (scene, Verify);
+    }
+
     private static void StrideCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
-        var geometry = QuadListener.Geometry;
-        var settings = new ProxyManifold(geometry.NormalThreshold, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
-        var start = new Vector3(0, 0, 1.25f);
-        var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
-        var fixedBody = new ProxyBody(default, default, default, 5);
         QuadrupedProxy state = null!;
         MoveFinishActor actor = new(default, -500, 100);
         foreach (var test in cases.EnumerateArray())
@@ -5026,47 +5166,10 @@ internal static class NativeComparison
             int flags = test.GetProperty("flags").GetInt32();
             bool jumping = test.TryGetProperty("jump", out var height);
             bool impulses = test.TryGetProperty("offer", out var offer);
-            if (test.GetProperty("frame").GetInt32() == 0)
-            {
-                if (jumping) floor = floor with { Distance = F("clearance") };
-                var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
-                    new(.125f, -.25f, .375f), settings, 1, (RotationFlags)(flags & 0x6000001));
-                state = new(body, Matrix4x4.CreateTranslation(start), default, default,
-                    floor.Distance > .05f ? [] : [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, fixedBody))],
-                    new(0, 0, .25f), new(.75f, .065f))
-                    { Forward = -Vector3.UnitY, RotationCenter = impulses ? new(1, -3, 5) : default,
-                      PushCount = impulses ? test.GetProperty("scene").GetUInt32() % 3 : 0 };
-            }
-            var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
-            int casts = 0, rays = 0, probes = 0, boxes = 0;
+            if (test.GetProperty("frame").GetInt32() == 0) state = StrideProxy(test);
+            var (scene, verify) = StrideScene(test);
             InvalidDataException Error(string what) =>
                 new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
-            IEnumerable<ProxyCastHit> Cast(ProxySweep q)
-            {
-                var expected = test.GetProperty("casts")[casts++];
-                if (q != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
-                    throw Error($"cast {casts} {q}");
-                yield return floor.CastSphere(q, .075f, .25f, 0, fixedBody);
-                yield return wall.CastSphere(q, .075f, .25f, 1, fixedBody);
-            }
-            ProxyBox Box(int id)
-            {
-                if (id != 1) throw Error("floor step");
-                boxes++;
-                return new(Matrix4x4.CreateTranslation(F("wall")+.75f, 0, F("top")-.5f), new(.475f, .975f, .475f), .025f);
-            }
-            float? Ray(Vector3 from, Vector3 to, bool ground)
-            {
-                int i = ground ? probes++ : rays++;
-                var ray = test.GetProperty(ground ? "probes" : "rays")[i];
-                if (from != V(ray) || to != V(ray, 3)) throw Error($"ray {i} {from} -> {to}");
-                if (ground) return jumping && test.GetProperty("miss").GetBoolean() ? null : 1;
-                var f = test.GetProperty("fractions")[i];
-                return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
-            }
-            var scene = new ProxyScene(new(0, 0, -9.81f), Cast, Box,
-                id => id == 1 && test.GetProperty("stairs").GetBoolean() ? 899511101u : 3741512247u,
-                id => id == 899511101, (a, b) => Ray(a, b, true), (a, b) => Ray(a, b, false));
             var input = new ControllerFrame(F("dt"), V(test.GetProperty("move")), F("yaw"),
                 QuickSim: (flags & 0x100000) != 0, ForceSupport: test.GetProperty("force").GetBoolean());
             var request = jumping && height.ValueKind == JsonValueKind.Number
@@ -5096,54 +5199,9 @@ internal static class NativeComparison
             }
             else frame = state.Step(input, scene, actor, request, jumping ? F("acrobatics") : 0);
             state = frame.State;
+            verify(frame);
+            CheckStrideSteps(test, frame, check, impulse, false);
             var rows = test.GetProperty("steps");
-            if (frame.Steps.Length != rows.GetArrayLength() || boxes != test.GetProperty("tests").GetArrayLength() ||
-                casts != test.GetProperty("casts").GetArrayLength() || probes != test.GetProperty("probes").GetArrayLength() ||
-                rays != test.GetProperty("rays").GetArrayLength())
-                throw Error($"counts {frame.Steps.Length} {boxes} {casts} {probes} {rays}");
-            var checks = test.GetProperty("checks").EnumerateArray().Select(i => i.GetInt32()).ToArray();
-            bool hit = false;
-            for (int i = 0; i < frame.Steps.Length; i++)
-            {
-                var step = frame.Steps[i];
-                var row = rows[i];
-                var result = step.Integration;
-                var last = result.Advances[^1];
-                int before = row.GetProperty("flags").GetInt32(), after = row.GetProperty("flagsAfter").GetInt32();
-                if (impulses)
-                {
-                    var carried = row.GetProperty("impulse");
-                    if (step.Dispatch.InitialVelocity != V(carried) || impulse.Time != carried[3].GetSingle() ||
-                        frame.Plan.Still != ((before & 8) == 0)) throw Error($"carried {i} {step.Dispatch}");
-                }
-                if (jumping)
-                {
-                    var control = step.Dispatch.State;
-                    hit |= step.Dispatch.Hit;
-                    var mode = row.GetProperty("mode");
-                    var fall = row.GetProperty("fall");
-                    if ((int)control.Mode != mode[0].GetInt32() || mode[1].GetInt32() != 0 ||
-                        control.Motion.FallStartZ != fall[0].GetSingle() || control.Motion.FallTime != fall[1].GetSingle() ||
-                        control.Jumping != ((before & 8192) != 0) || hit != ((before & 128) != 0) ||
-                        (step.Dispatch.JumpPendingAtIntegration ? 1 : 11) != row.GetProperty("pending").GetInt32())
-                        throw Error($"jump {i} {step.Dispatch}");
-                }
-                if (step.Refreshed != checks.Contains(i) || step.Dispatch.Supported != ((before & 256) != 0) ||
-                    step.Contact.CanJump != ((before & 1024) != 0) ||
-                    (step.Contact.CanJump || result.Advances.Any(a => a.CanJump)) != ((after & 1024) != 0) ||
-                    step.Contact.Normal != V(row.GetProperty("normal")) || (int)step.Contact.Surface != row.GetProperty("surface").GetInt32() ||
-                    step.Dispatch.State.Motion.Velocity != V(row.GetProperty("input")) ||
-                    last.ControllerNormal != V(row.GetProperty("finalNormal")) || last.TryStep != ((after & 4) != 0) ||
-                    result.Position != V(row.GetProperty("position")) || result.Velocity != V(row.GetProperty("velocity")) ||
-                    result.PreviousDisplacement != V(row.GetProperty("old")))
-                    throw Error($"step {i} {step}, {last}");
-                for (int j = 0; j < 4; j++)
-                    if (last.OrientationAnchors[j] != V(row.GetProperty("anchors")[j]) ||
-                        (step.Heights[j] ?? 1.17549435e-38f) != row.GetProperty("heights")[j].GetSingle())
-                        throw Error($"anchor {j} {last.OrientationAnchors[j]} height {step.Heights[j]}");
-                check(jumping ? "106591C jump substeps" : "106591C stride substeps",
-                    result.Position.Z, V(row.GetProperty("position")).Z, 0);
-            }
             var timers = V(test.GetProperty("timers"));
             var tilt = V(test.GetProperty("tilt"));
             var m = test.GetProperty("basis");
@@ -5169,6 +5227,64 @@ internal static class NativeComparison
             actor = actor with { Position = finish.ActorPosition };
             check(jumping ? "1064D20 jump frames" : "1064D20 quadruped frames", state.Tilt.Pitch, tilt.X, 0);
             check(jumping ? "2F0EF0 jump positions" : "2F0EF0 stride positions", actor.Position.X, V(test.GetProperty("actor")).X, 0);
+        }
+    }
+
+    private static void CheckStrideSteps(JsonElement test, ProxyFrameResult frame,
+        Action<string, double, double, double> check, ControllerImpulse impulse, bool followRagdoll)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        InvalidDataException Error(string what) =>
+            new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
+        var rows = test.GetProperty("steps");
+        bool jumping = test.TryGetProperty("jump", out _);
+        bool impulses = test.TryGetProperty("offer", out _);
+        var checks = test.GetProperty("checks").Deserialize<int[]>()!;
+        bool hit = false;
+        for (int i = 0; i < frame.Steps.Length; i++)
+        {
+            var step = frame.Steps[i];
+            var row = rows[i];
+            var result = step.Integration;
+            var last = result.Advances[^1];
+            int before = row.GetProperty("flags").GetInt32(), after = row.GetProperty("flagsAfter").GetInt32();
+            if (followRagdoll != ((before & 4096) != 0) || followRagdoll != ((after & 4096) != 0) ||
+                step.Contact.Potential != ((before & 512) != 0) ||
+                (step.Contact.Potential || result.Advances.Any(a => a.PotentialSupport)) != ((after & 512) != 0))
+                throw Error($"contact bits {i} {step.Contact}");
+            if (impulses)
+            {
+                var carried = row.GetProperty("impulse");
+                if (step.Dispatch.InitialVelocity != V(carried) || impulse.Time != carried[3].GetSingle() ||
+                    frame.Plan.Still != ((before & 8) == 0)) throw Error($"carried {i} {step.Dispatch}");
+            }
+            if (jumping)
+            {
+                var control = step.Dispatch.State;
+                hit |= step.Dispatch.Hit;
+                var mode = row.GetProperty("mode");
+                var fall = row.GetProperty("fall");
+                if ((int)control.Mode != mode[0].GetInt32() || mode[1].GetInt32() != 0 ||
+                    control.Motion.FallStartZ != fall[0].GetSingle() || control.Motion.FallTime != fall[1].GetSingle() ||
+                    control.Jumping != ((before & 8192) != 0) || hit != ((before & 128) != 0) ||
+                    (step.Dispatch.JumpPendingAtIntegration ? 1 : 11) != row.GetProperty("pending").GetInt32())
+                    throw Error($"jump {i} {step.Dispatch}");
+            }
+            if (step.Refreshed != checks.Contains(i) || step.Dispatch.Supported != ((before & 256) != 0) ||
+                step.Contact.CanJump != ((before & 1024) != 0) ||
+                (step.Contact.CanJump || result.Advances.Any(a => a.CanJump)) != ((after & 1024) != 0) ||
+                step.Contact.Normal != V(row.GetProperty("normal")) || (int)step.Contact.Surface != row.GetProperty("surface").GetInt32() ||
+                step.Dispatch.State.Motion.Velocity != V(row.GetProperty("input")) ||
+                last.ControllerNormal != V(row.GetProperty("finalNormal")) || last.TryStep != ((after & 4) != 0) ||
+                result.Position != V(row.GetProperty("position")) || result.Velocity != V(row.GetProperty("velocity")) ||
+                result.PreviousDisplacement != V(row.GetProperty("old")))
+                throw Error($"step {i} {step}, {last}");
+            for (int j = 0; j < 4; j++)
+                if (last.OrientationAnchors[j] != V(row.GetProperty("anchors")[j]) ||
+                    (step.Heights[j] ?? 1.17549435e-38f) != row.GetProperty("heights")[j].GetSingle())
+                    throw Error($"anchor {j} {last.OrientationAnchors[j]} height {step.Heights[j]}");
+            check(jumping ? "106591C jump substeps" : "106591C stride substeps",
+                result.Position.Z, V(row.GetProperty("position")).Z, 0);
         }
     }
 
@@ -6648,6 +6764,7 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("scheduledFeedback"), Check);
         ProcessListCases(data.GetProperty("processLists"), Check);
         FeedbackCases(data.GetProperty("ordinaryFeedback"), Check);
+        FeedbackCases(data.GetProperty("physicalFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -7035,7 +7152,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 654 : 632) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 655 : 633) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

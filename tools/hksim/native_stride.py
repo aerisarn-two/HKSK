@@ -17,13 +17,15 @@ def stride(native, jumping=False, actor_call=False, impulses=False):
         yield from with_materials(native, run(native, scene, jumping, step, impulses))
 
 
-def run(native, scene, jumping, step, impulses):
+def run(native, scene, jumping, step, impulses, worker=None):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
     arena, stub, body, orient = scene.arena, scene.stub, scene.body, scene.orient
     ground, manager, frame, table = (arena+i for i in (0x600, 0x700, 0x800, 0x900))
     actor, loaded, registry = (arena+i for i in (0x400, 0xb00, 0xc00))
+    if worker:
+        actor = worker.actor
     def impulse():
         return (*read(c+0xa0, "3f"), read(c+0x220, "f")[0])
 
@@ -43,11 +45,12 @@ def run(native, scene, jumping, step, impulses):
             native.call(0x10c8000, ground+0x40)
             native.call(0x10c7c80, ground+0x80)
             put(manager+0x18, "QQ", ground+0x40, ground+0x80)
-            process, high, race = arena+0x5600, arena+0x5700, arena+0x5a00
-            put(actor+0xf8, "Q", process)
-            put(process+8, "Q", high)
-            put(high+0x250, "Q", c)
-            put(actor+0x1f8, "Q", race)
+            if not worker:
+                process, high, race = arena+0x5600, arena+0x5700, arena+0x5a00
+                put(actor+0xf8, "Q", process)
+                put(process+8, "Q", high)
+                put(high+0x250, "Q", c)
+                put(actor+0x1f8, "Q", race)
         put(c+0x248, "f", 1)
         put(c+0xc0, "4f", .125, -.25, 0, 0)
         put(c+0x234, "f", .375)
@@ -62,7 +65,8 @@ def run(native, scene, jumping, step, impulses):
         put(actor, "Q", base+0x191b548)
         put(actor+0xd8, "Q", base+0x191c0e8)
         put(actor+0x1a, "B", 0x3e)
-        put(actor+0x60, "QQ", loaded, loaded)
+        if not worker:
+            put(actor+0x60, "QQ", loaded, loaded)
         put(loaded+0x28, "I", 16)
         put(loaded+0x68, "Q", loaded)
         if step:
@@ -146,8 +150,8 @@ def run(native, scene, jumping, step, impulses):
         rng = random.Random(78275)
         def f32(value):
             return struct.unpack("<f", struct.pack("<f", value))[0]
-        for i in range(80 if jumping else 128):
-            drop = jumping and i >= 64
+        for i in range(28 if worker else 80 if jumping else 128):
+            drop = jumping and i >= (20 if worker else 64)
             clearance = f32(.05 + ((.5, 1, 2, 3)[i % 4] if drop else 0))
             wall = rng.choice((f32(.05), .125, .25, 1))
             if drop:
@@ -176,6 +180,12 @@ def run(native, scene, jumping, step, impulses):
             put(proxy+0x200, "8fQi4xQi", 0, 0, .95, 0, *UP, .05, phantom+0x20, -1, body+0x20, -1)
             put(proxy+0x60, "8f", *ZERO, 0, *ZERO, 0)
             put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1.25, 0)
+            if worker:
+                # Initialize the cached anchors independently for each actor.
+                # The first movement job may be blocked and the next may
+                # reuse support without calling 10C9CA0 again.
+                checks, steps = [], []
+                native.call(0x10c9ca0, orient, c)
             for j in range(2):
                 ptr, box = body+j*0x400, arena+0x4800+j*0x100
                 put(ptr+0x20, "Q", box)
@@ -187,10 +197,23 @@ def run(native, scene, jumping, step, impulses):
                 put(box+0xa0, "I", 899511101 if stairs and j else 3741512247)
                 put(box+0x20, "f12x4f", .025, .475, .975, .475, 0)
                 put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
-            for k in range(36 if jumping else 10):
-                put(STUB+32, "Q", native.machine_scratch)
+            for k in range(40 if worker else 36 if jumping else 10):
+                if not worker:
+                    put(STUB+32, "Q", native.machine_scratch)
                 casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
+                if worker:
+                    height = (16, 32, 48, 64)[i % 4] if not drop and k == 4 else None
+                    if drop and i >= 24 and k == 0:
+                        height = 64
+                    if height is not None:
+                        native.call(0x10645e0, c, xmm1=height)
+                    # The worker owns the call and fills the live observer lists.
+                    yield dict(scene=i, frame=k, wall=wall, top=top, stairs=stairs, flags=flags, cached=True,
+                               jump=height, acrobatics=acrobatics, clearance=clearance, miss=drop and k < 2,
+                               fractions=fractions, checks=checks, casts=casts, steps=steps, probes=probes,
+                               rays=rays, tests=tests, events=events)
+                    continue
                 dt = rng.choice((.016, .033, .05, .075))
                 move = (ZERO, ZERO, (3, 1, 0), (6, 0, 0), (4, -2, 0), ZERO, (1, 0, 0),
                         (6, 0, 0), (-5, 0, 0), ZERO)[k % 10]
