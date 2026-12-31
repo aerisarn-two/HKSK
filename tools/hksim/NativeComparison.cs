@@ -3844,32 +3844,43 @@ internal static class NativeComparison
         {
             float[] Read(string name) => row.GetProperty(name).Deserialize<float[]>()!;
             var angles = new Vector3(Read("angles"));
-            if (row.GetProperty("start").GetBoolean()) arbiter = new(new(10, -20, 2), angles);
+            bool registry = row.TryGetProperty("agents", out var agents);
+            if (row.GetProperty("start").GetBoolean())
+                arbiter = new(new(10, -20, 2), angles, registry ? agents.GetArrayLength() : 1);
             else if (angles != last) throw new InvalidDataException($"Actor angle discontinuity at {index}.");
             var c = Read("command");
-            var a = Read("output");
-            var transform = new Matrix4x4(a[3], a[6], a[9], 0, a[4], a[7], a[10], 0,
+            static Matrix4x4 Delta(float[] a) => new(a[3], a[6], a[9], 0, a[4], a[7], a[10], 0,
                 a[5], a[8], a[11], 0, a[0], a[1], a[2], 1);
-            var r = arbiter!.Step(row.GetProperty("dt").GetSingle(), angles,
-                new(new(c), c[3], new(c[4], c[5], c[6])), new(default, transform, false, false),
-                row.GetProperty("veto").GetBoolean() && row.GetProperty("count").GetInt32() != 0);
-            void Match(string group, string field, params float[] actual)
+            float dt = row.GetProperty("dt").GetSingle();
+            MovementCommand command = new(new(c), c[3], new(c[4], c[5], c[6]));
+            bool veto = row.GetProperty("veto").GetBoolean() && row.GetProperty("count").GetInt32() != 0;
+            var r = registry
+                ? arbiter!.StepAgents(dt, angles, command, row.GetProperty("samples").Deserialize<float[][]>()!.Select(Delta).ToArray(), veto)
+                : arbiter!.Step(dt, angles, command, new(default, Delta(Read("output")), false, false), veto);
+            void Compare(string group, string field, float[] expected, float[] actual)
             {
-                var expected = Read(field);
                 if (!actual.SequenceEqual(expected))
                     throw new InvalidDataException($"{index} {field}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
                 for (int i = 0; i < actual.Length; i++) check(group, actual[i], expected[i], 0);
             }
-            void Frame(string name, Matrix4x4 m) => Match("1231980 persistent transforms", name,
-                m.M11, m.M21, m.M31, m.M12, m.M22, m.M32, m.M13, m.M23, m.M33, m.M41, m.M42, m.M43);
-            Frame("agent", arbiter.Agent);
+            void Match(string group, string field, params float[] actual) => Compare(group, field, Read(field), actual);
+            void Frame(string name, Matrix4x4 m, float[]? expected = null) =>
+                Compare("1231980 persistent transforms", name, expected ?? Read(name),
+                    [m.M11, m.M21, m.M31, m.M12, m.M22, m.M32, m.M13, m.M23, m.M33, m.M41, m.M42, m.M43]);
+            if (registry)
+            {
+                for (int i = 0; i < agents.GetArrayLength(); i++)
+                    Frame($"agent:{i}", arbiter.Agents[i], agents[i].Deserialize<float[]>()!);
+            }
+            else Frame("agent", arbiter.Agent);
             Frame("handler", arbiter.Handler);
             Frame("combined", arbiter.Combined);
             var v = arbiter.AnimationVelocity;
             Match("1231980 animation rates", "rates", v.X, v.Y, v.Z, arbiter.AnimationYawRate);
             var d = r.Selected.Direction;
             var w = r.Selected.AngularRate;
-            Match("1213180 selected command", "selected", d.X, d.Y, d.Z, r.Selected.Speed, w.X, w.Y, w.Z);
+            Match(registry ? "1231980 registry command" : "1213180 selected command", "selected",
+                d.X, d.Y, d.Z, r.Selected.Speed, w.X, w.Y, w.Z);
             if (r.Selected.Speed != row.GetProperty("speed").GetSingle()) throw new InvalidDataException("723350 speed");
             last = r.Angles;
             Match("67C380 actor motion", "final", last.X, last.Y, last.Z);
@@ -5460,6 +5471,7 @@ internal static class NativeComparison
         if (routes.GetArrayLength() != data.GetProperty("tweeners").GetArrayLength())
             throw new InvalidDataException("Missing routed tweener frames.");
         ArbiterCases(routes, Check);
+        ArbiterCases(data.GetProperty("registry"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -5830,7 +5842,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 596 : 574) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 597 : 575) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

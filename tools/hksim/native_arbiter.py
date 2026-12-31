@@ -20,7 +20,10 @@ def routes(native, inputs):
     put(handler, "Q", handler+8)
     put(handler+8+0x40, "Q", stubs)
     put(arbiter, "Q8xQ", base+0x1ac97f0, services)
-    put(arbiter+0x160, "Q8xI", record, 1)
+    put(arbiter+0x160, "Q", record)
+    # Additional supplied agents share the real yaw-only initialiser.
+    table = arena+0xb00
+    put(table+0x10, "QQ", base+0x7aadc0, stubs+9)
     put(arbiter+0x180, "Q", services)
     put(services, "Q", services+8)
     put(services+8+8, "Q8xQQ", stubs+1, stubs+2, stubs+3)
@@ -44,8 +47,11 @@ def routes(native, inputs):
             assert rcx == handler and floats(rdx+0xb4, 1) == floats(rdx, 1)
             put(rdx+0x98, "7f", *command)
         elif at == stubs+1:
-            assert rcx == services and rdx == record_agent
-            u.mem_write(destination, bytes(u.mem_read(u.reg_read(x.UC_X86_REG_R8), 48)))
+            assert rcx == services and rdx == registry[len(visits)]
+            src = u.reg_read(x.UC_X86_REG_R8)
+            samples.append(floats(src, 12))
+            if rdx == record_agent:
+                u.mem_write(destination, bytes(u.mem_read(src, 48)))
             visits.append(rdx)
         elif at == stubs+2:
             put(rdx, "3f", 10, -20, 2)
@@ -60,19 +66,33 @@ def routes(native, inputs):
         elif at in (stubs+7, stubs+8):
             v, = struct.unpack("<d", struct.pack("<Q", u.reg_read(x.UC_X86_REG_XMM0) & (2**64-1)))
             u.reg_write(x.UC_X86_REG_RAX, int(math.isnan(v) if at == stubs+7 else math.isfinite(v)))
+        elif at == stubs+9:
+            assert rcx == registry[len(visits)]
+            u.mem_write(u.reg_read(x.UC_X86_REG_R8), bytes(u.mem_read(rcx+8, 48)))
         else:
             assert at-base in (0x6abb10, 0x687c20, 0x2ebce0)
             u.reg_write(x.UC_X86_REG_RIP, stubs+16)
 
     sp = native.stack-0x238
-    visits = []
+    visits, samples, registry = [], [], []
     command = angles = record_agent = destination = None
 
     def route(i, row, agent, actor, middle, controller, output):
         nonlocal command, angles, record_agent, destination
         record_agent, destination = agent+0x18, output
         put(record_agent, "Q", base+0x1932118)
-        put(record+0x38, "Q", record_agent)
+        registry.clear()
+        for j, supplied in enumerate(row.get("agents", [None])):
+            ptr = record_agent
+            if supplied is not None:
+                ptr = table+0x40*(j+1)
+                translation, (rx, ry, rz) = supplied
+                put(ptr, "Q3f", table, *translation)
+                native.call(0xedf900, ptr+20, xmm1=rz, xmm2=rx, xmm3=ry)
+            put(record+0x40*j+0x38, "Q", ptr)
+            registry.append(ptr)
+        assert len(registry) <= 4
+        put(arbiter+0x170, "I", len(registry))
         put(actor, "Q", base+0x191b548)
         put(actor+0x38, "Q", services+8)
         put(actor+0x60, "QQ", cell, cell)
@@ -94,6 +114,7 @@ def routes(native, inputs):
                    (0, 0, 0, .01, 0, 0, 0), (0, 0, 0, .0101, 0, 0, 0),
                    (0, 0, 0, 0, 0, 0, .00001), (.7, .35, -1.7, 37, -.5, .15, 2.3))[i//6 % 8])
         visits.clear()
+        samples.clear()
         put(sp+0xb8, "Q", 0)
         for reg, value in ((x.UC_X86_REG_RSP, sp), (x.UC_X86_REG_RBP, sp+0x100),
                            (x.UC_X86_REG_RDI, actor), (x.UC_X86_REG_XMM10, bits(dt)),
@@ -101,18 +122,20 @@ def routes(native, inputs):
                            (x.UC_X86_REG_R14, cell+0x80), (x.UC_X86_REG_R15, 0xffffffff)):
             u.reg_write(reg, value)
         u.emu_start(base+0x67c65e, base+0x689c78, count=100000)
-        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x689c78 and visits == [record_agent]
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x689c78 and visits == registry
         assert u.reg_read(x.UC_X86_REG_RCX) == controller
         frame = u.reg_read(x.UC_X86_REG_RDX)
         assert bits(floats(frame, 1)[0]) == bits(dt) and floats(frame+4, 3) == floats(actor+0x48, 3)
         assert u.mem_read(frame+32, 1)[0] == 1
-        return dict(start=start, dt=dt, command=command, angles=angles, veto=veto, count=count, selected=floats(sp+0x50, 7),
-                    agent=floats(record, 12), handler=floats(arbiter+0x5c, 12), combined=floats(arbiter+0x28, 12),
+        records = [floats(record+0x40*j, 12) for j in range(len(registry))]
+        fields = dict(agents=records, samples=samples.copy()) if "agents" in row else dict(agent=records[0])
+        return dict(fields, start=start, dt=dt, command=command, angles=angles, veto=veto, count=count, selected=floats(sp+0x50, 7),
+                    handler=floats(arbiter+0x5c, 12), combined=floats(arbiter+0x28, 12),
                     rates=floats(arbiter+0xc4, 4), speed=floats(middle+0x2a8, 1)[0],
                     displacement=floats(frame+16, 3), controllerSpeed=floats(frame+28, 1)[0], final=floats(frame+4, 3))
 
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=at, end=at)
-             for at in [*(stubs+i for i in range(9)), base+0x6abb10, base+0x687c20, base+0x2ebce0]]
+             for at in [*(stubs+i for i in range(10)), base+0x6abb10, base+0x687c20, base+0x2ebce0]]
     try:
         u.ctl_remove_cache(base+0x689900, base+0x689d00)
         yield from tweeners(native, inputs, route)
@@ -123,6 +146,33 @@ def routes(native, inputs):
         for at, value in saved:
             u.mem_write(at, value)
         u.mem_unmap(arena, 0x4000)
+
+
+def registry_cases(native, movement):
+    """Zero, two and three registered agents. Inject deltas at the secondary
+    slot +18 of peers; observe every visit and independent persistent frame."""
+    from native_movement import tweener_inputs
+    def inputs():
+        for i, row in enumerate(tweener_inputs(native, movement)):
+            run, step = divmod(i, 6)
+            agents = []
+            if run < 32:
+                row["enabled"] = False
+            else:
+                tiny = (.00009999, .0001, .00010001)[run % 3]
+                zero = (0, 0, 0)
+                agents.append((((tiny, 0, 0), zero), ((0, 0, 1), (0, 0, tiny)),
+                               (zero, (.000061, 0, 0)), ((.7, -.1, -1), (.37, -.2, .5)),
+                               ((0, -.2, 0), (0, 0, -.8)), (zero, zero))[step])
+                if run >= 64:
+                    agents.append(((0, 0, 0), (.00006, 0, 0)) if step == 2 else
+                                  ((-.25, .6, .3), (-.25, .5, .15)))
+                agents.insert(run % (len(agents)+1), None)
+            yield dict(row, agents=agents)
+    for row in routes(native, inputs()):
+        for field in ("output", "state", "retained", "raw"):
+            del row[field]
+        yield row
 
 
 def verify_trace(native, trace, cache):

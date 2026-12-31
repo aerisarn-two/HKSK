@@ -752,8 +752,9 @@ def collect(native, args, output):
     result = vectors(native)
     from native_movement import tweener_inputs, tweeners
     result["tweeners"] = list(tweeners(native, tweener_inputs(native, result["movement"])))
-    from native_arbiter import routes
+    from native_arbiter import registry_cases, routes
     result["arbiter"] = list(routes(native, tweener_inputs(native, result["movement"])))
+    result["registry"] = list(registry_cases(native, result["movement"]))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

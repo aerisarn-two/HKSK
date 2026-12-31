@@ -13,26 +13,31 @@ public readonly record struct NpcMotion(float Delta, MovementCommand Selected, V
         new(Delta, Displacement, Angles.Z, tiltDelta, Selected.Speed, refresh, quickSim);
 }
 
-/// <summary>1231980, one active animation-driven agent. The three persistent
+/// <summary>1231980, a fixed registry with 7AADC0 initialisation. All persistent
 /// transforms are row-vector matrices. Actor angles are supplied each frame;
 /// the handler command precedes arbitration, not a desired world-space delta.</summary>
 public sealed class MovementArbiter
 {
-    public Matrix4x4 Agent { get; private set; }
+    private readonly Matrix4x4[] agents;
+    public ReadOnlySpan<Matrix4x4> Agents => agents;
+    public Matrix4x4 Agent => agents.Length == 1 ? agents[0] :
+        throw new InvalidOperationException("Expected one registered tweener.");
     public Matrix4x4 Handler { get; private set; } = Matrix4x4.Identity;
     public Matrix4x4 Combined { get; private set; } = Matrix4x4.Identity;
     public Vector3 AnimationVelocity { get; private set; }
     public float AnimationYawRate { get; private set; }
 
-    public MovementArbiter(Vector3 position, Vector3 angles)
+    public MovementArbiter(Vector3 position, Vector3 angles, int agentCount = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(agentCount);
         if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(angles.LengthSquared()))
             throw new InvalidDataException("Invalid actor transform.");
         // 1230DD0 -> 1232870 -> 7AADC0 keeps just the decomposed yaw.
         var yaw = AnimationMovement.Euler(AnimationTweener.Rotation(angles)).Z;
         var start = AnimationTweener.Rotation(new(0, 0, yaw));
         start.Translation = position;
-        Agent = start;
+        agents = new Matrix4x4[agentCount];
+        Array.Fill(agents, start);
     }
 
     private static bool Small(Vector3 v) =>
@@ -70,20 +75,35 @@ public sealed class MovementArbiter
     /// <summary>Advance the same registry entry once. SuppressTranslation is
     /// the resolved 6B1580 gate (controller +31D and nonzero +314).</summary>
     public NpcMotion Step(float dt, Vector3 actorAngles, MovementCommand command, TweenedMotion animation,
-        bool suppressTranslation = false)
+        bool suppressTranslation = false) =>
+        StepAgents(dt, actorAngles, command, [animation.Transform], suppressTranslation);
+
+    /// <summary>Supply one rigid delta per active agent in registration order.
+    /// With an empty registry 12327EF forwards all seven command fields.</summary>
+    public NpcMotion StepAgents(float dt, Vector3 actorAngles, MovementCommand command,
+        ReadOnlySpan<Matrix4x4> deltas, bool suppressTranslation = false)
     {
+        if (deltas.Length != agents.Length)
+            throw new InvalidDataException("Movement registry changed during playback.");
         if (!(dt > 0 && float.IsFinite(dt) && float.IsFinite(1 / dt)) ||
             !float.IsFinite(command.Speed) || !float.IsFinite(command.Direction.LengthSquared()) ||
             !float.IsFinite(command.AngularRate.LengthSquared()) || !float.IsFinite(actorAngles.LengthSquared()))
             throw new InvalidDataException("Invalid movement command or delta.");
-        var actor = AnimationTweener.Rotation(actorAngles);
-        var transform = animation.Transform;
-        if (transform.M44 != 1 || !float.IsFinite(transform.Translation.LengthSquared()))
-            throw new InvalidDataException("Expected an animation-driven tweener transform.");
-        var local = Rotate(transform.Translation, Append(Agent, Handler));
-        var displacement = Rotate(local, Matrix4x4.Transpose(actor));
-        transform.Translation = default;
-        var angles = AnimationMovement.Euler(transform);
+        if (deltas.IsEmpty) return Publish(dt, actorAngles, command, suppressTranslation);
+
+        Vector3 local = default, angles = default;
+        for (int i = 0; i < agents.Length; i++)
+        {
+            var transform = deltas[i];
+            if (transform.M44 != 1 || !float.IsFinite(transform.Translation.LengthSquared()) ||
+                !float.IsFinite(transform.GetDeterminant()))
+                throw new InvalidDataException("Invalid tweener transform.");
+            local += Rotate(transform.Translation, Append(agents[i], Handler));
+            transform.Translation = default;
+            if (!transform.IsIdentity) angles += AnimationMovement.Euler(transform);
+        }
+        var displacement = Rotate(local, Matrix4x4.Transpose(AnimationTweener.Rotation(actorAngles)));
+        // 12320D4 thresholds the sum, not each contribution.
         if (Small(angles)) angles = default;
         var turn = AnimationTweener.Rotation(angles);
         float inverse = 1 / dt;
@@ -102,17 +122,7 @@ public sealed class MovementArbiter
             direction = new(velocity.Z > 0 ? -pitch : pitch, 0, Heading(velocity));
         }
         var selected = new MovementCommand(direction, speed, angles * inverse + command.AngularRate);
-        // 67C774 reconstructs a displacement even though the arbiter just
-        // measured a velocity. 6B1580 may veto it after the speed store.
-        var move = suppressTranslation ? default : Forward(direction) * (speed * dt);
-        var change = selected.AngularRate * dt;
-        float yaw = actorAngles.Z + change.Z;
-        if (!(Math.Abs(yaw) <= 10000)) throw new NotSupportedException("Large actor yaw.");
-        while (yaw < 0) yaw += MathF.Tau;
-        while (yaw > MathF.Tau) yaw -= MathF.Tau;
-        var final = new Vector3(Math.Clamp(actorAngles.X + change.X, -MathF.PI / 2, MathF.PI / 2),
-            actorAngles.Y, yaw);
-
+        var result = Publish(dt, actorAngles, selected, suppressTranslation);
         var step = AnimationTweener.Rotation(command.AngularRate * dt);
         step.Translation = input * dt;
         Handler = Append(Handler, step);
@@ -121,10 +131,30 @@ public sealed class MovementArbiter
             turn.Translation = displacement;
             Combined = Append(Combined, turn);
         }
-        if (!Small(animation.Transform.Translation) || !transform.IsIdentity)
-            Agent = Append(Agent, animation.Transform);
+        for (int i = 0; i < agents.Length; i++)
+        {
+            var rotation = deltas[i];
+            rotation.Translation = default;
+            if (!Small(deltas[i].Translation) || !rotation.IsIdentity)
+                agents[i] = Append(agents[i], deltas[i]);
+        }
         AnimationVelocity = displacement * inverse;
         AnimationYawRate = angles.Z / dt;
+        return result;
+    }
+
+    private static NpcMotion Publish(float dt, Vector3 actorAngles, MovementCommand selected, bool suppressTranslation)
+    {
+        // 67C774 reconstructs a displacement even though the arbiter just
+        // measured a velocity. 6B1580 may veto it after the speed store.
+        var move = suppressTranslation ? default : Forward(selected.Direction) * (selected.Speed * dt);
+        var change = selected.AngularRate * dt;
+        float yaw = actorAngles.Z + change.Z;
+        if (!(Math.Abs(yaw) <= 10000)) throw new NotSupportedException("Large actor yaw.");
+        while (yaw < 0) yaw += MathF.Tau;
+        while (yaw > MathF.Tau) yaw -= MathF.Tau;
+        var final = new Vector3(Math.Clamp(actorAngles.X + change.X, -MathF.PI / 2, MathF.PI / 2),
+            actorAngles.Y, yaw);
 
         return new(dt, selected, final, move);
     }

@@ -1202,6 +1202,30 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void EmptyRegistryForwardsSlowCommandsThatASilentAgentWouldDrop()
+    {
+        MovementCommand slow = new(default, .01f, default);
+        var empty = new MovementArbiter(default, default, 0);
+        var active = new MovementArbiter(default, default);
+        Assert.Equal(slow, empty.StepAgents(.25f, default, slow, []).Selected);
+        Assert.Equal(0, active.StepAgents(.25f, default, slow, [Matrix4x4.Identity]).Selected.Speed);
+    }
+
+    [Fact]
+    public void RegistryThresholdsTheSumOfTurnsAndKeepsSeparateAgentFrames()
+    {
+        var arbiter = new MovementArbiter(default, default, 2);
+        var a = AnimationTweener.Compose(new(Vector3.UnitX, new(.00006f, 0, 0), 1));
+        var b = AnimationTweener.Compose(new(-Vector3.UnitX, new(.000061f, 0, 0), 1));
+        var result = arbiter.StepAgents(.1f, default, default, [a, b]);
+        Assert.Equal(Vector3.Zero, result.Displacement);
+        Assert.InRange(result.Angles.X, .0001209f, .0001211f);
+        Assert.Equal(Vector3.UnitX, arbiter.Agents[0].Translation);
+        Assert.Equal(-Vector3.UnitX, arbiter.Agents[1].Translation);
+        Assert.Throws<InvalidDataException>(() => arbiter.StepAgents(.1f, default, default, [a]));
+    }
+
+    [Fact]
     public void NpcMovementVetoPreservesSelectionAndTurnButRemovesControllerSpeed()
     {
         var arbiter = new MovementArbiter(default, default);
