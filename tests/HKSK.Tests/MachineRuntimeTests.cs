@@ -52,6 +52,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void RejectedChannelActionsWriteSyncButOnlyConsumedIdlesExcludeLaterRequests()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("iSyncIdleLocomotion", 0f));
+        MachinePlayer player = new(Machine(new Edge { m_eventId = 1, m_toStateId = 1 }), words,
+            _ => new("clip", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }), int.Parse);
+        ActionActor actor = new(new(new GraphBinding(player, ["Stop", "Start"])), null, "female.hkx", true);
+        ActionIdle start = new("Start", 3);
+        ActionIdle stop = new("Stop", 5, start);
+        NpcActions actions = new(new Dictionary<string, IReadOnlyList<ActionIdle?>> { ["female.hkx"] = [stop] },
+            id => id == 99 ? null : 0);
+        actions.Enqueue([97, 99]);
+        var results = actions.Drain(actor, result =>
+        {
+            if (result.Success) actions.Enqueue([98]);
+        });
+        Assert.Equal([97, 98], results.Select(r => r.Id));
+        Assert.True(results[0].Success);
+        Assert.Same(stop, results[1].Idle);
+        Assert.False(results[1].Success);
+        Assert.Equal(new IdleDelay(start, 3), Assert.Single(actions.Delays));
+        Assert.Equal(0, words.Word(0));
+        Assert.Empty(actions.Pending);
+        actions.Enqueue([97]);
+        var denied = Assert.Single(actions.Drain(actor with { State = new(Knock: 1) }));
+        Assert.Equal(2, denied.Completions);
+        Assert.Equal(1, words.Word(0));
+    }
+
+    [Fact]
     public void NamedDispatchChangesTheStateImmediatelyButPreservesTheNotificationQueue()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

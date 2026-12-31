@@ -1367,8 +1367,8 @@ nonpositive outgoing controller Z. These are controller outputs **before**
 collision response, not the measured proxy velocities. In 50 of 80
 physical landings the preceding proxy Z would give the wrong graph value.
 The [actor fixture](native_actor.py) observes the graph setter and player
-or NPC action request. Action selection, acceptance and graph delivery
-remain external.
+or NPC action request. Use `NpcActions.Request` for subsequent ordinary
+NPC selection and dispatch as described below.
 
 ### Input before assembly
 
@@ -1807,6 +1807,42 @@ tables. The weapon actor values and temporary storage are supplied.
   contrast, names in manager list `+28` still output live values but skip
   history updates and actions. `ChannelFrame.Actions` contains ordered
   integer queue entries, not delivered graph events.
+
+#### NPC actions and IDLE selection
+
+`NpcActions.Enqueue(frame.Actions)` appends numeric channel actions.
+`Drain(actor)` follows `6B62E0` → `6F31A0`: retain duplicates, skip absent
+default forms, recheck the count after each request and clear at the end.
+`Request(actor, air)` submits Fall (57) or Land (58) directly; `VelocityZ`
+is written before Land. Both paths use priority 2 with no target.
+
+Supply the default-form to `BGSAction +28` index mapping (null for missing),
+runtime-ordered `ActionIdle` trees by interned behavior key, and a condition
+callback. `3B8E80` uses the base NPC's race and sex, not the manager's
+selected event source. `3B78D0` skips disabled subtrees before testing
+conditions. It tries children in order, then falls back to the node itself.
+An actor exclusion blocks that fallback but still permits descendants.
+Keep object identity across calls. `Delays` receives a positive IDLE `+2C`
+only on success; callers supply changes to the exclusion list between calls.
+
+`78DB80` returns false immediately without a manager. Otherwise `6E2250`
+writes these raw integers to every matching graph even on failure:
+
+| Action IDs | Variable | Values in ID order |
+|---|---|---|
+| 97, 98 | `iSyncIdleLocomotion` | 1, 0 |
+| 99, 100, 101 | `iSyncTurnState` | 0, 2, 1 |
+| 102, 103 | `iSyncForwardState` | 0, 1 |
+| 104, 105 | `iSyncStrafeState` | 1, 0 |
+
+If `687C20` vetoes the request, `6E1D52` completes once **before** IDLE
+selection and `6DFDAE` completes again afterwards. Otherwise a resolved
+event goes to `GraphManager.Notify` immediately. Success requires at least
+one consuming wrapper. The [fixture](native_actions.py) uses synthetic
+NPC, race, action and IDLE records, real project lookups and empty attack
+maps. It supplies condition failures and controller outputs. It excludes
+paired actions, sequential IDLEs, synchronized interaction checks,
+player policy, and construction of runtime tables from plugins.
 
 #### Scene bone writes
 
@@ -2659,6 +2695,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0B20`, `BC22D0`, `BCFA30`, `BC0B7C` | 128 fresh registries, 676 of 1,380 channels retained, including 204 absent from the attached wrapper. Exact order and 512 exact history/scale components. |
 | `553FC0` → `BC0680` → `6B1AB0`, then `67C380` | 1,120 feedback frames: 836 manager passes, 284 skips, 1,360 wrapper updates, 838 sink deliveries and 1,641 ordered actions. 13,440 graph words, 684 mover speed inputs and 23,520 actor components exact. |
 | `BC0C90`, `BCF690`, `ACC300` | 360 named calls across 560 manager frames: 160 unconsumed, 117 consumed once and 83 twice. Exact states and queues after each call and frame, including 136 frames with pending events on wrapper 0. |
+| `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

@@ -119,9 +119,12 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
-    probe = feedback = notify = None
+    probe = feedback = notify = actions = None
     try:
-        if "notify" in config:
+        if "actions" in config:
+            from native_actions import Actions
+            actions = notify = Actions(native, scratch+0x38000, manager, wrappers, shift, config)
+        elif "notify" in config:
             from native_notify import Notify
             notify = Notify(native, scratch+0x38000, manager, wrappers, shift, config["notify"])
         if "feedback" in config:
@@ -161,7 +164,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if notify:
                 # Direct ACC300 dispatch also intersects the AF2940 hook.
                 passes.append([])
-                extra["calls"] = notify.send(step)
+                extra["action" if actions else "calls"] = notify.send(step)
                 passes.clear()
             if feedback:
                 extra["feedback"] = feedback.run(step)
@@ -190,6 +193,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
     finally:
+        if actions:
+            actions.close()
         if feedback:
             feedback.close()
         if probe:

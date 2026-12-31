@@ -56,6 +56,18 @@ public sealed class GraphManager
         return accepted;
     }
 
+    // 5554F0/555650 visit every wrapper, independently of the attached
+    // graph used by actor getters. Missing project names are skipped.
+    internal void Write(GraphChannel value)
+    {
+        foreach (var binding in graphs)
+        {
+            var words = binding.Player.GraphWords;
+            if (words.IndexOf(value.Name) >= 0)
+                words.Space.Set(value.Name, value.Word);
+        }
+    }
+
     /// <summary>553FC0 for the Actor graph holder. Force bypasses Actor
     /// +204 bit 8, not the middle-process +1A8 manager lookup. A skipped
     /// call returns null without sampling channels or advancing cadence.</summary>

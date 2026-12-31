@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 
 
 @contextmanager
-def actor_frame(native, actor, controller, synthetic=False):
+def actor_frame(native, actor, controller, synthetic=False, air_actions=None, graph_keys=None):
     """689971..689E0C. The isolated matrix starts after the scene query
     and supplies the controller result; strides run 1064D20.
     """
@@ -19,9 +19,12 @@ def actor_frame(native, actor, controller, synthetic=False):
     saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x31df300, 0x3275608)]
     put(actor+0x28, "I", 10)
     put(objects+0xbf9, "BB", 1, 1)
-    put(objects+0x1e8, "QQ", objects+0x800, objects+0x810)
+    put(objects+0x1e8, "QQ", *(air_actions or (objects+0x800, objects+0x810)))
     assert bytes(u.mem_read(base+0x1804270, 10)) == b"VelocityZ\0"
     put(objects+0x500, "Q", base+0x1804270)
+    if graph_keys:
+        for offset, key in graph_keys.items():
+            put(objects+offset, "Q", key)
     calls = []
 
     def service(u, address, size, _):
@@ -47,9 +50,13 @@ def actor_frame(native, actor, controller, synthetic=False):
             assert rcx == actor+0x38 and rdx == objects+0x500
             value, = struct.unpack("<f", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))
             calls.append(("VelocityZ", value))
+            if graph_keys:
+                return
         elif rva == 0x17eed0:
             result = stub+16
         elif rva == 0x78db80:
+            if air_actions:
+                return
             table, source, target, action, priority = struct.unpack("<QQQQI", u.mem_read(rcx, 36))
             assert (table, source, target, priority) == (base+0x18058f8, actor, 0, 2)
             calls.append(("npc", {objects+0x800: 57, objects+0x810: 58}[action]))

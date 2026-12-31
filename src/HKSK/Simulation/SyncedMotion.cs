@@ -8,6 +8,10 @@ public readonly record struct NpcMovementState(int SitSleep = 0, int Fly = 0, in
 {
     internal bool FullRotation => Fly is not (0 or 5);
 
+    // 687C20, including Actor slot +4C8 (6879A0 with DL=1).
+    internal bool Inhibited(bool actorFlag4, bool actorFlag31) =>
+        actorFlag31 || (!actorFlag4 && Life is 1 or 2 or 5) || Knock is not (0 or 6) || Life == 3;
+
     internal void Validate(bool allowKnockSix = false)
     {
         if (SitSleep is < 0 or > 8 || Fly is < 0 or > 6 || Life is < 0 or > 8 ||

@@ -11,10 +11,11 @@ class Notify:
         self.seed, self.keys = config["seed"], {}
         self.arg = arena
         put = native.movement.put
-        for i, name in enumerate(("Go", "Other", "Again", "Unused", "Missing")):
+        for i, name in enumerate(config.get("names", ("Go", "Other", "Again", "Unused", "Missing"))):
             key = arena+64*(i+1)+16
             self.keys[name] = key
             put(key-16, "I", 0x7fff)
+            put(key-8, "I", len(name))
             native.u.mem_write(key, name.encode()+b"\0")
         for j, w in enumerate(wrappers):
             project = self.get(w+0x200, "Q")[0]
