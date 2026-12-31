@@ -380,11 +380,32 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
         put(arena + 512 + 10, "B", 0)
         put(words + 4, "I", spec["initial"])
     probe = Probe(native, words, timers, gates, enabled, prop)
-    if spec.get("clone"):
+    if "latchOwners" in spec:
+        targets = {}
+        for root, owner in zip(wrappers, spec["latchOwners"], strict=True):
+            latch = wrappers[owner]+768
+            put(root+72, "Q", latch)
+            targets[latch] = str(owner)
+        if spec["clone"]:
+            probe.clone_nodes(graph, {SM, *states, *wrappers}, targets, 2)
+    elif spec.get("clone"):
         nodes = {SM, *states, *wrappers, *gates}
         nodes.update(root + offset for root in wrappers for offset in (256, 512, 768))
         probe.clone_nodes(graph, nodes, enabled, 1)
     return wrappers, probe
+
+
+def latch_vectors(native):
+    """Multiple wrappers refer to the same fixed BSIsActiveModifier."""
+    for owners, clone, slot, fade, schedule in itertools.product(
+            ([0, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 1], [1, 0, 0, 1]),
+            (False, True), (0, 4), (None, 0, 2), ((1, 6, 8), (2, 3, 4), (1, 7, 13))):
+        spec = dict(latch=True, latchOwners=owners, clone=clone, reverse=False, slot=slot, alarm=1, event=60)
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        frames = [([1] if i in schedule else [], .0625, i % 2) for i in range(20)]
+        yield graph_steps(native, [(0, 5), (.35, 25)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=1,
+                          sync=shapes, modifiers=spec)
 
 
 def enable_vectors(native):

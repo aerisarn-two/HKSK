@@ -635,7 +635,16 @@ internal static class NativeComparison
                     }).ToArray();
                     if (!driveArms) states = driveWrappers;
                 }
-                else if (!nested && !armModifiers) states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                else if (!nested && !armModifiers)
+                {
+                    states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
+                    if (spec.TryGetProperty("latchOwners", out var owners))
+                    {
+                        var latches = states.Cast<hkbModifierGenerator>().Select(w => w.m_modifier).ToArray();
+                        for (int j = 0; j < states.Length; j++)
+                            ((hkbModifierGenerator)states[j]).m_modifier = latches[owners[j].GetInt32()];
+                    }
+                }
                 if (trees && tree.TryGetProperty("repeatWrapper", out var repeat) && repeat.GetBoolean())
                     states[3] = states[1];
             }
@@ -1292,7 +1301,8 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
+                    string metric = spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
+                        armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
                         spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
@@ -3758,7 +3768,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 407 : 385) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 408 : 386) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

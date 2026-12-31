@@ -29,6 +29,35 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<GetUpSample> GetUps { get; } = [];
     public List<RagdollControls> Drives { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
+    private readonly Dictionary<BSIsActiveModifier, int> latchParents = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<BSIsActiveModifier> updatedLatches = new(ReferenceEqualityComparer.Instance);
+
+    public void BeginUpdate() => updatedLatches.Clear();
+
+    // AF14A9 reuses a record by node identity, not by output variable.
+    // A replacement wrapper can acquire it before its old parent retires.
+    public bool PublishLatch(BSIsActiveModifier node, ModifierPass pass)
+    {
+        int parents = latchParents.GetValueOrDefault(node);
+        switch (pass)
+        {
+            case ModifierPass.Activate:
+                latchParents[node] = parents + 1;
+                return parents == 0;
+            case ModifierPass.Update:
+                return updatedLatches.Add(node);
+            case ModifierPass.Deactivate when parents > 1:
+                latchParents[node] = parents - 1;
+                return false;
+            case ModifierPass.Deactivate when parents == 1:
+                latchParents.Remove(node);
+                updatedLatches.Remove(node);
+                return true;
+            default:
+                throw new InvalidOperationException($"Unexpected latch pass {pass} on {node.m_name}.");
+        }
+    }
+
     private readonly Dictionary<hkbModifier, float> samples = new(ReferenceEqualityComparer.Instance);
 
     public float InitialOutput(hkbModifier node, float stored) =>

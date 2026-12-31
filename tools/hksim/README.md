@@ -258,9 +258,17 @@ Use a timer, `BSIsActiveModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
 or a list of these, with zero destination start fraction. Use distinct nodes
-across active branches except for fixed, enabled, unbound ragdoll drives
+across active branches except for fixed-enabled `BSIsActiveModifier` nodes
+directly owned by wrappers, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable` and REAL foot control gains.
+
+[Riekling NextIdle](cases/riekling-next-idle.json) uses the original
+`defaultBlend` and six random events. States 2 and 0 share
+`BSIsActive_NOHeadTracking`. On rows 13–21 `bHeadTrackingOn` gets one
+false update per row, with no release at the handoff. It returns to true
+on row 31 when the last owner retires. The native modifier fixture checks
+3,840 ordered BOOL writes over 144 schedules and 2,880 steps.
 
 Inside machine-owned trees, individual clip or group arms can carry
 chains of update and event modifiers. Each modifier follows its own

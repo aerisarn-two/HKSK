@@ -536,6 +536,11 @@ queue after that child's cues, before the next branch updates.
 deactivation, even when the new branch writes to the same word. The
 [native comparison](../tools/hksim/README.md#state-local-modifiers)
 includes this one-step conflict and a same-step consumer.
+Identity matters: two direct wrappers pointing at the **same** fixed-enabled
+`BSIsActiveModifier` share a record. The first parent activates it, the first
+update visit publishes once, and only the last departure publishes the
+inverse. `BB86A3` sets bit 2 on a clone, leaving update enabled. The native
+fixture checks both in-place and cloned graphs, including interrupted fades.
 An `hkbEventDrivenModifier` can gate a modifier or a list. Fixed gates
 can also be siblings within a list. `B09AC0` restores the default bit
 on entry; `B09B60` changes it on receipt of the matching event.

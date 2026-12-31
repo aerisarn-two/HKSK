@@ -95,6 +95,7 @@ class Native:
                 base + 0x193bf18 not in pe.rtti_vftables("BSRagdollContactListenerModifierInterface")):
             raise ValueError("Ragdoll contact interfaces")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x1a04618, 12, 0xbb85d0),
                                       (0x1a04898, 23, 0xbba0c0),
                                       (0x1a03038, 12, 0xbb1f50), (0x1a03108, 0, 0xbb2470), (0x193bf18, 1, 0x7dcc30),
                                       (0x19de8b0, 4, 0xb04330), (0x19de8b0, 5, 0xb048a0),
@@ -628,6 +629,8 @@ if __name__ == "__main__":
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
+    from native_modifiers import latch_vectors
+    result["machineModifiers"].extend(latch_vectors(native))
     from native_modifiers import branch_vectors
     result["machineBranches"] = list(branch_vectors(native))
     from native_modifiers import enable_vectors, container_vectors

@@ -388,6 +388,7 @@ public sealed class MachinePlayer
         modifierContext.GetUps.Clear();
         modifierContext.Contacts.Begin(contacts);
         modifierContext.InterpolationWrites.Clear();
+        modifierContext.BeginUpdate();
         enables.Clear();
         expressions.Clear();
         lifetimes.Clear();

@@ -608,7 +608,15 @@ internal sealed class StateModifiers
                 or hkbFootIkControlsModifier or BSLookAtModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
-                if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
+                if (context != null && node is BSIsActiveModifier latch && ReferenceEquals(node, wrapper.m_modifier))
+                {
+                    ExclusiveNodes.Remove(latch);
+                    leaves.Add((pass, dt, suppressed) =>
+                    {
+                        if (context.PublishLatch(latch, pass)) actions?.Invoke(pass, dt, suppressed, true);
+                    });
+                }
+                else if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
                 return;
             }
             if (container)

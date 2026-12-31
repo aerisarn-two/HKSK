@@ -1147,8 +1147,10 @@ public sealed class MachineRuntimeTests
         Assert.Empty(player.Step(.125f, []).Timers);
     }
 
-    [Fact]
-    public void OutgoingLatchClearsTheWordAfterBothActiveBranchesHaveWrittenIt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OutgoingLatchClearsTheWordOnlyWhenItsLastParentLeaves(bool shared)
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
             m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
@@ -1170,6 +1172,9 @@ public sealed class MachineRuntimeTests
                     }
                 }
             };
+        if (shared)
+            ((hkbModifierGenerator)graph.m_states[1].m_generator!).m_modifier =
+                ((hkbModifierGenerator)graph.m_states[0].m_generator!).m_modifier;
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
         {
@@ -1177,8 +1182,15 @@ public sealed class MachineRuntimeTests
             Transforms = [BoneTransform.Identity, BoneTransform.Identity]
         }), int.Parse);
         Assert.True(words.Bool(0));
-        player.Step(.125f, [1]);
+        var first = player.Step(.125f, [1]);
         var last = player.Step(.125f, []);
+        if (shared)
+        {
+            Assert.Equal(ModifierPass.Update, Assert.Single(first.Writes).Pass);
+            Assert.Equal(ModifierPass.Update, Assert.Single(last.Writes).Pass);
+            Assert.True(words.Bool(0));
+            return;
+        }
         Assert.Equal(["flag1", "flag0", "flag0"], last.Writes.Select(w => w.Modifier));
         Assert.Equal([true, true, false], last.Writes.Select(w => w.Value));
         Assert.False(words.Bool(0));
