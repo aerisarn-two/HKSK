@@ -159,6 +159,17 @@ returns to standing on row 39. In separate sitting and belly-down runs,
 `pcCaress` at step 50 queues the purr on row 56 and `pcPetDone` on 150.
 These runs exercise the animal's branch only.
 
+For the [historical gait replay](cases/root-gaits.json), start the same
+root at Speed 40, send `moveStart` at step 2 and supply 120, 300, 120
+and 40 at steps 28, 57, 84 and 114. At 30 Hz `pcTrot`, `pcRun`, `pcTrot`
+and `pcWalk` arrive on rows 29, 58, 85 and 115. Separate runs at fixed
+40, 120 and 300 with `moveStop` at step 75 all reach full `Idle_1` on
+row 87. At 120, `moveBackward` and `moveForward` at steps 26 and 80
+reach full `Trot_B_RM` and `Trot_F_RM` on rows 29 and 84. On separate
+runs `attackStart_PineBite` and `attackStart_PineGuardBite` at step 20
+produce `HitFrame` on rows 35 and 38 and `attackStop` on 64 and 62.
+These are offline graph events with external speed inputs.
+
 An offline control isolated the historical 81aw `Standing` and `RestPosture`
 states, substituting `Idle_1` for the standing subtree. It retained the
 saved entry edges, `PostureMotion`, `PineCatPostures` and the `pcStanding`
@@ -186,8 +197,10 @@ event payloads, bit fields and property bindings other than BOOL `enable` and RE
 Inside machine-owned trees, individual clip or group arms can carry
 chains of update and event modifiers. Each modifier follows its own
 child's cues, before the next sibling updates. A retiring arm receives
-that last update; when reactivated its timers start fresh. Generation
-modifiers inside those arms are unsupported.
+that last update; when reactivated its timers start fresh. Arm-local
+damping, twists, get-up and foot placement run on private child poses
+before blending. A zero bone mask does not disable a foot probe. Track
+writers inside the arms are unsupported.
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
   including the initial rebuild on row zero. A leaf may use its stored
@@ -755,6 +768,8 @@ also require Python `lz4`. No game code is shipped.
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |
+| `C41730`, `ACF9EF`, `B196F0` | 64 schedules with damping and twist inside blender arms. 1,024 steps including 64 skipped jobs, 960 generated translations exact and rotations within 5.97e−8. 1,600 damping evaluations, 2,472 feedback writes and 1,344 angle copies match. |
+| `B0B670` | Replayed private inputs and synthetic ray responses from the seven historical movement runs above through the saved six `Scan*IK` and two `PadLevel` modifiers. 2,918 world tracks, 5,836 leg records, 9,896 rays and 134,228 local transforms exact. This checks the individual operations, not the scene or the whole graph. |
 | Nested blenders and selectors | 352 of the schedules use two live trees inside the child. 5,680 exact steps, 11,631 clip deltas and 2,068 seeks. Parameters change on entry, interruption and retirement. |
 | Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
 | 65198 nested outputs | 36 additional drive schedules within that total. 981 wrapper outputs, 20,115 exact final fields. Parent writes preserve the other tracks' partial on-fractions from the child effect. |

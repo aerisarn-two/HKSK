@@ -42,6 +42,7 @@ internal sealed class StateModifiers
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }
     public bool HasGeneration => root.Generators.Count != 0 || inner?.HasGeneration == true;
+    public bool WritesControls { get; private set; }
     public BoneTransform? GeneratedWorld { get; private set; }
     public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
@@ -169,6 +170,7 @@ internal sealed class StateModifiers
                     break;
                 case hkbFootIkControlsModifier writer when context != null && !context.SkipGenerate(node):
                 {
+                    WritesControls = true;
                     var operation = new FootControlRuntime(writer, context.Cloned, Binding, gainProperties);
                     actions += (pass, _, suppressed, _) =>
                     {
@@ -237,6 +239,7 @@ internal sealed class StateModifiers
                 }
                 case hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier:
                 {
+                    WritesControls = true;
                     if (context?.RagdollBones is not int count || context.SkipGenerate(node))
                         throw new NotSupportedException($"Expected ragdoll size and current-pose generation on {node.m_name}.");
                     RagdollControls.Validate(node, count);
@@ -598,6 +601,7 @@ internal sealed class StateModifiers
                 throw new NotSupportedException($"Shared modifier in wrapper chain on {wrapper.m_name}.");
             ExclusiveNodes.UnionWith(inner.ExclusiveNodes);
             NeedsWorld |= inner.NeedsWorld;
+            WritesControls |= inner.WritesControls;
         }
     }
 

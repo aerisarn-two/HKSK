@@ -429,6 +429,13 @@ descriptor. During `AD0EA0`, map the blender step to the outermost
 wrapper, then through each intervening clock. During `ACBF23`, run the
 child and its wrappers before the next arm. Buffering every cue until
 the end of the blender update puts timer alarms in the wrong FIFO slots.
+Defer the membership rebuild until both sides of the effect have read
+their parameters. A new arm's activation can publish a zero damping
+output; allowing that write to reach a sibling's update too early
+changes its active set. At generation, traverse surviving arms child
+first. Apply pose and world modifiers before each parent consumes
+its input, including a completely masked arm. Only the resulting
+output is cached; a second snapshot never runs the job again.
 
 Generator identity applies to the **active** graph. A dormant descriptor
 in a fading tree may name a subtree also referenced by the destination.

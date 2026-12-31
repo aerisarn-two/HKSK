@@ -174,7 +174,6 @@ public sealed class BlenderPlayer
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
-    internal bool HasMachineArm => arm != null;
     internal NestedMachine? Machine => arm?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     internal IEnumerable<MotionClip> ActiveClips => (Machine?.Player.ActiveLeaves ?? [])
@@ -555,8 +554,8 @@ public sealed class BlenderPlayer
         if (node.Fresh && node.Wrapper != null)
         {
             var group = createModifiers!(node.Wrapper, rig);
-            if (group.HasGeneration || SharesModifiers(group))
-                throw new NotSupportedException($"Expected disjoint update modifiers on blender arm {node.Wrapper.m_name}.");
+            if (group.WritesControls || SharesModifiers(group))
+                throw new NotSupportedException($"Expected disjoint modifiers without control tracks on blender arm {node.Wrapper.m_name}.");
             exclusive.UnionWith(group.ExclusiveNodes);
             node.Modifiers = group;
             group.Run(ModifierPass.Activate);
@@ -565,7 +564,22 @@ public sealed class BlenderPlayer
     }
 
     private (GeneratorPose Pose, BoneTransform Delta) Generate(Node node, float weight, float[] weights,
-        List<ClockSample> clocks)
+        List<ClockSample> clocks, bool generateModifiers = false)
+    {
+        var (pose, delta) = ChildPose(node, weight, weights, clocks, generateModifiers);
+        if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
+        {
+            // ACF9EF: run each surviving wrapper on its private output
+            // before the parent applies its bone mask or movement weight.
+            modifiers.Generate(pose.Local, pose.World);
+            if (modifiers.ChangesPose) modifiers.Modify(pose.Local);
+            if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
+        }
+        return (pose, delta);
+    }
+
+    private (GeneratorPose Pose, BoneTransform Delta) ChildPose(Node node, float weight, float[] weights,
+        List<ClockSample> clocks, bool generateModifiers)
     {
         if (node is Leaf c)
         {
@@ -584,14 +598,14 @@ public sealed class BlenderPlayer
         }
         var b = (Branch)node;
         // 59551 forwards the selected output without another blend/normalization.
-        if (b.Selector != null) return Generate(b.Children[b.Slots[0]], weight, weights, clocks);
+        if (b.Selector != null) return Generate(b.Children[b.Slots[0]], weight, weights, clocks, generateModifiers);
         var inputs = new BlendChild[b.Slots.Length];
         var deltas = new BoneTransform[inputs.Length];
         for (int j = 0; j < inputs.Length; j++)
         {
             int i = b.Slots[j];
             var child = b.Children[i];
-            var output = Generate(child, weight * b.Weights[i], weights, clocks);
+            var output = Generate(child, weight * b.Weights[i], weights, clocks, generateModifiers);
             inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], child.Mask);
             deltas[j] = output.Delta;
         }
@@ -632,13 +646,10 @@ public sealed class BlenderPlayer
         node.Modifiers = null;
     }
 
-    private BlenderFrame Evaluate(float dt) => Advance(dt, dt, null, null, false);
-
-    internal BlenderFrame Advance(float dt, float frameTime, List<Crossing>? graphEvents,
-        List<ClipUpdate>? updates, bool retiring, bool suppressed = false, Action<Crossing>? cue = null)
+    private BlenderFrame Evaluate(float dt)
     {
-        var (order, events) = Update(dt, graphEvents, updates, frameTime, suppressed, cue);
-        return retiring ? Current : Finish(frameTime, order, events);
+        var (order, events) = Update(dt, null, null, dt, false, null);
+        return Finish(dt, order, events);
     }
 
     internal (List<BlenderOperation> Order, List<Crossing> Events) Update(float dt, List<Crossing>? graphEvents,
@@ -703,11 +714,11 @@ public sealed class BlenderPlayer
 
     // A child event or modifier pass changes the private pose, not the
     // measured trajectory, elapsed clocks or blender membership.
-    internal void Recompose()
+    internal void Recompose(bool generateModifiers = false)
     {
-        if (Machine == null) return;
+        if (Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true))) return;
         List<ClockSample> clocks = [];
-        var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks);
+        var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings);
         Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
     }

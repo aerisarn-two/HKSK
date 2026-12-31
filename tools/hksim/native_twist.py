@@ -123,9 +123,27 @@ class TwistProbe(DampingProbe):
         return [*row, self.angles.copy(), q]
 
 
+def arm_jobs(native):
+    """Run the actual generation traversal on private arm outputs before blending."""
+    for fade, reverse, gated, clone, stack, depth in itertools.product(
+            (0, .25), (True, False), (True, False), (True, False), (False, True), (1, 2)):
+        groups = [[1, 2], [3, 4]] if depth == 1 else [[-3, 2], [3, 4], [1, 5]]
+        tree = dict(groups=groups, states=[0, -1, -2, 0], blendFlags=16, initial=[.25]*len(groups), stayOnEntry=True)
+        spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
+                    reverse=reverse, twist=True, stack=stack, arms=[[0, 0], [0, 1], [1, 0], [1, 1]])
+        if gated:
+            spec["gate"] = [7, 8, True]
+        events = {1: [1], 4: [8], 5: [7], 7: [1], 8: [8], 9: [7]}
+        values = [.25, .6, .3, -1, .2, .9, .8, .2, .75, .9, .5, 1.1, 1.5, .2, -.5, .5]
+        frames = [(events.get(i, []), .0625, [v, .2, int(i not in (2, 10)), -1 if i == 6 else 0])
+                  for i, v in enumerate(values)]
+        yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, 0], seconds=fade, tree=tree, modifiers=spec)
+
+
 def machines(native):
     native.u.mem_map(JOB, 4096)
     Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
+    yield from arm_jobs(native)
     for fade, reverse, gated, clone, predict, stack in itertools.product(
             (0, .25), (True, False), (True, False), (True, False), (True, False), (False, True)):
         spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,

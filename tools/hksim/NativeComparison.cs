@@ -670,7 +670,7 @@ internal static class NativeComparison
                     if (back.m_fromNestedStateId >= 0) back.m_flags |= 4096;
                 }
             }
-            else if (seconds == 0)
+            else if (seconds == 0 && !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             var player = new MachinePlayer(graph, variables, Resolve, int.Parse, properties: properties,
                 cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
@@ -816,7 +816,9 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Twist order/angle mismatch: {spec}, {frame}, {observed}");
                         var q = observed[7];
                         var expectedPose = new Quaternion(q[0].GetSingle(), q[1].GetSingle(), q[2].GetSingle(), q[3].GetSingle());
-                        check("65198 twist pose", (result.Pose.Local[0].Rotation - expectedPose).Length(), 0, 0);
+                        if (frame[2][3].GetSingle() >= 0)
+                            check(armModifiers ? "65198 arm twist pose" : "65198 twist pose",
+                                (result.Pose.Local[0].Rotation - expectedPose).Length(), 0, 0);
                     }
                     else check("65198 damping graph", samples.Length, observed[0].GetArrayLength(), 0);
                     for (int j = 0; j < expected.Length; j++)
@@ -833,7 +835,10 @@ internal static class NativeComparison
                         check("60055 damping previous", BitConverter.SingleToInt32Bits(sample.PreviousError), v[4].GetInt32(), 0);
                     }
                     if (!trees) continue;
-                    check("58376 damping pose", result.Pose.Local[0].Translation.X, observed[5].GetSingle(), 0);
+                    // Negative offset: the native output buffer still holds
+                    // the previous job. Only compare actual generated poses.
+                    if (frame[2][3].GetSingle() >= 0)
+                        check("58376 damping pose", result.Pose.Local[0].Translation.X, observed[5].GetSingle(), 0);
                 }
                 if (interp)
                 {
@@ -2493,7 +2498,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 295 : 285) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 296 : 286) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

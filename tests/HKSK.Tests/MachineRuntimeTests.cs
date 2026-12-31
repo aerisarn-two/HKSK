@@ -1323,8 +1323,10 @@ public sealed class MachineRuntimeTests
         Assert.Equal(.25f, probe.InputTrack.Fraction);
     }
 
-    [Fact]
-    public void FootQueriesRunOncePerGenerationAndMissEventsReadThePreviousResult()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FootQueriesRunOncePerGenerationAndMissEventsReadThePreviousResult(bool privateArm)
     {
         var rig = new Skeleton { Name = "leg", Bones = [
             new Bone("root", -1, BoneTransform.Identity), new Bone("hip", 0, BoneTransform.Identity),
@@ -1355,6 +1357,16 @@ public sealed class MachineRuntimeTests
                 }
             }
         };
+        if (privateArm)
+            graph.m_states[0].m_generator = new hkbBlenderGenerator
+            {
+                m_indexOfSyncMasterChild = -1,
+                m_children = [
+                    new() { m_generator = new hkbClipGenerator { m_name = "base" }, m_weight = 1, m_worldFromModelWeight = 1 },
+                    new() { m_generator = graph.m_states[0].m_generator, m_weight = 1, m_worldFromModelWeight = 0,
+                        m_boneWeights = new() { m_boneWeights = [0, 0, 0, 0] } }
+                ]
+            };
         var words = Variables.Of(("shift", 1), ("previous", -1), ("current", -1));
         int rays = 0;
         var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
@@ -1364,7 +1376,7 @@ public sealed class MachineRuntimeTests
         }), int.Parse, castFootRay: _ => ++rays == 1 ? new(.5f, Vector3.UnitZ) : null);
         Assert.Equal(0f, words.Real(2));
         var first = player.Step(.1f, []);
-        Assert.Equal(1, first.Pose.Local[0].Translation.Z);
+        Assert.Equal(privateArm ? 0 : 1, first.Pose.Local[0].Translation.Z);
         Assert.Equal(9f, words.Real(2));
         Assert.Equal(0f, words.Real(1));
         Assert.Equal(first.Pose.Local, player.Snapshot().Local);
@@ -1372,7 +1384,8 @@ public sealed class MachineRuntimeTests
         var miss = player.Step(.1f, []);
         Assert.Empty(miss.After);
         Assert.Equal(9f, words.Real(1));
-        Assert.Equal(9f, miss.Pose.WorldFromIdentity!.Value.Translation.Z);
+        Assert.Equal(9f, Assert.Single(miss.Feet).Result.World.Translation.Z);
+        Assert.Equal(privateArm ? 0f : 9f, miss.Pose.WorldFromIdentity!.Value.Translation.Z);
         Assert.Equal(0f, words.Real(2));
         Assert.Equal(71, Assert.Single(player.Step(.1f, [], generateModifiers: false).After).EventId);
         Assert.Equal(2, rays);

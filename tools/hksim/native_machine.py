@@ -175,7 +175,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 modifiers=None, nested=None, direct=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
-    if not seconds:
+    if not seconds and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY])
     machine(native, edges, [], seconds=seconds, capacity=capacity, tracks=tracks)
@@ -233,6 +233,11 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 selector_binding(put, 0x13f300, i, 4)
         assert count <= 9
         put(words, f"{count}f", *tree["initial"])
+    if modifiers and "arms" in modifiers:
+        # Replace only the generator pointer in each descriptor, preserving
+        # all keys, world weights and graph-local REAL bindings.
+        slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
+        children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
     if modifiers and any(key in modifiers for key in ("speed", "damping", "interp")):
         if "speed" in modifiers:
             from native_speed import SpeedProbe as ScalarProbe
@@ -247,8 +252,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             for i in range(len(nodes)):
                 put(0x13f300 + 1024 + i*256 + 64 + 28, "i", 3)
             words = None
-        probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
-        states = probe.wrappers
+        if "arms" in modifiers:
+            probe = ScalarProbe(native, graph, children, modifiers, clips + nodes)
+            wrappers = probe.wrappers
+        else:
+            probe = ScalarProbe(native, graph, states, modifiers, clips if tree else [])
+            states = probe.wrappers
     elif modifiers and "sharedDrives" in modifiers:
         from native_shared_drives import DriveProbe
         probe = DriveProbe(native, graph, states, modifiers)
@@ -272,15 +281,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     elif modifiers:
         from native_modifiers import wrap
         if "arms" in modifiers:
-            # Replace only the generator pointer in each descriptor, preserving
-            # all keys, world weights and graph-local REAL bindings.
-            slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
-            children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
             wrappers, probe = wrap(native, graph, children, modifiers)
-            for ptr, wrapper in zip(slots, wrappers):
-                put(ptr, "Q", wrapper)
         else:
             states, probe = wrap(native, graph, states, modifiers)
+    if modifiers and "arms" in modifiers:
+        for ptr, wrapper in zip(slots, wrappers, strict=True):
+            put(ptr, "Q", wrapper)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or

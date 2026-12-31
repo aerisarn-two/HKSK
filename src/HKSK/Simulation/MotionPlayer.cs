@@ -242,11 +242,11 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             layer.Controls = layer.Machine?.Player.GenerateModifiers(characterPose) ?? default;
-            if (layer.Tree?.Machine != null)
+            if (layer.Tree != null)
             {
                 if (layer.Controls != default)
                     throw new NotSupportedException("Blending machine control tracks through a blender is not supported.");
-                layer.Tree.Recompose();
+                layer.Tree.Recompose(generateModifiers: true);
             }
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
@@ -908,23 +908,13 @@ public sealed class MotionPlayer
                 }
             }
             int firstEvent = events.Count;
-            if (layer.Tree is { HasMachineArm: true } owner)
+            if (layer.Tree is { } owner)
             {
                 // AF2690 sends change notifications before AF10B0 enters a
-                // newly contributing arm. The old arm still updates above.
+                // newly contributing arm. Its activation can write words
+                // read by another tree: finish all previous records first.
                 var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised);
                 if (!retiringBranch && i >= retire) (deferred ??= []).Add((owner, order, cues));
-            }
-            else if (layer.Tree is { } tree)
-            {
-                var current = tree.Advance(step, frameTime ?? (float)dt, events, updates, retiringBranch || i < retire,
-                    suppressed[i], CueRaised);
-                if (!retiringBranch && i >= retire)
-                {
-                    foreach (int j in current.Activated) ActivationChanged?.Invoke(tree.ClipAt(j), true);
-                    foreach (var seek in current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
-                    foreach (int j in current.Deactivated) ActivationChanged?.Invoke(tree.ClipAt(j), false);
-                }
             }
             else
             {
