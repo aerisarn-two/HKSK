@@ -185,7 +185,7 @@ class ParallelJob(MachineWords):
         tracks.output(self.output, [IDENTITY]*3)
         put(JOB+16, "Q", JOB+128)
         put(JOB+192, "QQQ", graph, CONTEXT, self.output)
-        for i, weight in enumerate(config["masks"]):
+        for i, weight in enumerate([] if "switch" in config else config["masks"]):
             mask = JOB+512+128*i
             put(blend+384+128*i+56, "Q", mask)
             put(mask+48, "QIIf", mask+64, 1, 1, weight)
@@ -328,6 +328,11 @@ def install(native, graph, states, spec, tracks):
             if selector:
                 other = states[3] if mixed else GRAND
                 put(child+256, f"{count}Q", *(CHILD if p == clip else other for p in slots))
+            elif "switch" in config:
+                from native_switch import install as switch_node
+                native.u.mem_write(child+0x48, bytes(0x240))
+                switch_node(native, child, [CHILD, GRAND], [[config["switch"]]])
+                put(child+0x30, "Q", 1)
             else:
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, 0)
@@ -747,8 +752,8 @@ def selected_machines(native, mixed=False):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def parallel_arms(native, shared=False):
-    """Two active machines below the same fixed blender, with different world weights."""
+def parallel_arms(native, shared=False, switch=False):
+    """Two active machines below the same fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
         if not seconds and (fade or mode != 1):
@@ -758,6 +763,10 @@ def parallel_arms(native, shared=False):
                     wrapper=None, timers=None, arm=True, parallel=dict(master=master, event=2 if simultaneous else 16, fade=fade),
                     machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
         spec["parallel"]["masks"] = [.25, .75] if simultaneous else [1, 0] if markers else [0, 1]
+        if switch:
+            tree["blendFlags"] = 0
+            spec["parallel"].update(master=-1, switch=0 if master == -1 else .25)
+            del spec["parallel"]["masks"]
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2], 5: [16], 14: [4], 15: [2], 16: [16]}

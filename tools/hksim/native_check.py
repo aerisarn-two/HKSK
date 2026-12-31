@@ -721,6 +721,8 @@ def collect(native, args, output):
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
+    result["switchMachines"] = list(parallel_arms(native, switch=True))
+    result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))

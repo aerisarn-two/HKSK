@@ -225,6 +225,12 @@ wraps the first machine in a character turn. In the latter case the
 shared machine has a single clock and update. The second machine can
 cut away from this wrapper while the first continues playing.
 
+A state can also use a bone switch with two machine arms. Both receive
+independent time steps even if the mask selects no bones. The override
+is the nested target, while the default supplies world and movement
+tracks. A turn in the override can drive the shared child's clock without
+rotating the switch output.
+
 A manual selector can also choose between two distinct state machines.
 Only the selected machine is live. When the bound index changes, the
 outgoing machine updates once more, the new one enters, then the old
@@ -1275,6 +1281,7 @@ when `/tmp` is a RAM filesystem.
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
 | `ACE720`, `58510`, `65198` | [Two simultaneous machine arms](native_nested.py): 112 schedules, 2,800 steps, 6,278 clocks, 9,080 deliveries, 14,784 ordered output writes, 56 forced entries and 56 seeks exact. 2,800 masked translations within 4.77e−7. |
+| `ACE720`, `58510`, `63118`, `65198` | [Bone switches with two machines](native_nested.py): 224 schedules, 5,600 steps, 10,742 clocks, 16,394 deliveries, 29,856 ordered machine writes, 56 forced entries and 1,528 shared turn angles exact. Zero and positive masks, cuts, fades, simultaneous transitions and retiring wrappers. Generated translations within 4.77e−7. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |

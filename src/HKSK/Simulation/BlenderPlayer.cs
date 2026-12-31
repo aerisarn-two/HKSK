@@ -474,9 +474,9 @@ public sealed partial class BlenderPlayer
             }
             if (node is BSBoneSwitchGenerator bones)
             {
-                if (bones.m_pDefaultGenerator is not hkbClipGenerator || bones.m_ChildrenA is not { Count: > 0 } ||
-                    bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator))
-                    throw new NotSupportedException($"Expected distinct clip arms on bone switch {bones.m_name}.");
+                if (!(node == root && pair) && (bones.m_pDefaultGenerator is not hkbClipGenerator ||
+                    bones.m_ChildrenA is not { Count: > 0 } || bones.m_ChildrenA.Any(c => c.m_pGenerator is not hkbClipGenerator)))
+                    throw new NotSupportedException($"Expected distinct clip arms or a pair of machines on bone switch {bones.m_name}.");
                 var controls = new BlenderBindings(bones, variables);
                 int count = bones.m_ChildrenA.Count + 1;
                 var world = new float[count];

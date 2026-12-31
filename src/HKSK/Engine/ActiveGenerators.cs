@@ -75,6 +75,8 @@ public static class ActiveGenerators
     }
 
     internal static bool ParallelMachines(hkbGenerator? node) =>
+        node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
+            m_ChildrenA: [{ m_pGenerator: hkbStateMachine layer }] } && !ReferenceEquals(basis, layer) ||
         node is hkbBlenderGenerator { m_children.Count: 2, m_subtractLastChild: false, m_variableBindingSet: null } pair &&
         (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
         pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_weight == 1 && c.m_variableBindingSet == null);
@@ -87,6 +89,8 @@ public static class ActiveGenerators
     // writes over the first even when the first is the sync master.
     internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
     {
+        if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
+            return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
         if (node is hkbManualSelectorGenerator selector)
