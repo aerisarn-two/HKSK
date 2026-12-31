@@ -323,6 +323,24 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ResidualVelocityEnablesSplittingWithoutCancellingYawOrRenewingATie()
+    {
+        var impulse = default(ControllerImpulse).Offer(new(0, 5, 0), .25f);
+        Assert.Equal(impulse, impulse.Offer(new(0, -10, 0), .5f));
+        var yaw = new ControllerYaw(.75f, .125f);
+        var input = new ControllerFrame(.05f, new(.05f, 0, 0), 0, TryStep: true);
+        var plan = input.Plan(ref yaw, impulse.Rate);
+        Assert.Equal(2, plan.Count);
+        Assert.False(plan.Commanded);
+        Assert.False(plan.Still);
+        Assert.Equal(.01875f, plan.AdjustedYaw);
+        Assert.Equal(new ControllerYaw(.7f, .1f), yaw);
+        var still = input.Plan(ref yaw, new(.001f, -.001f, .001f));
+        Assert.True(still.Still);
+        Assert.Equal(1, still.Count);
+    }
+
+    [Fact]
     public void BlockedJumpRequestsLandBeforeTheUnsupportedDropStarts()
     {
         var geometry = new ControllerGeometry(.25f, 1.5f, .375f);

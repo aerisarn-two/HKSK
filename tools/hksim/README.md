@@ -1029,7 +1029,7 @@ and observes the request at the integration boundary.
 takes the **controller input** displacement in game units and yaw in
 radians. The agent's `MovementRequest` is upstream of actor policy;
 substituting it directly has not been verified. This path assumes a
-valid world, zero carried velocity and ordinary
+valid world and ordinary
 simulated ground, jumping or air states.
 
 1. `Count` is zero at or below 0.0001 s. No integration occurs and an
@@ -1037,7 +1037,8 @@ simulated ground, jumping or air states.
    at most two substeps, even for a 0.15 s frame. At 0.05 s or above,
    displacement length squared at least 10 permits splitting. `TryStep`
    bypasses this length test. `QuickSim`, near-zero motion (all components
-   at most 0.05 in magnitude) and the fixed body path prevent splitting.
+   at most 0.05 in magnitude and all `+A0` components at most 0.001)
+   and the fixed body path prevent splitting.
 2. Splitting halves both the input interval and displacement, leaving
    velocity unchanged. The fixed path keeps the input fields intact
    but uses the image setting 0.016 s for `StepDelta`. `VelocityMod`
@@ -1325,10 +1326,24 @@ does not imply delivery of an animation graph event.
 The [native stride fixture](native_stride.py) executes `1064D20` without
 replacing support, state dispatch, integration, rotation, tilt or the
 actor sink. It supplies fixed floor/wall queries, step boxes, materials,
-near-world hits and a loaded NPC in one cell. The tests use zero carried
-velocity, unit gravity factor, no `ChaseBip` and the controller's previous
+near-world hits and a loaded NPC in one cell. The tests use unit gravity
+factor, no `ChaseBip` and the controller's previous
 state word (`+204`) set to ground throughout. No external state manager
 changes this word in the tested calls.
+
+For a timed velocity input, use
+`proxy = proxy with { Impulse = proxy.Impulse.Offer(gameVelocity, duration) }`.
+`1065F50` converts to Havok units and multiplies by the reciprocal
+duration. Only a strictly larger squared rate replaces both words. A
+ground substep adds the rate times the remaining time before correcting
+for slope. Both halves of a split frame see the same timer. `1065A00`
+consumes the original interval once, including in air, and clears both
+fields on expiry. Skipped frames preserve them.
+
+An impulse can make the controller move without `ControllerPlan.Commanded`
+being true. Only the displacement gate cancels yaw and clears a nonzero
+push count and its rotation center. With a zero count even a nonzero center
+survives. `Plan(ref yaw, impulse.Rate)` exposes the same gate separately.
 
 ### Actor movement and air actions
 
@@ -2209,6 +2224,7 @@ when `/tmp` is a RAM filesystem.
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
+| `1065F50`, `10652CB`, `1066020`, `1065A00` | [Timed velocity](native_stride.py): 640 offers, 436 replacements, 2,880 NPC frames, 3,186 substeps. Exact through 202 split frames with active timers, 396 expirations and 415 moving frames with zero commanded displacement. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

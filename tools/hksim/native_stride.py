@@ -9,21 +9,24 @@ from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native, jumping=False, actor_call=False):
+def stride(native, jumping=False, actor_call=False, impulses=False):
     if actor_call and not jumping:
         raise ValueError("Actor replay needs the attached controller and jump state manager")
     with proxy_scene(native, True) as scene, (
             actor_frame(native, scene.arena+0x400, scene.controller) if actor_call else nullcontext()) as step:
-        yield from with_materials(native, run(native, scene, jumping, step))
+        yield from with_materials(native, run(native, scene, jumping, step, impulses))
 
 
-def run(native, scene, jumping, step):
+def run(native, scene, jumping, step, impulses):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
     arena, stub, body, orient = scene.arena, scene.stub, scene.body, scene.orient
     ground, manager, frame, table = (arena+i for i in (0x600, 0x700, 0x800, 0x900))
     actor, loaded, registry = (arena+i for i in (0x400, 0xb00, 0xc00))
+    def impulse():
+        return (*read(c+0xa0, "3f"), read(c+0x220, "f")[0])
+
     saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x17c8440, 0x31df300, 0x31df418)]
     try:
         # bhkWorld and the phantom wrapper have a null lock target. The
@@ -118,6 +121,8 @@ def run(native, scene, jumping, step):
                 if jumping:
                     steps[-1].update(mode=read(c+0x200, "ii"), fall=read(c+0x240, "ff"),
                                      pending=read(c+0x21c, "i")[0])
+                if impulses:
+                    steps[-1].update(impulse=impulse())
             elif rva == 0x106591f:
                 steps[-1].update(position=read(phantom+0x120, "3f"), velocity=read(proxy+0x60, "3f"),
                                  old=read(proxy+0x70, "3f"), flagsAfter=read(c+0x218, "I")[0],
@@ -151,6 +156,10 @@ def run(native, scene, jumping, step):
             stairs = i // 4 % 2 == 0
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
             put(c+0x218, "Iiffff", flags, 11, 0, .75, .065, 0)
+            if impulses:
+                put(c+0xa0, "4f", *ZERO, 0)
+                put(c+0xd0, "4f", 1, -3, 5, 0)
+                put(c+0x268, "I", i % 3)
             if jumping:
                 put(c+0x90, "4f", *ZERO, 0)
                 put(c+0x200, "ii", 0, 0)
@@ -197,6 +206,23 @@ def run(native, scene, jumping, step):
                     if k >= 3:
                         move = (1, 0, 0) if i % 2 else ZERO
                     extra = dict(jump=height, acrobatics=acrobatics, clearance=clearance, miss=drop and k < 2)
+                if impulses:
+                    # Equal magnitude with opposite sign, shorter and longer
+                    # offers, expiry during flight and the 10652CB boundary.
+                    speed = (0, .008, .016, 8, 24, 32, 45, 70)[i % 8]
+                    offers = {0: (speed, 0, 0, .16), 1: (-speed, 0, 0, .16),
+                              2: (5, -12, 0, .125), 3: (0, 1, 0, .5),
+                              6: (-12, 5, 2, .08), 14: (7, -4, -1, .06),
+                              27: (0, 2, 0, dt), 29: (2, 3, 0, .145)}
+                    offer = offers.get(k)
+                    if offer:
+                        put(arena+0xf00, "3f", *offer[:3])
+                        native.call(0x1065f50, c, arena+0xf00, xmm2=offer[3])
+                    if k == 1:
+                        move = (.05 if i % 2 else .051, 0, 0)
+                    if k == 29:
+                        move, dt = (4, 2, 0), .075
+                    extra.update(offer=offer, initial=impulse())
                 put(frame, "8fB", dt, 0, 0, yaw, *move, 1, force)
                 if step:
                     clock = (.016, .025, .05, .125)[(i+k) % 4]
@@ -204,6 +230,8 @@ def run(native, scene, jumping, step):
                     extra.update(clock=clock, inputs=inputs, calls=calls, outputZ=read(c+0x98, "f")[0])
                 else:
                     native.call(0x1064d20, c, frame, limit=1000000)
+                if impulses:
+                    extra.update(remaining=impulse(), center=read(c+0xd0, "3f"), pushes=read(c+0x268, "I")[0])
                 assert len(events) == 1
                 if jumping:
                     extra.update(impact=bool(read(c+0x218, "I")[0] & 128))

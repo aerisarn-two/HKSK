@@ -3,8 +3,8 @@ using System.Numerics;
 namespace HKSK.Simulation;
 
 /// <summary>Input to 1064D20 in game units and radians, after actor policy.
-/// Ordinary simulated ground, jump and air modes, without carried
-/// velocity. This is not a raw AnimationData sample.</summary>
+/// Ordinary simulated ground, jump and air modes. This is not a raw
+/// AnimationData sample.</summary>
 public readonly record struct ControllerFrame(float Delta, Vector3 Displacement, float Yaw,
     bool TryStep = false, bool QuickSim = false, bool ChaseBip = false,
     bool ForceSupport = false, bool FixedBodyStep = false)
@@ -18,16 +18,18 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
         return Plan(ref modifier);
     }
 
-    public ControllerPlan Plan(ref ControllerYaw modifier)
+    public ControllerPlan Plan(ref ControllerYaw modifier, Vector3 initialVelocity = default)
     {
         if (!float.IsFinite(Delta) || Delta < 0 || !float.IsFinite(Displacement.LengthSquared()) ||
-            !float.IsFinite(Yaw)) throw new InvalidDataException("Invalid controller frame.");
+            !float.IsFinite(Yaw) || !float.IsFinite(initialVelocity.LengthSquared()))
+            throw new InvalidDataException("Invalid controller frame.");
         if (Delta <= .0001f) return new(0, Delta, Displacement, 0, default, default, false, false, false);
 
-        var absolute = Vector3.Abs(Displacement);
-        bool still = Math.Max(absolute.X, Math.Max(absolute.Y, absolute.Z)) <= .05f;
-        // 106531F clears both words before adjusting the yaw, even on a quick step.
-        if (!still) modifier = default;
+        static float MaxAbs(Vector3 v) => Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z)));
+        // 10652CB can set moving without taking the command's yaw/push reset.
+        bool commanded = MaxAbs(Displacement) > .05f;
+        bool still = !commanded && MaxAbs(initialVelocity) <= .001f;
+        if (commanded) modifier = default;
         // 10653B7 caps the count at two. TryStep bypasses the small-motion
         // shortcut, not the separate near-zero test at 10653DF.
         bool quick = QuickSim || !TryStep && RagdollMapper.Dot(Displacement, Displacement) < 10;
@@ -41,7 +43,7 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
         var rotation = ControllerRotation.Yaw(yaw);
         var forward = RagdollMapper.Rotate(-Vector3.UnitY, rotation);
         return new(split ? 2 : 1, delta, move, dt, forward, mod, still, ForceSupport, FixedBodyStep)
-            { AdjustedYaw = yaw, Rotation = rotation };
+            { AdjustedYaw = yaw, Rotation = rotation, Commanded = commanded };
     }
 }
 
@@ -52,6 +54,7 @@ public readonly record struct ControllerPlan(int Count, float FrameDelta, Vector
 {
     public float AdjustedYaw { get; init; }
     public Quaternion Rotation { get; init; }
+    public bool Commanded { get; init; }
 
     public bool RefreshSupport(ControllerMode mode, Vector3 velocity, Vector3 previousNormal)
     {

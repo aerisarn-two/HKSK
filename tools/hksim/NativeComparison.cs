@@ -3861,6 +3861,7 @@ internal static class NativeComparison
             float F(string name) => test.GetProperty(name).GetSingle();
             int flags = test.GetProperty("flags").GetInt32();
             bool jumping = test.TryGetProperty("jump", out var height);
+            bool impulses = test.TryGetProperty("offer", out var offer);
             if (test.GetProperty("frame").GetInt32() == 0)
             {
                 if (jumping) floor = floor with { Distance = F("clearance") };
@@ -3869,7 +3870,8 @@ internal static class NativeComparison
                 state = new(body, Matrix4x4.CreateTranslation(start), default, default,
                     floor.Distance > .05f ? [] : [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, fixedBody))],
                     new(0, 0, .25f), new(.75f, .065f))
-                    { Forward = -Vector3.UnitY };
+                    { Forward = -Vector3.UnitY, RotationCenter = impulses ? new(1, -3, 5) : default,
+                      PushCount = impulses ? test.GetProperty("scene").GetUInt32() % 3 : 0 };
             }
             var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
             int casts = 0, rays = 0, probes = 0, boxes = 0;
@@ -3905,6 +3907,15 @@ internal static class NativeComparison
                 QuickSim: (flags & 0x100000) != 0, ForceSupport: test.GetProperty("force").GetBoolean());
             var request = jumping && height.ValueKind == JsonValueKind.Number
                 ? CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
+            if (impulses && offer.ValueKind == JsonValueKind.Array)
+                state = state with { Impulse = state.Impulse.Offer(V(offer), offer[3].GetSingle()) };
+            var impulse = state.Impulse;
+            if (impulses)
+            {
+                var initial = test.GetProperty("initial");
+                if (impulse.Rate != V(initial)) throw Error($"initial {impulse}");
+                check("1065F50 impulse timer", impulse.Time, initial[3].GetSingle(), 0);
+            }
             ProxyFrameResult frame;
             if (test.TryGetProperty("clock", out var clock))
             {
@@ -3935,6 +3946,12 @@ internal static class NativeComparison
                 var result = step.Integration;
                 var last = result.Advances[^1];
                 int before = row.GetProperty("flags").GetInt32(), after = row.GetProperty("flagsAfter").GetInt32();
+                if (impulses)
+                {
+                    var carried = row.GetProperty("impulse");
+                    if (step.Dispatch.InitialVelocity != V(carried) || impulse.Time != carried[3].GetSingle() ||
+                        frame.Plan.Still != ((before & 8) == 0)) throw Error($"carried {i} {step.Dispatch}");
+                }
                 if (jumping)
                 {
                     var control = step.Dispatch.State;
@@ -3969,6 +3986,13 @@ internal static class NativeComparison
             var mat = test.GetProperty("material");
             var p = state.Phantom;
             var finish = frame.Finish!.Value;
+            if (impulses)
+            {
+                var remaining = test.GetProperty("remaining");
+                if (state.Impulse.Rate != V(remaining) || state.RotationCenter != V(test.GetProperty("center")) ||
+                    state.PushCount != test.GetProperty("pushes").GetUInt32()) throw Error($"remaining {state.Impulse}");
+                check("1065A00 impulse timer", state.Impulse.Time, remaining[3].GetSingle(), 0);
+            }
             if (jumping && finish.HitPending != test.GetProperty("impact").GetBoolean() ||
                 state.Yaw != new ControllerYaw(timers.X, timers.Y) || state.TiltTime != timers.Z ||
                 state.Tilt != new ControllerTilt(tilt.X, tilt.Y, tilt.Z) ||
@@ -4649,6 +4673,7 @@ internal static class NativeComparison
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
+        StrideCases(data.GetProperty("impulseStride"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5715,7 +5740,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 588 : 566) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 590 : 568) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

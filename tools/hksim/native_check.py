@@ -231,6 +231,7 @@ class Native:
                            (0x10c7e45, 0x11033f0), (0x1103695, 0xaa7180),
                            (0x10c8307, 0x1049b50), (0x10c8578, 0x1065f00), (0x10c8595, 0xb98550),
                            (0x10c85f0, 0x11033f0), (0x10c8628, 0x1066020),
+                           (0x696fae, 0x1065f50), (0x6cb36d, 0x1065f50), (0x72391a, 0x1065f50),
                            (0x10658c3, 0xb97880), (0x10658cd, 0xb98550),
                            (0x106516b, 0x10667c0), (0x1065476, 0x10660b0), (0x1065496, 0xaa46d0),
                            (0x106561a, 0x1066290), (0x106576c, 0xb97880),
@@ -765,6 +766,7 @@ def collect(native, args, output):
     import native_actor
     result["airActions"] = list(native_actor.actions(native))
     result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))
+    result["impulseStride"] = list(native_stride.stride(native, jumping=True, actor_call=True, impulses=True))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

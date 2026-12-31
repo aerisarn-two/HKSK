@@ -30,6 +30,9 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
     public Vector3 Forward { get; init; }
     public ProxySurface Surface { get; private init; }
     public bool TryStep { get; init; }
+    public ControllerImpulse Impulse { get; init; }
+    public Vector3 RotationCenter { get; init; }
+    public uint PushCount { get; init; }
     public ControllerState Controller { get; private init; }
     public CharacterJump? Pending { get; private init; }
     private QuadrupedTilt? Orientation { get; init; }
@@ -44,7 +47,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             (Body.Rotation & RotationFlags.NoSim) != 0 || actor.NoSim)
             throw new NotSupportedException("Expected a simulated quadruped proxy without ChaseBip.");
         var yaw = Yaw;
-        var plan = (frame with { TryStep = TryStep || frame.TryStep }).Plan(ref yaw);
+        var plan = (frame with { TryStep = TryStep || frame.TryStep }).Plan(ref yaw, Impulse.Rate);
         request ??= Pending;
         if (plan.Count == 0) return new(this with { Pending = request }, plan, [], null);
         var phantom = Phantom;
@@ -91,7 +94,8 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, speed);
             var dispatch = controller.Step(contact, movement,
                 ProxyMoveFinish.Position(phantom, Body.Offset), input, scene.Gravity, plan.StepDelta,
-                request, scene.GroundNormalZ, acrobatics: acrobatics, cachedSupport: refresh ? null : supported);
+                request, scene.GroundNormalZ, acrobatics: acrobatics, initialVelocity: Impulse.Rate,
+                velocityTime: Impulse.Time, cachedSupport: refresh ? null : supported);
             controller = dispatch.State;
             request = null;
             hit |= dispatch.Hit;
@@ -117,6 +121,9 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
         var state = this with
         {
             Phantom = phantom, Velocity = velocity, PreviousDisplacement = old, Manifold = manifold,
+            Impulse = Impulse.Advance(frame.Delta),
+            RotationCenter = plan.Commanded && PushCount != 0 ? default : RotationCenter,
+            PushCount = plan.Commanded ? 0 : PushCount,
             Tilt = tilt, Yaw = yaw, TiltTime = time > 0 ? time - frame.Delta : time, Forward = plan.Forward,
             Surface = surface, TryStep = steps[^1].Integration.Advances[^1].TryStep, Orientation = orientation,
             Contact = contact, SurfaceVelocity = speed, Supported = supported, Controller = controller, Pending = null
