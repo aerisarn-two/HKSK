@@ -38,11 +38,13 @@ class DampingProbe(ScalarProbe):
         put(other+0x30, "Q", 1)
         put(other+0x48, "B", 1)
         self.second(native, other, i)
+        pair = (other, node) if spec["reverse"] else (node, other)
+        if spec.get("stack"):
+            return pair
         put(group, "Q", native.base+0x19e0e00)
         put(group+0x28, "B", 1)
         put(group+0x30, "Q", 1)
         put(group+0x48, "B", 1)
-        pair = (other, node) if spec["reverse"] else (node, other)
         put(group+0x50, "QIIQQ", group+96, 2, 2, *pair)
         return group
 

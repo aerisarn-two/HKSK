@@ -128,8 +128,7 @@ public sealed class MachineRuntime
                 Has(edge, FLAG_IS_GLOBAL_WILDCARD | FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    states[edge.m_toStateId].m_generator is not (hkbStateMachine or
-                        hkbModifierGenerator { m_generator: hkbStateMachine })) ||
+                    ActiveGenerators.Unwrap(states[edge.m_toStateId].m_generator) is not hkbStateMachine) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");

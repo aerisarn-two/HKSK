@@ -189,6 +189,14 @@ def vectors(native):
         sequence = [[1], [4] if early else []] + [[]]*16 + [[4]] + [[]]*6
         yield scenario(native, 22, -1, 4, .16, mode, dt, sequence, fade, wrapper=wrapper, timers=timers)
     yield from synchronized(native)
+    native.u.mem_map(0x924000, 4096)
+    for depth, reverse, markers, mode, early in itertools.product(
+            (2, 4), (False, True), range(3), (1, 2, 3), (False, True)):
+        wrapper = dict(depth=depth, alarm=.11, event=60, slot=1, reverse=reverse)
+        sequence = [[], [1]] + ([] if early else [[]]*6) + [[2]] + [[]]*6 + [[4]] + [[]]*8
+        yield scenario(native, 32, -1, 4, .25, mode, .0625, sequence, True, wrapper=wrapper,
+                       markers=markers, outer_sync=True, inner_sync=True)
+    native.u.mem_unmap(0x924000, 4096)
 
 
 def synchronized(native):

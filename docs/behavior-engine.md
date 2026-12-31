@@ -370,12 +370,12 @@ the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
 Do not dispatch the same event separately to two players: both share
 one FIFO and one rebuild after dispatch.
-An `hkbModifierGenerator` can wrap the child machine. Its output remains
+Several `hkbModifierGenerator` nodes can wrap the child machine. Their output remains
 live until the branch retires. A timer on a clip inside that child runs
 on the inner wrapper's delta and can trigger a transition at either level.
 Parent event suppression also applies to the child's cues and alarms.
 
-For a state with an `hkbModifierGenerator` around its clip or blender,
+For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step
 before the child generator's additional phase mapping. Its alarm joins the
@@ -482,6 +482,9 @@ accumulate extra rotation. Only complete skeletal poses are supported.
 
 `RagdollControls.Generate` runs an ordered list on fresh tracks. In machine
 replay `MachineFrame.Drives` keeps one result per generating wrapper.
+The innermost wrapper runs first. At `B03DE6` a separate output inherits
+the child's tracks before the next modifier runs. Overriding one bone
+does not change the trace of the earlier wrapper.
 `AD8310` → `AECA80` sizes tracks 4, 6, 8 and 9 by **ragdoll** bone count.
 Tracks 5 and 7 each have one slot even when that count is zero.
 

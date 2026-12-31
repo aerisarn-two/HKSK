@@ -93,8 +93,8 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 ### Nested machines
 
-A parent state may contain an `hkbStateMachine`, directly or inside one
-[modifier generator](#state-local-modifiers). Child states may use
+A parent state may contain an `hkbStateMachine`, directly or inside a chain
+of [modifier generators](#state-local-modifiers). Child states may use
 unbound direct clips or wrap them in an `hkbTimerModifier`. Use one live
 child machine, distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
@@ -127,8 +127,9 @@ These are graph writes, not observations of the controller reading them.
 
 ### State-local modifiers
 
-The state generator can be an `hkbModifierGenerator` around a direct clip
-or a supported blender/selector tree. Use a timer, `BSIsActiveModifier`,
+The state generator can be a chain of `hkbModifierGenerator` wrappers around
+a direct clip, a supported blender/selector tree or a child machine.
+Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, scalar `hkbDampingModifier`, `hkbTwistModifier`,
@@ -633,9 +634,10 @@ also require Python `lz4`. No game code is shipped.
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
-| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [729 two-machine sequences](native_nested.py), 14,235 exact steps, 35,974 ordered deliveries, 9,671 child updates, 855 activations and 819 deactivations. 22,223 playing entries, peak weight error 2.39e−7. |
-| Nested modifiers in the same fixture | 336 sequences, 6,900 steps, 2,112 timer updates, 5,385 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
-| 58357 `ACDFE0` → 59259 `AE90A0` | 396 of the two-machine schedules synchronize the child effect. 1,296 exact seeks, including simultaneous transitions, repeated rebuilds, one or two markers and duration-only clocks. |
+| 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [801 two-machine sequences](native_nested.py), 15,747 exact steps, 39,050 ordered deliveries, 10,763 child updates, 927 activations and 891 deactivations. 24,387 playing entries, peak weight error 2.39e−7. |
+| Nested modifiers in the same fixture | 408 sequences, 8,412 steps, 4,296 timer updates, 6,621 BOOL writes and 379 gate deliveries. These counts add to the separate modifier fixture below. |
+| 58357 `ACDFE0` → 59259 `AE90A0` | 468 of the two-machine schedules synchronize the child effect. 1,500 exact seeks, including simultaneous transitions, repeated rebuilds, one or two markers and duration-only clocks. |
+| 58510 → 58383 | [168 wrapper chains](native_modifiers.py) around direct clips, depths 2–4. 3,192 exact steps, 9,492 timer updates, 5,574 BOOL writes, 8,600 gate deliveries and 270 seeks. |
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
@@ -653,7 +655,8 @@ also require Python `lz4`. No game code is shipped.
 | 65198 `C41730` → 58343 `ACD1D0` → 58376 `ACF480` → 59566 `B03D40` | [Current-pose generation](native_damping.py) after 58510. With `--stock`: 219 schedules, 4,682 steps, 6,622 ordered writes plus 187 at initialization. |
 | 59309 `AEEF80` → 59650 `B071B0` → 60055 `B277C0` | 4,638 bit-exact scalar results, sums and previous errors. 256 exact generated bone translations; 426 playing entries with maximum weight error 5.97e−8. |
 | 59914 `B194D0` → 64132 `BF2560`, 59918 `B196F0` → 60075 `B297B0` | [Twist](native_twist.py) with `--stock`: 273 exact chains and ancestor lists, 907 rotations, peak error 1.62e−7. Includes 49 cases using all 19 saved configurations and corresponding reference skeletons. |
-| 65198 → 59309 → 59918 | 32 schedules, 512 pose comparisons (peak error 6.67e−8), 744 exact feedback writes, 440 exact angle copies. Damping and twist in either list order, gate changes, prediction and interrupted fades. |
+| 65198 → 59309 → 59918 | 64 schedules, 1,024 pose comparisons (peak error 6.67e−8), 1,472 exact feedback writes, 896 exact angle copies. Damping and twist in either order in lists or separate wrappers, gate changes, prediction and interrupted fades. |
+| 59309 → 59295 `AECA70` | 12 chains of two to five drive writers on distinct outputs. 39 intermediate track sets, 1,043 exact fields, including inherited sparse bone assignments and masks. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
@@ -747,7 +750,7 @@ resolves the target ID, stores the index at `AF7339` and consumes it at
 child's current **ID** to the source guard. Fades call `AF9570` at
 `AF7FEA` between parent exit and entry. Cuts defer the child exit until
 deactivation. The low bit at `+0x102` prevents duplicate exit notifications.
-In 6,116 updates the child's mapped step differed from the parent's step.
+In 6,720 updates the child's mapped step differed from the parent's step.
 
 `ACE0D4` and `ACE10A` resolve machine and child to the same clock during
 a seek. The phase round trip at `ACE12F` → `ACE143` overwrites that clock.
@@ -891,8 +894,11 @@ axes, and additive and replacement rotations.
 step through that extra generator edge but passes the wrapper delta to
 its modifier. In the ungated direct-clip fixtures, 1,128 timer deltas differed
 from their clip deltas. `ACDFE0` also maps a synchronized seek recursively.
-Keep both sync times before applying clip rate and start: inverting that
-arithmetic from the local time loses precision on the first update.
+Keep every wrapper's sync time before applying clip rate and start:
+inverting that arithmetic from the local time loses precision on the
+first update. In the separate chain fixture 1,144 timer deltas differed
+from their clip deltas. The innermost modifier runs first. An outer
+gate controls its modifier, not the inner wrappers.
 
 `ACFC70` dispatches to the previous active list, skipping suppressed
 records. The gate sets the rebuild flag at `B09BAB`; `ACFE4A` rebuilds

@@ -685,6 +685,36 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void OuterDriveInheritsTheInnerPaletteWithoutChangingItsTrace()
+    {
+        var graph = Machine();
+        hkbModifierGenerator Drive(string name, float force, short[] indices, hkbGenerator child) => new()
+        {
+            m_name = name, m_generator = child,
+            m_modifier = new hkbPoweredRagdollControlsModifier
+            {
+                m_enable = true, m_controlData = new() { m_maxForce = force },
+                m_bones = new() { m_boneIndices = indices }, m_worldFromModelModeData = new() { m_mode = 3 }
+            }
+        };
+        var baseDrive = Drive("base", 10, [], new hkbClipGenerator { m_name = "rest" });
+        var overrideDrive = Drive("override", 0, [1], baseDrive);
+        graph.m_states[0].m_generator = overrideDrive;
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer Create() => new(graph, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse, ragdollBoneCount: 3);
+        var frame = Create().Step(.1f, []);
+        Assert.Equal(["base", "override"], frame.Drives.Select(d => d.Generator));
+        Assert.Equal([10f, 10f, 10f], frame.Drives[0].Powered!.Select(d => d!.MaxForce));
+        Assert.Equal([10f, 0f, 10f], frame.FinalDrives!.Powered!.Select(d => d!.MaxForce));
+        baseDrive.m_generator = overrideDrive;
+        Assert.Throws<InvalidDataException>(() => Create());
+    }
+
+    [Fact]
     public void DrivePaletteHolesAdvanceTheWeightCursorButNotTheDataCursor()
     {
         static RagdollControls Drive(float force, params short[] indices) => RagdollControls.Generate(5,

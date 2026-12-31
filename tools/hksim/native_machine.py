@@ -38,7 +38,8 @@ def allocator(native):
                                              (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
-            if listener or matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            pointer_map = length == 2048 and origin == 0xaa6d81
+            if pointer_map or listener or matching or twist or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -55,7 +56,9 @@ def allocator(native):
         ptr = u.reg_read(x.UC_X86_REG_R9 if resize else x.UC_X86_REG_RDX)
         length, = struct.unpack("<I", u.mem_read(ptr, 4))
         cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
-        assert 0 < length <= 8192 and HEAP <= cursor <= HEAP + HEAP_SIZE - length
+        # A stack of four wrapper chains can double a 33-record active list.
+        growing_records = resize and length <= 96*144 and length % 288 == 0 and length == 2*u.reg_read(x.UC_X86_REG_R8D)
+        assert (0 < length <= 8192 or growing_records) and HEAP <= cursor <= HEAP + HEAP_SIZE - length
         if resize:
             old = u.reg_read(x.UC_X86_REG_RDX)
             count = u.reg_read(x.UC_X86_REG_R8D)
@@ -371,7 +374,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             tail = word(QUEUE + 16) % 128
             put(QUEUE + 64 + tail*24, "i20x", event)
             put(QUEUE + 16, "II", tail+1, word(QUEUE + 20)+1)
-        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=150000)
+        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=300000)
         head, count = word(QUEUE+12), word(QUEUE+20)
         queue = [word(QUEUE + 64 + ((head+i) % 128)*24) for i in range(count)]
         # Inspect the rebuilt active list, not the state's target pointer.

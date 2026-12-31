@@ -143,7 +143,16 @@ class ScalarProbe(Probe):
             put(node+0x48, "B", 1)
             fields = self.fields(put, node, spec, i)
             self.bind(native, node, bindings, fields)
-            node = child = self.wrap_leaf(native, node, spec, i)
+            node = self.wrap_leaf(native, node, spec, i)
+            if isinstance(node, tuple):
+                inner, node = node
+                wrapper = root+0x300
+                nodes.add(wrapper)
+                put(wrapper, "Q", native.base+0x19de798)
+                put(wrapper+0x28, "B", 1)
+                put(wrapper+0x48, "QQ", inner, state)
+                state = wrapper
+            child = node
             if "gate" in spec:
                 child = root+0x380
                 gates.append(child)

@@ -117,9 +117,10 @@ public sealed class MachinePlayer
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
-        player = Child(first) is hkbStateMachine nested ?
+        var generator = ActiveGenerators.Unwrap(first);
+        player = generator is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
-            Child(first) is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
+            generator is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
             new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = defaultEvents };
@@ -163,19 +164,21 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        var group = new StateModifiers(wrapper, variables, queue, timers, writes, expressions, enables, modifierContext, player.Rig);
+        var chain = new Stack<hkbModifierGenerator>();
+        ActiveGenerators.Unwrap(wrapper, chain);
+        StateModifiers? group = null;
+        do
+            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, player.Rig, group);
+        while (chain.Count != 0);
         if (player.SharesModifiers(group))
             throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
         group.Run(ModifierPass.Activate);
         return group;
     }
 
-    private static hkbGenerator? Child(hkbGenerator? node) =>
-        node is hkbModifierGenerator wrapper ? wrapper.m_generator : node;
-
     private MotionClip Clip(hkbStateMachineStateInfo state)
     {
-        if (Child(state.m_generator) is not hkbClipGenerator clip)
+        if (ActiveGenerators.Unwrap(state.m_generator) is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
         if (clip.m_variableBindingSet?.m_bindings.Count > 0)
             throw new NotSupportedException($"Unsupported binding on direct state clip {clip.m_name}.");
@@ -208,13 +211,14 @@ public sealed class MachinePlayer
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
-        if (player.Nested != null || Child(state.m_generator) is hkbStateMachine)
+        var generator = ActiveGenerators.Unwrap(state.m_generator);
+        if (player.Nested != null || generator is hkbStateMachine)
         {
             if (fade is { StartFraction: not 0 } ||
                 (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
                 throw new NotSupportedException("Nested machines require immediate state changes and no start fraction.");
         }
-        if (Child(state.m_generator) is hkbStateMachine nested)
+        if (generator is hkbStateMachine nested)
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
@@ -222,7 +226,7 @@ public sealed class MachinePlayer
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
-        if (Child(state.m_generator) is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group)
+        if (generator is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group)
         {
             // AF10B0 sees the same child pointer beneath the new wrapper.
             // The outgoing matcher already received this event; keep its
@@ -289,7 +293,8 @@ public sealed class MachinePlayer
         else current?.Rebuild(player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
-        Runtime.Nested = Child(Runtime.Current.m_generator) is hkbStateMachine ? current?.Runtime : null;
+        Runtime.Nested = current != null && ActiveGenerators.Unwrap(Runtime.Current.m_generator) is hkbStateMachine
+            ? current.Runtime : null;
     }
 
     /// <summary>Advance both event passes. By default run one current-pose modifier pass.

@@ -96,6 +96,11 @@ internal static class NativeComparison
                         { m_memberPath = path, m_variableIndex = 3, m_bitIndex = -1 }).ToList()
                 }
             };
+            if (spec.TryGetProperty("stack", out var stack) && stack.GetBoolean())
+            {
+                child = new hkbModifierGenerator { m_generator = child, m_modifier = reverseList.GetBoolean() ? feedback : leaf };
+                return Wrapped(reverseList.GetBoolean() ? leaf : feedback);
+            }
             return Wrapped(new hkbModifierList
             {
                 m_enable = true, m_userData = 1,
@@ -218,6 +223,25 @@ internal static class NativeComparison
                     m_activeByDefault = branches[j][2].GetBoolean()
                 };
         if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
+        if (spec.TryGetProperty("depth", out var depth))
+        {
+            int childCount = child is hkbStateMachine ? 1 : 4;
+            foreach (var modifier in list.m_modifiers)
+                child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
+            for (int j = 0; j < depth.GetInt32()-2; j++)
+            {
+                int extra = index*(depth.GetInt32()-2) + j;
+                child = new hkbModifierGenerator
+                {
+                    m_generator = child, m_modifier = new hkbTimerModifier
+                    {
+                        m_enable = true, m_name = (childCount + extra).ToString(), m_alarmTimeSeconds = .0625f*(j+1),
+                        m_alarmEvent = new() { m_id = 80 + extra }
+                    }
+                };
+            }
+            return child;
+        }
         var wrapped = Wrapped(list);
         if (spec.TryGetProperty("enable", out var targets))
         {
@@ -274,7 +298,8 @@ internal static class NativeComparison
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
             bool scalar = speed || damping || interp;
-            float[] elapsed = new float[4];
+            bool stacked = wrapped && spec.TryGetProperty("depth", out _);
+            float[] elapsed = new float[stacked ? 4 * (spec.GetProperty("depth").GetInt32()-1) : 4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             var selectors = trees && tree.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<bool[]>() : null;
             if (trees)
@@ -833,9 +858,14 @@ internal static class NativeComparison
                     {
                         foreach (var t in result.Timers) elapsed[int.Parse(t.Modifier)] = t.Elapsed;
                         foreach (var e in result.After)
-                            if (e.TargetState is int target) elapsed[target] = 0;
+                            if (e.TargetState is int target)
+                            {
+                                elapsed[target] = 0;
+                                int extra = elapsed.Length/4 - 1;
+                                if (extra > 0) Array.Clear(elapsed, 4 + extra*target, extra);
+                            }
                         if (!elapsed.SequenceEqual(expected[5].Deserialize<float[]>()!))
-                            throw new InvalidDataException($"Graph step {i}, modifiers {spec}: final timer clocks {expected[5]}.");
+                            throw new InvalidDataException($"Graph step {i}, modifiers {spec}: final timer clocks {expected[5]} vs {JsonSerializer.Serialize(elapsed)}.");
                     }
                     if (!result.Timers.Select(t => (t.Modifier, t.Delta, t.Reset)).SequenceEqual(updatesExpected) ||
                         !result.Timers.Select(t => t.Elapsed).SequenceEqual(expected[1].Deserialize<float[]>()!) ||
@@ -844,7 +874,8 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
-                    string metric = spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
+                    string metric = stacked && !nested ? "58510 wrapper chain" :
+                        spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
@@ -1555,7 +1586,31 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             int n = test.GetProperty("count").GetInt32();
-            if (test.TryGetProperty("layers", out var layers))
+            if (test.TryGetProperty("wrappers", out var rows))
+            {
+                var rig = new Skeleton { Name = "drives", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+                hkbGenerator child = new hkbClipGenerator { m_name = "rest" };
+                foreach (var modifier in Modifiers(test))
+                    child = new hkbModifierGenerator { m_generator = child, m_modifier = modifier };
+                var sm = new hkbStateMachine
+                {
+                    m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_randomTransitionEventId = -1, m_returnToPreviousStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                    m_states = [new() { m_enable = true, m_generator = child }]
+                };
+                var player = new MachinePlayer(sm, Variables.Empty, g => new(g.m_name, rig, new()
+                {
+                    Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                    Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+                }), int.Parse, ragdollBoneCount: n);
+                var step = player.Step(.1f, []);
+                if (step.Drives.Length != rows.GetArrayLength() || step.Drives[^1] != step.FinalDrives)
+                    throw new InvalidDataException("Unexpected wrapper output count or final track.");
+                for (int j = 0; j < step.Drives.Length; j++) Compare(step.Drives[j], rows[j], false, true);
+            }
+            else if (test.TryGetProperty("layers", out var layers))
             {
                 var previous = RagdollControls.Generate(n, Modifiers(test));
                 foreach (var layer in layers.EnumerateArray())
@@ -1568,7 +1623,7 @@ internal static class NativeComparison
             else Compare(RagdollControls.Generate(n, Modifiers(test),
                 test.GetProperty("offset").GetSingle(), test.GetProperty("activate").GetBoolean()), test, false);
         }
-        void Compare(RagdollControls tracks, JsonElement test, bool transition)
+        void Compare(RagdollControls tracks, JsonElement test, bool transition, bool wrapper = false)
         {
             var expected = test.GetProperty("tracks");
             void Match(string metric, float[]? actual, JsonElement target)
@@ -1578,17 +1633,20 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{metric}: expected {target}, got {JsonSerializer.Serialize(actual)}.");
                 if (actual != null)
                     for (int i = 0; i < actual.Length; i++)
-                        check(transition ? "59303 drive fields" : metric, actual[i], values![i], 0);
+                        check(wrapper ? "59295 wrapper fields" : transition ? "59303 drive fields" : metric, actual[i], values![i], 0);
             }
-            if (transition)
+            if (transition || wrapper)
             {
                 var f = tracks.Fractions;
                 float[] fractions = [f.Rigid, f.BlendDuration, f.Powered, f.WorldFromModel, f.Keyframed, f.Targets];
                 if (!fractions.SequenceEqual(test.GetProperty("fractions").Deserialize<float[]>()!))
                     throw new InvalidDataException($"Drive fractions: {test} vs {f}");
-                check("59952 pose replacement", tracks.ReplacedSourcePose ? 1 : 0, test.GetProperty("replaced").GetBoolean() ? 1 : 0, 0);
-                for (int i = 0; i < fractions.Length; i++)
-                    check("59286 drive fraction", fractions[i], test.GetProperty("fractions")[i].GetSingle(), 0);
+                if (transition)
+                {
+                    check("59952 pose replacement", tracks.ReplacedSourcePose ? 1 : 0, test.GetProperty("replaced").GetBoolean() ? 1 : 0, 0);
+                    for (int i = 0; i < fractions.Length; i++)
+                        check("59286 drive fraction", fractions[i], test.GetProperty("fractions")[i].GetSingle(), 0);
+                }
             }
             object?[] fields = [tracks.Rigid, tracks.BlendDuration, tracks.Powered, tracks.WorldFromModel, tracks.Keyframed];
             for (int i = 0; i < fields.Length; i++)
@@ -2212,7 +2270,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 250 : 240) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 252 : 242) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

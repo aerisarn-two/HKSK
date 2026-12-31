@@ -126,10 +126,10 @@ class TwistProbe(DampingProbe):
 def machines(native):
     native.u.mem_map(JOB, 4096)
     Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
-    for fade, reverse, gated, clone, predict in itertools.product(
-            (0, .25), (True, False), (True, False), (True, False), (True, False)):
+    for fade, reverse, gated, clone, predict, stack in itertools.product(
+            (0, .25), (True, False), (True, False), (True, False), (True, False), (False, True)):
         spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
-                    reverse=reverse, twist=True)
+                    reverse=reverse, twist=True, stack=stack)
         if gated:
             spec["gate"] = [7, 8, True]
         events = {2: [8, 7], 4: [1], 6: [1], 9: [8], 11: [7]}

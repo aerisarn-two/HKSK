@@ -43,6 +43,14 @@ public sealed partial class RagdollControls
         BoneCount = boneCount;
     }
 
+    // Each wrapper inherits the child's tracks. Keep a private copy for
+    // writers that replace only a subset of a drive palette.
+    internal RagdollControls CopyFor(string generator) => new(generator, BoneCount)
+    {
+        Rigid = Rigid?.ToArray(), BlendDuration = BlendDuration, Powered = Powered?.ToArray(),
+        WorldFromModel = WorldFromModel, Keyframed = Keyframed?.ToArray(), Targets = Targets?.ToArray()
+    };
+
     /// <summary>Generate a list of resolved live members on fresh tracks.
     /// Set activate for saved inputs: 59850 clears every target's validity
     /// before generation, without changing its bone or transform.</summary>

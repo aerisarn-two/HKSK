@@ -235,6 +235,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
     wrappers, timers, fields, gates = [], [], [], []
+    extra_timers = []
     enabled = {}
     for i, state in enumerate(states):
         root = arena_start + i*0x400
@@ -285,6 +286,25 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 put(inner+80, "QiiB", children[j], *config)
                 children[j] = inner
         put(group + 96, "QQ", *children)
+        if "depth" in spec:
+            # Separate wrappers, not a list. Each wrapper copies the
+            # generator's sync record and owns its own modifier delta.
+            arena = 0x924000 + 0x400*i
+            native.u.mem_write(arena, bytes(0x400))
+            for j in range(spec["depth"]-2):
+                extra = arena + 0x200 + 0x80*j
+                put(extra, "Q", native.base+0x19e1ef0)
+                put(extra+40, "B", 1)
+                put(extra+72, "B", 1)
+                put(extra+80, "f4xi", .0625*(j+1), 80+len(extra_timers))
+                extra_timers.append(extra)
+                children.append(extra)
+            for j, modifier in enumerate(children):
+                wrapper = root if j == len(children)-1 else arena + 0x80*j
+                put(wrapper, "Q", native.base+0x19de798)
+                put(wrapper+40, "B", 1)
+                put(wrapper+72, "QQ", modifier, state)
+                state = wrapper
         slot = spec.get("slot", 0)
         put(latch + 0x51 + 2*slot, "B", i % 2 if not spec.get("same") else 0)
         fields.append((latch, *native.modifier_roles[f"bIsActive{slot}"]))
@@ -302,6 +322,7 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
                 put(node + 0x48, "B", spec["stored"])
                 if key in ("list", "gate") or (key == "timer" and not i):
                     fields.append((node, *native.modifier_roles["enable"]))
+    timers.extend(extra_timers)
     if not fields:
         return wrappers, Probe(native, None, timers, gates)
     prop = spec.get("property")
@@ -417,6 +438,7 @@ def branch_vectors(native):
 
 
 def vectors(native):
+    yield from wrapper_vectors(native)
     shapes = [(1.25, 1, [(0, .15), (1, .6)]), (2, 1.25, [(0, .15), (1, .6)]),
               (1.5, .875, [(0, .15), (1, .6)]), (2, 2, [(0, .15), (1, .6)])]
     for index, (fade, dt, mode, reverse, alarm) in enumerate(itertools.product(
@@ -463,3 +485,22 @@ def vectors(native):
         frames = [(events, .0625, [[.5, 0, .25, 1, .125, .4][i % 6]]) for i, events in enumerate(sequence)]
         yield graph_steps(native, [(0, 7), (.125, 8)], frames, [0, .2, .125, .25],
                           seconds=.25, flags=[fade]*4, mode=mode, sync=shapes, modifiers=spec, tree=tree)
+
+
+def wrapper_vectors(native):
+    native.u.mem_map(0x924000, 4096)
+    for depth, reverse, fade, mode, dt, gates in itertools.product(
+            (2, 3, 4), (False, True), (None, 0, 2), (1, 2, 3), (1/30, .125), (False, True)):
+        if fade is None and mode != 1:
+            continue
+        shapes = [(d, r, [(0, .125), (1, .675*d)]) for d, r in
+                  ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, depth=depth)
+        if gates:
+            spec["branches"] = [[7, 8, True], [8, 7, False]]
+        sequence = [[], [8], [1, 7], [], [8, 7], [1], [8], [], [1, 8], [7]] + [[]]*9
+        frames = [(events, dt, i % 2) for i, events in enumerate(sequence)]
+        yield graph_steps(native, [(0, 5), (.31, 7)], frames, [0, .125, .2, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=mode,
+                          sync=shapes, modifiers=spec)
+    native.u.mem_unmap(0x924000, 4096)

@@ -109,7 +109,7 @@ public sealed class MotionPlayer
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?.Wrapper ?? Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
+            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public float Age;
         public Fade? Fade;
@@ -122,7 +122,20 @@ public sealed class MotionPlayer
         public StateModifiers? Modifiers;
         public BoneTransform[]? SourcePose, SavedPose;
         public bool CapturePose;
-        public (GraphClock Wrapper, GraphClock Child)? SeekClocks;
+        public GraphClock[]? SeekClocks;
+        public GraphClock SeekThroughWrappers(GraphClock clock)
+        {
+            // ACDFE0 stores every record before multiplying by the clip
+            // rate. Reconstructing from animation time loses low bits.
+            SeekClocks = new GraphClock[1 + (Modifiers?.Depth ?? 0)];
+            SeekClocks[0] = clock;
+            for (int i = 1; i < SeekClocks.Length; i++)
+            {
+                clock = clock with { Local = clock.MapTo(clock) };
+                SeekClocks[i] = clock;
+            }
+            return clock;
+        }
         public float Remaining;
     }
 
@@ -666,8 +679,7 @@ public sealed class MotionPlayer
                 Seek(index - 1, source);
                 target = destination;
             }
-            var child = layer.Modifiers == null ? target : target with { Local = target.MapTo(target) };
-            layer.SeekClocks = (target, child);
+            var child = layer.SeekThroughWrappers(target);
             seeked?.Invoke(layer.Clip, child.Local);
             layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, child.Local));
             layer.Time = layer.Clock.Local;
@@ -694,23 +706,17 @@ public sealed class MotionPlayer
                 if (layer.Sync.Initialize(source, destination) is float seek)
                 {
                     if (layer.Modifiers != null)
-                    {
-                        // ACDFE0 stores both records before multiplying by the
-                        // clip rate. Reconstructing from local time loses bits.
-                        var wrapper = destination with { Local = seek };
-                        seek = wrapper.MapTo(destination);
-                        layer.SeekClocks = (wrapper, destination with { Local = seek });
-                    }
+                        seek = layer.SeekThroughWrappers(destination with { Local = seek }).Local;
                     if (layer.Nested is { } nested)
                     {
                         var clock = nested.Player.SeekMachine(seek, Seeked);
-                        if (layer.SeekClocks is { } clocks) layer.SeekClocks = (clocks.Wrapper, clock);
+                        if (layer.SeekClocks is { } clocks) clocks[^1] = clock;
                         else layer.Sync.PublishDestination(clock);
                     }
                     else if (layer.Tree is { } tree)
                     {
                         tree.SeekFromEffect(seek, Seeked);
-                        if (layer.SeekClocks is { } clocks) layer.SeekClocks = (clocks.Wrapper, tree.Sync);
+                        if (layer.SeekClocks is { } clocks) clocks[^1] = tree.Sync;
                         else layer.Sync.PublishDestination(tree.Sync);
                     }
                     else
@@ -775,20 +781,14 @@ public sealed class MotionPlayer
                 step = info.ChildStep(info, step);
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
-            float modifierStep = step;
             if (layer.Modifiers != null)
-            {
-                // B03F00 copies the child's sync record. AD0EA0 maps the
-                // generator child again; the modifier inherits the wrapper step.
-                var wrapper = layer.SeekClocks?.Wrapper ?? layer.Published(null);
-                step = wrapper.ChildStep(layer.SeekClocks?.Child ?? wrapper, step);
-            }
+                step = layer.Modifiers.MapStep(step, layer.Published(null), layer.SeekClocks);
             layer.SeekClocks = null;
             if (layer.Nested is { } child)
             {
                 var pose = child.Advance(step, suppressed[i], i < retire, updates, CueRaised);
                 events.AddRange(pose.Crossings);
-                layer.Modifiers?.Run(ModifierPass.Update, modifierStep, suppressed[i]);
+                layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
                 continue;
             }
             if (layer.Tree is { } tree)
@@ -812,7 +812,7 @@ public sealed class MotionPlayer
                 if (suppressed[i]) events[j] = events[j] with { Suppressed = true };
                 if (!events[j].Suppressed) CueRaised?.Invoke(events[j]);
             }
-            layer.Modifiers?.Run(ModifierPass.Update, modifierStep, suppressed[i]);
+            layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
         {

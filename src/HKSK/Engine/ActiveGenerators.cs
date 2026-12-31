@@ -58,6 +58,22 @@ public readonly record struct Evaluation(
 /// </remarks>
 public static class ActiveGenerators
 {
+    // AD03A0 traverses the generator edge of each modifier wrapper.
+    // Keep the path when the temporal player also needs its modifiers.
+    internal static hkbGenerator? Unwrap(hkbGenerator? node, Stack<hkbModifierGenerator>? chain = null)
+    {
+        HashSet<hkbModifierGenerator>? seen = null;
+        while (node is hkbModifierGenerator wrapper)
+        {
+            if (wrapper.m_generator is hkbModifierGenerator &&
+                !(seen ??= new(ReferenceEqualityComparer.Instance)).Add(wrapper))
+                throw new InvalidDataException($"Cyclic generator chain on {wrapper.m_name}.");
+            chain?.Push(wrapper);
+            node = wrapper.m_generator;
+        }
+        return node;
+    }
+
     /// <summary>Every generator active below one, the root itself first.</summary>
     /// <remarks>
     /// <strong>Variable indices are per file.</strong> Each behaviour packfile

@@ -29,20 +29,26 @@ public readonly record struct ExpressionUpdate(string Modifier, int Statement, i
 internal sealed class StateModifiers
 {
     private readonly ModifierScope root;
+    private readonly StateModifiers? inner;
+    private float updateStep;
+    public int Depth { get; }
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls;
-    internal RagdollControls? Controls => controls;
+    internal RagdollControls? Controls => controls ?? inner?.Controls;
     private BoneTransform[]? childPose;
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }
     public BoneTransform? GeneratedWorld { get; private set; }
-    public bool ChangesPose => twists.Count != 0;
+    public bool ChangesPose => twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> Nodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
         List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
-        List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null)
+        List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null,
+        StateModifiers? inner = null)
     {
+        this.inner = inner;
+        Depth = 1 + (inner?.Depth ?? 0);
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
         root = new(wrapper.m_modifier as hkbEventDrivenModifier);
@@ -183,7 +189,7 @@ internal sealed class StateModifiers
                         if (pass != ModifierPass.Generate) return;
                         if (controls == null)
                         {
-                            controls = new(wrapper.m_name, count);
+                            controls = inner?.Controls?.CopyFor(wrapper.m_name) ?? new(wrapper.m_name, count);
                             context.Drives.Add(controls);
                         }
                         // B16150 clears isValid. No supported graph binding
@@ -526,13 +532,21 @@ internal sealed class StateModifiers
         if (root.Generators.Count != 0 && (root.Control != null || Nodes.Any(n =>
             n is (hkbModifierList or hkbEventDrivenModifier) && context!.SkipGenerate(n))))
             throw new NotSupportedException($"Unsupported dynamic generation container on {wrapper.m_name}.");
+        if (inner != null)
+        {
+            if (Nodes.Overlaps(inner.Nodes))
+                throw new NotSupportedException($"Shared modifier in wrapper chain on {wrapper.m_name}.");
+            Nodes.UnionWith(inner.Nodes);
+            NeedsWorld |= inner.NeedsWorld;
+        }
     }
 
     public void Generate(BoneTransform[]? local = null, BoneTransform world = default)
     {
+        inner?.Generate(local, world);
         twists.Clear();
         controls = null;
-        GeneratedWorld = null;
+        GeneratedWorld = inner?.GeneratedWorld;
         childPose = local;
         childWorld = world;
         root.Generate();
@@ -541,6 +555,7 @@ internal sealed class StateModifiers
 
     public void Modify(Span<BoneTransform> pose)
     {
+        inner?.Modify(pose);
         foreach (var (operation, angle) in twists) operation.Apply(pose, angle);
     }
 
@@ -548,19 +563,35 @@ internal sealed class StateModifiers
     // to the old active list (including the state machine) has completed.
     public bool Receive(int id, List<ModifierEvent> trace)
     {
+        bool changed = inner?.Receive(id, trace) == true;
         root.Receive(id, trace);
-        return root.Changed;
+        return changed || root.Changed;
     }
 
-    public void Rebuild(bool entering) => root.Rebuild(entering);
-
-    public void Run(ModifierPass pass, float dt = 0, bool suppressed = false)
+    public void Rebuild(bool entering)
     {
+        inner?.Rebuild(entering);
+        root.Rebuild(entering);
+    }
+
+    // AD0EA0 descends the generator edges before ACBF23 runs the
+    // active records in the opposite direction. Each modifier keeps
+    // the incoming delta of its own wrapper.
+    public float MapStep(float dt, GraphClock published, ReadOnlySpan<GraphClock> sought)
+    {
+        updateStep = dt;
+        float child = sought.IsEmpty ? published.ChildStep(published, dt) : sought[0].ChildStep(sought[1], dt);
+        return inner == null ? child : inner.MapStep(child, published, sought.IsEmpty ? [] : sought[1..]);
+    }
+
+    public void Run(ModifierPass pass, bool suppressed = false)
+    {
+        inner?.Run(pass, suppressed);
         if (pass == ModifierPass.Update)
         {
             twists.Clear();
             GeneratedWorld = null;
         }
-        root.Run(pass, dt, suppressed);
+        root.Run(pass, pass == ModifierPass.Update ? updateStep : 0, suppressed);
     }
 }

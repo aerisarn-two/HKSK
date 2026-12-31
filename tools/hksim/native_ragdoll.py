@@ -7,7 +7,7 @@ from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENT
 TABLES = {"key": 0x19e1648, "rigid": 0x19e1948, "powered": 0x19e17e8}
 
 
-def sample(native, count, modifiers, offset=0, activate=False, raw=False):
+def sample(native, count, modifiers, offset=0, activate=False, raw=False, stacked=False):
     assert 0 <= count <= 48 and 1 <= len(modifiers) <= 5
     t = Tracks(native, [IDENTITY])
     put = t.put
@@ -56,6 +56,21 @@ def sample(native, count, modifiers, offset=0, activate=False, raw=False):
                 put(node+128, "Q", node+512)
                 put(node+560, "QII", node+576, len(weights), len(weights))
                 put(node+576, f"{len(weights)}f", *weights)
+    if stacked:
+        # B03DE6 copies all child tracks when the scheduler chooses a
+        # separate output. Preserve every intermediate header and palette.
+        rows = []
+        for i, node in enumerate(nodes[1:]):
+            dest = OUTPUT+16*(i+1)
+            put(native.stack+40, "3Q", 0, 21, 0)
+            native.call(0xad8310, dest, 3, count, 0)
+            put(NODE+72, "Q", node)
+            put(INPUTS, "Q", dest-16)
+            native.offset(0)
+            native.call(0xb03d40, NODE, CONTEXT, INPUTS, dest, limit=200000)
+            tracks, fractions = decode(read, read(dest, "Q")[0], count)
+            rows.append(dict(tracks=tracks, fractions=fractions))
+        return dict(count=count, modifiers=modifiers, wrappers=rows)
     put(INPUTS, "Q", OUTPUT)
     native.offset(offset)
     native.call(0xb03d40, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
@@ -155,6 +170,8 @@ def transitions(native):
                 dict(kind="key", enable=True, indices=ids, targets=[
                     [j, True, 5.75, -.75, slot, 3, 0, .25, 0, -.75] for j in ids])]
         a, b = commands(0), commands(1)
+        for group in (a, [*b, a[1], a[0]], [a[2], b[2]], [a[1], b[0], b[1] | dict(mode=[0, 0, 0, 3])]):
+            yield sample(native, count, group, activate=True, stacked=True)
         groups = [[], a[:1], a[1:2], a, b, b[1:], [b[0]], [a[1] | dict(weights=[.5]*count)],
                   [a[0], b[0]], [a[2], b[2]], [b[1] | dict(mode=[0, 0, 0, 3])]]
         raw = [sample(native, count, g or [a[0] | dict(enable=False)], raw=True) for g in groups]
