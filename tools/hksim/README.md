@@ -1023,9 +1023,38 @@ and observes the request at the integration boundary.
   in `JumpPendingAtIntegration`. `106592E` resets `wantState` to 11
   regardless; do not retry it automatically.
 
-The fixture starts at the support refresh. It does not choose when to
-reuse old support, resolve a scene manifold, run the integration callback
-or determine how many substeps a frame needs.
+### Controller frame scheduling
+
+[`ControllerFrame.Plan`](../../src/HKSK/Simulation/ControllerFrame.cs)
+takes the **controller input** displacement in game units and yaw in
+radians. The agent's `MovementRequest` is upstream of actor policy;
+substituting it directly has not been verified. This path assumes a
+valid world, zero carried velocity, no rotation modifier and ordinary
+simulated ground, jumping or air states.
+
+1. `Count` is zero at or below 0.0001 s. No integration occurs and an
+   incoming request is not cleared. Otherwise the ordinary path uses
+   at most two substeps, even for a 0.15 s frame. At 0.05 s or above,
+   displacement length squared at least 10 permits splitting. `TryStep`
+   bypasses this length test. `QuickSim`, near-zero motion (all components
+   at most 0.05 in magnitude) and the fixed body path prevent splitting.
+2. Splitting halves both the input interval and displacement, leaving
+   velocity unchanged. The fixed path keeps the input fields intact
+   but uses the image setting 0.016 s for `StepDelta`. `VelocityMod`
+   uses `1 / StepDelta` before the Havok conversion. Only `ChaseBip`
+   retains input Z in the tested modes.
+3. Before each substep, read measured velocity again. Call
+   `RefreshSupport` with the previous normal. On a skipped check pass
+   the previous support bit as `cachedSupport` to `ControllerState.Step`.
+   Use `InputVelocity`, `StepDelta` and a `CharacterMovement` with the
+   planned `Forward`, `VelocityMod`, measured surface velocity and the
+   frame's `ChaseBip` flag. Apply a new request only on the first substep.
+   The integration callback can change the next measured velocity.
+
+The [native fixture](native_jump.py) runs `1064D20` from entry to return
+with supplied contact and integration callbacks. It observes 80 frames
+that accept a ground jump on the first substep and launch on the second.
+It measures the inputs to integration, not the resulting displacement.
 
 ### Input before assembly
 
@@ -1871,6 +1900,7 @@ when `/tmp` is a RAM filesystem.
 | `10C7CC0`, `1064A70`, `11033F0`, `AA7180` | [In-air controller](native_jump.py): 140 boundary cases (70 supported, 8 recovered, 62 continuing) and 270 steering cases. Checks state, velocity, peak, elapsed time, recovery position, support hit flag and request consumption. Includes moving surfaces, degenerate forward vectors and the correction cap. |
 | `10C82D0`, `1066020`, `10C8652` | [Ground controller](native_jump.py): 384 supported and 192 unsupported updates exact. Includes 128 accepted and 128 pending jumps, 10 immediate falls, cast endpoints, normal threshold, anchor expiry, carried velocity, slopes and moving platforms. World queries supply a hit or miss. |
 | `1065827`, `10658DB`, `106592E` | [Controller substeps](native_jump.py): 1,728 fresh contact checks and state dispatches. Includes 288 blocked requests cleared after the integration callback, 288 accepted, 288 launches, 120 immediate falls and 168 support landings. |
+| `1064D20`, `10653B7`, `106591C` | [Controller frames](native_jump.py): 1,424 calls, 216 skipped, 976 single and 232 double. All 1,440 integration inputs and 1,248 support refreshes match, including rotated commands, the fixed clock and reuse of cached ground support. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |

@@ -27,6 +27,29 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ControllerFrameSplitsAtFiftyMillisecondsWithoutDoublingVelocity()
+    {
+        var frame = new ControllerFrame(.05f, new(3, 1, 0), 0);
+        var plan = frame.Plan();
+        Assert.Equal(2, plan.Count);
+        Assert.Equal(.025f, plan.StepDelta);
+        Assert.Equal(new Vector3(1.5f, .5f, 0), plan.Displacement);
+        Assert.Equal(-Vector3.UnitY, plan.Forward);
+        var quick = (frame with { QuickSim = true }).Plan();
+        Assert.Equal(1, quick.Count);
+        Assert.Equal(quick.VelocityMod, plan.VelocityMod);
+        Assert.Equal(1, (frame with { Delta = MathF.BitDecrement(.05f) }).Plan().Count);
+        Assert.Equal(0, (frame with { Delta = .0001f }).Plan().Count);
+        var small = frame with { Displacement = Vector3.UnitX };
+        Assert.Equal(1, small.Plan().Count);
+        Assert.Equal(2, (small with { TryStep = true }).Plan().Count);
+        var idle = (frame with { FixedBodyStep = true, Displacement = Vector3.Zero }).Plan();
+        Assert.Equal(.016f, idle.StepDelta);
+        Assert.False(idle.RefreshSupport(ControllerMode.Grounded, new(1, -1, 4), Vector3.UnitZ));
+        Assert.True(idle.RefreshSupport(ControllerMode.Grounded, new(1, 1, 4), Vector3.UnitZ));
+    }
+
+    [Fact]
     public void ControllerClearsBlockedRequestsAndDefersSupportAfterTakeoff()
     {
         var state = new ControllerState(ControllerMode.Grounded, default);

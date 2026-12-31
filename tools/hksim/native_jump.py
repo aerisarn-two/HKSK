@@ -152,7 +152,9 @@ def movement_settings(native):
         u.mem_protect(base+page, 4096, UC_PROT_READ | UC_PROT_WRITE)
     try:
         native.call(0xeb0f0)
+        native.call(0xeb200)
         assert struct.unpack("<4f", u.mem_read(base+0x3337700, 16)) == (0, 0, 1, 0)
+        assert struct.unpack("<4f", u.mem_read(base+0x33376e0, 16)) == (1, 1, 0, 0)
         u.reg_write(x.UC_X86_REG_RSP, native.stack)
         u.emu_start(base+0x3fd820, base+0x3fd878, count=32)
         assert u.reg_read(x.UC_X86_REG_RIP) == base+0x3fd878
@@ -395,6 +397,94 @@ def support_steps(native):
             u.hook_del(hook)
         u.mem_write(native.tls+8, timer)
         u.mem_unmap(0x1801000, 4096)
+
+
+def controller_frames(native):
+    """Full 1064D20, using external velocity samples at each integration boundary."""
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    gs = u.reg_read(x.UC_X86_REG_GS_BASE)
+    arena = 0x1800000
+    u.mem_map(arena, 0x3000)
+    tls = base+0x369a000
+    own_tls = not any(lo <= tls <= hi for lo, hi, _ in u.mem_regions())
+    if own_tls:
+        u.mem_map(tls, 4096)
+    hooks = []
+    try:
+        assert u.mem_read(tls+0x278, 4) == bytes(4)
+        u.reg_write(x.UC_X86_REG_GS_BASE, arena)
+        put(arena+0x58, "QQ", arena+0x60, arena)
+        controller, data, air, stub = controller_scene(native)
+        table, orient = controller+0x400, controller+0x700
+        ground, jumping = controller+0xa60, controller+0xa90
+        frame, body = arena+0x2000, arena+0x2100
+        for ctor, state in ((0x10c7c80, air), (0x10c82a0, ground), (0x10c8000, jumping)):
+            native.call(ctor, state)
+        put(controller+0x910, "QQ", ground, jumping)
+        put(controller+0x190, "Q", orient)
+        put(orient, "Q", orient+16)
+        put(orient+32, "Q", stub)
+        put(table+0x80, "Q", stub+0x100)
+        u.mem_write(stub+0x100, b"\x48\xb8"+struct.pack("<Q", body)+b"\xc3")
+        for i, offset in enumerate((0x68, 0x58, 0x60), 1):
+            put(table+offset, "Q", stub+i)
+        u.mem_write(stub+1, b"\xc3"*3)
+        def read(offset, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(controller+offset, struct.calcsize("<"+fmt)))
+        def scene(u, address, size, _):
+            assert u.reg_read(x.UC_X86_REG_RCX) == controller
+            if address == stub+1:
+                checks.append(len(steps))
+                put(controller+0x1a0, "I", 2)
+                put(controller+0x110, "4f", 0, 0, 1, 0)
+            elif address == stub+2:
+                steps.append(dict(dt=read(0x88, "f")[0], velocityMod=read(0xb0, "3f"),
+                                  forward=read(0x70, "3f"), output=read(0x90, "3f"),
+                                  state=read(0x200, "i")[0], flags=read(0x218, "I")[0],
+                                  pending=read(0x21c, "i")[0], fall=read(0x240, "ff")))
+                put(data+80, "4f", -1.5, 2.25, 4, 0)
+                u.reg_write(x.UC_X86_REG_RAX, 1)
+            else:
+                finish.append(len(steps))
+        hooks.append(u.hook_add(UC_HOOK_CODE, scene, begin=stub+1, end=stub+3))
+        steps, checks, finish = [], [], []
+        put(data+32, "4f", 0, 0, -9.81, 0)
+        put(data+64, "4f", 0, 0, 2, 0)
+        put(controller+0x300, "f", .6)
+        primary = itertools.product(
+                (.0001, 1/30, .049999997, .05, .075, .15),
+                ((0, 0, 0), (.05, 0, 0), (.051, 0, 0), (1, 2, 1), (3, 1, 0), (3, 4, 5)),
+                (0, 4, 0x100000, 0x800), (0, .6, -1.125), (0, 1, 2))
+        variants = itertools.product((.033, .075), ((0, 0, 0), (5, 0, 0)), (0,), (.7,), (0, 2),
+                                     (False, True), (False, True), (False, True), (False, True))
+        for dt, move, flags, yaw, request, fixed, force, empty, cancel in itertools.chain(
+                ((*row, False, False, False, False) for row in primary), variants):
+            steps.clear()
+            checks.clear()
+            finish.clear()
+            put(frame, "8fB", dt, 0, 0, yaw, *move, 1, force)
+            put(body+0x48, "B", fixed)
+            put(data+80, "4f", .75, -.75 if cancel else .25, -2, 0)
+            put(controller+0x110, "4f", 0, 0, 0 if empty else 1, 0)
+            put(controller+0x200, "i", 0)
+            put(controller+0x218, "Ii", flags | 0x100 | (0x400 if request == 2 else 0), 11)
+            put(controller+0x240, "fff", 150, 0, 1)
+            if request:
+                native.call(0x10645e0, controller, xmm1=64)
+            native.call(0x1064d20, controller, frame)
+            assert finish == ([len(steps)] if steps else [])
+            yield dict(dt=dt, move=move, flags=flags, yaw=yaw, request=request, steps=steps.copy(),
+                       fixed=fixed, force=force, empty=empty, cancel=cancel,
+                       checks=checks.copy(), pending=read(0x21c, "i")[0],
+                       applied=struct.unpack("<8f", u.mem_read(frame, 32)))
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        if own_tls:
+            u.mem_unmap(tls, 4096)
+        u.mem_unmap(arena, 0x3000)
 
 
 def vectors(native):

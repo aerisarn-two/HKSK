@@ -34,17 +34,20 @@ public readonly record struct ControllerContact(SurfaceSupport Surface, bool Pot
 public readonly record struct ControllerResult(ControllerState State, SupportDecision BeforeDispatch,
     bool Supported, bool Hit, bool JumpPendingAtIntegration, bool AllowJumpNoContact, Vector3 InitialVelocity);
 
-/// <summary>One fresh-support substep of 1064D20. Supply measured velocity
-/// on every call; the scene may have changed the previous output.</summary>
+/// <summary>One substep of 1064D20. Supply measured velocity on every
+/// call. Pass cachedSupport only when ControllerPlan skips the query.</summary>
 public readonly record struct ControllerState(ControllerMode Mode, JumpAirState Motion,
     bool Jumping = false, CharacterJump? Launch = null, Vector3? RecoveryPosition = null)
 {
     public ControllerResult Step(ControllerContact contact, CharacterMovement movement, Vector3 position,
         Vector3 velocity, Vector3 worldGravity, float delta, CharacterJump? request = null,
         Func<Vector3, Vector3, float?>? cast = null, float gravityFactor = 1, float acrobatics = 0,
-        Vector3 initialVelocity = default, float velocityTime = 0)
+        Vector3 initialVelocity = default, float velocityTime = 0, bool? cachedSupport = null)
     {
-        var decision = contact.Resolve(Jumping, velocity);
+        if (cachedSupport.HasValue && Mode != ControllerMode.Grounded)
+            throw new NotSupportedException("Only a grounded controller can reuse support.");
+        var decision = cachedSupport is bool cached ? new SupportDecision(cached, Jumping) :
+            contact.Resolve(Jumping, velocity);
         if (Mode == ControllerMode.Grounded)
         {
             if (Launch.HasValue || Motion.FallTime != 0)

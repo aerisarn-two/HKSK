@@ -197,6 +197,8 @@ class Native:
                            (0x10c8307, 0x1049b50), (0x10c8578, 0x1065f00), (0x10c8595, 0xb98550),
                            (0x10c85f0, 0x11033f0), (0x10c8628, 0x1066020),
                            (0x10658c3, 0xb97880), (0x10658cd, 0xb98550),
+                           (0x106516b, 0x10667c0), (0x1065476, 0x10660b0), (0x1065496, 0xaa46d0),
+                           (0x106561a, 0x1066290), (0x106576c, 0xb97880),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -378,7 +380,7 @@ class Native:
                        (0x17e000, 0x17f000),
                        (0x722000, 0x723000), (0x285000, 0x286000), (0x157000, 0x158000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
-                       (0x1a92000, 0x1a93000),
+                       (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219e000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -654,6 +656,7 @@ def collect(native, args, output):
     result["flight"] = list(native_jump.flight(native))
     result["ground"] = list(native_jump.ground_steps(native))
     result["support"] = list(native_jump.support_steps(native))
+    result["controllerFrames"] = list(native_jump.controller_frames(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

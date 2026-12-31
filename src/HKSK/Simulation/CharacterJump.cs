@@ -60,12 +60,13 @@ public readonly record struct JumpAirState(Vector3 Velocity, float FallStartZ, f
 public readonly record struct CharacterJump
 {
     internal const float ToGame = 69.99124908447266f;
+    internal const float ToHavok = .014287499710917473f;
     public float HavokHeight { get; }
 
     private CharacterJump(float gameHeight)
     {
         if (!float.IsFinite(gameHeight)) throw new ArgumentOutOfRangeException(nameof(gameHeight));
-        HavokHeight = gameHeight * .014287499710917473f; // 10645E0
+        HavokHeight = gameHeight * ToHavok; // 10645E0
     }
 
     // 7CF1E0 -> 285A30. Actor +204 bit 1 bypasses the ExtraInteraction

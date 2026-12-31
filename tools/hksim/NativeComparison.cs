@@ -3817,6 +3817,53 @@ internal static class NativeComparison
         }
     }
 
+    private static void ControllerFrames(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            bool Flag(string key) => test.GetProperty(key).GetBoolean();
+            int flags = test.GetProperty("flags").GetInt32(), action = test.GetProperty("request").GetInt32();
+            var input = new ControllerFrame(test.GetProperty("dt").GetSingle(), V(test.GetProperty("move")),
+                test.GetProperty("yaw").GetSingle(), (flags & 4) != 0, (flags & 0x100000) != 0, (flags & 0x800) != 0,
+                Flag("force"), Flag("fixed"));
+            var plan = input.Plan();
+            var applied = test.GetProperty("applied");
+            var steps = test.GetProperty("steps");
+            var checks = test.GetProperty("checks").EnumerateArray().Select(i => i.GetInt32()).ToArray();
+            var request = CharacterJump.FromMovementMessage(64, action != 0, false);
+            if (plan.Count != steps.GetArrayLength() || plan.FrameDelta != applied[0].GetSingle() ||
+                plan.Displacement != V(applied, 4) || input.Yaw != applied[3].GetSingle() ||
+                (plan.Count == 0 && request.HasValue ? 1 : 11) != test.GetProperty("pending").GetInt32())
+                throw new InvalidDataException($"Controller plan: {test}, managed {plan}");
+            check("10653B7 controller frames", plan.Count, steps.GetArrayLength(), 0);
+            var state = new ControllerState(ControllerMode.Grounded, new(Vector3.Zero, 150, 0));
+            var contact = new ControllerContact(SurfaceSupport.Supported, false, false, Vector3.UnitZ, .6f, action == 2);
+            var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, Vector3.Zero, input.ChaseBip);
+            var normal = Flag("empty") ? Vector3.Zero : Vector3.UnitZ;
+            for (int i = 0; i < plan.Count; i++)
+            {
+                var row = steps[i];
+                Vector3 measured = i == 0 ? new(.75f, Flag("cancel") ? -.75f : .25f, -2) : new(-1.5f, 2.25f, 4);
+                bool refresh = plan.RefreshSupport(state.Mode, measured, normal);
+                if (refresh) normal = contact.Normal;
+                var result = state.Step(contact, movement, new(0, 0, 2), plan.InputVelocity(state.Mode, measured),
+                    new(0, 0, -9.81f), plan.StepDelta, i == 0 ? request : null, cachedSupport: refresh ? null : true);
+                state = result.State;
+                int mask = flags | (plan.Still ? 0 : 8) | (result.Supported ? 256 : 0) |
+                    (contact.CanJump ? 1024 : 0) | (state.Jumping ? 8192 : 0);
+                var fall = row.GetProperty("fall");
+                var expected = new JumpAirState(V(row.GetProperty("output")), fall[0].GetSingle(), fall[1].GetSingle());
+                if (refresh != checks.Contains(i) || row.GetProperty("dt").GetSingle() != plan.StepDelta ||
+                    V(row.GetProperty("velocityMod")) != plan.VelocityMod || V(row.GetProperty("forward")) != plan.Forward ||
+                    (int)state.Mode != row.GetProperty("state").GetInt32() || mask != row.GetProperty("flags").GetInt32() ||
+                    (result.JumpPendingAtIntegration ? 1 : 11) != row.GetProperty("pending").GetInt32() || state.Motion != expected)
+                    throw new InvalidDataException($"Controller frame step {i}: {test}, managed {plan}, {result}");
+                check("106591C controller integration inputs", Vector3.Distance(state.Motion.Velocity, expected.Velocity), 0, 0);
+            }
+        }
+    }
+
     private static void SupportCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -3911,6 +3958,7 @@ internal static class NativeComparison
         LookCases(data.GetProperty("look"), Check);
         GroundCases(data.GetProperty("ground"), Check);
         SupportCases(data.GetProperty("support"), Check);
+        ControllerFrames(data.GetProperty("controllerFrames"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -4976,7 +5024,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 544 : 522) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 546 : 524) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
