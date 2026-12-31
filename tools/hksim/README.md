@@ -369,6 +369,18 @@ wraps the first machine in a character turn. In the latter case the
 shared machine has a single clock and update. The second machine can
 cut away from this wrapper while the first continues playing.
 
+With the same fixed weights and timing, a **machine followed by a clip**
+keeps the first arm as the nested target. Both masks affect the pose;
+the movement visitor still uses the two world weights. In 112 native
+schedules the clocks, seeks, deliveries and writes matched across 2,800
+updates; the largest one-bone translation error was 4.77e−7.
+Run [spider-locomotion.json](cases/spider-locomotion.json) on
+`meshes/actors/dwarvenspider/dwarvenspidercenturionproject.hkx`.
+`NonCombatBlend` updates `Idle HeadParts_NonCombat` once per step
+while its first arm changes from idle to forward (row 4), right (32),
+backward (56), idle (81), mirrored turn (101) and idle (121).
+The outgoing locomotion generator still responds to direction on row 82.
+
 A state can also use a bone switch with two machine arms. Both receive
 independent time steps even if the mask selects no bones. The override
 is the nested target, while the default supplies world and movement

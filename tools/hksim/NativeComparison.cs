@@ -432,6 +432,8 @@ internal static class NativeComparison
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
+            bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
+                hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             JsonElement childPayloads = default;
@@ -973,8 +975,8 @@ internal static class NativeComparison
                             blend.m_variableBindingSet = null;
                             blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
                             blend.m_children[0].m_weight = 1;
-                            blend.m_children[0].m_worldFromModelWeight = 0;
-                            blend.m_children[1].m_generator = other;
+                            blend.m_children[0].m_worldFromModelWeight = mixedBlend ? config.GetProperty("world").GetSingle() : 0;
+                            blend.m_children[1].m_generator = mixedBlend ? nodes[3] : other;
                             for (int j = 0; j < 2; j++)
                                 blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
                         }
@@ -1346,7 +1348,8 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
-                        if (parallel) check(switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
+                        if (parallel) check(mixedBlend ? "65198 mixed blender pose" :
+                            switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
                             selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
                             result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
                         if (sharedMachine)
@@ -1405,6 +1408,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
+                        mixedBlend ? "58510 mixed blender" :
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
@@ -3620,6 +3624,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
+        Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
@@ -4566,7 +4571,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 484 : 462) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 486 : 464) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

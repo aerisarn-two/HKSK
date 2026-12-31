@@ -381,8 +381,9 @@ def install(native, graph, states, spec, tracks):
                 put(child+0x30, "Q", 1)
             else:
                 put(child+0x58, "h", config["master"])
-                put(descriptor+64, "ff", 1, 0)
-                put(descriptor+128+48, "Q", GRAND)
+                put(descriptor+64, "ff", 1, config.get("world", 0))
+                if not mixed:
+                    put(descriptor+128+48, "Q", GRAND)
             if config.get("common"):
                 machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
                 for parent in (CHILD, GRAND):
@@ -1204,7 +1205,7 @@ def selected_machines(native, mixed=False, overlay=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False):
-    """Two active machines below the same fixed blender or bone switch."""
+    """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
         if not seconds and (fade or mode != 1):
@@ -1222,8 +1223,10 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2], 5: [16], 14: [4], 15: [2], 16: [16]}
         if mixed:
-            assert switch and not shared and not default_turn
+            assert not shared and not default_turn
             spec["parallel"]["mixed"] = True
+            if not switch:
+                spec["parallel"]["world"] = int(not simultaneous)
             events = {1: [1], 5: [2], 15: [4]}
             if simultaneous:
                 events[13] = [2]

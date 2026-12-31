@@ -74,12 +74,17 @@ public static class ActiveGenerators
         return node;
     }
 
+    private static bool FixedPair(hkbBlenderGenerator pair) =>
+        pair.GetType() == typeof(hkbBlenderGenerator) && pair.m_children.Count == 2 &&
+        !pair.m_subtractLastChild && pair.m_variableBindingSet == null &&
+        (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
+        pair.m_children.All(c => c.m_weight == 1);
+
     internal static bool ParallelMachines(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: hkbStateMachine layer }] } && !ReferenceEquals(basis, layer) ||
-        node is hkbBlenderGenerator { m_children.Count: 2, m_subtractLastChild: false, m_variableBindingSet: null } pair &&
-        (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
-        pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_weight == 1 && c.m_variableBindingSet == null);
+        node is hkbBlenderGenerator pair && FixedPair(pair) &&
+        pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_variableBindingSet == null);
 
     internal static bool SelectsMachines(hkbGenerator? node) =>
         node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
@@ -98,6 +103,12 @@ public static class ActiveGenerators
         if (OverlayBasis(node) is { } basis) return basis;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
+        // A clip has no descriptor to overwrite the first arm's entry.
+        // BlenderBindings resolves a fixed mask before the first pose.
+        if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
+            blend.m_children is [{ m_generator: hkbStateMachine machineArm }, { m_generator: hkbClipGenerator }] &&
+            blend.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
+            return machineArm;
         if (node is hkbManualSelectorGenerator selector)
         {
             if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];

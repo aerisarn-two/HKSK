@@ -309,7 +309,7 @@ public sealed partial class BlenderPlayer
     private readonly Branch root;
     private readonly MachineArm[] arms;
     private bool MachinePair => arms.Length == 2;
-    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && root.Selector != null;
+    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && (root.Selector != null || root.Master == 0);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
