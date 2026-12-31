@@ -3726,6 +3726,7 @@ internal static class NativeComparison
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        NativeTreeComparison.Run(data.GetProperty("syncPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("switchPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("maskedPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("cyclicTrees"), rig, Check);
@@ -4688,7 +4689,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 501 : 479) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 505 : 483) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

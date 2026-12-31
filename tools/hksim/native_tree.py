@@ -303,10 +303,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
                 world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
-                 masters=masters, **({"cyclic": cyclic} if cyclic else {}),
-                 **({"masks": masks} if masks else {}),
-                 **({"switches": switches, "keys": keys} if switches else {}),
-                 **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
+                masters=masters, **({"cyclic": cyclic} if cyclic else {}),
+                **({"masks": masks} if masks else {}), **({"keys": keys} if keys else {}),
+                **({"switches": switches} if switches else {}),
+                **({"switch": switch, "skipUpdate": len(clips) == 3} if switch else {}))
 
 
 def cyclic_vectors(native):

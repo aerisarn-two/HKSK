@@ -861,6 +861,40 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SelectingASynchronizedBlenderSeeksTheRetainedFollowerWithoutReactivation()
+    {
+        var words = HKSK.Engine.Variables.Of(("slot", 0));
+        var follower = new hkbClipGenerator { m_name = "follower" };
+        var blend = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = 1,
+            m_children = [
+                new() { m_generator = follower, m_weight = 1, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "master" }, m_weight = 1 }
+            ]
+        };
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [follower, blend], m_variableBindingSet = Bind("selectedGeneratorIndex", 0)
+        };
+        var player = BlenderPlayer.FromGenerator(selector, words, g => Clip(g.m_name));
+        player.Step(.125f);
+        words.Set("slot", 1);
+        var enter = player.Step(.125f);
+        Assert.Equal([1], enter.Activated);
+        // The first input donates phase even with an explicit second master.
+        Assert.Equal(new BlenderDelta(0, .25f), Assert.Single(enter.Seeks));
+        Assert.Equal([.25, 0], enter.Pose.Clocks.Select(c => c.Local));
+        var advance = player.Step(.125f);
+        Assert.Empty(advance.Seeks);
+        Assert.Equal([.375, .375], advance.Pose.Clocks.Select(c => c.Local));
+        words.Set("slot", 0);
+        var leave = player.Step(.125f);
+        Assert.Equal([1], leave.Deactivated);
+        Assert.Equal(.5, Assert.Single(leave.Pose.Clocks).Local);
+    }
+
+    [Fact]
     public void ManualSelectorChecksInactiveArmsAndDoesNotTreatPoseMatchingAsOrdinaryBlending()
     {
         var selector = new hkbManualSelectorGenerator

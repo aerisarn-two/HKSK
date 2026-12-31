@@ -124,6 +124,32 @@ def masked_paths(native):
                          overlays=[(False, mapping) for mapping in bindings[:n]], masks=masks)
 
 
+def synchronized_paths(native):
+    """A selector can preserve a control across a change of timing parent."""
+    layouts = [
+        ([[0, -2, 2], [0, 1]], [3, None], [0, 1]),
+        ([[-2, 1, 2], [0, 1]], [3, None], [0, 1]),
+        ([[-2, -3], [0, 1], [1, 2]], [3, None, None], [0, 1, 1]),
+        ([[-2, -3], [0, 1], [1, 2]], [3, None, 3], [0, 1, 0]),
+        ([[-2, -4], [0, -3], [1, 2], [2, 3]], [3, None, 3, 3], [0, 1, 0, 0]),
+        ([[-2, -4], [0, -3], [1, 2], [2, 3]], [3, None, None, 3], [0, 1, 16, 0])]
+    for (groups, kinds, flags), master, dt, markers, loop in itertools.product(
+            layouts, (-1, 0, 1), (1/30, .125), (0, 2), (False, True)):
+        n = max(max(g) for g in groups)+1
+        specs = [(d, 1, [(0, .125), (1, d*.7)][:markers]) for d in (.75, 1, 1.25, 1.5)[:n]]
+        def values(i):
+            slot = [0, 0, 1, 1, 0, 1, 0, 2, 0, 1, 1, 0][i%12]
+            return ([slot%len(groups[0])] + [0 if f == 1 else (i//4)%2 if k else (i%5)*.25
+                                              for k, f in zip(kinds[1:], flags[1:])],
+                    [.75+i%3*.25, 1.25-i%2*.5, .8, 1.2][:n], [.025*(i%4), .125, 0, .25][:n])
+        yield tree_steps(native, specs, groups, flags, values(0),
+                         [(values(i), dt) for i in range(1, 25)], kinds, loop,
+                         overlays=[(False, [0, 1, 2, 3] if i%2 else [0, 2]) for i in range(n)],
+                         masters=[master if f == 1 else -1 for f in flags],
+                         masks=[[None, [1, 0, .5, .25]] if f == 1 else None for f in flags],
+                         keys=[[0, 1] if f == 16 else None for f in flags])
+
+
 def trees(native):
     yield from shared_paths(native)
     layouts = [([[0, 1, 2, 3]], [0], [True]), ([[0, 1, 0, 1]], [0], [True]),

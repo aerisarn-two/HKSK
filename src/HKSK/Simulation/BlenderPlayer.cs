@@ -71,7 +71,7 @@ public sealed partial class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
-        public bool Independent, CueSuppressed;
+        public bool Independent = true, CueSuppressed;
         public Leaf? Alias;
 
         public void Inherit(Leaf owner, bool sameGroup = false)
@@ -615,7 +615,8 @@ public sealed partial class BlenderPlayer
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings) { Saved = b };
-            if (b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
+            if ((b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 || b.m_flags == 1 && controls != null) &&
+                !b.m_subtractLastChild &&
                 b.m_children.All(c => (b.m_flags == 16 || c.m_weight > 0) &&
                     c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
                 controls ??= new(ReferenceEqualityComparer.Instance);
@@ -660,13 +661,24 @@ public sealed partial class BlenderPlayer
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
-            foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
+            foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent &= independent;
             // The private cyclic clone references the very same descendants.
             var children = b.Cyclic == null ? b.Children : b.Children[..1];
-            return children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
-                Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)c]).ToArray();
+            // A selector changes timing parents without overlapping them.
+            // A blender can schedule both paths in the same update.
+            HashSet<Leaf> visited = [];
+            foreach (var child in b.Selector == null ? children : children.Distinct())
+            {
+                if (child is MachineArm) continue;
+                IEnumerable<Leaf> descendants = child is Branch group
+                    ? Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)child];
+                foreach (var c in descendants)
+                    if (!visited.Add(c) && !c.Independent && b.Selector == null && b.Matching == null)
+                        throw new NotSupportedException($"Simultaneous synchronized parents for {c.Name} on {b.Name}.");
+            }
+            return visited;
         }
-        leaves = Validate(root).Distinct().ToArray();
+        leaves = Validate(root).OrderBy(l => l.Index).ToArray();
         VariableIndices = indices.Distinct().ToArray();
         if (MachinePair)
         {
@@ -1037,9 +1049,9 @@ public sealed partial class BlenderPlayer
                     {
                         var child = b.Children[i];
                         // B021B0 reads the descriptor's previous membership.
-                        // A reactivated clone starts empty, even if the same
-                        // child stayed active under the destination compass.
-                        if ((child.Fresh || b.Compass && (b.Fresh || !b.PreviousSlots.Contains(i))) &&
+                        // A newly selected blender starts empty even if its
+                        // non-master child stayed live on the previous path.
+                        if ((child.Fresh || b.Fresh || b.Compass && !b.PreviousSlots.Contains(i)) &&
                             i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);

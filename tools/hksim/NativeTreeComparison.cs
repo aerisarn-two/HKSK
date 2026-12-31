@@ -52,6 +52,7 @@ internal static class NativeTreeComparison
             bool bones = test.TryGetProperty("switch", out var masks);
             bool masked = test.TryGetProperty("masks", out var descriptors);
             bool paths = test.TryGetProperty("switches", out var switches);
+            bool keyed = test.TryGetProperty("keys", out var keys);
             bool IsSwitch(int i) => bones || paths && switches[i].ValueKind == JsonValueKind.Object;
             int clipBase = bones ? 0 : groups.Length;
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
@@ -145,7 +146,7 @@ internal static class NativeTreeComparison
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
                         m_generator = Build(child), m_worldFromModelWeight = world[i][j],
-                        m_weight = fixedWeights ? 1 : paths ? test.GetProperty("keys")[i][j].GetSingle() : j,
+                        m_weight = fixedWeights ? 1 : keyed ? keys[i][j].GetSingle() : j,
                         m_boneWeights = fixedWeights && descriptors[i][j].ValueKind == JsonValueKind.Array ?
                             new() { m_boneWeights = descriptors[i][j].Deserialize<float[]>()! } : null
                     }).ToList()
@@ -181,7 +182,8 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = paths ? "switch paths" : masked ? "masked paths" : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
+                string label = paths ? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
+                    : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector";
                 if (player.Cyclic is { } state)
                 {
@@ -245,7 +247,9 @@ internal static class NativeTreeComparison
                         var expected = NativeComparison.Read(output.GetProperty("tracks")[i+2]);
                         if (result.Pose.Local[i] != expected)
                             throw new InvalidDataException($"Tree {index}/{step}/{i}: {result.Pose.Local[i]} vs {expected}");
-                        check(paths ? "63118 switch paths" : masked ? "59528 masked paths" : bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                        check(masked ? $"{(paths ? 63118 : 59528)} {label}" :
+                            bones ? "63118 switch pose" : cyclic ? "63138 cyclic pose" : "59528 tree pose",
+                            result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
                     }
                 }
                 step++;
