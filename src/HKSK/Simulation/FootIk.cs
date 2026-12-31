@@ -16,6 +16,7 @@ public sealed class FootIk
     private readonly Skeleton rig;
     private readonly hkbFootIkModifier node;
     private readonly FootPlant[] plants;
+    private readonly int[][] chains;
     private readonly Quaternion[] previous;
     private readonly FootResult[] last;
     private bool initialized;
@@ -28,19 +29,24 @@ public sealed class FootIk
         int n = node.m_legs.Count;
         if (n < 1 || node.m_gains.m_alignWorldFromModelGain != 0 || rig.Bones.Where((b, i) =>
                 b.ParentIndex >= i || b.ParentIndex < -1).Any())
-            throw new NotSupportedException($"Expected direct legs without world alignment on {node.m_name}.");
+            throw new NotSupportedException($"Expected independent legs without world alignment on {node.m_name}.");
         var used = new HashSet<int>();
         plants = new FootPlant[n];
+        chains = new int[n][];
         previous = new Quaternion[n];
         last = new FootResult[n];
         for (int i = 0; i < n; i++)
         {
             var l = node.m_legs[i];
             int h = l.m_hipIndex, k = l.m_kneeIndex, a = l.m_ankleIndex;
-            if (h < 0 || k <= h || a <= k || a >= rig.Count || l.m_isOriginalAnkleTransformMSSet ||
-                rig.Bones[a].ParentIndex != k || rig.Bones[k].ParentIndex != h ||
-                !used.Add(h) || !used.Add(k) || !used.Add(a))
+            if (h < 0 || k <= h || a <= k || a >= rig.Count || l.m_isOriginalAnkleTransformMSSet)
+                throw new NotSupportedException($"Invalid leg {i} on {node.m_name}.");
+            List<int> chain = [];
+            for (int p = a; p >= h; p = rig.Bones[p].ParentIndex) chain.Add(p);
+            if (chain[^1] != h || !chain.Contains(k) || chain.Any(p => !used.Add(p)))
                 throw new NotSupportedException($"Invalid or shared leg {i} on {node.m_name}.");
+            chain.Reverse();
+            chains[i] = chain.ToArray();
             plants[i] = new(new(Xyz(l.m_footEndLS), Vector3.UnitZ, Vector3.UnitZ, node.m_originalGroundHeightMS,
                 l.m_footPlantedAnkleHeightMS, l.m_footRaisedAnkleHeightMS, l.m_maxAnkleHeightMS,
                 l.m_minAnkleHeightMS, node.m_raycastDistanceUp, node.m_raycastDistanceDown, node.m_lockFeetWhenPlanted));
@@ -97,9 +103,10 @@ public sealed class FootIk
         BoneTransform Compose(int i, BoneTransform b)
         {
             int parent = rig.Bones[i].ParentIndex;
-            if (b.Scale != Vector3.One) throw new NotSupportedException("Expected a unit-scale skeleton.");
+            if (!(b.Scale.X > 0 && b.Scale.Y > 0 && b.Scale.Z > 0))
+                throw new NotSupportedException("Expected positive local bone scales.");
             return parent < 0 ? b : new(model[parent].Translation + Rotate(b.Translation, model[parent].Rotation),
-                Multiply(model[parent].Rotation, b.Rotation), Vector3.One);
+                Multiply(model[parent].Rotation, b.Rotation), model[parent].Scale * b.Scale);
         }
         for (int i = 0; i < model.Length; i++) model[i] = Compose(i, local[i]);
         var correction = HipCorrection(world.Rotation, up, Gain(g.m_hipOrientationGain));
@@ -113,9 +120,7 @@ public sealed class FootIk
                 var axis = Rotate(tilt.Axis, Quaternion.Conjugate(Multiply(world.Rotation, model[h].Rotation)));
                 var rotation = new Quaternion(axis * (float)Math.Sin(tilt.Half), (float)Math.Cos(tilt.Half));
                 local[h] = local[h] with { Rotation = Multiply(local[h].Rotation, rotation) };
-                model[h] = Compose(h, local[h]);
-                model[k] = Compose(k, local[k]);
-                model[a] = Compose(a, local[a]);
+                foreach (int p in chains[i]) model[p] = Compose(p, local[p]);
             }
             var leg = new FootLeg(model[h], model[k], model[a]);
             plants[i].Offset(offset);
@@ -129,12 +134,19 @@ public sealed class FootIk
                 animated.Translation.Z < l.m_footPlantedAnkleHeightMS);
             if (target.Position.HasValue)
             {
-                var solved = leg.Solve(target, local[a].Translation, Xyz(l.m_kneeAxisLS),
+                // 57005 rotates the knee in model space. Rebuild through every
+                // intermediate link before computing the end point used by 57009.
+                var bent = leg.Bend(target, Xyz(l.m_kneeAxisLS),
                     (float)Math.Cos(l.m_maxKneeAngleDegrees * Radians), (float)Math.Cos(l.m_minKneeAngleDegrees * Radians),
-                    out local[k]);
+                    0);
+                model[k] = model[k] with { Rotation = bent };
+                foreach (int p in chains[i]) if (p > k) model[p] = Compose(p, local[p]);
+                local[k] = Relative(model[rig.Bones[k].ParentIndex], model[k]);
+                model[h] = model[h] with { Rotation = leg.AimHip(target, model[a].Translation) };
                 int parent = rig.Bones[h].ParentIndex;
-                local[h] = parent < 0 ? solved.Hip : Relative(model[parent], solved.Hip);
-                local[a] = Relative(solved.Knee, solved.Ankle);
+                local[h] = parent < 0 ? model[h] : Relative(model[parent], model[h]);
+                foreach (int p in chains[i]) if (p > h) model[p] = Compose(p, local[p]);
+                local[a] = Relative(model[rig.Bones[a].ParentIndex], model[a] with { Rotation = target.Rotation });
             }
             var q = local[a].Rotation;
             if (initialized) q = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
@@ -165,7 +177,10 @@ public sealed class FootIk
     private static BoneTransform Relative(BoneTransform parent, BoneTransform child)
     {
         var q = Quaternion.Conjugate(parent.Rotation);
-        return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q), Multiply(q, child.Rotation), Vector3.One);
+        var r = Vector3.One / parent.Scale;
+        var inverse = r + r - r * parent.Scale * r;
+        return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q),
+            Multiply(q, child.Rotation), child.Scale * inverse);
     }
 
     private static float Dot4(Quaternion a, Quaternion b) =>

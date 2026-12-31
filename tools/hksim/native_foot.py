@@ -209,12 +209,90 @@ def targets(native, cases=None):
             u.mem_unmap(local, 4096)
 
 
-def modifiers(native):
+def dragon(native, archive, caster, read, calls, hits):
+    """Saved dragon modifiers with the complete animation rig and controlled ray responses."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
+    from native_machine import STUB, HEAP
+    from reference_audit import inspect, members, payload
+    with archive.open("rb") as stream:
+        files = dict(members(stream))
+        folder = "meshes/actors/dragon/"
+        rig = payload(stream, *files[folder+"character assets/skeleton.hkx"])
+        graph = payload(stream, *files[folder+"behaviors/dragonbehavior.hkx"])
+    base, objects, links = inspect(rig)
+    sk = next(k for k, v in objects.items() if v == "hkaSkeleton")
+    size, = struct.unpack_from("<i", rig, base+sk+32)
+    assert size == 84
+    parents = struct.unpack_from(f"<{size}h", rig, base+links[sk+24])
+    reference = [struct.unpack_from("<12f", rig, base+links[sk+56]+48*i) for i in range(size)]
+    base, objects, links = inspect(graph)
+    nodes = [k for k, v in objects.items() if v == "hkbFootIkModifier"]
+    assert len(nodes) == 2
+    for k in nodes:
+        start = base+k
+        count, = struct.unpack_from("<i", graph, start+136)
+        settings = struct.unpack_from("<12f", graph, start+80)
+        distances = struct.unpack_from("<3f", graph, start+144)
+        mask, = struct.unpack_from("<I", graph, start+196)
+        tracked, lock, character = struct.unpack_from("<3B", graph, start+212)
+        leg_base = base+links[k+128]
+        fields = [struct.unpack_from("<8fi12x8f3h", graph, leg_base+160*j+64) for j in range(count)]
+        assert not tracked and character and all(f[8] == -1 for f in fields)
+        limits = [f[16] for f in fields]
+        t = Tracks(native, [IDENTITY])
+        put = t.put
+        node, skeleton = 0x13b000, CHARACTER+0x140
+        legs = node+512
+        put(STUB+32, "Q", HEAP+0x8000)
+        put(skeleton+24, "Qii", node+1536, size, size)
+        put(node+1536, f"{size}h", *parents)
+        put(skeleton+48, "i", size)
+        put(skeleton+56, "Qii", node+4096, size, size)
+        for i, transform in enumerate(reference):
+            put(node+4096+48*i, "12f", *transform)
+        put(CHARACTER+0x60, "Q", node+2048)
+        put(node+2064, "4f", 0, 0, 1, 0)
+        put(CHARACTER+0x70, "Q", caster)
+        put(CHARACTER+0x140, "Q", node+2304)
+        put(node+2304+48, "4f", 0, 0, 1, 0)
+        put(node, "Q", native.base+0x19e0558)
+        native.u.mem_write(node+80, graph[start+80:start+216])
+        put(node+128, "Qii", legs, count, count)
+        native.u.mem_write(legs, graph[leg_base:leg_base+160*count])
+        native.call(0xb0aee0, node, CONTEXT)
+        rows = []
+        for i in range(16):
+            local = [list(b) for b in reference]
+            if i >= 8:
+                # Exercise model scale propagation and non-reference orientations.
+                for f in fields:
+                    local[f[17]][8:11] = (1.2, .8, .91)
+                    local[f[18]][4:8] = (0, .6, 0, .8)
+            world = [i*.5, -1, .25, *IDENTITY[3:]]
+            t.output(OUTPUT, [world, IDENTITY, IDENTITY])
+            put(OUTPUT+16, "I", 160+size*48+16)
+            put(OUTPUT+64, "hh", size, size)
+            for j, b in enumerate(local):
+                put(OUTPUT+176+48*j, "12f", *b)
+            native.u.mem_write(OUTPUT+176+48*size, b"\xff"*16)
+            hits[:] = [None if (i+j)%5 == 3 else (.25, (0, .6, .8)) for j in range(count)]
+            calls.clear()
+            native.call(0xb0b0a0, node, CONTEXT, xmm2=1/30)
+            native.call(0xb0b670, node, CONTEXT, OUTPUT, limit=500000)
+            rows.append([world, local, 0, hits.copy(), calls.copy(), read(node+156, "f")[0],
+                         [read(legs+136+j*160, "f10xBB") for j in range(count)],
+                         [read(OUTPUT+80+48*j, "12f") for j in range(size+2)], 1/30, limits, None, []])
+        yield [count, bool(lock), settings, reference, rows, False, [], parents, distances, mask, fields]
+
+
+def modifiers(native, archive=None):
     """Run the actual modifier's activate, update and modify slots over dense local poses."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
     from native_machine import STUB, HEAP, QUEUE
     with scene(native) as (_, _, caster, read, calls, hits):
         cursor = read(STUB+32, "Q")[0]
+        if archive:
+            yield from dragon(native, archive, caster, read, calls, hits)
         for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
                 (1, 2, 4), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
@@ -264,6 +342,9 @@ def modifiers(native):
                     local[3+j*3][2] = -7 + (7 if i in (5, 6, 10) else 0)
                     if rotated:
                         local[3+j*3][4:8] = [-.6, 0, 0, .8] if i % 2 else [0, .6, 0, .8]
+                        if count == 4 and i >= 12:
+                            local[1+j*3][8:11] = (1.13, .86, 1.01)
+                            local[3+j*3][8:11] = (.63, .73, 1.27)
                 t.output(OUTPUT, [world, IDENTITY, *local])
                 # Move tracks 0–2 beyond the extended header before inserting track 11.
                 fraction = (None, .2, .2, .6, .4, 1, 1, 0)[i % 8]

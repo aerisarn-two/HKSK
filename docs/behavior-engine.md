@@ -547,8 +547,14 @@ hips for a difference between the rotated character up and the requested
 up. It converts the correction axis to each hip's local space and scales
 the angle by the time-adjusted hip gain. The probes follow the corrected
 ankles, but planted state and ankle tilt still use the authored pose.
-The path requires independent direct legs, unit scale, Z-up character
-and scene axes, no original ankle override and zero world alignment gain.
+The path requires independent leg chains, positive local bone scales,
+a rigid world transform, Z-up character and scene axes, no original
+ankle override and zero world alignment gain. Unlike `FootLeg.Solve`,
+the modifier handles helper bones between the three joints. After the
+knee bends, it rebuilds the lower chain to obtain the hip's aim point.
+After the hip turns it rebuilds both segments before localizing the
+ankle override. AE 56999 multiplies scales but rotates local translations
+without scaling them. The toe probe uses the accumulated ankle scale.
 
 #### Ragdoll control tracks
 

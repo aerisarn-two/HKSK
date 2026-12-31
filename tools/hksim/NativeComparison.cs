@@ -2389,7 +2389,27 @@ internal static class NativeComparison
                     m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
                 }
             };
-            for (int j = 0; j < count; j++)
+            var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
+            if (spec.GetArrayLength() > 7)
+            {
+                parents = spec[7].Deserialize<int[]>()!;
+                node.m_useCharacterUpVector = true;
+                node.m_raycastDistanceUp = spec[8][0].GetSingle();
+                node.m_raycastDistanceDown = spec[8][1].GetSingle();
+                node.m_originalGroundHeightMS = spec[8][2].GetSingle();
+                node.m_collisionFilterInfo = spec[9].GetUInt32();
+                foreach (var f in spec[10].EnumerateArray())
+                    node.m_legs.Add(new()
+                    {
+                        m_kneeAxisLS = new(V(f), 0), m_footEndLS = new(f[4].GetSingle(), f[5].GetSingle(), f[6].GetSingle(), 0),
+                        m_ungroundedEvent = new() { m_id = f[8].GetInt32() },
+                        m_footPlantedAnkleHeightMS = f[9].GetSingle(), m_footRaisedAnkleHeightMS = f[10].GetSingle(),
+                        m_maxAnkleHeightMS = f[11].GetSingle(), m_minAnkleHeightMS = f[12].GetSingle(),
+                        m_maxKneeAngleDegrees = f[13].GetSingle(), m_minKneeAngleDegrees = f[14].GetSingle(),
+                        m_hipIndex = f[17].GetInt16(), m_kneeIndex = f[18].GetInt16(), m_ankleIndex = f[19].GetInt16()
+                    });
+            }
+            else for (int j = 0; j < count; j++)
                 node.m_legs.Add(new()
                 {
                     m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
@@ -2398,7 +2418,6 @@ internal static class NativeComparison
                     m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
                     m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179
                 });
-            var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
             var rig = new Skeleton { Name = "foot", Bones = [.. parents
                 .Select((p, i) => new Bone(i.ToString(), p, Read(spec[3][i])))] };
             var ik = new FootIk(rig, node);

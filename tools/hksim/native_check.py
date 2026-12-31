@@ -503,7 +503,7 @@ if __name__ == "__main__":
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
-    result["footModifiers"] = list(native_foot.modifiers(native))
+    result["footModifiers"] = list(native_foot.modifiers(native, args.stock))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)
         with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:

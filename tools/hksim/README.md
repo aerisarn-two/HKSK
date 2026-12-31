@@ -709,6 +709,7 @@ also require Python `lz4`. No game code is shipped.
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 288 modifier schedules, 4,608 world and aggregate feedback samples, 10,752 leg results, 16,128 rays and 36,864 local transforms exact. Includes one, two and four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
 | `B0B150`–`B0B235` | 4,608 exact update queues, including 1,728 ungrounded requests from the previous generation. |
+| `--stock` dragon `FootIKModifier` and `FootIKModifier_TakeOff` | 32 additional generations, 96 rays and leg results, 2,688 exact local transforms. Uses the 84-bone saved rig, reference poses and changed joint rotations and scales. Exercises the intermediate arm bones with stored modifier settings, without resolving the dragon's graph bindings. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 
 Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,

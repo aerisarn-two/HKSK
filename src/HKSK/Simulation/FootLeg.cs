@@ -5,22 +5,39 @@ using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
-/// <summary>Model-space pose of a direct hip, knee and ankle chain.</summary>
+/// <summary>Model-space pose at the three joints of a leg.</summary>
 public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, BoneTransform Ankle)
 {
     /// <summary>AE 57005 position solve followed by the AE 56977 ankle override.
     /// Use the saved local ankle translation, not a difference of model positions.</summary>
     public FootLeg Solve(FootTarget target, Vector3 ankleLocal, Vector3 kneeAxis,
-        float minCosine, float maxCosine, float maxDegrees = 0) =>
-        Solve(target, ankleLocal, kneeAxis, minCosine, maxCosine, out _, maxDegrees);
-
-    internal FootLeg Solve(FootTarget target, Vector3 ankleLocal, Vector3 kneeAxis,
-        float minCosine, float maxCosine, out BoneTransform localKnee, float maxDegrees = 0)
+        float minCosine, float maxCosine, float maxDegrees = 0)
     {
-        localKnee = default;
-        if (target.Position is not { } goal) return this;
+        if (!target.Position.HasValue) return this;
         if (Hip.Scale != Vector3.One || Knee.Scale != Vector3.One || Ankle.Scale != Vector3.One)
             throw new NotSupportedException("Expected a unit-scale leg.");
+        var bent = Bend(target, kneeAxis, minCosine, maxCosine, maxDegrees);
+        var end = Rotate(ankleLocal, bent) + Knee.Translation;
+        var hip = AimHip(target, end);
+
+        // 56989 makes the bent knee local before dirtying the descendants.
+        // 56999 then rebuilds both model transforms through the new hip.
+        var inverse = Quaternion.Conjugate(Hip.Rotation);
+        var kneeLocal = Rotate(Knee.Translation, inverse) - Rotate(Hip.Translation, inverse);
+        var knee = Multiply(hip, Multiply(inverse, bent));
+        var center = Hip.Translation + Rotate(kneeLocal, hip);
+        return new(Hip with { Rotation = hip }, Knee with { Translation = center, Rotation = knee },
+            Ankle with { Translation = center + Rotate(ankleLocal, knee), Rotation = target.Rotation });
+    }
+
+    internal Quaternion AimHip(FootTarget target, Vector3 end)
+    {
+        var aim = Aim(Unit(end - Hip.Translation), Unit(target.Position!.Value - Hip.Translation), target.Weight);
+        return MotionClip.Unit(Multiply(aim, Hip.Rotation));
+    }
+
+    internal Quaternion Bend(FootTarget target, Vector3 kneeAxis, float minCosine, float maxCosine, float maxDegrees)
+    {
         if (!(minCosine >= -1 && minCosine <= maxCosine && maxCosine <= 1))
             throw new ArgumentOutOfRangeException(nameof(minCosine));
         if (!(Dot(kneeAxis, kneeAxis) > 0) || !float.IsFinite(Dot(kneeAxis, kneeAxis)))
@@ -28,7 +45,7 @@ public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, Bon
 
         var upper = Knee.Translation - Hip.Translation;
         var lower = Ankle.Translation - Knee.Translation;
-        var reach = goal - Hip.Translation;
+        var reach = target.Position!.Value - Hip.Translation;
         var axis = Rotate(kneeAxis, MotionClip.Unit(Knee.Rotation));
         var a = axis * Dot(axis, upper);
         var b = axis * Dot(axis, lower);
@@ -47,20 +64,7 @@ public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, Bon
         axis = Rotate(kneeAxis, Knee.Rotation);
         axis *= 1 / MathF.Sqrt(Dot(axis, axis));
         var bend = new Quaternion(axis * (float)Math.Sin(half), (float)Math.Cos(half));
-        var bent = MotionClip.Unit(Multiply(bend, Knee.Rotation));
-        var end = Rotate(ankleLocal, bent) + Knee.Translation;
-        var aim = Aim(Unit(end - Hip.Translation), Unit(reach), target.Weight);
-        var hip = MotionClip.Unit(Multiply(aim, Hip.Rotation));
-
-        // 56989 makes the bent knee local before dirtying the descendants.
-        // 56999 then rebuilds both model transforms through the new hip.
-        var inverse = Quaternion.Conjugate(Hip.Rotation);
-        var kneeLocal = Rotate(Knee.Translation, inverse) - Rotate(Hip.Translation, inverse);
-        localKnee = new(kneeLocal, Multiply(inverse, bent), Vector3.One);
-        var knee = Multiply(hip, localKnee.Rotation);
-        var center = Hip.Translation + Rotate(kneeLocal, hip);
-        return new(Hip with { Rotation = hip }, Knee with { Translation = center, Rotation = knee },
-            Ankle with { Translation = center + Rotate(ankleLocal, knee), Rotation = target.Rotation });
+        return MotionClip.Unit(Multiply(bend, Knee.Rotation));
     }
 
     private static float Acos(float value) => (float)Math.Acos(Math.Clamp(value, -1, 1));
