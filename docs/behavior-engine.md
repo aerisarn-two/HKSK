@@ -456,6 +456,12 @@ transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
 the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
+This also works through a behavior reference, including a modifier
+generator around the reference. `ACE720` finds the referenced root,
+`AF7339` stores the index in its state array, and `AF8D6A` consumes it
+once. The parent wrapper's alarm is in the caller's event namespace.
+`linked_entries` verifies 160 forced entries and 5,218 ordered deliveries
+in 2,240 steps, including source guards, fractional seeks and sync.
 Follow `Nested.Child` to inspect a grandchild and `Nested.Sibling` for
 an older branch of the same parent. `ACE720` builds a separate child
 descriptor for each parent state. During a fade both machines may

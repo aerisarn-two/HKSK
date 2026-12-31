@@ -237,9 +237,11 @@ def install(native, graph, states, spec):
             child, first, second, destination = modifier.wrappers
         put(CHILD+0x258, "Q", first)
         put(CHILD+0x458, "Q", second)
-    elif spec["wrapper"] and "arm" not in spec:
+    if "link" in spec:
+        child = reference(native, graph, child, spec["link"], spec.get("rates"))
+    if spec["wrapper"] and "arm" not in spec and "sharedDrives" not in spec["wrapper"]:
         from native_modifiers import wrap
-        (child,), modifier = wrap(native, graph, [CHILD], spec["wrapper"], CHILD+0xa00)
+        (child,), modifier = wrap(native, graph, [child], spec["wrapper"], CHILD+0xa00)
     if spec["timers"]:
         from native_modifiers import wrap
         # A parent latch can own movement with two unbound child timers.
@@ -253,8 +255,6 @@ def install(native, graph, states, spec):
             modifier = timers
         for i, node in enumerate(nodes):
             put(CHILD + 0x258 + i*0x200, "Q", node)
-    if "link" in spec:
-        child = reference(native, graph, child, spec["link"], spec.get("rates"))
     put(0x138558 + 128, "Q", child)
     put(0x138558 + 256, "Q", destination)
     for i, (event, target, source, dest) in enumerate((
@@ -357,11 +357,28 @@ def fraction_vectors(native):
                        wrapper=wrapper, markers=markers, outer_sync=outer, inner_sync=inner, fraction=.625)
 
 
+def linked_entries(native):
+    """AF7339 uses the child state array even through a wrapped reference."""
+    ids = list(range(100))
+    for a, b in ((2, 23), (60, 40), (61, 41), (62, 42), (63, 43), (98, 88)):
+        ids[a], ids[b] = ids[b], ids[a]
+    for target, guard, dt, seconds, wrapped, sync, fraction in itertools.product(
+            (22, 32), (22, 32), (1/30, .1), (0, .1875), (False, True), (False, True), (0, .375)):
+        if not seconds and (sync or fraction):
+            continue
+        wait = [[]]*(int(seconds/dt)+2)
+        wrapper = dict(single=True, bound=False, alarm=.125, event=40) if wrapped else None
+        sequence = [[], [1], *wait, [4], *wait, [23, 4], *wait, [3], *wait, [1], *wait]
+        yield scenario(native, target, guard, 4, seconds, 1, dt, sequence, False,
+                       wrapper=wrapper, markers=2, outer_sync=sync, fraction=fraction, link=ids)
+
+
 def linked_vectors(native):
     """Nonidentity, partial and colliding event namespaces. 63 on a cascading
     exit belongs to the initiating graph; on ordinary retirement it maps to 43."""
     native.u.mem_map(0x940000, 0xb000)
     try:
+        yield from linked_entries(native)
         for dt, layout, mode, route, markers in itertools.product(
                 (1/30, .1), range(2), (0, 1, 2, 3), range(3), (0, 2)):
             named = {2: 23, 23: 2, 5: 28, 10: 65, 60: 40, 61: 41, 62: 42, 63: 43, 98: 88}

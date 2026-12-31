@@ -145,7 +145,7 @@ public sealed class MachinePlayer
             { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites);
+        Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites, links: links);
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;

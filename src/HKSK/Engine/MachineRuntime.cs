@@ -92,7 +92,7 @@ public sealed class MachineRuntime
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
 
     internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks,
-        int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null)
+        int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null, BehaviorLinks? links = null)
     {
         this.machine = machine;
         this.variables = variables;
@@ -132,8 +132,8 @@ public sealed class MachineRuntime
                 .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
                 throw new NotSupportedException("State notification payloads require a graph event queue.");
         }
-        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested));
-        wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested);
+        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested, links));
+        wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested, links);
         // AF8D6A consumes a forced nested entry before testing the start mode.
         int? start = entryId ?? (machine.m_startStateMode == 2
             ? RandomStart() : ActiveGenerators.StateIdOf(machine, variables));
@@ -189,7 +189,8 @@ public sealed class MachineRuntime
         return choices.Length - 1;
     }
 
-    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested)
+    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested,
+        BehaviorLinks? links)
     {
         static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
         return (array?.m_transitions ?? []).Select(edge =>
@@ -202,7 +203,7 @@ public sealed class MachineRuntime
                     (array != machine.m_wildcardTransitions || !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    ActiveGenerators.FirstMachine(states[edge.m_toStateId].m_generator) == null) ||
+                    ActiveGenerators.FirstMachine(BehaviorLinks.Generator(states[edge.m_toStateId].m_generator, links)) == null) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");

@@ -62,7 +62,8 @@ internal sealed class NestedMachine
         this.lifetimes = lifetimes;
         this.updates = updates;
         this.activate = activate;
-        Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true, writes: writes);
+        Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true,
+            writes: writes, links: links);
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :

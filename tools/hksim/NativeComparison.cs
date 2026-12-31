@@ -833,7 +833,8 @@ internal static class NativeComparison
                             m_variableInfos = order.Select(_ => new hkbVariableInfo { m_type = 4 }).ToArray()
                         }
                     };
-                    graph.m_states[1].m_generator = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
+                    var reference = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
+                    graph.m_states[1].m_generator = wrapped ? Wrap(reference, spec, 0) : reference;
                     links = new(File(graph, Enumerable.Range(0, 100), [.. Enumerable.Range(0, order.Length)]),
                         _ => File(child, linked, order));
                     for (int j = 0; j < order.Length; j++) links.Words.Set(j, variables.Real(j));
@@ -1024,7 +1025,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(links != null ? bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
+                    check(links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
+                        bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
                         siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
                         hierarchy.TryGetProperty("depth", out _) ? "58510 wrapped machine arm" :
                         hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
@@ -1378,10 +1380,10 @@ internal static class NativeComparison
                         !result.Timers.Select(t => t.Elapsed).SequenceEqual(expected[1].Deserialize<float[]>()!) ||
                         !result.ModifierEvents.SequenceEqual(received) ||
                         (armOutput >= 0 && variables.Word(armOutput) != expected[2].GetInt32()) ||
-                        (!trees && variables.Word(0) != expected[2].GetInt32()) ||
+                        (!trees && expected[2].ValueKind != JsonValueKind.Null && variables.Word(0) != expected[2].GetInt32()) ||
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
-                            JsonSerializer.Serialize(new { result.Timers, word = variables.Word(0), result.Writes, result.ModifierEvents }));
+                            JsonSerializer.Serialize(new { result.Timers, result.Writes, result.ModifierEvents }));
                     string metric = spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
                         armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
                         spec.TryGetProperty("branches", out _) ? "58510 sibling gates" :
@@ -3976,7 +3978,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 414 : 392) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 415 : 393) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

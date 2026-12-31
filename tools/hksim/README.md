@@ -161,6 +161,8 @@ names private to the child. `eventId` uses the replay table (calling file
 first), `skippedRoot` marks a missing root name, and `child.localEventId`
 is the ID received by the child. REAL bindings use the owning file's index
 into the common variable space. External inputs use the calling file's names.
+Nested state IDs and source guards may name states in a referenced root,
+including through a modifier wrapper in the calling file.
 This does not cover cross-file VECTOR4 storage, global wildcard routing or
 references in arbitrary blender arms.
 
