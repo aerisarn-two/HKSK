@@ -1583,11 +1583,23 @@ at each delivery and movement update.
   at or below `1e-6` yield zero speed but can still move the actor.
   A nonzero sit/sleep field rotates Y/Z by the resulting actor pitch.
 
-The [native comparison](native_transform.py) supplies event matrices,
-the BOOL query and an unmounted NPC without flight correction. It ends
-at `67D142`, before physics. This does not establish event cadence or
-simulate the `NoSim` controller. `SyncedResult.Frame` is for the ordinary
-simulated actor path only.
+`WorldPublication.Publish(previous, worldFromModel)` models the source
+of these events. Use the actual character frame and absolute generator
+output track 0, both at unit scale. Feed `Character` back on the next
+publication and pass `Event` to `Receive`. `BCB640` normalizes the new
+character quaternion, subtracts world positions and computes the change
+in rotation using the full cofactor inverse of the previous basis.
+The identity-frame diagnostic `worldFromIdentity` is not a sequence of
+absolute scene frames.
+
+The [native comparison](native_transform.py) tests supplied event matrices
+and, separately, `BCC7E0` → `BCB640` → `BDA400` → `6B1AB0` with an actual
+subscription. Changing only track 1 (`ExtractedMotion`) leaves all 1,764
+event transforms identical, with zero or one requested pose bone. The
+world/ragdoll gate `BCAE00` can skip publication. Inputs include the
+graph BOOL query, event cadence and an unmounted NPC without flight
+correction. Both comparisons end at `67D142`, before physics.
+`SyncedResult.Frame` is for the ordinary simulated actor path only.
 
 #### Fixed blenders
 
@@ -2416,6 +2428,7 @@ when `/tmp` is a RAM filesystem.
 | `67C65E`, `1213180`, `1231980`, `6B1580`, `689C78` | [NPC arbitration](native_arbiter.py): 576 frames, 20,736 persistent transform components, 2,304 rates, 4,032 command fields and 3,456 actor components exact. 120 positive process speeds with vetoed displacement and zero controller speed. |
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
+| `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

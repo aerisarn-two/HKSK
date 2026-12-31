@@ -4,9 +4,10 @@ import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_movement import bits
+from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native):
+def synced(native, publish=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -31,7 +32,7 @@ def synced(native):
     put(graph+0x90, "Q", stubs+1)
     u.mem_write(stubs, b"\xc3"*16+b"\x31\xc0\xc3")
     saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in
-             (0x3230778, 0x17c8e38, 0x17c8e70, 0x17c8e68)]
+             (0x3230778, 0x17c8e38, 0x17c8e70, 0x17c8e68, 0x17c8440)]
     put(base+0x3230778, "Q", player)
     for j, at in enumerate((0x17c8e38, 0x17c8e70, 0x17c8e68)):
         put(base+at, "Q", stubs+2+j)
@@ -43,9 +44,53 @@ def synced(native):
         return struct.unpack("<I", u.mem_read(controller+0x218, 4))[0]
 
     queries = []
+    delivered = []
+    wrapper, world, output, sinks = (arena+i for i in (0x4000, 0x4300, 0x4400, 0x4600))
+    setup, pose, alternate = (arena+i for i in (0x4700, 0x4800, 0x4900))
+    if publish:
+        tracks = Tracks(native, [IDENTITY])
+        put(wrapper+0x10, "Q8xI", sinks, 1)
+        put(sinks, "Q", actor+0xd0)
+        put(wrapper+0x148, "Q", world)
+        put(wrapper+0x110, "Q", setup)
+        put(wrapper+0x150, "Q", pose)
+        put(wrapper+0x220, "QQ", output, alternate)
+        tracks.output(alternate, [IDENTITY]*3)
+        put(base+0x17c8440, "Q", stubs+32)
+        u.mem_write(stubs+32, b"\xb8\x03\0\0\0\xc3")  # fixed thread ID
+
+    def publish_world(i, step, j):
+        # BCC7E0, zero or one requested pose bone. Change only track 1 between
+        # passes, restoring the previous character transform and actor sink.
+        t = i*8+step+j
+        v = (math.sin(.31*t), math.cos(.72*t), math.sin(.49*t), math.cos(.22*t))
+        length = math.sqrt(sum(x*x for x in v))
+        current = [i*.5+step, j*3-.15*i, step*.34, 0, *(x/length for x in v), 1, 1, 1, 0]
+        if t % 11 == 0:
+            current = floats(world, 12)
+        previous = floats(world, 12)
+        prior = bytes(u.mem_read(high+0x418, 24))
+        old_flags = flags()
+        delivered.clear()
+        bone = track(1, .2, 1)
+        for extracted in (IDENTITY, track(12, .7, t % 3)):
+            put(world, "12f", *previous)
+            u.mem_write(high+0x418, prior)
+            put(controller+0x218, "I", old_flags)
+            tracks.output(output, [current, extracted, bone])
+            u.mem_write(pose, bytes(48))
+            native.call(0xbcc7e0, wrapper, i % 2)
+            assert bytes(u.mem_read(pose, 48)) == (struct.pack("<12f", *bone) if i % 2 else bytes(48))
+            assert not any(u.mem_read(wrapper+0x58, 9))
+        assert len(delivered) == 2 and delivered[0] == delivered[1] and delivered[0][12] == 1
+        return dict(previous=previous, current=floats(output+80, 12), character=floats(world, 12),
+                    transform=delivered[0][:12])
 
     def service(u, at, size, _):
-        if at == stubs+1:
+        if at == base+0x6b1ab0:
+            assert u.reg_read(x.UC_X86_REG_RCX) == actor+0xd0 and u.reg_read(x.UC_X86_REG_R8) == wrapper+0x10
+            delivered.append(floats(u.reg_read(x.UC_X86_REG_RDX), 13))
+        elif at == stubs+1:
             assert u.reg_read(x.UC_X86_REG_RCX) == actor+0x38 and u.reg_read(x.UC_X86_REG_RDX) == strings+0x578
             put(u.reg_read(x.UC_X86_REG_R8), "B", 1)
             queries.append(at)
@@ -65,8 +110,23 @@ def synced(native):
              [*(stubs+j for j in range(1, 5)), base+0x1544f0, base+0x6abb10, base+0x687c20,
               base+0xce3250, base+0xce3510, base+0x1573e0]]
     try:
+        if publish:
+            hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b1ab0, end=base+0x6b1ab0))
+            # BCAE00: world and nonempty ragdoll chain skip publication.
+            put(wrapper+0x238, "Q", setup)
+            put(wrapper+0xf0, "Q", setup)
+            put(setup+0x88, "Q", setup)
+            put(setup+0x10, "Q", setup)
+            put(setup, "Q", setup)
+            put(world, "12f", *IDENTITY)
+            tracks.output(output, [track(2, .5), IDENTITY, IDENTITY])
+            native.call(0xbcc7e0, wrapper, 0)
+            assert not delivered and floats(world, 12) == tuple(IDENTITY)
+            put(wrapper+0x238, "Q", 0)
+            put(wrapper+0xf0, "Q", 0)
         u.ctl_remove_cache(base+0x67c380, base+0x67d150)
         for i in range(252):
+            put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
             put(controller+0x24c, "ff", -.4, .1)
             put(high+0x418, "6f", -.5, .25, .75, .125, -.2, .4)
@@ -92,6 +152,9 @@ def synced(native):
                 previous = (*floats(middle+0xb0, 6), floats(middle+0x2a8, 1)[0])
                 events = []
                 for j in range((1, 1, 0, 2, 1, 1, 1, 0)[step]):
+                    if publish:
+                        events.append(dict(publish_world(i, step, j), stored=floats(high+0x418, 6), flags=flags()))
+                        continue
                     k = (step+i+j) % 6
                     xyz = ((0, 0, 0), (1e-6, 0, 0), (0, 0, -.2), (-.75, 4, .5),
                            (1, -3, .7), (0, 1.01e-6, 0))[k]

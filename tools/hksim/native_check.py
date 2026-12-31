@@ -419,6 +419,8 @@ class Native:
                            (0x6b1d82, 0x702430), (0x6b1d8f, 0x702470), (0x67c572, 0x1544f0),
                            (0x67c813, 0x7023c0), (0x67c83f, 0x7024d0), (0x67c906, 0x6c2d40),
                            (0x67c929, 0x120e4f0), (0x67c968, 0x120e560), (0x67d0e2, 0x15a8050),
+                           (0xbcc81a, 0xbcae00), (0xbccd1e, 0xbcb640), (0xbcb73a, 0x2fbdf0),
+                           (0xbcb814, 0xaa8420), (0xbcb858, 0x551c60), (0xbcbd0b, 0xbda400),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -547,6 +549,7 @@ class Native:
                        (0x6ab000, 0x6ac000), (0x20ce000, 0x20cf000), (0x20d4000, 0x20d5000),
                        (0x6b7000, 0x6b8000), (0x702000, 0x703000), (0x6c2000, 0x6c3000),
                        (0x20a0000, 0x20a1000), (0x6a5000, 0x6a6000), (0x792000, 0x793000),
+                       (0xbcb000, 0xbcd000), (0xbda000, 0xbdb000), (0x551000, 0x552000),
                        (0x6ad000, 0x6ae000), (0x701000, 0x702000), (0x20b8000, 0x20b9000),
                        (0x15a8000, 0x15a9000), (0x1b53000, 0x1b54000), (0x3805000, 0x3806000),
                        (0x1e5000, 0x1e6000), (0x687000, 0x688000),
@@ -768,6 +771,7 @@ def collect(native, args, output):
     result["registry"] = list(registry_cases(native, result["movement"]))
     from native_transform import synced
     result["synced"] = list(synced(native))
+    result["published"] = list(synced(native, publish=True))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:

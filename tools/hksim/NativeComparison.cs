@@ -3838,6 +3838,7 @@ internal static class NativeComparison
     private static void SyncedCases(JsonElement cases, Action<string, double, double, double> check)
     {
         SyncedResult last = default;
+        BoneTransform character = BoneTransform.Identity;
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
@@ -3848,8 +3849,8 @@ internal static class NativeComparison
             var process = new MovementCommand(new(p), p[6], new(p[3], p[4], p[5]));
             var a = Read("before");
             var motion = new SyncedMotion(new(a), new(a[3], a[4], a[5]));
-            if (!row.GetProperty("start").GetBoolean() &&
-                (angles != last.Angles || tilt != last.Tilt || process != last.Process || motion != last.Next))
+            if (row.GetProperty("start").GetBoolean()) character = BoneTransform.Identity;
+            else if (angles != last.Angles || tilt != last.Tilt || process != last.Process || motion != last.Next)
                 throw new InvalidDataException($"Discontinuous synchronized NPC at {index}.");
             int state = row.GetProperty("state").GetInt32();
             NpcMovementState npc = new(state >> 14 & 15, state >> 18 & 7, state >> 21 & 15, state >> 25 & 7);
@@ -3871,9 +3872,26 @@ internal static class NativeComparison
             }
             foreach (var e in row.GetProperty("events").EnumerateArray())
             {
-                var m = e.GetProperty("transform").Deserialize<float[]>()!;
-                motion = motion.Receive(new(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0,
-                    m[2], m[5], m[8], 0, m[9], m[10], m[11], 1), angles, npc, noSim, blocked);
+                Matrix4x4 delta;
+                if (e.TryGetProperty("current", out var current))
+                {
+                    if (character != NativeComparison.Read(e.GetProperty("previous")))
+                        throw new InvalidDataException($"Discontinuous character at {index}.");
+                    var publication = WorldPublication.Publish(character, NativeComparison.Read(current));
+                    character = publication.Character;
+                    var t = character.Translation;
+                    var q = character.Rotation;
+                    Match("BCB640 character", e, "character", t.X, t.Y, t.Z, 0, q.X, q.Y, q.Z, q.W, 1, 1, 1, 0);
+                    delta = publication.Event;
+                    Match("BDA400 transform event", e, "transform", delta.M11, delta.M21, delta.M31,
+                        delta.M12, delta.M22, delta.M32, delta.M13, delta.M23, delta.M33, delta.M41, delta.M42, delta.M43);
+                }
+                else
+                {
+                    var m = e.GetProperty("transform").Deserialize<float[]>()!;
+                    delta = new(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, m[9], m[10], m[11], 1);
+                }
+                motion = motion.Receive(delta, angles, npc, noSim, blocked);
                 Stored(e, motion);
             }
             last = motion.Step(row.GetProperty("dt").GetSingle(), angles, tilt, process, npc, blocked,
@@ -5528,6 +5546,7 @@ internal static class NativeComparison
         ArbiterCases(routes, Check);
         ArbiterCases(data.GetProperty("registry"), Check);
         SyncedCases(data.GetProperty("synced"), Check);
+        SyncedCases(data.GetProperty("published"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -5898,7 +5917,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 601 : 579) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 603 : 581) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

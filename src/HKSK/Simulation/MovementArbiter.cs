@@ -48,7 +48,7 @@ public sealed class MovementArbiter
             v.X*m.M13 + v.Y*m.M23 + v.Z*m.M33);
 
     // 3059A0 and 1231B23 round the products individually.
-    private static Matrix4x4 Append(Matrix4x4 frame, Matrix4x4 delta)
+    internal static Matrix4x4 Append(Matrix4x4 frame, Matrix4x4 delta)
     {
         var x = Rotate(new(delta.M11, delta.M12, delta.M13), frame);
         var y = Rotate(new(delta.M21, delta.M22, delta.M23), frame);

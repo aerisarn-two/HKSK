@@ -1202,6 +1202,19 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void WorldPublicationSubtractsPositionsBeforeTheActorAppliesInverseYaw()
+    {
+        var old = new BoneTransform(new(10, -5, .25f),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2), Vector3.One);
+        var publication = WorldPublication.Publish(old, old with { Translation = old.Translation + Vector3.UnitX });
+        Assert.Equal(Vector3.UnitX, publication.Event.Translation);
+        var received = default(SyncedMotion).Receive(publication.Event, new(0, 0, MathF.PI / 2));
+        Assert.True(Vector3.Distance(Vector3.UnitY, received.Translation) < 1e-6f);
+        var idle = WorldPublication.Publish(publication.Character, publication.Character);
+        Assert.Equal(Vector3.Zero, idle.Event.Translation);
+    }
+
+    [Fact]
     public void SyncedDeltaPersistsButControllerTiltIsConsumedOnlyOnce()
     {
         var transform = AnimationTweener.Compose(new(Vector3.UnitX, new(.3f, -.4f, .5f), 1));

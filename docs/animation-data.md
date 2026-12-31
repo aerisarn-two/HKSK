@@ -270,6 +270,13 @@ combines this result with the handler command before the actor reconstructs
 the displacement and applies its translation veto. Compare `request.actor`
 with the controller input, not with the final position after collision.
 
+The separate `bIsSynced` branch consumes `BSTransformDeltaEvent` data.
+On the tested non-interpolated path `BCC7E0` reads `WorldFromModel`
+(track 0); `BCB640` uses the previous character frame and dispatches
+through `BDA400`. Replacing `ExtractedMotion` (track 1) alone did not
+change the event in 1,764 paired tests. This controls the final tracks
+independently; a generator can still use extracted motion to build track 0.
+
 `Skyrim - Animations.bsa` has 6,113 null `hkaAnimation.m_extractedMotion`
 pointers and 13 non-null ones, all on dragon animations. `AEA3C0` can read that
 pointer to produce a generator delta. In an isolated test with those curves and
