@@ -119,8 +119,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
-    probe = feedback = None
+    probe = feedback = notify = None
     try:
+        if "notify" in config:
+            from native_notify import Notify
+            notify = Notify(native, scratch+0x38000, manager, wrappers, shift, config["notify"])
         if "feedback" in config:
             from native_feedback import Feedback
             feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
@@ -155,6 +158,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 probe.prepare(step)
             extra = {}
+            if notify:
+                # Direct ACC300 dispatch also intersects the AF2940 hook.
+                passes.append([])
+                extra["calls"] = notify.send(step)
+                passes.clear()
             if feedback:
                 extra["feedback"] = feedback.run(step)
                 if not extra["feedback"]["ran"]:
@@ -168,7 +176,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2 and len(steps) == len(updates)
             assert jobs_seen == ([0xc41730, 0xacd1d0] if config["jobs"] else [0xacd1d0])*len(updates)
-            assert all(get(QUEUE+d+20, "I")[0] == 0 for d in (0, shift))
+            if notify:
+                extra["pending"] = notify.pending()
+            else:
+                assert all(get(QUEUE+d+20, "I")[0] == 0 for d in (0, shift))
             if probe:
                 yield probe.snapshot(updates)
                 continue

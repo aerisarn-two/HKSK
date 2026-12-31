@@ -52,6 +52,28 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void NamedDispatchChangesTheStateImmediatelyButPreservesTheNotificationQueue()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        MachinePlayer player = new(root, Variables.Empty, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        GraphManager manager = new(new GraphBinding(player, ["Unused", "Go"]));
+        Assert.Equal(0, manager.Notify("Missing"));
+        Assert.Equal(0, manager.Notify("Unused"));
+        Assert.Equal(1, manager.Notify("Go"));
+        Assert.Equal(1, player.Runtime.Current.m_stateId);
+        Assert.Equal(0, manager.Notify("Go"));
+        Assert.Equal([20, 30, 21], player.PendingEvents.Select(e => e.EventId));
+        var first = manager.Step(0, new GraphInput(new(.03125f, null, 0)));
+        Assert.Equal([20, 30, 21, 90], first.Updates[0]!.After.Select(e => e.EventId));
+        Assert.Empty(player.PendingEvents);
+    }
+
+    [Fact]
     public void ActorForceBypassesTheEnableBitButNotTheManagerLookup()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

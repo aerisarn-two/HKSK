@@ -4008,12 +4008,36 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
-                new GraphBinding(WrapperPlayer(false, .35f, test, i),
-                    Enumerable.Range(0, limit.GetInt32()).Select(j => $"G{i}_{j}").ToArray())).ToArray();
+            {
+                var names = Enumerable.Range(0, limit.GetInt32()).Select(j => $"G{i}_{j}").ToArray();
+                if (test.TryGetProperty("notify", out var notify))
+                    foreach (var e in notify.GetProperty("layouts")[i].EnumerateObject())
+                        names[e.Value.GetInt32()] = e.Name;
+                return new GraphBinding(WrapperPlayer(false, .35f, test, i), names);
+            }).ToArray();
             GraphManager manager = new(bindings);
+            void Pending(JsonElement source)
+            {
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    var player = bindings[i].Player;
+                    if (player.Runtime.Current.m_stateId != source.GetProperty("states")[i].GetInt32() ||
+                        !player.PendingEvents.Select(e => e.EventId).SequenceEqual(
+                            source.GetProperty("pending")[i].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Immediate state or queue {index}:{i}: {source}.");
+                }
+            }
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
+                if (row.TryGetProperty("calls", out var calls))
+                    foreach (var call in calls.EnumerateArray())
+                    {
+                        int count = manager.Notify(call.GetProperty("name").GetString()!);
+                        check("BC0C90 accepted", count, call.GetProperty("accepted").GetInt32(), 0);
+                        Pending(call);
+                    }
                 var result = manager.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
+                if (row.TryGetProperty("pending", out _)) Pending(row);
                 var batches = result.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
                 var expected = row.GetProperty("passes");
                 if (!result.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
@@ -6172,6 +6196,7 @@ internal static class NativeComparison
         PumpCases(data.GetProperty("pump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
+        ManagerCases(data.GetProperty("notifications"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -6542,7 +6567,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 640 : 618) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 641 : 619) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

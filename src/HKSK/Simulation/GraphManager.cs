@@ -2,7 +2,7 @@ using HKFBX.Model;
 
 namespace HKSK.Simulation;
 
-/// <summary>One persistent wrapper and the project's exported event names.</summary>
+/// <summary>One persistent wrapper and the project's event names in ID order.</summary>
 public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> EventNames);
 
 /// <summary>Character overrides the absolute frame before update and publication.
@@ -38,6 +38,23 @@ public sealed class GraphManager
     /// by default. The attached actor getter supplies initial samples.</summary>
     public ActorChannels BindActorChannels(ActorGraphWords? attached, float actorScale,
         IEnumerable<string>? offered = null) => ActorChannels.Bind(graphs, attached, actorScale, offered);
+
+    /// <summary>BC0C90: send a resolved project name to every active
+    /// wrapper immediately. Returns the number that consumed the event.
+    /// A name match alone is insufficient. Does not advance or publish.</summary>
+    public int Notify(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        int accepted = 0;
+        foreach (var (player, names) in graphs)
+            for (int id = 0; id < names.Count; id++)
+                if (names[id] == name)
+                {
+                    if (player.NotifyWrapper(id)) accepted++;
+                    break;
+                }
+        return accepted;
+    }
 
     /// <summary>553FC0 for the Actor graph holder. Force bypasses Actor
     /// +204 bit 8, not the middle-process +1A8 manager lookup. A skipped

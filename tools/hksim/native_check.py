@@ -448,6 +448,8 @@ class Native:
                            (0xbc0732, 0xbc21e0), (0xbcf5ef, 0xce25f0), (0x6c08b3, 0x7c6a10),
                            (0xbc0b5a, 0xbc22d0), (0xbc2314, 0xbc3680), (0xbc2366, 0xbcfa30),
                            (0x554013, 0xbc0680), (0x74c007, 0x553fc0),
+                           (0x55425b, 0xbc0c90), (0xbc0ce9, 0xbcf690), (0xbc0d35, 0xbc1600),
+                           (0xbcf71a, 0xce25f0), (0xbcf7a2, 0xacae30), (0xacc329, 0xacfc70),
                            (0x6b1db4, 0x6b7c40), (0x6b7cdc, 0x555f30),
                            (0xbc250d, 0xce0a20), (0x7c6b21, 0x2e6f30), (0x7c6cf0, 0x1544f0),
                            (0x6c0903, 0x7c6b50), (0x6c07c3, 0x7c6b70), (0x6c0863, 0x7c6ba0),
@@ -594,7 +596,7 @@ class Native:
                        (0x6ab000, 0x6ac000), (0x20ce000, 0x20cf000), (0x20d4000, 0x20d5000),
                        (0x6b7000, 0x6b8000), (0x702000, 0x703000), (0x6c2000, 0x6c3000),
                        (0x20a0000, 0x20a1000), (0x6a5000, 0x6a6000), (0x792000, 0x793000),
-                       (0xbc0000, 0xbc1000), (0x2fa000, 0x2fb000), (0x1b58000, 0x1b59000), (0xafd000, 0xafe000),
+                       (0xbc0000, 0xbc2000), (0x2fa000, 0x2fb000), (0x1b58000, 0x1b59000), (0xafd000, 0xafe000),
                        (0xbcb000, 0xbd0000), (0xbda000, 0xbdb000), (0x551000, 0x552000),
                        (0x6ad000, 0x6ae000), (0x701000, 0x702000), (0x20b8000, 0x20b9000),
                        (0x15a8000, 0x15a9000), (0x1b53000, 0x1b54000), (0x3805000, 0x3806000),
@@ -848,6 +850,8 @@ def collect(native, args, output):
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
+    from native_notify import notifications
+    result["notifications"] = list(notifications(native))
     result["managedActors"] = list(synced(native, managed=True))
     result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
     result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))

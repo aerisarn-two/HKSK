@@ -592,16 +592,34 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
         => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
 
-    /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
-    /// current-pose generation. Direct clip states with cuts only; no
-    /// external event injection or linked graphs. Byte +243 clears the
-    /// queue immediately instead of running the wrapper pump.</summary>
-    public MachineFrame StepWrapper(float dt, bool suppressEvents = false)
+    private void CheckWrapper()
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
             states.Values.Any(s => s.m_generator is not hkbClipGenerator { m_variableBindingSet: null } ||
                 s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
             throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
+    }
+
+    /// <summary>Current FIFO, including notifications raised by immediate
+    /// external dispatch since the last wrapper update.</summary>
+    public GraphEvent[] PendingEvents => queue.ToArray();
+
+    internal bool NotifyWrapper(int id)
+    {
+        CheckWrapper();
+        // ACC300 calls ACFC70 directly. Preserve the existing FIFO and
+        // append exit/entry events without running the wrapper pump.
+        var edge = Runtime.Dispatch(id);
+        Apply(edge);
+        return edge != null;
+    }
+
+    /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
+    /// current-pose generation. Direct clip states with cuts only. Byte
+    /// +243 clears the queue instead of running the wrapper pump.</summary>
+    public MachineFrame StepWrapper(float dt, bool suppressEvents = false)
+    {
+        CheckWrapper();
         return StepCore(dt, [], null, true, null, default, null, true, suppressEvents);
     }
 
