@@ -174,6 +174,35 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DormantSiblingCanInterruptProtectedFadeAndKeepItsOwnProtection()
+    {
+        var blend = new hkbBlendingTransitionEffect { m_duration = .25f, m_eventMode = 1 };
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 5,
+            m_flags = 4, m_transition = blend });
+        root.m_states[1].m_generator = Machine();
+        root.m_states[1].m_transitions = new() { m_transitions = [new()
+            { m_eventId = 4, m_toStateId = 2, m_priority = 2, m_transition = blend }] };
+        root.m_states[2].m_transitions = new() { m_transitions = [new()
+            { m_eventId = 3, m_toStateId = 0, m_priority = 10 }] };
+        var sibling = Machine();
+        root.m_states[2].m_generator = sibling;
+        sibling.m_wildcardTransitions = new() { m_transitions = [new()
+            { m_eventId = 7, m_toStateId = 1, m_priority = -1, m_flags = 0xd04 }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        player.Step(.0625f, [1]);
+        player.Step(.0625f, [7]);
+        Assert.Equal([1, 2], player.Runtime.ActiveTargets);
+        player.Step(.0625f, [3]);
+        Assert.Equal(2, player.Runtime.Current.m_stateId);
+        player.Step(.125f, []);
+        player.Step(.0625f, [3]);
+        Assert.Equal(0, player.Runtime.Current.m_stateId);
+    }
+
+    [Fact]
     public void EventlessGlobalDoesNotPollItsGuardInEitherQueuePass()
     {
         var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });

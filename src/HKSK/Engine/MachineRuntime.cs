@@ -386,10 +386,13 @@ public sealed class MachineRuntime
 
     // AD01B0 enters a dormant child by transitioning its live parent.
     // AF4A70 looks for an effect by destination, not by triggering event.
-    internal Edge EnterGlobal(int target, int entry, Edge global, Variables owner, bool sameDelivery = false)
+    internal Edge EnterGlobal(int target, int entry, Edge global, Variables owner)
     {
-        if (active.Count != 0 && !sameDelivery || pending.Count != 0 || !states[target].m_enable ||
-            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xd00 or 0xf00 or 0x2c00 or 0x2d00))
+        // AD0362 calls AF4A70 directly. Neither the priority nor the
+        // uninterruptible bit of the incumbent blocks this route.
+        if (active.Count > 1 || active.Count == 1 && Has(active[0].Edge, FLAG_DELAY_STATE_CHANGE) ||
+            pending.Count != 0 || !states[target].m_enable ||
+            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xc04 or 0xd00 or 0xd04 or 0xf00 or 0x2c00 or 0x2d00))
             throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
         Candidate? Best(Candidate[] list, bool wildcard)
         {
@@ -419,7 +422,11 @@ public sealed class MachineRuntime
         ValidateEffect(effect, graphClocks: true);
         return Start(new(new Edge
         {
-            m_toStateId = target, m_toNestedStateId = entry, m_flags = (short)FLAG_TO_NESTED_STATE_ID_IS_VALID,
+            m_toStateId = target, m_toNestedStateId = entry,
+            // Later local attempts test the owner's priority and protection,
+            // even if the ancestor supplied the actual blend template.
+            m_flags = (short)(FLAG_TO_NESTED_STATE_ID_IS_VALID |
+                ((TransitionFlags)global.m_flags & FLAG_UNINTERRUPTIBLE_WHILE_PLAYING)),
             m_priority = global.m_priority, m_transition = effect, m_eventId = global.m_eventId
         }, null));
     }

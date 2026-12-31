@@ -445,6 +445,8 @@ internal static class NativeComparison
             bool wrappedGlobals = competing && hierarchy.GetProperty("wild").TryGetProperty("latches", out _);
             bool parentEffects = guardedGlobal && hierarchy.GetProperty("wild").TryGetProperty("overrides", out _);
             bool eventless = guardedGlobal && hierarchy.GetProperty("wild").GetProperty("edges")[0][0].GetInt32() == -1;
+            bool interruptGlobal = nested && hierarchy.TryGetProperty("wild", out var globalTiming) &&
+                globalTiming.TryGetProperty("interrupt", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -1082,6 +1084,13 @@ internal static class NativeComparison
                 {
                     var other = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    if (interruptGlobal)
+                    {
+                        enter.m_flags = hierarchy.GetProperty("wild").GetProperty("interrupt").GetInt16();
+                        leave.m_priority = hierarchy.GetProperty("wild").GetProperty("overridePriority").GetInt16();
+                        other.m_wildcardTransitions = child.m_wildcardTransitions;
+                        child.m_wildcardTransitions = null;
+                    }
                     if (competing)
                     {
                         var pair = hierarchy.GetProperty("wild");
@@ -1394,7 +1403,8 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
-                        eventless ? "AD0A70 eventless registration" : parentEffects ? "AF56F0 parent effect" :
+                        interruptGlobal ? "AD0362 global interruption" : eventless ? "AD0A70 eventless registration" :
+                        parentEffects ? "AF56F0 parent effect" :
                         nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
@@ -3666,6 +3676,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("wrappedGlobals"), rig, Check);
         Graphs(data.GetProperty("parentEffects"), rig, Check);
         Graphs(data.GetProperty("eventlessGlobals"), rig, Check);
+        Graphs(data.GetProperty("interruptGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4542,7 +4553,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 481 : 459) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 482 : 460) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

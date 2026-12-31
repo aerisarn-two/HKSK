@@ -741,10 +741,15 @@ public sealed class MotionPlayer
     private void ReturnClip(MotionClip clip, Fade fade, int? target, StateModifiers? modifiers,
         BlenderBindings? inputs, double? entry)
     {
+        bool machineReturn = layers.Count == 3 && limit >= 3 && layers[0].Leaf == clip &&
+            layers[1].Nested != null && layers[2].Nested != null && clip.Loop &&
+            fade is { Reentry: Reentry.Default, Events: TransitionEvents.Both } &&
+            layers.All(l => l.Modifiers == null && l.Inputs == null && l.Fade?.Live == null &&
+                l.Fade is null or { StartFraction: 0, Events: TransitionEvents.Both });
         if (fade is not { Timing: Timing.Independent, StartFraction: 0, Live: null } ||
             modifiers != null || inputs != null || entry != null ||
-            layers.Any(l => l.Leaf == null || l.Modifiers != null || l.Inputs != null || l.Sync != null))
-            throw new NotSupportedException("Clip returns require direct unbound clips and independent fades.");
+            !machineReturn && layers.Any(l => l.Leaf == null || l.Modifiers != null || l.Inputs != null || l.Sync != null))
+            throw new NotSupportedException("Expected an independent return to an unbound clip in a verified stack.");
         var old = layers.FindLast(l => l.Leaf == clip)!;
         // The new destination owns the active record. Older effects still
         // consume the same generated pose, even on their retirement step.
@@ -1166,6 +1171,10 @@ public sealed class MotionPlayer
             else clipSteps[i] = propagated;
         }
         clipSteps[0] = propagated;
+        // AD0EA0: the returning destination is visited first, but the
+        // original source's parent (+0x78) still supplies its mapped delta.
+        if (layers[0].RepeatedClip && layers[1].Nested != null)
+            clipSteps[layers.IndexOf(layers[0].RepeatedBy!)] = propagated;
         Weights(effectSteps);
         Span<ActiveEffect> effects = stackalloc ActiveEffect[ActiveTransitions];
         for (int i = 1; i < layers.Count; i++)

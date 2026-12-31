@@ -438,7 +438,7 @@ public sealed class MachinePlayer
             }
             int entry = route.Edge.m_toStateId;
             deferredEntries[owner] = entry;
-            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, words, sameDelivery: layers.Count > 0);
+            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, words);
             // The outgoing machine belongs to the previous state. A second
             // transition must not cascade through it after a first cut.
             Runtime.Nested = null;

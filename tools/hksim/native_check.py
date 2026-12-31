@@ -748,7 +748,7 @@ def collect(native, args, output):
     from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
-                               wrapped_globals, parent_effects, eventless_globals)
+                               wrapped_globals, parent_effects, eventless_globals, interrupt_globals)
     result["guardedGlobals"] = list(guarded_globals(native))
     result["competingGlobals"] = list(competing_globals(native))
     result["boundGlobals"] = list(bound_globals(native))
@@ -756,6 +756,7 @@ def collect(native, args, output):
     result["wrappedGlobals"] = list(wrapped_globals(native))
     result["parentEffects"] = list(parent_effects(native))
     result["eventlessGlobals"] = list(eventless_globals(native))
+    result["interruptGlobals"] = list(interrupt_globals(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))

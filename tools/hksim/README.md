@@ -251,6 +251,10 @@ event IDs. It checks the trigger interval and the ancestor's own condition
 unless `0x100` disables it. Both calls pass a null nested source, so an
 edge requiring a particular nested source cannot supply the effect.
 The local state edge wins a priority tie against the parent's wildcard.
+`AD0362` can interrupt one playing fade to enter a dormant sibling,
+even when the incumbent has higher priority or forbids interruption.
+Subsequent **local** events still test the global owner's priority and
+`0x4` protection (`0xc04` or `0xd04`), including when a parent effect won.
 
 With `0x2000` on a dormant owner's global edge, `AF7258` checks the
 original edge even when a parent effect wins. `AF7339` writes the
@@ -1480,6 +1484,7 @@ when `/tmp` is a RAM filesystem.
 | `ACFFDC`, `AF133C`, `B2A240` | [Wrapped global siblings](native_nested.py): 432 schedules, 6,480 exact steps, 27,444 deliveries, 6,816 BOOL writes, 2,304 lifecycle calls and 7,560 clocks. Includes a third machine as source, shared and distinct latches, cloned and in-place modifiers, bound durations and all three explicit event masks. |
 | `AF4AE8`, `AF4B2C`, `AF58D3` | [Parent effect selection](native_nested.py): 240 schedules, 8,640 exact steps and 23,268 deliveries. Of 720 entries, 296 cut, 260 synchronized and 164 used an independent fade. Includes differing local and wildcard guards, unrelated event IDs, trigger windows, disabled conditions and linked owners. |
 | `AD0A70`, `AD0BA8`, `AD0020` | [Eventless globals](native_nested.py): 108 schedules, 3,348 steps, 5,508 deliveries and 3,780 clocks. The fixture checks registration order, including ties, and traps unexpected guard calls. No guard ran on the 1,224 active or 2,124 dormant snapshots, even with an always-true condition. |
+| `AD0362`, `AF4A70`, `AD0EA0` | [Global interruptions](native_nested.py): 576 schedules, 8,640 exact steps, 37,820 deliveries, 13,408 clocks, 14,780 clip updates, 6,228 effect updates and 468 seeks. All 576 globals interrupted the incumbent. Of 432 new blends, 336 blocked a subsequent local return. The probe checks the returning clip's delta parent on 88 shared updates. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
@@ -2184,6 +2189,11 @@ the same sampled pose. The movement visitor keeps only the first entry,
 so its weights need not sum to one. `Reset` deactivates and reactivates
 the control; `Blend` rewinds it with pose echoes. This covers unbound
 direct clips, fixed independent effects and a zero return fraction.
+After a global interruption through two distinct machine states, an
+independent default return to the original looping clip can overlap
+two fixed, possibly synchronized fades with both event streams enabled.
+The clip is visited first, but the original effect remains its delta
+parent (`+0x78`) until it retires.
 `AE843B` toggles `+106` on an odd wrap even for ordinary loops. Inspect
 `WrapParity` for the raw bit and `Returning` for mode 3 reversal.
 

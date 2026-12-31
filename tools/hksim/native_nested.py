@@ -450,7 +450,7 @@ def install(native, graph, states, spec, tracks):
     put(0x139a18, "I", 1)
     if "wild" in spec:
         wild = spec["wild"]
-        owner = GRAND if deep and "nestedTarget" not in wild else CHILD
+        owner = GRAND if "interrupt" in wild or deep and "nestedTarget" not in wild else CHILD
         owners = (SM, CHILD, GRAND) if "other" in wild else (SM, owner)
         for j, node in enumerate(owners):
             table = 0x139000 + 0x100*j
@@ -466,6 +466,9 @@ def install(native, graph, states, spec, tracks):
                 if j and wild["otherFade" if j == 2 else "fade"]:
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
+        if "interrupt" in wild:
+            put(0x139520+66, "H", wild["interrupt"])
+            put(0x139a20+64, "h", wild["overridePriority"])
         if "overrides" in wild:
             for i, (priority, flags, condition, _) in enumerate(wild["overrides"]):
                 at = 0x139020 if i else 0x139520
@@ -917,6 +920,45 @@ def eventless_globals(native):
         for hook in hooks:
             u.hook_del(hook)
         native.u.mem_unmap(0x940000, 0xb000)
+
+
+def interrupt_globals(native):
+    """A dormant sibling interrupts the parent's fade; a local edge follows."""
+    for locked, flags, priority, sync, fade, override, early in itertools.product(
+            (0, 4), (0xd00, 0xd04, 0xc04), (-1, 0, 1), range(4), (False, True), (False, True), (False, True)):
+        # 0 -> 1 is still playing at step 3. The global fade can block the
+        # local return. A synchronized first fade can retain 0 through step 5.
+        sequence = [[], [1], [], [48], [], [], [], [], [], [], [3], [], [], [], []]
+        sequence[4 if early else 5] = [3]
+        wild = dict(edges=[(48, 32, priority, flags)], parent=2, fade=fade,
+                    interrupt=locked, overridePriority=2 if override else -2)
+        if flags == 0xc04:
+            wild.update(guards=[3], texts=["state != 0"], words=[1]*len(sequence))
+        shared = []
+        def parent(u, address, size, data):
+            from native_machine import CLONES
+            def ptr(p):
+                return struct.unpack("<Q", u.mem_read(p, 8))[0]
+            array = ptr(0x131098)
+            records, count = struct.unpack("<QI", u.mem_read(array, 12))
+            for i in range(count):
+                record = records + 144*i
+                if ptr(record+88) != 0x13c010:
+                    continue
+                parents, delta = struct.unpack("<i8xi", u.mem_read(record+108, 16))
+                if parents == 2:
+                    assert i == 0 and 0 <= delta < count and ptr(records+144*delta+88) == CLONES[0]
+                    shared.append(delta)
+        site = native.base + 0xad0ea0
+        hook = native.u.hook_add(UC_HOOK_CODE, parent, begin=site, end=site)
+        try:
+            result = scenario(native, -1, -1, 4, .25, 1, .0625, sequence, markers=2,
+                              outer_sync=bool(sync & 1), inner_sync=bool(sync & 2), wild=wild,
+                              sibling=dict(event=16, guard=-1, target=-1, fade=False))
+        finally:
+            native.u.hook_del(hook)
+        wild["sharedSteps"] = len(shared)
+        yield result
 
 
 def global_vectors(native):
