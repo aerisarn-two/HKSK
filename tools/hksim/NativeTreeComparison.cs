@@ -50,6 +50,7 @@ internal static class NativeTreeComparison
         {
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
             bool cyclic = test.TryGetProperty("cyclic", out var wrapper);
+            int compass = cyclic ? wrapper.TryGetProperty("compass", out var at) ? at.GetInt32() : 0 : -1;
             bool bones = test.TryGetProperty("switch", out var masks);
             bool masked = test.TryGetProperty("masks", out var descriptors);
             bool paths = test.TryGetProperty("switches", out var switches);
@@ -138,11 +139,11 @@ internal static class NativeTreeComparison
                         m_variableBindingSet = Bind(i, "selectedGeneratorIndex")
                     };
                 bool fixedWeights = masked && descriptors[i].ValueKind == JsonValueKind.Array;
-                return new hkbBlenderGenerator
+                var blend = new hkbBlenderGenerator
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = masters?[i] ?? -1,
                     m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
-                    m_variableBindingSet = fixedWeights || cyclic && i == 0 ? null : Bind(i, "blendParameter"),
+                    m_variableBindingSet = fixedWeights || i == compass ? null : Bind(i, "blendParameter"),
                     m_maxCyclicBlendParameter = groups[i].Length,
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
@@ -152,15 +153,16 @@ internal static class NativeTreeComparison
                             new() { m_boneWeights = descriptors[i][j].Deserialize<float[]>()! } : null
                     }).ToList()
                 };
+                if (i != compass) return blend;
+                return new BSCyclicBlendTransitionGenerator
+                {
+                    m_name = "cyclic", m_pBlenderGenerator = blend, m_variableBindingSet = Bind(i, "fBlendParameter"),
+                    m_EventToFreezeBlendValue = new() { m_id = 40 }, m_EventToCrossBlend = new() { m_id = 41 },
+                    m_fTransitionDuration = wrapper.GetProperty("duration").GetSingle()
+                };
             }
             Set(test.GetProperty("initial"));
             var root = Build(-1);
-            if (cyclic) root = new BSCyclicBlendTransitionGenerator
-            {
-                m_name = "cyclic", m_pBlenderGenerator = root, m_variableBindingSet = Bind(0, "fBlendParameter"),
-                m_EventToFreezeBlendValue = new() { m_id = 40 }, m_EventToCrossBlend = new() { m_id = 41 },
-                m_fTransitionDuration = wrapper.GetProperty("duration").GetSingle()
-            };
             var player = BlenderPlayer.FromGenerator(root, words, c => clips[int.Parse(c.m_name)]);
             int step = 0;
             foreach (var row in test.GetProperty("rows").EnumerateArray())
@@ -186,13 +188,16 @@ internal static class NativeTreeComparison
                 string label = pathLabel ?? (paths ? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
                     : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector");
+                if (row.TryGetProperty("cyclic", out var expectedState) != player.Cyclic.HasValue)
+                    throw new InvalidDataException($"Cyclic membership {index}/{step}");
                 if (player.Cyclic is { } state)
                 {
+                    var clock = result.Nodes.Single(n => n.Index == -1-groups.Length);
                     Match("63132 cyclic state", new[] { (float)state.Mode, state.Parameter, state.Remaining, state.Age },
-                        row.GetProperty("cyclic").Deserialize<float[]>()!);
-                    if (result.Nodes[^1].Cyclic != row.GetProperty("looping").GetBoolean())
+                        expectedState.Deserialize<float[]>()!);
+                    if (clock.Cyclic != row.GetProperty("looping").GetBoolean())
                         throw new InvalidDataException($"Cyclic clock flag {index}/{step}");
-                    Match("63140 cyclic points", result.Nodes[^1].Points, row.GetProperty("points").EnumerateArray()
+                    Match("63140 cyclic points", clock.Points, row.GetProperty("points").EnumerateArray()
                         .Select(p => new SyncPoint((p[0].GetInt32()-70).ToString(), p[1].GetSingle())));
                 }
                 Match($"58510 {label} order", result.Order, row.GetProperty("log").EnumerateArray().Select(op =>

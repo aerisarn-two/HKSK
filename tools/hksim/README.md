@@ -1264,15 +1264,35 @@ their delta and seek phase from the clone (`+78`, `ACE0F2`), while the
 movement visitor takes their first path. External seeks into a running
 cross-blend and arbitrary wrapped or additive compass arms are unsupported.
 
+### Split attacks
+
+[werewolf-dual.json](cases/werewolf-dual.json) starts at `MovementBehavior00`
+on `meshes/actors/werewolfbeast/werewolfbeastproject.hkx`. `AttackStartDual`
+reaches `Behavior16` state 45 on row 5. `HowlExplodeBlend` uses the very
+same clip directly and under a masked independent pair. The pair adds
+`LocomotionCombatBlend` on row 9. On row 21 the attack contributes twice
+at 0.7083 s but has one update, one movement entry and one `HitFrame`.
+The compass is crossing, so the visitor includes both directional paths:
+the total movement weight is 1.38806. `AttackStop` returns to state 83
+on row 41. The attack retires on row 56 after 52 updates.
+
+The direct descriptor supplies the attack's mapped step while it
+contributes. At full speed only the independent pair remains and supplies
+raw seconds. Reentry tests the direct descriptor's previous membership
+even if the clip never retired. The second input of the pair may be a
+distinct clip or a cyclic compass. External seeks into the split root
+are unsupported. The case supplies `SampledSpeed` and `Direction`; it
+does not predict the actor's speed or collision response.
+
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
-parameter keys, other clip bindings and sharing within a tree are rejected.
+parameter keys, other clip bindings and unverified sharing layouts are rejected.
 Two different state trees may reference a common dormant group or clip.
 Independent paths in sibling state trees can share a live clip, including
 a direct handoff on the same update. A single control supplies both pose
 paths. The first path supplies the movement weights, even if they do not
 sum to one. The last parent sets cue suppression. Sharing a live
-synchronized leaf between distinct blenders is unsupported. Two independent
+synchronized leaf between unrelated timing parents is unsupported. Two independent
 parents can instead share a whole blender, including its synchronized
 children, modifiers and gated timers. Only one parent updates the group.
 Nested blender trees support explicit masters and independent groups
@@ -1679,6 +1699,7 @@ when `/tmp` is a RAM filesystem.
 | `AF14B1`, `B01DF0`, `C436B0` | [Masked selector and blender paths](native_selectors.py): 144 schedules, 3,600 snapshots, 14,360 active records, 6,624 clip updates, 2,460 events, 6,896 visitor entries and 13,392 exact valid local transforms. Includes sparse clips, simultaneous parents and repeated descriptors within one blender. |
 | `B021B0`, `B2686D`, `AD0EA0` | [Changes of timing parent](native_selectors.py): 144 schedules, 3,600 snapshots, 13,344 active records, 5,808 clip updates, 1,400 seeks, 3,268 events, 6,072 visitor entries and 12,384 exact valid local transforms. Includes automatic and explicit masters, nested selectors and independent parametric inputs. |
 | `AF14B1`, `B021B0`, `AD0EA0` | [Shared synchronized groups](native_selectors.py): 128 schedules, 3,968 snapshots, 17,088 active records, 7,264 clip updates, 1,184 seeks, 2,284 events, 7,488 visitor entries and 14,496 exact valid local transforms. Includes ascending and descending keys, masked overlays and repeated selector slots. |
+| `AF175D`, `AD0EA0`, `BB3C20`, `BB42E0` | [Direct and masked attacks](native_tree.py): 288 schedules, 7,968 snapshots, 48,376 active records, 19,376 clip updates, 5,632 seeks, 3,644 events, 20,208 visitor entries and 31,312 exact valid local transforms. Checked the delta parent on 4,960 two-path records. Includes 1,376 crossing snapshots and retirement during a crossing. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 682 activation times and 12,216 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |

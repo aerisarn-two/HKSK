@@ -3802,6 +3802,8 @@ internal static class NativeComparison
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         NativeTreeComparison.Run(data.GetProperty("syncPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("sharedLadders"), rig, Check, "shared ladders");
+        NativeTreeComparison.Run(data.GetProperty("splitAttacks"), rig, Check, "split attacks");
+        NativeTreeComparison.Run(data.GetProperty("movingAttacks"), rig, Check, "moving attacks");
         NativeTreeComparison.Run(data.GetProperty("switchPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("selectorSwitches"), rig, Check, "selector switches");
         NativeTreeComparison.Run(data.GetProperty("maskedPaths"), rig, Check);
@@ -4768,7 +4770,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 523 : 501) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 531 : 509) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

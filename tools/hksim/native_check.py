@@ -798,7 +798,7 @@ def collect(native, args, output):
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
     result["trees"].extend(nested_deltas(native))
-    from native_tree import cyclic_vectors, jump_vectors
+    from native_tree import cyclic_vectors, jump_vectors, split_attacks, moving_attacks
     result["cyclicTrees"] = list(cyclic_vectors(native))
     result["jumpTrees"] = list(jump_vectors(native))
     import native_switch
@@ -817,6 +817,9 @@ def collect(native, args, output):
     result["maskedPaths"] = list(native_selectors.masked_paths(native))
     result["syncPaths"] = list(native_selectors.synchronized_paths(native))
     result["sharedLadders"] = list(native_selectors.shared_ladders(native))
+    result["splitAttacks"] = list(split_attacks(native))
+    result["movingAttacks"] = list(moving_attacks(native))
+    result["movingAttacks"].extend(moving_attacks(native, nested=True))
     result["selectorMachines"] = list(native_selectors.machines(native))
     write_groups(output, result)
     output.write(b"}")

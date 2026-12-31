@@ -107,7 +107,7 @@ try
         (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips, ragdoll);
         if (plan.Events != null && ragdoll == null)
         {
-            if (savedBlender.Cyclic == null || !plan.Trace ||
+            if (!savedBlender.HasCyclicTransition || !plan.Trace ||
                 plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
                 throw new InvalidDataException("Subtree events require a cyclic transition, trace and in-range events.");
             events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
@@ -515,7 +515,7 @@ try
                         e.LocalTime, e.Rate, e.Weight, e.Mirrored, resolved = e.Cache != null })
                 };
             }
-            pose = (ragdoll != null || blender?.Cyclic != null) && blender != null ?
+            pose = (ragdoll != null || blender?.HasCyclicTransition == true) && blender != null ?
                 blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
                 step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
                 mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);

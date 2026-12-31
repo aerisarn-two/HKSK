@@ -1,0 +1,28 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "werewolfbehavior.hkx",
+  "machine": "MovementBehavior00",
+  "initial": "Behavior03",
+  "variables": { "Direction": 0, "SampledSpeed": 0 },
+  "events": {
+    "4": ["AttackStartDual"],
+    "12": ["CyclicFreeze"],
+    "16": ["CyclicCrossBlend"],
+    "39": ["CyclicFreeze"],
+    "42": ["CyclicCrossBlend"]
+  },
+  "variableFrames": {
+    "8": { "SampledSpeed": 130 },
+    "14": { "Direction": 0.425 },
+    "28": { "SampledSpeed": 350 },
+    "40": { "Direction": 0.875 },
+    "49": { "SampledSpeed": 45 },
+    "60": { "SampledSpeed": 0 }
+  },
+  "randomState": 37,
+  "changes": [],
+  "frames": 90,
+  "hz": 30,
+  "agent": {},
+  "trace": true
+}

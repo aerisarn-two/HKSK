@@ -889,6 +889,48 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void DirectAndMaskedAttackUseOneControlEvenWhenTheDirectPathLeaves()
+    {
+        var attack = new hkbClipGenerator { m_name = "attack" };
+        var pair = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = attack, m_weight = 1, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "walk" }, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var split = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = Bind("blendParameter", 0),
+            m_children = [
+                new() { m_generator = attack, m_weight = 0, m_worldFromModelWeight = 1 },
+                new() { m_generator = pair, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var words = HKSK.Engine.Variables.Of(("speed", 0f));
+        var player = BlenderPlayer.FromGenerator(split, words, g => g == attack
+            ? Clip("attack", cues: [new("hit", .2)]) : Clip("walk"));
+        words.Set(0, .25f);
+        var moving = player.Step(.125f);
+        Assert.Equal([.125, .125, 0], moving.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal([.75f, .25f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        words.Set(0, 1f);
+        var masked = player.Step(.125f);
+        Assert.Empty(masked.Deactivated);
+        Assert.Equal("hit", Assert.Single(masked.Pose.Crossings).Event);
+        Assert.Equal(0, masked.Frequency);
+        words.Set(0, 0f);
+        var direct = player.Step(.125f);
+        Assert.Empty(direct.Activated);
+        Assert.Equal([1], direct.Deactivated);
+        Assert.Equal(.375, Assert.Single(direct.Pose.Clocks).Local);
+        // The unmarked parent has no new marker count to restore its frequency.
+        Assert.Equal(0, direct.Frequency);
+    }
+
+    [Fact]
     public void AddingAStaffOverlayKeepsTheSynchronizedTurnAndItsCueStream()
     {
         var words = HKSK.Engine.Variables.Of(("slot", 0));
