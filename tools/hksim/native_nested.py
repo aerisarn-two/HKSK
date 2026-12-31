@@ -288,6 +288,7 @@ def install(native, graph, states, spec, tracks):
     modifier, child, destination = None, CHILD, states[3]
     sibling = spec.get("sibling")
     parallel = "parallel" in spec
+    mixed = spec.get("parallel", {}).get("mixed", False)
     if sibling:
         machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
         destination = GRAND
@@ -305,7 +306,9 @@ def install(native, graph, states, spec, tracks):
         clip = child
         selector = spec.get("parallel", {}).get("selector")
         if selector:
-            clip, = struct.unpack("<Q", native.u.mem_read(child+256, 8))
+            count, = struct.unpack("<I", native.u.mem_read(child+80, 4))
+            slots = struct.unpack(f"<{count}Q", native.u.mem_read(child+256, 8*count))
+            clip = next(x for x in slots if x != states[3])
         else:
             for _ in range(spec.get("depth", 1)):
                 descriptor, = struct.unpack("<Q", native.u.mem_read(clip+256, 8))
@@ -319,10 +322,12 @@ def install(native, graph, states, spec, tracks):
             put(descriptor+0x30, "Q", arm)
         if parallel:
             config = spec["parallel"]
-            machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
+            if not mixed:
+                machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
             put(child+16, "Q", 0)
             if selector:
-                put(child+256, "QQ", CHILD, GRAND)
+                other = states[3] if mixed else GRAND
+                put(child+256, f"{count}Q", *(CHILD if p == clip else other for p in slots))
             else:
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, 0)
@@ -406,12 +411,13 @@ def install(native, graph, states, spec, tracks):
                 if j and wild["fade"]:
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
-    build_table(native, graph, deep, bool(sibling), "wild" in spec, parallel)
+    two = parallel and not mixed
+    build_table(native, graph, deep, bool(sibling), "wild" in spec, two)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
-    probe = Probe(native, modifier, deep or bool(sibling) or parallel)
+    probe = Probe(native, modifier, deep or bool(sibling) or two)
     probe.linked = "link" in spec
     return probe
 
@@ -717,8 +723,8 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native):
-    """Two mutually exclusive machine arms behind a bound selector."""
+def selected_machines(native, mixed=False):
+    """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
         if not seconds and (fade or mode != 1):
@@ -732,6 +738,11 @@ def selected_machines(native):
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2, 16], 8: [16, 2], 14: [2, 16], 18: [4]}
         frames = [(events.get(i, []), dt, [initial ^ (5 <= i < 12 or i >= 20)]) for i in range(28)]
+        if mixed:
+            config["mixed"] = True
+            tree["groups"] = [[1, 3, 3, 1] if not initial else [3, 1, 1, 3]]
+            slots = [0]*4 + [3]*2 + [1]*4 + [2]*2 + [0]*4 + [3]*4 + [1]*8
+            frames = [(events.get(i, []), dt, [slot]) for i, slot in enumerate(slots)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 

@@ -1,0 +1,27 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "Default_Behavior",
+  "initial": "WeapEquipModifierGenerator",
+  "variables": {
+    "currentDefaultState": 10,
+    "iRightHandType": 1,
+    "iLeftHandType": 0,
+    "iSyncIdleLocomotion": 0,
+    "iSyncTurnState": 1,
+    "i1stPerson": 0,
+    "IsFirstPerson": 0
+  },
+  "variableFrames": {
+    "50": { "iLeftHandType": 1 },
+    "56": { "iLeftHandType": 2 },
+    "62": { "iLeftHandType": 0 },
+    "70": { "iLeftHandType": 5 }
+  },
+  "randomState": 1,
+  "events": {},
+  "frames": 90,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

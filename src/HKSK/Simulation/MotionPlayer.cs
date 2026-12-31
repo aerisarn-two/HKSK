@@ -977,7 +977,7 @@ public sealed class MotionPlayer
                 if (child.PendingRebuild) child.Rebuild(this, root);
         foreach (var layer in layers)
         {
-            if (layer.Tree?.MachinePair == true) layer.Tree.RefreshSync();
+            if (layer.Tree?.PublishesMachineClock == true) layer.Tree.RefreshSync();
             layer.Tree?.Recompose();
         }
         RefreshSync([]);

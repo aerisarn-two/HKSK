@@ -697,6 +697,7 @@ def collect(native, args, output):
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["nestedMachines"].extend(selected_machines(native))
+    result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     from native_blender import vectors as blenders, overlay_vectors

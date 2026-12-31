@@ -287,7 +287,8 @@ public sealed class BlenderPlayer
 
     private readonly Branch root;
     private readonly MachineArm[] arms;
-    internal bool MachinePair => arms.Length == 2;
+    private bool MachinePair => arms.Length == 2;
+    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && root.Selector != null;
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
@@ -852,7 +853,7 @@ public sealed class BlenderPlayer
         else if (node is MachineArm live)
         {
             live.Live!.Player.RetainArm();
-            if (MachinePair) live.Sync = live.Live.Player.PublishedClock;
+            if (PublishesMachineClock) live.Sync = live.Live.Player.PublishedClock;
         }
         else if (node is Branch b)
         {

@@ -89,8 +89,18 @@ public static class ActiveGenerators
     {
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
-        if (node is hkbManualSelectorGenerator selector && SelectsMachines(selector))
-            return (hkbStateMachine)selector.m_generators[1];
+        if (node is hkbManualSelectorGenerator selector)
+        {
+            if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];
+            // Repeated slots can alias either a single machine or a single clip.
+            hkbStateMachine? machine = null;
+            hkbClipGenerator? clip = null;
+            foreach (var arm in selector.m_generators)
+                if (arm is hkbStateMachine m && (machine == null || ReferenceEquals(machine, m))) machine = m;
+                else if (arm is hkbClipGenerator c && (clip == null || ReferenceEquals(clip, c))) clip = c;
+                else return null;
+            return clip == null ? null : machine;
+        }
         HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
         while (Unwrap(node) is hkbBlenderGenerator
                { m_flags: 16, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)

@@ -393,6 +393,7 @@ internal static class NativeComparison
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
+            bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
@@ -842,7 +843,9 @@ internal static class NativeComparison
                         {
                             var selector = (hkbManualSelectorGenerator)states[1];
                             selector.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
-                            selector.m_generators = [child, other];
+                            selector.m_generators = mixedMachine
+                                ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? child : g).ToArray()
+                                : [child, other];
                         }
                         else
                         {
@@ -1103,7 +1106,8 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
-                        if (parallel) check(selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
+                        if (parallel) check(mixedMachine ? "65198 mixed selector pose" :
+                            selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
                             result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
                         if (sharedMachine)
                         {
@@ -1143,7 +1147,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(selectedMachine ? "58510 selected machines" : parallel ? "58510 parallel arms" :
+                    check(mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
+                        parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
@@ -4148,7 +4153,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 428 : 406) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 430 : 408) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
