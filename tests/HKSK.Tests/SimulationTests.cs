@@ -27,6 +27,28 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void QuadrupedTestsTheBoxFromTheNearestRaisedCapsuleEnd()
+    {
+        var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),
+            .25f, .3f, .125f, true);
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        ProxyPoint wall = new(new(.2f, .5f, .1f), -Vector3.UnitX, .05f, new(default, default, default, 5));
+        StepDecision Cast(float top) => query.CheckBox(wall.Position, wall.Normal,
+            Matrix4x4.CreateTranslation(.7f, 0, top-.5f), new(.475f, 1, .475f), .025f);
+        var low = Cast(.25f);
+        var high = Cast(.8f);
+        Assert.Equal(0, low.CapsuleEnd);
+        Assert.Equal(.8f, low.LocalRay!.Value.Start.Z);
+        Assert.True(low.Allowed);
+        Assert.False(high.Allowed);
+        Assert.Equal(.53333336f, high.LocalRay!.Value.Fraction);
+        ProxySupport Support(StepDecision decision) => model.Check([wall], ControllerMode.Grounded,
+            ControllerMode.Grounded, true, canStep: _ => decision.Allowed);
+        Assert.True(Support(low).TryStep);
+        Assert.False(Support(high).Contact.Potential);
+    }
+
+    [Fact]
     public void SteepContactCanSupportTheControllerWithoutPermittingAJump()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

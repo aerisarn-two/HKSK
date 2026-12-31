@@ -44,6 +44,11 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 13, 0x1098e90),
                                             ("bhkCharProxyController", 0x1a89540, 1, 0x10976a0),
                                             ("ahkpCharacterProxy", 0x1a96970, 4, 0xba04d0),
+                                            ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 4, 0x10c9fb0),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 7, 0x10ca420),
+                                            ("bhkBipedOrientationController", 0x1a8ab30, 4, 0x10a08a0),
+                                            ("bhkBipedOrientationController", 0x1a8ab30, 7, 0x10a09b0),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
             if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
                 raise ValueError(tag)
@@ -207,6 +212,8 @@ class Native:
                            (0xc2d705, 0xc2e130), (0xc2d35e, 0xc2e170),
                            (0x1098f53, 0xb9d340), (0xb9d4aa, 0xba1790), (0xb9d66c, 0xba0990),
                            (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
+                           (0x1067f11, 0x1051d10), (0x10ca084, 0xaa71c0), (0x1068393, 0xaa7200),
+                           (0x10683a7, 0xaa7200), (0x10685f3, 0x1068740),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -394,6 +401,9 @@ class Native:
                        (0x1097000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
                        (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
+                       (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
+                       (0x1051000, 0x1052000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
+                       (0xb37000, 0xb38000), (0x19e6000, 0x19e7000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219e000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -673,6 +683,7 @@ def collect(native, args, output):
     import native_proxy
     result["simplex"] = list(native_proxy.simplex(native))
     result["manifold"] = list(native_proxy.manifold(native))
+    result["steps"] = list(native_proxy.steps(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

@@ -3817,6 +3817,38 @@ internal static class NativeComparison
         }
     }
 
+    private static void StepCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            var actor = Matrix4x4.Identity;
+            if (test.GetProperty("tilt").GetBoolean())
+            {
+                actor.M22 = actor.M33 = .8f;
+                actor.M23 = .6f;
+                actor.M32 = -.6f;
+            }
+            var query = new ProxyStep(actor, default, new(0, .5f, .25f), new(0, -.5f, .25f),
+                .25f, .3f, .125f, test.GetProperty("quad").GetBoolean());
+            var box = Matrix4x4.Identity;
+            box.Translation = V(test.GetProperty("center"));
+            box.M11 = box.M22 = test.GetProperty("axis")[0].GetSingle();
+            box.M12 = test.GetProperty("axis")[1].GetSingle();
+            box.M21 = -box.M12;
+            var result = query.CheckBox(V(test.GetProperty("point")), test.GetProperty("back").GetBoolean() ?
+                Vector3.UnitX : -Vector3.UnitX, box, new(1, .475f, .475f), .025f);
+            var ray = test.GetProperty("ray");
+            StepRay? expected = ray.ValueKind == JsonValueKind.Null ? null :
+                new(V(ray), V(ray, 3), test.GetProperty("fraction").GetSingle());
+            if (result.CapsuleEnd != test.GetProperty("end").GetInt32() || result.LocalRay != expected ||
+                result.Allowed != test.GetProperty("allowed").GetBoolean())
+                throw new InvalidDataException($"Step decision: {test}, managed {result}");
+            check("1067E90 step gate", result.CapsuleEnd, test.GetProperty("end").GetInt32(), 0);
+            if (result.LocalRay is StepRay cast) check("B37200 step ray", cast.Fraction, expected!.Value.Fraction, 0);
+        }
+    }
+
     private static void ManifoldCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -4040,6 +4072,7 @@ internal static class NativeComparison
         ControllerFrames(data.GetProperty("controllerFrames"), Check);
         SimplexCases(data.GetProperty("simplex"), Check);
         ManifoldCases(data.GetProperty("manifold"), Check);
+        StepCases(data.GetProperty("steps"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5105,7 +5138,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 551 : 529) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 553 : 531) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

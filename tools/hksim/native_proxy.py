@@ -165,3 +165,78 @@ def manifold(native):
         if own_tls:
             u.mem_unmap(tls, 4096)
         u.mem_unmap(arena, 0x6000)
+
+
+def steps(native):
+    """Unkeyed capsule vs box: real orientation slots and hkpBoxShape ray cast."""
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1800000
+    u.mem_map(arena, 0x3000)
+    controller, orient, table, stub = arena, arena+0x400, arena+0x500, arena+0x600
+    capsule, box, point, body, actor = (arena+i for i in (0x800, 0x900, 0xa00, 0x1000, 0x1800))
+    hooks = []
+    try:
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def observe(u, address, size, _):
+            rva = address-base
+            if address in (stub, stub+1):
+                dst = u.reg_read(x.UC_X86_REG_RDX)
+                if address == stub:
+                    put(dst, "4f", *actor_frame[12:])
+                else:
+                    put(dst, "16f", *actor_frame)
+            elif rva == 0x1067feb:
+                ends.append(u.reg_read(x.UC_X86_REG_EAX))
+            elif rva == 0x10683c1:
+                at = u.reg_read(x.UC_X86_REG_R8)
+                rays.append(read(at, "3f4x3f"))
+            elif rva == 0x10683c4:
+                fraction.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "f")[0])
+            else:
+                notifications.append(rva)
+        for at in (stub, stub+1, base+0x1067feb, base+0x10683c1, base+0x10683c4, base+0x1068706):
+            hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
+        put(controller, "Q", table)
+        put(controller+0x190, "Q", orient)
+        put(controller+0x290, "f", .4)
+        put(controller+0x30c, "ff", .3, .125)
+        put(table+0x10, "Q8xQ", stub, stub+1)
+        u.mem_write(stub, b"\xc3\xc3")
+        put(actor+0x20, "Q24xb", capsule, -32)
+        put(body+0x20, "Q24xb7xB", box, -32, 1)
+        put(point+0x20, "Q8xQi", actor+0x20, body+0x20, -1)
+        put(capsule+0x18, "I4xf12x8f", 5, .25, 0, .5, .25, 0, 0, -.5, .25, 0)
+        put(box, "Q16xI", base+0x19e6e00, 3)
+        primary = itertools.product(
+                (False, True), (False, True), (0, 1, -1), (.2, .375, .5), (.25, .3, .55, .8),
+                (.1, .3, .4, .55, .65), (False, True))
+        rng = random.Random(78310)
+        additional = ((i % 2 == 0, i % 3 == 0, rng.uniform(-1.5, 1.5), rng.uniform(.03, .4),
+                       rng.uniform(.2, 1), rng.uniform(.1, .5), False, rng.uniform(-math.pi, math.pi))
+                      for i in range(600))
+        for quad, tilt, direction, distance, top, z, back, angle in itertools.chain(
+                ((*r, math.pi/2) for r in primary), additional):
+            ends, rays, fraction, notifications = [], [], [], []
+            if quad:
+                put(orient, "Q", base+0x1a92d08)
+                native.call(0x10ca590, orient)
+            else:
+                put(orient, "Q", base+0x1a8ab30)
+            c, s = (.8, .6) if tilt else (1, 0)
+            actor_frame = (1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 0)
+            a, b = (0, 1) if angle == math.pi/2 else (math.cos(angle), math.sin(angle))
+            box_frame = (a, b, 0, 0, -b, a, 0, 0, 0, 0, 1, 0, distance+.5, 0, top-.5, 0)
+            put(body+0x170, "16f", *box_frame)
+            put(box+0x20, "f12x4f", .025, 1, .475, .475, 0)
+            put(point, "8f", distance, direction*.5, z, 0, 1 if back else -1, 0, 0, .01)
+            native.call(0x1067e90, controller, point)
+            allowed = bool(u.reg_read(x.UC_X86_REG_RAX) & 255)
+            assert allowed == bool(notifications) and len(ends) == 1 and len(fraction) == len(rays) <= 1
+            yield dict(quad=quad, tilt=tilt, point=read(point, "3f"), back=back, center=box_frame[12:15], axis=(a, b),
+                       end=ends[0] if quad else -1, ray=rays[0] if rays else None,
+                       fraction=fraction[0] if rays else None, allowed=allowed)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_unmap(arena, 0x3000)
