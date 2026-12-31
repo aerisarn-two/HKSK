@@ -868,16 +868,15 @@ public sealed class BlenderPlayer
         if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
         if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
         {
-            if (pose.Valid?.Contains(false) == true && modifiers.NeedsWorld)
-                throw new NotSupportedException($"Pose modifier requires a complete child pose: {node.Name}.");
             // ACF9EF: run each surviving wrapper on its private output
             // before the parent applies its bone mask or movement weight.
+            if (pose.Valid != null)
+                GeneratorPose.FillMissing(rig, pose.Local, pose.Valid);
             if (node.Mirror == null) node.Controls = modifiers.Generate(pose.Local, pose.World, node.Controls);
             if (modifiers.ChangesPose)
             {
-                if (pose.Valid?.Contains(false) == true)
-                    throw new NotSupportedException($"Pose modifier requires a complete child pose: {node.Name}.");
                 modifiers.Modify(pose.Local);
+                pose = pose with { Valid = null };
             }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }

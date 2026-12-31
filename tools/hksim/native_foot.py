@@ -410,7 +410,10 @@ def modifiers(native, archive=None):
                                   (0, .45), (False, True), (False, True), (None,))
         narrow = itertools.product((3, 4), (False, True), (1, .35), (1/30,), (.45,), (False, True),
                                    (False, True), ((1, 1, 0), (.35, .7, 0), (1, 1, 5), (0, 0, 2), (.62, .31, 4)))
-        for count, lock, gain, dt, feedback, rotated, tracked, line in itertools.chain(plane, narrow):
+        partial = itertools.product((1, 2, 3, 4), (False, True), (.35,), (1/30,), (.45,), (True,), (False, True), (None,))
+        for config, sparse in itertools.chain(((c, False) for c in itertools.chain(plane, narrow)),
+                                              ((c, True) for c in partial)):
+            count, lock, gain, dt, feedback, rotated, tracked, line = config
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
             if rotated:
@@ -468,6 +471,9 @@ def modifiers(native, archive=None):
                             local[1+j*3][8:11] = (1.13, .86, 1.01)
                             local[3+j*3][8:11] = (.63, .73, 1.27)
                 t.output(OUTPUT, [world, IDENTITY, *local])
+                if sparse:
+                    mask = sum(1 << j for j in range(i%3, size, 3))
+                    put(OUTPUT+176+48*size, "I", mask)
                 # Move tracks 0–2 beyond the extended header before inserting track 11.
                 fraction = (None, .2, .2, .6, .4, 1, 1, 0)[i % 8]
                 p = OUTPUT + 16
@@ -500,12 +506,16 @@ def modifiers(native, archive=None):
                 for j, limit in enumerate(limits):
                     put(legs+140+j*160, "f", limit)
                 native.call(0xb0b670, node, CONTEXT, OUTPUT)
+                if sparse:
+                    assert read(p+read(p+52, "h")[0]+48*size, "I")[0] == 0xffffffff
                 rows.append([world, [list(b) for b in local], offset, hits.copy(), calls.copy(),
                              read(node+156, "f")[0], [read(legs+136+j*160, "f10xBB") for j in range(count)],
                              [read(p+read(p+20,"h")[0]+48*j, "12f") for j in range(size+2)],
                              step, limits, fraction, events, read(node+160, "3f"), read(node+176, "4f"),
                              [read(read(node+216, "Q")[0]+j*32, "3f") for j in range(count)]
-                             if read(node+237, "B")[0] else []])
+                              if read(node+237, "B")[0] else []])
+                if sparse:
+                    rows[-1].append(mask)
             spec = [count, lock, gains, reference, rows, tracked, control]
             if line:
                 spec.append([*line, forward, right, tracked])

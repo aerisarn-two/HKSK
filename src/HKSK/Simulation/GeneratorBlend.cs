@@ -10,6 +10,16 @@ public sealed record GeneratorPose(BoneTransform World, BoneTransform Extracted,
     bool Additive = false, bool[]? Valid = null)
 {
     public bool Has(int index) => Valid == null || Valid[index];
+
+    /// <summary>AECD20: complete a private normal pose without normalizing its
+    /// rotations. The caller decides whether to publish a dense track.</summary>
+    public static void FillMissing(Skeleton rig, Span<BoneTransform> local, ReadOnlySpan<bool> valid)
+    {
+        if (local.Length != rig.Count || valid.Length != rig.Count)
+            throw new ArgumentException("Pose, validity and rig sizes differ.");
+        for (int i = 0; i < local.Length; i++)
+            if (!valid[i]) local[i] = rig.Bones[i].ReferencePose;
+    }
 }
 
 public sealed record BlendChild(GeneratorPose Pose, float Weight, float WorldWeight = 1, float[]? Mask = null);

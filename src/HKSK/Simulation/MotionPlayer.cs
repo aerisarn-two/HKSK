@@ -119,11 +119,9 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     {
         // ACDE51 fills unclaimed bones *after* all passes, including a
         // dense overlay that may have changed values without setting bits.
+        if (valid != null) GeneratorPose.FillMissing(rig, local, valid);
         for (int i = 0; i < local.Length; i++)
-        {
-            var value = valid == null || valid[i] ? local[i] : rig.Bones[i].ReferencePose;
-            local[i] = value with { Rotation = MotionClip.Unit(value.Rotation) };
-        }
+            local[i] = local[i] with { Rotation = MotionClip.Unit(local[i].Rotation) };
     }
 }
 
@@ -293,10 +291,15 @@ public sealed class MotionPlayer
             else
             {
                 var child = layer.Tree?.Current.Pose ?? layer.Nested?.Player.Snapshot();
-                if (child?.Valid?.Contains(false) == true || layer.Leaf?.SparseNormal == true)
-                    throw new NotSupportedException("Pose modifiers require a complete child pose.");
                 var local = child?.Local ?? new BoneTransform[Rig.Count];
                 if (child == null) layer.Clock!.Sample(local, 1);
+                // AD8720 resolves the private solver input. A get-up modifier
+                // only reads it; the original track keeps its validity.
+                if ((child?.Valid ?? layer.Leaf?.Valid) is { } mask)
+                {
+                    if (child != null) local = local.ToArray();
+                    GeneratorPose.FillMissing(Rig, local, mask);
+                }
                 layer.Controls = modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted, layer.Controls);
             }
         }
@@ -1175,9 +1178,10 @@ public sealed class MotionPlayer
                 if (pose == null) l.Clock!.Sample(child, 1);
                 if (l.Modifiers?.ChangesPose == true)
                 {
-                    if (bits?.Contains(false) == true) throw new NotSupportedException("Pose modifiers require a complete child pose.");
                     if (pose != null) child = child.ToArray();
+                    if (bits != null) GeneratorPose.FillMissing(Rig, child, bits);
                     l.Modifiers.Modify(child);
+                    bits = null;
                 }
                 if (i == 0)
                 {

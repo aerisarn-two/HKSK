@@ -1629,6 +1629,42 @@ public sealed class MachineRuntimeTests
         Assert.Equal(Vector4.Zero, saved.m_targetLocation);
     }
 
+    [Theory]
+    [InlineData(true, 7f)]
+    [InlineData(false, 12f)]
+    public void OnlyAnActiveTwistMakesMissingBonesContributeToTheParent(bool active, float expected)
+    {
+        var rest = BoneTransform.Identity with { Translation = new(0, 2, 0) };
+        var rig = new Skeleton { Name = "test", Bones = [
+            new Bone("spine", -1, BoneTransform.Identity), new Bone("head", 0, rest)] };
+        var machine = Machine();
+        machine.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "head" }, m_weight = 1 },
+                new() { m_generator = new hkbModifierGenerator
+                {
+                    m_generator = new hkbClipGenerator { m_name = "spine" },
+                    m_modifier = new hkbTwistModifier
+                    {
+                        m_enable = true, m_axisOfRotation = Vector4.UnitZ, m_twistAngle = 0,
+                        m_startBoneIndex = (short)(active ? 0 : -1), m_endBoneIndex = 0, m_isAdditive = true
+                    }
+                }, m_weight = 1 }
+            ]
+        };
+        var player = new MachinePlayer(machine, Variables.Of(("angle", 0)), g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+            TrackToBone = [(short)(g.m_name == "head" ? 1 : 0)],
+            Transforms = [rest with { Translation = new(0, 12, 0) }]
+        }), int.Parse);
+        Assert.Equal(expected, player.Step(1f / 30, []).Pose.Local[1].Translation.Y);
+        Assert.Equal(expected, player.Snapshot().Local[1].Translation.Y);
+        Assert.Equal(12, player.Step(1f / 30, [], generateModifiers: false).Pose.Local[1].Translation.Y);
+    }
+
     [Fact]
     public void ModelTwistTurnsTheHeadAroundWorldUpInAnIdentityModelWithoutAccumulatingSnapshots()
     {

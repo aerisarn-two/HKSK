@@ -2633,6 +2633,14 @@ internal static class NativeComparison
 
     }
 
+    private static void Complete(BoneTransform[] pose, JsonElement reference, JsonElement mask)
+    {
+        var rig = new Skeleton { Name = "solver", Bones = reference.EnumerateArray()
+            .Select((t, i) => new Bone(i.ToString(), i - 1, Read(t))).ToArray() };
+        ulong bits = mask.GetUInt64();
+        GeneratorPose.FillMissing(rig, pose, Enumerable.Range(0, pose.Length).Select(i => (bits & (1UL << i)) != 0).ToArray());
+    }
+
     private static void LookCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
@@ -2667,6 +2675,9 @@ internal static class NativeComparison
             {
                 step++;
                 var local = pose.ToArray();
+                bool partial = row.GetArrayLength() > 7 && row[7].ValueKind == JsonValueKind.Number;
+                if (partial && op.Valid && sample.GetProperty("bones").GetArrayLength() > 0)
+                    Complete(local, sample.GetProperty("reference"), row[7]);
                 var raised = op.Apply(local, world, row[1].GetSingle(), row[0].GetBoolean(),
                     camera ? default : V(row[2]), camera ? V(row[2]) : null);
                 check("63350 look outside", op.Outside ? 1 : 0, row[3].GetBoolean() ? 1 : 0, 0);
@@ -2683,7 +2694,7 @@ internal static class NativeComparison
                     var expected = Read(row[6][j]);
                     if (expected != local[j])
                         throw new InvalidDataException($"Look pose {index}:{step}:{j} {local[j]} vs {expected}");
-                    check("63278 look transform", (local[j].Rotation - expected.Rotation).Length(), 0, 0);
+                    check(partial ? "63278 sparse look" : "63278 look transform", (local[j].Rotation - expected.Rotation).Length(), 0, 0);
                 }
             }
         }
@@ -2892,6 +2903,13 @@ internal static class NativeComparison
                 var live = new Dictionary<int, Vector3>();
                 for (int j = 0; j < 3; j++) live[s[6+j].GetInt32()] = V(test.GetProperty("points")[j]);
                 var op = new GetUp(node, new(mapper, V(test.GetProperty("up")), new(live, new Dictionary<int, Vector3>())));
+                var input = local;
+                bool partial = test.TryGetProperty("mask", out var mask) && mask.ValueKind == JsonValueKind.Number;
+                if (partial)
+                {
+                    input = local.ToArray();
+                    Complete(input, test.GetProperty("reference"), mask);
+                }
                 var rows = test.GetProperty("rows");
                 int index = 0;
                 foreach (var f in test.GetProperty("frames").EnumerateArray())
@@ -2902,14 +2920,14 @@ internal static class NativeComparison
                     var world = Read(f[4]);
                     if (f[2].GetBoolean())
                     {
-                        world = op.Generate(local, world, V(test.GetProperty("worldUp")), f[3].GetBoolean());
+                        world = op.Generate(input, world, V(test.GetProperty("worldUp")), f[3].GetBoolean());
                         if (op.InitialAlignment.HasValue != (expected[3].ValueKind != JsonValueKind.Null))
                             throw new InvalidDataException("Get-up alignment lifetime.");
                         if (op.InitialAlignment is { } initial)
                         {
                             var native = Read(expected[3]);
                             if (initial != native) throw new InvalidDataException($"Get-up alignment {s}: {initial} vs {native}");
-                            Check("64167 get-up alignment", (native.Rotation-initial.Rotation).Length(), 0);
+                            Check(partial ? "64167 sparse get-up" : "64167 get-up alignment", (native.Rotation-initial.Rotation).Length(), 0);
                         }
                     }
                     if (op.Elapsed != expected[0].GetSingle() || op.Pending != expected[1].GetSingle() ||
@@ -2989,7 +3007,21 @@ internal static class NativeComparison
             static Quaternion Rotation(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle());
             var bones = row.GetProperty("rotations").EnumerateArray().Select(v =>
                 BoneTransform.Identity with { Rotation = Rotation(v) }).ToArray();
+            bool partial = row.TryGetProperty("mask", out var mask);
+            if (partial)
+            {
+                bones = row.GetProperty("input").EnumerateArray().Select(Read).ToArray();
+                if (!op.Chain.IsEmpty) Complete(bones, row.GetProperty("reference"), mask);
+            }
             op.Apply(bones, row.GetProperty("degrees").GetSingle());
+            if (partial)
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    var expected = Read(row.GetProperty("output")[i]);
+                    if (expected.Translation != bones[i].Translation || expected.Scale != bones[i].Scale)
+                        throw new InvalidDataException($"Sparse twist bone {i}.");
+                    Check("60075 sparse twist", (bones[i].Rotation - expected.Rotation).Length(), 0);
+                }
             int j = 0;
             foreach (int i in op.Chain)
                 Check("60075 twist rotation", (bones[i].Rotation - Rotation(row.GetProperty("result")[j++])).Length(), 0);
@@ -3527,7 +3559,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 380 : 358) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 384 : 362) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -3682,6 +3714,8 @@ internal static class NativeComparison
                     return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
                 }
                 var pose = row[1].EnumerateArray().Select(Read).ToArray();
+                bool partial = row.GetArrayLength() > 15;
+                if (partial) Complete(pose, spec[3], row[15]);
                 var events = ik.UngroundedEvents().ToArray();
                 if (!events.SequenceEqual(row[11].Deserialize<int[]>()!))
                     throw new InvalidDataException($"Foot update events {string.Join(',', events)} vs {row[11]}.");
@@ -3714,7 +3748,7 @@ internal static class NativeComparison
                 {
                     var expected = Read(row[7][2+j]);
                     check("B0B670 local position", Vector3.Distance(pose[j].Translation, expected.Translation), 0, 0);
-                    check("B0B670 local rotation", (pose[j].Rotation - expected.Rotation).Length(), 0, 0);
+                    check(partial ? "B0B670 sparse foot" : "B0B670 local rotation", (pose[j].Rotation - expected.Rotation).Length(), 0, 0);
                     if (pose[j] != expected)
                         throw new InvalidDataException($"Foot pose {j} {pose[j]} vs {expected} for {row}.");
                 }

@@ -14,7 +14,7 @@ def skeleton(put, parents, data=CHILDREN):
     put(data, f"{len(parents)}h", *parents)
 
 
-def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additive):
+def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additive, mask=None):
     n = len(parents)
     assert 0 < n <= 256 and len(pose) == n
     t = Tracks(native, [IDENTITY])
@@ -29,16 +29,33 @@ def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additi
         return struct.unpack(f"<{count}h", read(data, count*2)) if count else ()
 
     chain, ancestors = indices(112), indices(128)
-    # Track 2 is complete, including the dense bit after the last bone.
+    # Poison the missing keys with authored values distinct from the reference.
     t.output(OUTPUT, [transform(.2, .5), transform(.3, -.25), IDENTITY])
     put(OUTPUT+16, "I", 160+n*48+48)
     put(OUTPUT+64, "hh", n, n)
     base = OUTPUT+176
     for i, value in enumerate(pose):
         put(base+48*i, "12f", *value)
-    native.u.mem_write(base+48*n, b"\xff"*(4*(n//32+1)))
+    size = 4*(n//32+1)
+    bits = base+48*n
+    native.u.mem_write(bits, b"\xff"*size if mask is None else mask.to_bytes(size, "little"))
+    if mask is not None:
+        rest = [transform(.24*i, -.05*i, (i+1)%3) for i in range(n)]
+        put(CHARACTER+0x178, "Qii", 0x13b000, n, n)
+        for i, t in enumerate(rest):
+            put(0x13b000+48*i, "12f", *t)
     before = read(OUTPUT, 176+48*n+48)
     native.call(0xb196f0, NODE, CONTEXT, OUTPUT, limit=200000)
+    sparse = {}
+    if mask is not None:
+        expected = b"\xff"*size if chain else mask.to_bytes(size, "little")
+        assert read(bits, size) == expected
+        before[176+48*n:176+48*n+size] = expected
+        for i in range(n):
+            if chain and not (mask >> i & 1):
+                before[176+48*i:224+48*i] = struct.pack("<12f", *rest[i])
+        sparse = dict(mask=mask, reference=rest, input=pose,
+                      output=list(struct.iter_unpack("<12f", read(base, 48*n))))
     rotations = []
     for i in chain:
         rotations.append(struct.unpack("<4f", read(base+48*i+16, 16)))
@@ -49,7 +66,7 @@ def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additi
     assert not indices(112) and not indices(128)
     return dict(parents=parents, rotations=[t[4:8] for t in pose], axis=axis, degrees=degrees,
                 start=start, end=end, ramp=ramp, local=local, additive=additive,
-                chain=chain, ancestors=ancestors, result=rotations)
+                chain=chain, ancestors=ancestors, result=rotations, **sparse)
 
 
 def stock(archive):
@@ -90,6 +107,11 @@ def vectors(native, archive):
             ((0, 0), (5, 5), (1, 7), (5, 10), (0, 9), (2, 6), (-1, 3)),
             range(2), range(2), range(2), (-145, 0, 37, 180)):
         yield sample(native, parents, pose, (.36, -.48, .8), angle, a, b, ramp, local, additive)
+    for n, start, angle, local, additive in itertools.product((11, 33, 46), (-1, 1), (0, 37), range(2), range(2)):
+        parents = [-1]+[(i-1)//2 for i in range(1,n)]
+        pose = [transform(.1*i, .4+i*.33, i % 3) for i in range(n)]
+        mask = sum(1 << i for i in range(local, n, 2))
+        yield sample(native, parents, pose, (.36, -.48, .8), angle, start, n-1, 0, local, additive, mask)
     if archive:
         cases = list(stock(archive))
         assert len(cases) == 49

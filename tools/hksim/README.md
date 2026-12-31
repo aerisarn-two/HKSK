@@ -319,7 +319,7 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   can run together with the same gains.
 * `machine.twists` lists the `twistAngle` in degrees at each actual
   current-pose call. Use a stored angle or graph REAL, fixed axis and
-  bone indices, and a dense pose. The same container restrictions as
+  bone indices, and a normal pose. The same container restrictions as
   damping apply. The trace's model transforms include the twist. The
   root trajectory and movement request do not inherit bone rotations.
 * `machine.looks` records [Bethesda look-at](../../docs/behavior-engine.md#bethesda-look-at)
@@ -1111,8 +1111,20 @@ The synthetic checks cover 384 blends and 1,152 effect layers on 4, 33
 and 46 bones. Six runs combine the original Riekling `lip_dst`, `lip_th`
 (bone 75 only) and `mt_bleedout_end` splines with flag 8 clear. All 6,708
 validity decisions and published local transforms match Skyrim exactly.
-Use native clocks for sparse fades. Pose-changing modifiers and drive
-source replacement still require complete normal inputs.
+Use native clocks for sparse fades. Drive source replacement still
+requires a complete normal input.
+
+On sparse normal inputs, a nonempty twist chain (`B2982F`), a valid
+Bethesda look-at with body bones (`BBF4E6`) and foot placement (`B0D2EA`)
+write a dense private output. Even zero twist makes previously missing
+bones contribute to the parent. `GeneratorPose.FillMissing` uses the
+rig reference without normalizing rotations. Get-up (`B101DF` → `AD85E9`)
+reads a completed copy for alignment and preserves track 2, including
+the mask. Empty twist chains and invalid look-at rigs also preserve it.
+Native sparse controls cover 48 twist cases (1,440 locals, maximum
+rotation error 6.06e−8), 36 look-at schedules (12,384 exact locals),
+16 foot schedules (2,176 exact locals), and 24 get-up schedules
+(36 exact initial alignments). The fixtures also check native mask writes.
 
 Interleaved clips use `TrackCount` as their frame stride, independently
 of rig size. With an empty binding, track *i* drives bone *i*. `B1D7FF`

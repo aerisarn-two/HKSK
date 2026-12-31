@@ -4,7 +4,7 @@ from unicorn import UC_HOOK_CODE
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, transform
 
 
-def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 0, 1)):
+def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 0, 1), mask=None):
     from native_mapper import sample
     pose, count = mapper[1], len(mapper[2])
     bones = settings[6:]
@@ -28,7 +28,7 @@ def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 
             put(root+512+8*j, "Q", body)
             put(body+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *points[j], 0)
 
-        # A dense valid child pose and the caller's incoming world track.
+        # A get-up modifier reads the completed model but writes only track 0.
         out, data = root+128, arena+0x10000
         put(out, "Q", data)
         put(data, "II", 512+48*len(pose), 3)
@@ -37,6 +37,14 @@ def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 
         for j, local in enumerate(pose):
             put(data+256+j*48, "12f", *local)
         put(data+256+48*len(pose), "4I", *([0xffffffff]*4))
+        rest = None
+        if mask is not None:
+            rest = [transform(.24*i, -.05*i, (i+1)%3) for i in range(len(pose))]
+            put(arena+1024+56, "QII", arena+0x1d000, len(rest), len(rest))
+            for i, t in enumerate(rest):
+                put(arena+0x1d000+48*i, "12f", *t)
+            put(data+256+48*len(pose), "I", mask)
+        original = u.mem_read(data+256, 48*len(pose)+16)
         initial, rows = [], []
         at = native.base+0xb1039d
         hook = u.hook_add(UC_HOOK_CODE, lambda *_: initial.append(read(data+128, "12f")), begin=at, end=at)
@@ -50,10 +58,12 @@ def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 
                 initial.clear()
                 if generate:
                     native.call(0xb10090, NODE, CONTEXT, out, limit=500000)
+                    assert u.mem_read(data+256, len(original)) == original
                 rows.append([*read(NODE+112, "ffB"), initial[0] if initial else None, read(data+128, "12f")])
         finally:
             u.hook_del(hook)
-        return dict(frames=frames, rows=rows, settings=settings, up=up, worldUp=world_up, points=points)
+        return dict(frames=frames, rows=rows, settings=settings, up=up, worldUp=world_up, points=points,
+                    mask=mask, reference=rest)
 
     return sample(native, *mapper, activation=(False, [pose], bones), schedule=run)["activation"]
 
@@ -89,3 +99,5 @@ def cases(native, mapper, settings, synthetic=False):
             yield replay(native, mapper, params, points, frames, up=(0, 1, 0), world_up=(.8, 0, .6))
         else:
             yield replay(native, mapper, params, points, frames)
+        if synthetic:
+            yield replay(native, mapper, params, points, frames, mask=(0, 21, 42, 63)[k])

@@ -9,7 +9,7 @@ from native_tracks import CHARACTER, CHILDREN, CONTEXT, IDENTITY, NODE, OUTPUT, 
 from native_twist import skeleton
 
 
-def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=False, event=-1):
+def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=False, event=-1, sparse=False):
     n = len(parents)
     assert 0 < n <= 256 and len(pose) == n
     t = Tracks(native, [IDENTITY])
@@ -20,7 +20,8 @@ def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=F
 
     skeleton(put, parents)
     put(CHARACTER+0x178, "Qii", 0x13b000, n, n)
-    for j, b in enumerate(pose):
+    rest = [transform(.2*j, -.03*j, (j+1)%3) for j in range(n)] if sparse else pose
+    for j, b in enumerate(rest):
         put(0x13b000+48*j, "12f", *b)
     put(NODE, "Q", native.base+0x1a04898)
     put(NODE+120, "ff?3xff?", *settings)
@@ -52,18 +53,23 @@ def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=F
         data = OUTPUT+176
         for j, b in enumerate(pose):
             put(data+48*j, "12f", *b)
-        native.u.mem_write(data+48*n, b"\xff"*48)
+        mask = sum(1 << j for j in range(i%3, n, 3)) if sparse else None
+        native.u.mem_write(data+48*n, mask.to_bytes(48, "little") if sparse else b"\xff"*48)
         native.call(0xbba0b0, NODE, CONTEXT, xmm2=delta)
         native.call(0xbba0c0, NODE, CONTEXT, OUTPUT, limit=500000)
+        if sparse:
+            length = (n//32+1)*4
+            expected = b"\xff"*length if valid and bones else mask.to_bytes(length, "little")
+            assert native.u.mem_read(data+48*n, length) == expected
         count, = read(0x134014, "i")
         assert count in (0, 1)
         rows.append([active, delta, target, read(NODE+160, "?")[0], read(0x134100, "i")[0] if count else -1,
                      [read(base+64*j+48, "3f") for j in range(len(bones+eyes))],
-                     [read(data+48*j, "12f") for j in range(n)]])
+                      [read(data+48*j, "12f") for j in range(n)], mask])
     native.call(0xbb9f00, NODE, CONTEXT)
     assert not read(NODE+160, "?")[0]
     return dict(parents=parents, pose=pose, settings=settings, bones=bones, eyes=eyes, world=world,
-                camera=camera, event=event, valid=valid, rows=rows)
+                camera=camera, event=event, valid=valid, rows=rows, reference=rest if sparse else None)
 
 
 def stock(archive):
@@ -112,6 +118,12 @@ def vectors(native, archive):
                      for j in range(1, length+1)]
             eyes = [(j, 0, 1, 0, 0, 25, .75, .3, True) for j in (5, 6)]
             yield sample(native, parents, pose, (50, 20, outside, .2, .4, gains), bones, eyes, rotate, camera, 31)
+        for n, length, rotate, camera in itertools.product((7, 33, 46), (0, 2, 4), (False, True), (False, True)):
+            parents = [-1]+list(range(n-1))
+            pose = [transform(.4*i, .07*i if rotate else 0, i % 3) for i in range(n)]
+            bones = [(j, 0, 1, 0, 0, 20, .5, .25, True) for j in range(1, length+1)]
+            eyes = [(n if length == 4 else n-1, 0, 1, 0, 0, 25, .75, .3, True)]
+            yield sample(native, parents, pose, (50, 20, True, .2, .4, False), bones, eyes, rotate, camera, 31, True)
         if archive:
             cases = list(stock(archive))
             assert len(cases) == 128

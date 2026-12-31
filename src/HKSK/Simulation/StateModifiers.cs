@@ -45,6 +45,8 @@ internal sealed class StateModifiers
     public bool NeedsWorld { get; private set; }
     public bool HasGeneration => root.Generators.Count != 0 || inner?.HasGeneration == true;
     public BoneTransform? GeneratedWorld { get; private set; }
+    // B2982F, BBF4E6 and B0D2EA complete track 2 only for active writers.
+    // Get-up, invalid look-at and empty twist chains preserve its mask.
     public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
 
@@ -207,8 +209,11 @@ internal sealed class StateModifiers
                             var pose = childPose!.ToArray();
                             Modify(pose);
                             var sample = operation.Generate(pose, GeneratedWorld ?? childWorld);
-                            solvedPose = pose;
-                            twists.Clear();
+                            if (sample.Valid && look.m_bones.Count != 0)
+                            {
+                                solvedPose = pose;
+                                twists.Clear();
+                            }
                             context.Looks.Add(sample);
                             if (sample.Raised is int id) events.Enqueue(id);
                         }
@@ -300,7 +305,7 @@ internal sealed class StateModifiers
                     {
                         if (pass != ModifierPass.Generate) return;
                         float degrees = angle < 0 ? twist.m_twistAngle : words.Real(angle);
-                        twists.Add((operation, degrees));
+                        if (!operation.Chain.IsEmpty) twists.Add((operation, degrees));
                         context.Twists.Add(new(node.m_name, degrees));
                     };
                     break;
