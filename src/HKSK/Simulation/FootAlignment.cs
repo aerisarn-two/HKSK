@@ -1,7 +1,6 @@
 using System.Numerics;
 using HKFBX.Model;
 using HKX2;
-using static HKSK.Simulation.FootPlacement;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
@@ -47,7 +46,7 @@ internal static class FootAlignment
 
     private static Quaternion PartialRotation(Vector3 from, Vector3 target, float gain)
     {
-        var q = FootPlant.Align(from, target);
+        var q = Align(from, target);
         float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(q.W), 1));
         if (angle <= 0 || angle * gain <= 0) return Quaternion.Identity;
         var axis = Unit(new(q.X, q.Y, q.Z));

@@ -1,7 +1,6 @@
 using System.Numerics;
 using HKFBX.Model;
 using HKX2;
-using static HKSK.Simulation.FootPlacement;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;

@@ -1,6 +1,5 @@
 using System.Numerics;
 using HKFBX.Model;
-using static HKSK.Simulation.FootPlacement;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
@@ -79,7 +78,7 @@ public readonly record struct FootLeg(BoneTransform Hip, BoneTransform Knee, Bon
     {
         float dot = Dot(from, to);
         float square = (dot * weight + (1 - weight) + 1) * .5f;
-        if (square <= 0 || dot < -.999999f) return FootPlant.Perpendicular(from);
+        if (square <= 0 || dot < -.999999f) return Perpendicular(from);
         if (dot > .999999f) return Quaternion.Identity;
         float w = MathF.Sqrt(square);
         return MotionClip.Unit(new(Cross(from, to) * (weight * .5f / w), w));

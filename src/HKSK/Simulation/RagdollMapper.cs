@@ -4,7 +4,7 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
-/// <summary>AE 59575 local-to-model and simple skeleton mapping, with the
+/// <summary>AE 59575 local-to-model and simple/chain skeleton mapping, with the
 /// destination reference pose and CURRENT_POSE constraints (mode 2).</summary>
 public sealed class RagdollMapper
 {
@@ -12,13 +12,13 @@ public sealed class RagdollMapper
     private readonly bool[] locked;
     private readonly BoneTransform[] reference;
     private readonly (int From, int To, BoneTransform Offset)[] pairs;
+    private readonly record struct Chain(int From, int End, short[] Path, BoneTransform StartOffset, Vector3 EndOffset);
+    private readonly Chain[] chains;
     public int SourceCount => source.Length;
     public int TargetCount => target.Length;
 
     public RagdollMapper(hkaSkeletonMapperData data)
     {
-        if (data.m_chainMappings.Count != 0)
-            throw new NotSupportedException("Skeleton chain mappings require a chain solver.");
         if (data.m_skeletonA is not { } a || data.m_skeletonB is not { } b)
             throw new InvalidDataException("Missing mapped skeleton.");
         source = Parents(a);
@@ -29,6 +29,24 @@ public sealed class RagdollMapper
             throw new InvalidDataException("Incomplete mapped skeleton.");
         pairs = data.m_simpleMappings.Select(p =>
             ((int)p.m_boneA, (int)p.m_boneB, Unpack(p.m_aFromBTransform))).ToArray();
+        chains = data.m_chainMappings.Select(p =>
+        {
+            if ((uint)p.m_startBoneA >= SourceCount || (uint)p.m_endBoneA >= SourceCount ||
+                (uint)p.m_startBoneB >= TargetCount || (uint)p.m_endBoneB >= TargetCount)
+                throw new InvalidDataException("Invalid skeleton chain index.");
+            // BF2560 walks the destination parents, not a range of indices.
+            var path = new List<short>();
+            for (short i = p.m_endBoneB; i >= 0; i = target[i])
+            {
+                path.Add(i);
+                if (i == p.m_startBoneB) break;
+            }
+            if (path.Count < 2 || path[^1] != p.m_startBoneB)
+                throw new NotSupportedException("Expected a nonempty descendant chain on the destination rig.");
+            path.Reverse();
+            return new Chain(p.m_startBoneA, p.m_endBoneA, path.ToArray(),
+                Unpack(p.m_startAFromBTransform), Unpack(p.m_endAFromBTransform).Translation);
+        }).ToArray();
         unmapped = data.m_keepUnmappedLocal ? data.m_unmappedBones.ToArray() : [];
         if (pairs.Any(p => (uint)p.From >= SourceCount || (uint)p.To >= TargetCount) ||
             unmapped.Any(i => (uint)i >= TargetCount))
@@ -52,6 +70,36 @@ public sealed class RagdollMapper
     internal static Vector3 Cross(Vector3 a, Vector3 b) =>
         new(a.Y*b.Z - a.Z*b.Y, a.Z*b.X - a.X*b.Z, a.X*b.Y - a.Y*b.X);
 
+    internal static float Dot(Vector3 a, Vector3 b) => (a.X * b.X + a.Y * b.Y) + a.Z * b.Z;
+
+    // 25781 with its near-opposition branch and 57105 perpendicular fallback.
+    internal static Quaternion Align(Vector3 from, Vector3 to)
+    {
+        float dot = Dot(from, to);
+        if (dot > .99999f) return Quaternion.Identity;
+        if (dot < -.99999f) return Perpendicular(from);
+        var cross = Cross(from, to);
+        float half = .5f * dot + .5f;
+        float inv = ReciprocalRoot(half);
+        float scale = inv * .5f;
+        if (dot < -.999f)
+        {
+            float square = Dot(cross, cross);
+            float sine = half - dot;
+            scale = square == 0 ? 0 : ReciprocalRoot(sine) * sine * ReciprocalRoot(square);
+        }
+        return new(cross * scale, inv * half);
+    }
+
+    internal static Quaternion Perpendicular(Vector3 from)
+    {
+        var a = Cross(from, Vector3.One);
+        var b = Cross(from, Vector3.UnitX);
+        var axis = Dot(a, a) < Dot(b, b) ? b : a;
+        float square = Dot(axis, axis);
+        return square == 0 ? default : new(axis * ReciprocalRoot(square), 0);
+    }
+
     // Unicorn's RSQRT seed followed by Havok's single Newton refinement.
     internal static float ReciprocalRoot(float length)
     {
@@ -62,7 +110,7 @@ public sealed class RagdollMapper
     internal static Vector3 Rotate(Vector3 v, Quaternion q)
     {
         var u = new Vector3(q.X, q.Y, q.Z);
-        float dot = u.X*v.X + u.Y*v.Y + u.Z*v.Z;
+        float dot = Dot(u, v);
         var half = Cross(u, v) * q.W + ((q.W*q.W - .5f) * v + dot * u);
         return half + half;
     }
@@ -71,7 +119,7 @@ public sealed class RagdollMapper
     {
         var u = new Vector3(a.X, a.Y, a.Z);
         var v = new Vector3(b.X, b.Y, b.Z);
-        return new(Cross(u, v) + v * a.W + u * b.W, a.W*b.W - (u.X*v.X + u.Y*v.Y + u.Z*v.Z));
+        return new(Cross(u, v) + v * a.W + u * b.W, a.W*b.W - Dot(u, v));
     }
 
     // BF17B0 and BECBB9 multiply scales but don't scale translations.
@@ -114,12 +162,42 @@ public sealed class RagdollMapper
         return Map(local);
     }
 
+    private void MapChain(Chain chain, BoneTransform[] input, BoneTransform[] result)
+    {
+        static Vector3 Direction(Vector3 v)
+        {
+            float square = Dot(v, v);
+            if (!(square > 0 && float.IsFinite(square)))
+                throw new NotSupportedException("Degenerate skeleton chain direction.");
+            return v * ReciprocalRoot(square);
+        }
+        var path = chain.Path;
+        var start = Compose(input[chain.From], chain.StartOffset);
+        var end = input[chain.End];
+        // BECF70 folds the endpoint back through scaled reference transforms.
+        // BED0D5 adds the start before subtracting it, even at large coordinates.
+        var point = reference[path[^1]].Translation;
+        for (int i = path.Length - 2; i > 0; i--)
+        {
+            var link = reference[path[i]];
+            point = Rotate(link.Scale * point, link.Rotation) + link.Translation;
+        }
+        var current = Rotate(start.Scale * point, start.Rotation) + start.Translation;
+        var desired = Rotate(chain.EndOffset, end.Rotation) + end.Translation;
+        var turn = Align(Direction(current - start.Translation), Direction(desired - start.Translation));
+        result[path[0]] = start with { Rotation = Multiply(turn, start.Rotation) };
+        // BED1AE rebuilds only interior links. The end retains its previous mapping.
+        for (int i = 1; i < path.Length - 1; i++)
+            result[path[i]] = Compose(result[path[i-1]], reference[path[i]]);
+    }
+
     public BoneTransform[] Map(ReadOnlySpan<BoneTransform> local)
     {
         var input = SourceModel(local);
         var result = Model(target, reference);
         // File order: repeated destinations occur in shipped mappers.
         foreach (var (from, to, offset) in pairs) result[to] = Compose(input[from], offset);
+        foreach (var chain in chains) MapChain(chain, input, result);
         foreach (int i in unmapped)
             result[i] = target[i] < 0 ? reference[i] : Compose(result[target[i]], reference[i]);
         // BF2340 replaces locked translations only, parent first.

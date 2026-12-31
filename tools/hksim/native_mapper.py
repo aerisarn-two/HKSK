@@ -6,10 +6,10 @@ from native_machine import STUB, graph_nodes
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, Tracks, transform
 
 
-def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, activation=None, schedule=None):
+def sample(native, parents, pose, target, reference, locks, pairs, missing, keep, chains=(), activation=None, schedule=None):
     n, m = len(parents), len(target)
     assert 0 < n == len(pose) <= 100 and 0 < m == len(reference) == len(locks) <= 100
-    assert len(pairs) <= 128 and len(missing) <= m
+    assert len(pairs) <= 128 and len(missing) <= m and len(chains) <= 32
     tracks = Tracks(native, [IDENTITY])
     put = tracks.put
     local, model, ref, out = 0x139000, 0x13b000, 0x13d000, 0x13e400
@@ -20,6 +20,7 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
             put(start+i*48, "12f", *t)
         native.call(0xbf1250, len(indices), data, start, end)
     put(NODE+24, "QQI", NODE+1024, 0x136000, len(pairs))
+    put(NODE+48, "QI", 0x138100, len(chains))
     put(NODE+64, "QI", 0x138000, len(missing))
     put(NODE+128, "B", keep)
     put(NODE+1024+24, "QIIQI", NODE+512, m, m, NODE+2048, m)
@@ -27,6 +28,8 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         put(NODE+2048+16*i+8, "B", lock)
     for i, (a, b, offset) in enumerate(pairs):
         put(0x136000+64*i, "hh12x12f", a, b, *offset)
+    for i, (a, b, c, d, start, end) in enumerate(chains):
+        put(0x138100+112*i, "4h8x24f", a, b, c, d, *start, *end)
     if missing:
         put(0x138000, f"{len(missing)}h", *missing)
     put(native.stack+40, "I", 2)
@@ -36,7 +39,7 @@ def sample(native, parents, pose, target, reference, locks, pairs, missing, keep
         return list(struct.iter_unpack("<12f", native.u.mem_read(address, count*48)))
 
     result = dict(parents=parents, pose=pose, target=target, reference=reference, locks=locks,
-                  pairs=pairs, missing=missing, keep=bool(keep), model=read(model, n), result=read(out, m))
+                  pairs=pairs, chains=chains, missing=missing, keep=bool(keep), model=read(model, n), result=read(out, m))
     if activation is not None:
         # Move the mapper to a separate arena before rebuilding the graph
         # fixture. Keep pointer targets (indices, locks and pairs) outside
@@ -156,14 +159,17 @@ def unpack(data):
         return parents, pose, locks
 
     for p, tag in objects.items():
-        if tag != "hkaSkeletonMapper" or array(p+48)[1]:
+        if tag != "hkaSkeletonMapper":
             continue
         parents, pose, _ = rig(links[p+16])
         target, ref, locks = rig(links[p+24])
         start, count = array(p+32)
         pairs = [(*read(q, "hh"), read(q+16, "12f")) for q in range(start, start+count*64, 64)]
+        start, count = array(p+48)
+        chains = [(*read(q, "4h"), read(q+16, "12f"), read(q+64, "12f"))
+                  for q in range(start, start+count*112, 112)]
         start, count = array(p+64)
-        yield parents, pose, target, ref, locks, pairs, read(start, f"{count}h"), read(p+128, "B")[0]
+        yield parents, pose, target, ref, locks, pairs, read(start, f"{count}h"), read(p+128, "B")[0], chains
 
 
 def vectors(native, archive):
@@ -181,10 +187,23 @@ def vectors(native, archive):
                 (0, 0, 1, 0, 1, .25, 0, 4, 1), (.6, 0, .8, 0, .75, .375, 0, 4, 1),
                 (0, 0, 0, 0, 1, .5, 0, 4, 1), (0, 0, 1, 0, 0, 0, 0, 4, 4)], synthetic=True))
             yield item
+    # Non-contiguous links, branching side bones and a shared end/start.
+    # Deliberately leave some end slots in the reference pose.
+    for i in range(48):
+        chains = [(1, 5, 1, (2, 4, 5)[i % 3], transform(i*.13, .15*i), transform(.3, -.7, 0))]
+        if i % 3 == 1:
+            chains.append((5, 3, 4, 5, transform(.7, -.1, 1), IDENTITY))
+        yield sample(native, parents, pose, target, ref, [(i >> (j % 4)) & 1 for j in range(7)],
+                     pairs, [3, 6], i % 2, chains)
+    for y in (1, -1):
+        for x in (0, .002, .01, .1):
+            yield sample(native, [-1, 0], [IDENTITY, [x, y, 0, *IDENTITY[3:]]], [-1, 0, 1],
+                         [IDENTITY, transform(0, 0), transform(0, 0)], [0]*3, [], [], 0,
+                         [(0, 1, 0, 2, IDENTITY, IDENTITY)])
     if archive:
         from reference_audit import members, payload
         settings = settings_by_folder(archive)
-        count = 0
+        count = with_chains = 0
         with archive.open("rb") as stream:
             for path, entry in list(members(stream)):
                 if not path.endswith(".hkx"):
@@ -194,12 +213,14 @@ def vectors(native, archive):
                     continue
                 for args in unpack(data):
                     count += 1
+                    with_chains += bool(args[8])
                     test = None
                     if len(args[0]) > len(args[2]) >= 3:
                         test = (count % 2, [args[1], list(reversed(args[1]))], [0, 1, 2])
                     item = sample(native, *args, activation=test)
                     if test:
                         folder = path.rsplit("/", 2)[0]
-                        item["getUp"] = list(cases(native, args, settings[folder]))
+                        # The dragon has chain mappings but no saved get-up modifier.
+                        item["getUp"] = list(cases(native, args, [] if folder == "meshes/actors/dragon" else settings[folder]))
                     yield item
-        assert count == 92
+        assert (count, with_chains) == (96, 4)

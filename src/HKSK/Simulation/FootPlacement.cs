@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
@@ -10,9 +11,6 @@ public readonly record struct FootSupport(Vector3 Position, Vector3 Normal);
 /// <summary>AE 56978: resolve a foot's two world-space probes against a supplied scene.</summary>
 public static class FootPlacement
 {
-    // A9EE32–A9EE44 adds X and Y before Z, ignoring the fourth lane.
-    internal static float Dot(Vector3 a, Vector3 b) => (a.X * b.X + a.Y * b.Y) + a.Z * b.Z;
-
     public static FootSupport? Cast(Vector3 primary, Vector3 secondary, Vector3 up,
         float above, float below, uint? filter, Func<FootRay, FootRayHit?> cast)
     {

@@ -598,7 +598,7 @@ bone-to-body permutation. Supply the three world XYZ positions in one
 coordinate system and the pelvis linear velocity in physics units.
 The loader uses the character's model up and selects the forward mapper
 by the ragdoll instance's skeleton and animation bone names. This path
-requires unit character scale, simple mappings and unbound direct clip
+requires unit character scale, simple or chain mappings and unbound direct clip
 children with zero starts and no embedded motion. It replays externally
 supplied bodies; it does not integrate physics or apply controller events.
 Read `blender.nodes[].match` or `machine.matches` for the current clip,
@@ -727,21 +727,26 @@ zero-start clip, in the destination skeleton's model space. Build the mapper
 with the animation-to-ragdoll `hkaSkeletonMapperData`. `Map(local)` instead
 takes an already generated local pose. `BF1250` accumulates rotations and
 translations without scaling child offsets. `BECAA0` applies simple mappings
-in file order, rebuilds unmapped locals when requested, then `BF2340`
+in file order, solves chains, rebuilds unmapped locals when requested, then `BF2340`
 replaces locked translations using the mapped parent and reference offset.
-Chain mappings are rejected.
+`BF2560` follows the destination parent path. `BECF70` applies local
+scales when calculating the reference endpoint direction. `BED11A`
+aims the mapped start toward the source endpoint plus its rotated
+offset, and `BED1AE` rebuilds the interior links without scaling their
+translations. The endpoint keeps its prior mapping. Both directions
+must have nonzero length and the destination end must descend from the start.
 
-`native_mapper.py` compares both directions of all 92 chain-free mappers
-in `Skyrim - Animations.bsa` and six synthetic controls. The 3,705 source
-and 3,711 target transforms agree exactly. It also executes `B04330` from
+`native_mapper.py` compares all 96 mappers in `Skyrim - Animations.bsa`,
+including both directions for dragon and vampire brute, and 62 synthetic
+controls. The 4,218 source and 4,280 target transforms agree exactly.
+It also executes `B04330` from
 entry through return with no prebuilt utility, including temporary graph
 creation, activation, real clip generation with reversed track bindings,
-deactivation, disposal, mapping and candidate insertion. Across 52 activations
-the 1,984 mapped transforms and 104 keys match exactly. The clips contain
-two synthetic frames, using stock skeleton data for 46 of the activations.
+deactivation, disposal, mapping and candidate insertion. Across 54 activations
+the 2,102 mapped transforms and 108 keys match exactly. The clips contain
+two synthetic frames, using stock skeleton data for 48 of the activations.
 The output pass `ACDD80` normalizes the rotations **again** after clip
-sampling, even at time zero. Dragon and vampire brute use chains and are
-outside this comparison.
+sampling, even at time zero.
 
 #### Manual selectors
 
@@ -869,7 +874,7 @@ also require Python `lz4`. No game code is shipped.
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
 | 59528 → 59286/93/94 | [Control blenders](native_ragdoll.py): 363 four-level chains and 180 three-level chains with one live target track, 1,992 outputs. Exact agreement on 11,952 drive fractions, 9,960 presence decisions, 94,095 drive fields, 1,992 foot fractions and 21,744 gains. Includes zero weights, masked children, partial track 11, equal and differing palettes, and non-unit weight sums. |
 | 58510 → 65198 | [Machine arm generation](native_shared_drives.py): 72 schedules, 1,512 steps, 3,672 ordered wrapper outputs, 2,484 foot writes, 1,512 final foot fractions and 14,256 final gains exact. Includes arm retirement and reactivation, nested fades, shared drive writers and an outer override. |
-| 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
+| 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 51 stock modifier/skeleton pairings. 1,650 exact timing snapshots and 136 exact initial transforms. Peak output quaternion error 6.83e−8. Includes chain mapping, driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
 | 59713 → 59319 | [Sibling gates](native_modifiers.py): 112 schedules, 2,016 exact steps, 9,388 deliveries, 1,152 timer updates and 2,206 BOOL writes. Includes an outer gate, simultaneous switches, timer events, cuts, fades and synchronized entry. |
 | 59252 `AE7B20` → 59279 `AEB420`, 59254 `AE85B0` | 2,934 clip activations after initialization and 2,934 deactivations. Actual layer additions and removals compared in order, including repeated cuts and capacity evictions within one step. |

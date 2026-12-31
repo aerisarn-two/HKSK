@@ -35,7 +35,31 @@ public sealed class RagdollMapperTests
         ]);
         Assert.Equal([-3f, -6f, -10f], result.Select(t => t.Translation.X));
         Assert.All(result, t => Assert.Equal(new Vector3(3), t.Scale));
-        data.m_chainMappings = [new()];
+    }
+
+    [Fact]
+    public void ChainAimsInteriorLinksWithoutOverwritingTheMappedEndOrSideBranch()
+    {
+        static Matrix4x4 Qs(float x) => new(x, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0);
+        var data = new hkaSkeletonMapperData
+        {
+            m_skeletonA = new() { m_parentIndices = [-1, 0] },
+            m_skeletonB = new()
+            {
+                m_parentIndices = [-1, 0, 0, 2],
+                m_bones = [new(), new(), new(), new()],
+                m_referencePose = [Qs(0), Qs(7), Qs(2), Qs(3)]
+            },
+            m_simpleMappings = [new() { m_boneA = 1, m_boneB = 3, m_aFromBTransform = Qs(4) }],
+            m_chainMappings = [new() { m_startBoneA = 0, m_endBoneA = 1, m_startBoneB = 0, m_endBoneB = 3,
+                m_startAFromBTransform = Qs(0), m_endAFromBTransform = Qs(0) }]
+        };
+        var result = new RagdollMapper(data).Map([BoneTransform.Identity,
+            BoneTransform.Identity with { Translation = new(0, 9, 0) }]);
+        Assert.Equal(new Vector3(7, 0, 0), result[1].Translation);
+        Assert.True(Vector3.Distance(new(0, 2, 0), result[2].Translation) < 1e-6f);
+        Assert.Equal(new Vector3(4, 9, 0), result[3].Translation);
+        data.m_chainMappings[0].m_startBoneB = 1;
         Assert.Throws<NotSupportedException>(() => new RagdollMapper(data));
     }
 }

@@ -2257,6 +2257,13 @@ internal static class NativeComparison
                 },
                 m_keepUnmappedLocal = row.GetProperty("keep").GetBoolean(),
                 m_unmappedBones = row.GetProperty("missing").Deserialize<short[]>()!,
+                m_chainMappings = row.GetProperty("chains").EnumerateArray().Select(c =>
+                    new hkaSkeletonMapperDataChainMapping
+                    {
+                        m_startBoneA = c[0].GetInt16(), m_endBoneA = c[1].GetInt16(),
+                        m_startBoneB = c[2].GetInt16(), m_endBoneB = c[3].GetInt16(),
+                        m_startAFromBTransform = Pack(c[4]), m_endAFromBTransform = Pack(c[5])
+                    }).ToList(),
                 m_simpleMappings = row.GetProperty("pairs").EnumerateArray().Select(p =>
                     new hkaSkeletonMapperDataSimpleMapping
                     {

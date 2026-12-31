@@ -2,7 +2,6 @@ using System.Numerics;
 using HKFBX.Model;
 using HKX2;
 using static HKSK.Simulation.RagdollMapper;
-using static HKSK.Simulation.FootPlacement;
 
 namespace HKSK.Simulation;
 
@@ -203,7 +202,7 @@ public sealed class FootIk
         from *= ReciprocalRoot(Dot(from, from));
         var diff = Vector3.Abs(from - up);
         if (diff.X <= .001f && diff.Y <= .001f && diff.Z <= .001f) return null;
-        var rotation = FootPlant.Align(from, up);
+        var rotation = Align(from, up);
         var axis = new Vector3(rotation.X, rotation.Y, rotation.Z);
         float length = Dot(axis, axis);
         if (MathF.Sqrt(length) <= 1.1920929e-7f) return null;

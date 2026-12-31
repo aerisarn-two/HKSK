@@ -134,35 +134,4 @@ public sealed class FootPlant(FootSetup setup)
         var rotation = MotionClip.Unit(animated.Rotation * (1 - weight) + Multiply(tilt, animated.Rotation) * weight);
         return new(target, rotation, weight, normal, error, hit, locked);
     }
-
-    // 25781 with its near-opposition branch and 57105 perpendicular fallback.
-    internal static Quaternion Align(Vector3 from, Vector3 to)
-    {
-        float dot = Dot(from, to);
-        if (dot > .99999f) return Quaternion.Identity;
-        if (dot < -.99999f)
-        {
-            return Perpendicular(from);
-        }
-        var cross = Cross(from, to);
-        float half = .5f * dot + .5f;
-        float inv = ReciprocalRoot(half);
-        float scale = inv * .5f;
-        if (dot < -.999f)
-        {
-            float square = Dot(cross, cross);
-            float sine = half - dot;
-            scale = square == 0 ? 0 : ReciprocalRoot(sine) * sine * ReciprocalRoot(square);
-        }
-        return new(cross * scale, inv * half);
-    }
-
-    internal static Quaternion Perpendicular(Vector3 from)
-    {
-        var a = Cross(from, Vector3.One);
-        var b = Cross(from, Vector3.UnitX);
-        var axis = Dot(a, a) < Dot(b, b) ? b : a;
-        float square = Dot(axis, axis);
-        return square == 0 ? default : new(axis * ReciprocalRoot(square), 0);
-    }
 }
