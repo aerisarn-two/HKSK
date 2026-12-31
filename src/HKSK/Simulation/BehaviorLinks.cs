@@ -72,7 +72,14 @@ public sealed class BehaviorLinks
 
 /// <summary>One event in the replay namespace. Null means no payload; an
 /// empty string is a present hkbStringEventPayload.</summary>
-public readonly record struct GraphEvent(int EventId, string? Payload = null);
+public readonly record struct GraphEvent(int EventId, string? Payload = null)
+{
+    // AF0470 compares the payload object, not its text. This metadata is
+    // private to the pump; public event comparisons still use value semantics.
+    internal object? PayloadSource { get; init; }
+    public bool Equals(GraphEvent other) => EventId == other.EventId && Payload == other.Payload;
+    public override int GetHashCode() => HashCode.Combine(EventId, Payload);
+}
 
 // ACFC70 translates separately for every active record; a missing name skips
 // that record, not its descendants. Outgoing notifications use the reverse map.
@@ -91,6 +98,7 @@ internal readonly record struct GraphEvents(Queue<GraphEvent> Queue, BehaviorLin
 
     public void Notify(hkbEventBase e)
     {
-        if (e.m_id != -1) Enqueue(e.m_id, Payload(e));
+        if (e.m_id != -1)
+            Queue.Enqueue(new(Scope == null ? e.m_id : Scope.Global[e.m_id], Payload(e)) { PayloadSource = e.m_payload });
     }
 }

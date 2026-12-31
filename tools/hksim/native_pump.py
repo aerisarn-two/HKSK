@@ -6,7 +6,7 @@ from native_machine import graph_steps, SM, QUEUE
 from native_tracks import Tracks, IDENTITY, CHARACTER, transform
 
 
-def schedule(native, distance, dt, trigger, cycle, forced):
+def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1850000
     u.mem_map(arena, 0x9000)
@@ -50,7 +50,8 @@ def schedule(native, distance, dt, trigger, cycle, forced):
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+r, end=base+r) for r in
              (0xacd4b0, 0xaf2940, 0xae8210, 0xacbc60, 0xbccf69, 0xbd72c0, 0xbd9090, 0xbda400)]
     try:
-        graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4)
+        graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
+                    payloads=manager["payloads"] if manager else None)
         if cycle:
             for i in range(4):
                 put(0x139000+(i+1)*0x500+80, "i", 20+i)
@@ -83,6 +84,10 @@ def schedule(native, distance, dt, trigger, cycle, forced):
         for out in (first, second):
             tracks.output(out, [IDENTITY]*3)
         native.call(0xbcd150, wrapper)
+        if manager:
+            from native_manager import run
+            yield from run(native, arena, frame, dt, manager, passes, steps, events, updates)
+            return
         for step in range(40):
             passes.clear()
             steps.clear()

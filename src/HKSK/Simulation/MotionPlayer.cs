@@ -128,6 +128,7 @@ public readonly record struct ClockSample(string Clip, double Local, double Weig
 public readonly record struct Crossing(string Clip, string Event, double Local, bool Suppressed = false)
 {
     public string? Payload { get; init; }
+    internal object? PayloadSource { get; init; }
 }
 public readonly record struct PlayingClip(string Clip, float PoseWeight, PlayingMotion Motion);
 public readonly record struct ActiveEffect(int? TargetState, bool Done, bool LinkedToPrevious = true);

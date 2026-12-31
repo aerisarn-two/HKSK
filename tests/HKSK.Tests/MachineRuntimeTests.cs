@@ -28,6 +28,34 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void ManagerExportsTheSelectedQueueByPayloadIdentityToEverySubscriber()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        GraphBinding Bind(string name)
+        {
+            var root = Machine();
+            var shared = new hkbStringEventPayload { m_data = "Left" };
+            root.m_states[0].m_enterNotifyEvents = new() { m_events = [
+                new() { m_id = 0, m_payload = shared }, new() { m_id = 0 },
+                new() { m_id = 0, m_payload = shared }, new() { m_id = 0 },
+                new() { m_id = 0, m_payload = new hkbStringEventPayload { m_data = "Left" } },
+                new() { m_id = 1 }
+            ] };
+            return new(new(root, Variables.Empty, _ => new(name, rig, new() { Duration = 1,
+                TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse), [name]);
+        }
+        GraphManager manager = new(Bind("A"), Bind("B"));
+        GraphInput input = new(new(.03125f, null, 0));
+        var result = manager.Step(1, input, input);
+        Assert.Equal([0, 0, 0, 1], result.Updates[0]!.After.Select(e => e.EventId));
+        Assert.Equal([0, 0, 0, 1, 1, 1], result.Deliveries.Select(e => e.Recipient));
+        Assert.All(result.Deliveries, e => Assert.Equal("B", e.Name));
+        Assert.Equal(["Left", "", "Left", "Left", "", "Left"], result.Deliveries.Select(e => e.Payload));
+        Assert.Empty(manager.Step(0, input, input).Deliveries);
+    }
+
+    [Fact]
     public void WrapperUpdatesBeforeEntryEventsAndDropsOnlyTheSixthBatch()
     {
         var root = Machine();

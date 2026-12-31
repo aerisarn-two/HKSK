@@ -6,7 +6,8 @@ namespace HKSK.Simulation;
 public readonly record struct ClipTrigger(int EventId, float Time, bool Acyclic, bool Annotation)
 {
     public string? Payload { get; init; }
-    public Cue Cue(string name) => new(name, Time, Acyclic) { Payload = Payload };
+    internal object? PayloadSource { get; init; }
+    public Cue Cue(string name) => new(name, Time, Acyclic) { Payload = Payload, PayloadSource = PayloadSource };
 }
 
 /// <summary>AE 59252 activation, with annotations already resolved to graph event IDs.</summary>
@@ -34,7 +35,7 @@ public static class ClipTriggers
             float At(float end) => t.m_acyclic ? t.m_localTime :
                 Math.Clamp(t.m_relativeToEndOfClip ? t.m_localTime + end : t.m_localTime, 0, end);
             triggers.Add((new(t.m_event.m_id, At(duration), t.m_acyclic, false)
-                { Payload = GraphEvents.Payload(t.m_event) }, At(play)));
+                { Payload = GraphEvents.Payload(t.m_event), PayloadSource = t.m_event.m_payload }, At(play)));
         }
         // AE7D25 bypasses just the slot annotations. AE7E1C runs on
         // the fresh control before AEB420 installs the trim. An annotation

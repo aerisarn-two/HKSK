@@ -1,0 +1,163 @@
+"""BC0680 on two independent live graphs; observe TES animation sink calls."""
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_machine import QUEUE, SM, STUB
+from native_pump import schedule
+from native_tracks import transform
+
+
+def run(native, arena, frame, dt, config, passes, steps, events, updates):
+    u, base, put = native.u, native.base, native.movement.put
+    scratch = arena+0x10000
+    u.mem_map(scratch, 0x40000)
+    manager, array, storage, stub = (scratch+i for i in (0x30000, 0x30100, 0x30200, 0x30600))
+    wrappers = (arena, scratch)
+    shift = scratch+0x10000-0x131000
+    saved = [(base+r, bytes(u.mem_read(base+r, 8))) for r in (0x17c8440, 0x326fb78)]
+
+    def get(at, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    if config["shared"]:
+        # Two slots refer to the same payload object. State 0 already
+        # appended its entry notifications during machine construction.
+        for at in [0x137020+64*j for j in range(8)] + [QUEUE+64]:
+            put(at+(32 if at == QUEUE+64 else 24), "Q", get(at+8)[0])
+    # Relocate the aligned pointers of this synthetic machine and its
+    # freshly allocated control. The address hash uses the low seven bits.
+    heap = native.machine_scratch
+    blocks = ((arena, 0x9000, scratch), (0x131000, 0xf000, scratch+0x10000),
+              (heap, get(STUB+32)[0]-heap, scratch+0x20000))
+    for start, length, target in blocks:
+        block = u.mem_read(start, length)
+        for offset in range(0, length, 8):
+            value, = struct.unpack_from("<Q", block, offset)
+            for old, size, new in blocks:
+                if old <= value < old+size:
+                    struct.pack_into("<Q", block, offset, new+value-old)
+                    break
+        u.mem_write(target, bytes(block))
+
+    def string(at):
+        return bytes(u.mem_read(at, 32)).split(b"\0", 1)[0].decode("ascii")
+
+    def fixed(at, text):
+        put(at-16, "I", 0x7fff)
+        u.mem_write(at, text.encode("ascii")+b"\0")
+        return at
+
+    put(manager+0x40, "I4xQI", 2, array, 2)
+    put(array, "QQ", *wrappers)
+    u.mem_write(stub, b"\xc3")
+    u.mem_write(stub+16, b"\xb8\x01\x00\x00\x00\xc3")
+    u.mem_write(stub+32, b"\x31\xc0\xc3")
+    put(base+0x17c8440, "Q", stub+16)
+    if config["jobs"]:
+        jobs = scratch+0x37000
+        put(base+0x326fb78, "Q", jobs)
+        put(jobs+0x28, "QQ", jobs+128, jobs+256)
+        put(jobs+256, "Q", jobs+320)
+        put(jobs+320+24, "QQ", stub, stub)
+    put(frame+0x2d, "B", config["jobs"])
+    for i, w in enumerate(wrappers):
+        project, names, sink = w+0x5000, w+0x5400, w+0x5900
+        put(w+0x200, "Q", project)
+        put(w+0x210, "Q", w+0x5a00)
+        put(project+0xd0, "Q8xI", names, config["limits"][i])
+        for j in range(100):
+            put(names+8*j, "Q", fixed(scratch+0x32018+0x2000*i+64*j, f"G{i}_{j}"))
+        put(sink, "QQQ", sink+8, 0, stub+32)
+        put(sink+24, "Q", sink)
+        put(w+0x68, "Q8xI", sink+24, 1)
+    put(scratch+0x6a0, "f", 0)
+    # Leave the already activated first clip and its sorted triggers alone.
+    for j in range(1, 4):
+        put(0x13e840+256*j+shift, "f", .125)
+    trace, sent, jobs_seen = [], [], []
+
+    def observe(u, at, size, _):
+        r = at-base
+        rcx = u.reg_read(x.UC_X86_REG_RCX)
+        rdx = u.reg_read(x.UC_X86_REG_RDX)
+        if r == 0xce09f0:
+            assert u.reg_read(x.UC_X86_REG_R8) == 32
+            put(get(rdx+8)[0]+8, "QI", storage, 32)
+            u.reg_write(x.UC_X86_REG_RAX, 1)
+        elif r in (0xeb1100, 0xce11f0, 0xbf9330):
+            pass  # borrowed fixed strings and manager storage
+        elif r in (0xc41730, 0xacd1d0):
+            jobs_seen.append(r)
+            return
+        elif r == 0xeb0f90:
+            put(rcx, "Q", fixed(stub+128+64*len(strings), string(rdx)))
+            strings.append(string(rdx))
+            u.reg_write(x.UC_X86_REG_RAX, rcx)
+        elif at == stub+32:
+            i = wrappers.index(rcx-0x5900)
+            name, actor, payload = get(rdx, "QQQ")
+            assert actor == wrappers[i]+0x5a00
+            sent.append([i, string(name), string(payload)])
+            return
+        else:
+            i = wrappers.index(rcx)
+            trace.append([r, i])
+            if r == 0xbcedb0:
+                assert bool(u.reg_read(x.UC_X86_REG_R8)) == (i == selected)
+            return
+        u.reg_write(x.UC_X86_REG_RIP, stub)
+
+    hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=a, end=a) for a in
+             [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
+                                          0xbf9330, 0xc41730, 0xacd1d0,
+                                          0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
+    try:
+        for step in range(40):
+            strings = []
+            for seq in (passes, steps, events, updates, trace, sent, jobs_seen):
+                seq.clear()
+            selected = (config["first"]+step//7) % 3
+            mask = (step//4+config["mask"]) % 4
+            muted = (step//5)%4 if config["mute"] else 0
+            inputs = []
+            for i, w in enumerate(wrappers):
+                put(w+0x78, "I", (mask >> i) & 1)
+                put(w+0x243, "B", (muted >> i) & 1)
+                if step % 3 != 1:
+                    track = transform(.75*step+i, .11*step+.25*i, (step//4+i)%3)
+                    track[8:11] = [1]*3
+                    put(w+0x900, "12f", *track)
+                    inputs.append(get(w+0x900, "12f"))
+                else:
+                    inputs.append(None)
+            put(manager+0xb0, "I", selected)
+            put(frame, "f", dt)
+            native.call(0xbc0680, manager, frame, limit=600000)
+            assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
+                             for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
+            assert len(events) == 2 and len(steps) == len(updates)
+            assert jobs_seen == ([0xc41730, 0xacd1d0] if config["jobs"] else [0xacd1d0])*len(updates)
+            assert all(get(QUEUE+d+20, "I")[0] == 0 for d in (0, shift))
+            yield dict(selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
+                       states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
+                       inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
+                       updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        for at, data in saved:
+            u.mem_write(at, data)
+        u.mem_unmap(scratch, 0x40000)
+
+
+def managers(native):
+    for k in range(15):
+        values = ((None, None), ("", None), ("Left", "Left"), ("Left", "Right"), ("Left", "Left"))[k % 5]
+        payloads = [(20+i//4+10*((i//2)%2), values[i%2]) for i in range(16)] + [(99, "Changed")]
+        for mute in (False, True):
+            config = dict(payloads=payloads, first=k//5, mask=(k+3)%4, limits=[100, 30],
+                          shared=k%5 == 4, mute=mute, jobs=False)
+            rows = list(schedule(native, 900, .03125, .35, False, False, config))
+            queued = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
+            assert rows == queued
+            yield dict(**config, rows=rows)

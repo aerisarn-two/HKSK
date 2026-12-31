@@ -1,0 +1,81 @@
+using HKFBX.Model;
+
+namespace HKSK.Simulation;
+
+/// <summary>One persistent wrapper and the project's exported event names.</summary>
+public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> EventNames);
+
+/// <summary>Character overrides the absolute frame before update and publication.
+/// A null value retains the previous publication (initially identity).</summary>
+public readonly record struct GraphInput(GraphFrame Frame, BoneTransform? Character = null,
+    bool Subscribed = true, bool SuppressEvents = false);
+
+/// <summary>BCF360 uses the selected wrapper's strings but the recipient's
+/// actor and event source. Absent string payloads become empty strings.</summary>
+public readonly record struct AnimationDelivery(int Recipient, string Name, string Payload);
+
+public sealed record ManagerFrame(MachineFrame?[] Updates, AnimationDelivery[] Deliveries,
+    GraphPublication[] Publications);
+
+/// <summary>BC0680 with independent direct-clip machines, full bone counts,
+/// no external callbacks and synchronous completion of all generation work.</summary>
+public sealed class GraphManager
+{
+    private readonly GraphBinding[] graphs;
+    private readonly GraphCadence[] cadence;
+
+    public GraphManager(params GraphBinding[] graphs)
+    {
+        if (graphs.Length == 0 || graphs.Select(g => g.Player).Distinct().Count() != graphs.Length)
+            throw new ArgumentException("Expected independent active graph players.");
+        this.graphs = graphs.ToArray();
+        cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount)).ToArray();
+    }
+
+    /// <summary>A selected index outside the array collects no animation
+    /// events. Transform publication still runs for every wrapper.</summary>
+    public ManagerFrame Step(int selected, params GraphInput[] inputs)
+    {
+        if (inputs.Length != graphs.Length || inputs.Any(i => i.Frame.Delta != inputs[0].Frame.Delta))
+            throw new ArgumentException("Supply one input per wrapper with a common frame delta.");
+        var plans = new GraphCadence.Plan[graphs.Length];
+        var updates = new MachineFrame?[graphs.Length];
+        for (int i = 0; i < graphs.Length; i++)
+        {
+            var player = graphs[i].Player;
+            plans[i] = cadence[i].Schedule(inputs[i].Frame, player.DirectHorizon.Deadline());
+            if (plans[i].Count != player.BoneCount)
+                throw new NotSupportedException("Manager generation requires full bone counts.");
+        }
+        for (int i = 0; i < graphs.Length; i++)
+            if (plans[i].Update is float dt)
+                updates[i] = graphs[i].Player.StepWrapper(dt, inputs[i].SuppressEvents);
+
+        List<AnimationDelivery> deliveries = [];
+        if ((uint)selected < graphs.Length && updates[selected] is { } source)
+        {
+            var names = graphs[selected].EventNames;
+            for (int i = 0; i < graphs.Length; i++)
+                if (inputs[i].Subscribed)
+                    foreach (var e in source.After)
+                        if ((uint)e.EventId < names.Count)
+                            deliveries.Add(new(i, names[e.EventId], e.Payload ?? ""));
+        }
+
+        var publications = new GraphPublication[graphs.Length];
+        for (int i = 0; i < graphs.Length; i++)
+        {
+            var character = inputs[i].Character ?? cadence[i].Character;
+            GeneratorPose? generated = null;
+            if (updates[i] is { } update)
+            {
+                if (update.Pose.Extracted != BoneTransform.Identity)
+                    throw new NotSupportedException("Manager generation with embedded motion is not verified.");
+                var world = character with { Rotation = MotionClip.Unit(character.Rotation) };
+                generated = new(world, BoneTransform.Identity, update.Pose.Local);
+            }
+            publications[i] = cadence[i].Publish(plans[i], generated, character);
+        }
+        return new(updates, deliveries.ToArray(), publications);
+    }
+}

@@ -47,6 +47,15 @@ public sealed class GraphCadence
     /// The callback receives graph seconds, which may exceed frame time.</summary>
     public GraphPublication Step(GraphFrame frame, float deadline, Func<float, int, GeneratorPose> generate)
     {
+        var plan = Schedule(frame, deadline);
+        return Publish(plan, plan.Update is float dt ? generate(dt, plan.Count) : null, character);
+    }
+
+    internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, GeneratorPose? Previous);
+    internal BoneTransform Character => character;
+
+    internal Plan Schedule(GraphFrame frame, float deadline)
+    {
         if (!(frame.Delta > 0 && float.IsFinite(frame.Delta)) || !float.IsFinite(deadline) ||
             !(frame.Scale > 0 && float.IsFinite(frame.Scale)) || !(frame.Radius >= 0 && float.IsFinite(frame.Radius)) ||
             frame.BoneLimit is <= 0 or > ushort.MaxValue ||
@@ -59,7 +68,6 @@ public sealed class GraphCadence
         float low = firstLater ? times.Y : times.X;
         float? update = null;
         var previous = older;
-        var next = current;
         if (frame.Force || high < 0 || low == float.MinValue)
         {
             float prediction = Prediction(frame, deadline);
@@ -76,12 +84,18 @@ public sealed class GraphCadence
                 previous = high > 0 ? current : null;
                 if (high <= 0) times = new(0, float.MinValue);
             }
-            next = generate(update.Value, count);
-            if (next.Local.Length != count)
-                throw new InvalidDataException("Generated pose does not match the requested bone count.");
         }
+        return new(update, count, times, previous);
+    }
+
+    internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input)
+    {
+        var (update, count, times, previous) = plan;
+        if (update.HasValue != (generated != null) || generated != null && generated.Local.Length != count)
+            throw new InvalidDataException("Generated pose does not match the scheduled request.");
+        var next = generated ?? current;
         if (next == null) throw new InvalidOperationException("Missing graph output.");
-        var result = PosePublication.Publish(character, previous ?? next, next, times, count,
+        var result = PosePublication.Publish(input, previous ?? next, next, times, count,
             weights, olderEnabled: previous != null);
         older = previous;
         current = next;

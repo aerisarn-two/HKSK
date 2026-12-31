@@ -1665,6 +1665,39 @@ observer. It checks full persistent local poses, including untouched tails.
 It does not select the manager's graph, run queued jobs or pump external
 events through the caller.
 
+#### Manager selection and animation subscribers
+
+`GraphManager` runs independent `GraphBinding` instances in manager order.
+Bind each player to its own exported event table. Pass one `GraphInput`
+per wrapper with the same frame delta, its own eye offset and an optional
+absolute character frame. Omitting the frame carries the previous publication
+forward. `Updates[i]` is null on reuse; `Publications[i]` still contains
+the character pose and transform event. Keep returned pose arrays immutable.
+
+* `BC0680` updates all wrappers before sending animation events. Only the
+  selected index (`+B0`) collects exported events; an out-of-range index
+  collects none. At `BCD022` the selected project's name count filters the
+  export, **not** the machine's internal dispatch.
+* `BCF360` sends that list in order through **each subscribed wrapper**,
+  using the receiving wrapper's actor. `AnimationDelivery.Recipient` identifies
+  that wrapper. The game converts missing payloads to empty strings here.
+  `SuppressEvents` (`+243`) instead clears the internal queue before dispatch.
+* `AF0470` filters each batch by event ID and **payload object identity**.
+  Reusing a single payload drops the duplicate. Two distinct payloads
+  containing `"Left"` both survive, as do an empty string and a null
+  payload. The `ADAE70` replay retains its separate FIFO policy.
+* After delivery `BC0999` publishes all wrappers in order. With job byte
+  `+2D` set and both queue services available, `BCB53A` calls `C41730` →
+  `ACD1D0` for generation. This does not switch the graph update to `ADAE70`.
+
+[The manager fixture](native_manager.py) runs two live machines with
+independent controls and buffers. It supplies thread identity, storage,
+string interning, job synchronization and observing subscribers. It checks
+both generation routes against each other, including changing absolute
+frames, prediction reuse and different event-name tables. The API covers
+direct clip cuts, full poses and no embedded motion. It assumes no external
+channel writes, reentrant callbacks, deferred manager queue or scene IK.
+
 #### Fixed blenders
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
@@ -2497,6 +2530,7 @@ when `/tmp` is a RAM filesystem.
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
+| `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

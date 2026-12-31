@@ -8,8 +8,9 @@ namespace HKSK.Simulation;
 public readonly record struct Cue(string Name, double Time, bool Once = false)
 {
     public string? Payload { get; init; }
+    internal object? PayloadSource { get; init; }
     internal Crossing Crossing(string clip, bool suppressed = false) =>
-        new(clip, Name, Time, suppressed) { Payload = Payload };
+        new(clip, Name, Time, suppressed) { Payload = Payload, PayloadSource = PayloadSource };
 }
 
 /// <summary>Embedded motion only. The AnimationData visitor is independent of this policy.</summary>
@@ -140,7 +141,8 @@ public sealed class MotionClip
         // A two-clip PhaseMap still requires unambiguous interior markers.
         Points = PhaseMap.Validate(PlayDuration, points ?? [], leaf: true);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
-        Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
+        Cues = (cues ?? []).Select(c => c is { Payload: not null, PayloadSource: null }
+            ? c with { PayloadSource = new object() } : c).OrderBy(c => (float)c.Time).ToArray();
         double bound = Math.Max(Duration, EnforcedDuration);
         if (!(EnforcedDuration >= 0 && float.IsFinite(EnforcedDuration) &&
               float.IsFinite((float)rate) && start >= -CropStart && start <= bound) ||

@@ -139,6 +139,7 @@ public sealed class MachinePlayer
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
     public string InitialGenerator { get; }
+    internal int BoneCount => player.Rig.Count;
     public PoseFrame Snapshot() => player.Snapshot().Publish(player.Rig);
 
     /// <summary>BE03D0 input for a single direct, unbound clip.</summary>
@@ -196,7 +197,7 @@ public sealed class MachinePlayer
         {
             int id = links?.EventId(cue.Event) ?? eventIndex(cue.Event);
             if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
-            queue.Enqueue(new(id, cue.Payload));
+            queue.Enqueue(new(id, cue.Payload) { PayloadSource = cue.PayloadSource });
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
@@ -487,6 +488,21 @@ public sealed class MachinePlayer
         return attempts;
     }
 
+    // AF0470 retains the first occurrence of each (ID, payload pointer)
+    // in this pass only. Null is a key distinct from an empty string object.
+    private void FilterWrapperBatch()
+    {
+        if (queue.Count < 2) return;
+        Dictionary<int, HashSet<object?>> seen = [];
+        for (int i = queue.Count; i > 0; i--)
+        {
+            var item = queue.Dequeue();
+            if (!seen.TryGetValue(item.EventId, out var sources))
+                seen.Add(item.EventId, sources = new(ReferenceEqualityComparer.Instance));
+            if (sources.Add(item.PayloadSource)) queue.Enqueue(item);
+        }
+    }
+
     private DispatchResult[] DispatchBatch()
     {
         var batch = new DispatchResult[queue.Count];
@@ -577,19 +593,21 @@ public sealed class MachinePlayer
 
     /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
     /// current-pose generation. Direct clip states with cuts only; no
-    /// external event injection, linked graphs or output suppression.</summary>
-    public MachineFrame StepWrapper(float dt)
+    /// external event injection or linked graphs. Byte +243 clears the
+    /// queue immediately instead of running the wrapper pump.</summary>
+    public MachineFrame StepWrapper(float dt, bool suppressEvents = false)
     {
         if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0 ||
             states.Values.Any(s => s.m_generator is not hkbClipGenerator { m_variableBindingSet: null } ||
                 s.m_transitions?.m_transitions.Any(t => t.m_transition != null || t.m_flags != 0) == true))
             throw new NotSupportedException("Wrapper replay requires direct, unbound clip states with cuts.");
-        return StepCore(dt, [], null, true, null, default, null, true);
+        return StepCore(dt, [], null, true, null, default, null, true, suppressEvents);
     }
 
     private MachineFrame StepCore(float dt, IEnumerable<int> external, float? predictionOffset,
         bool generateModifiers, IReadOnlyList<RagdollContact>? contacts,
-        ReadOnlySpan<BoneTransform> characterPose, IReadOnlyList<LegFeedback>? footDriver, bool wrapper)
+        ReadOnlySpan<BoneTransform> characterPose, IReadOnlyList<LegFeedback>? footDriver, bool wrapper,
+        bool suppressEvents = false)
     {
         if (!float.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
@@ -655,7 +673,11 @@ public sealed class MachinePlayer
             // BCCF26 tests the limit before each drain. Notifications
             // appended during pass five are cleared at BCCF69.
             List<DispatchResult[]> batches = [];
-            while (queue.Count != 0 && batches.Count < 5) batches.Add(DispatchBatch());
+            while (!suppressEvents && queue.Count != 0 && batches.Count < 5)
+            {
+                FilterWrapperBatch();
+                batches.Add(DispatchBatch());
+            }
             passes = batches.ToArray();
             after = batches.SelectMany(batch => batch).ToArray();
             discarded = queue.ToArray();
