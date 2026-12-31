@@ -73,6 +73,7 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
 
 class Probe:
     collect = True
+    competing = False
 
     def __init__(self, native, modifier, deep):
         self.native = native
