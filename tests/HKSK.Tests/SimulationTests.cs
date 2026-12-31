@@ -1215,6 +1215,28 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ActorForceIsConsumedBeforeAZeroBoneFramePublishesOnlyMotion()
+    {
+        var id = BoneTransform.Identity;
+        GraphCadence graph = new(id, 3);
+        GraphFrame scene = new(.03125f, null, 2, RootOffset: new(0, 0, 2));
+        ActorUpdateInput data = new((1 << 8) | (1 << 17), false, 0, false, true, true, false,
+            null, false, false, true, true);
+        var first = ActorUpdate.Prepare(default, 0, data);
+        var next = ActorUpdate.Prepare(default, 0, data with { Flags = first.NextFlags });
+        Assert.True(next.Enabled);
+        var start = graph.Step(first.Apply(scene), float.MaxValue, (_, _) => new(id, id, [id, id, id]));
+        Assert.Equal(3, start.Requested);
+        var moved = id with { Translation = Vector3.UnitX };
+        var hidden = graph.Step(next.Apply(scene), float.MaxValue, (_, _) => new(moved, moved, []));
+        Assert.Empty(hidden.Output.Pose.Local);
+        Assert.Equal(Vector3.UnitX, hidden.Output.World.Event.Translation);
+        var outside = graph.Step(next.Apply(scene with { RootOffset = new(0, 0, 2.01f) }),
+            float.MaxValue, (_, _) => new(moved, id, [id]));
+        Assert.Single(outside.Output.Pose.Local);
+    }
+
+    [Fact]
     public void GraphCadenceCanPublishMotionWithoutCallingTheGenerator()
     {
         var id = BoneTransform.Identity;

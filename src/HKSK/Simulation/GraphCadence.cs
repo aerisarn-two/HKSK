@@ -10,10 +10,12 @@ public readonly record struct BoneLod(float DistanceSquared, int Count);
 
 /// <summary>BCEDB0 input for an active graph with a scene root. Supply the
 /// root's world translation minus the optional eye position and its bound
-/// radius. The three switches are update bytes +2A/+2B/+2C.</summary>
+/// radius. The three switches are update bytes +2A/+2B/+2C. RootOffset
+/// is the first mapped bone's world position minus the scene bound center,
+/// or null if the mapping is absent.</summary>
 public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float Radius, float Scale = 1,
     int BoneLimit = ushort.MaxValue, bool Force = false, bool AllowPrediction = true,
-    bool UseDistance = true, bool PredictionDisabled = false);
+    bool UseDistance = true, bool PredictionDisabled = false, Vector3? RootOffset = null);
 
 /// <summary>Null Update means reuse; zero means generate with zero elapsed time.</summary>
 public sealed record GraphPublication(float? Update, int Requested, int Buffer, Vector2 Offsets,
@@ -63,7 +65,8 @@ public sealed class GraphCadence
     {
         if (!(frame.Delta > 0 && float.IsFinite(frame.Delta)) || !float.IsFinite(deadline) ||
             !(frame.Scale > 0 && float.IsFinite(frame.Scale)) || !(frame.Radius >= 0 && float.IsFinite(frame.Radius)) ||
-            frame.BoneLimit is <= 0 or > ushort.MaxValue ||
+            frame.BoneLimit is < 0 or > ushort.MaxValue ||
+            frame.RootOffset is { } root && !float.IsFinite(Dot(root, root)) ||
             frame.EyeOffset is { } eye && !float.IsFinite(Dot(eye, eye)))
             throw new ArgumentException("Invalid animation update data.");
         int count = Request(frame);
@@ -117,7 +120,14 @@ public sealed class GraphCadence
     {
         if (frame.Force) return bones;
         int limit = Math.Min(bones, frame.BoneLimit);
-        if (!frame.UseDistance) return limit;
+        if (!frame.UseDistance)
+        {
+            // BCC3DA compares the mapped world translation with the scene
+            // bound, not the eye. A missing slot or exact contact keeps zero.
+            if (limit == 0 && frame.RootOffset is { } root && Dot(root, root) > frame.Radius * frame.Radius)
+                return 1;
+            return limit;
+        }
         int result = bones;
         if (frame.EyeOffset is not { } eye) return result;
         float inverse = 1 / frame.Scale;

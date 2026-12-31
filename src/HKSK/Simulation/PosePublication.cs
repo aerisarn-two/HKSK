@@ -47,7 +47,7 @@ public sealed record PosePublication(GeneratorPose Pose, WorldPublication World,
 
     private static void Validate(GeneratorPose pose)
     {
-        if (pose.Additive || pose.Valid != null || pose.Local.Length is 0 or > short.MaxValue ||
+        if (pose.Additive || pose.Valid != null || pose.Local.Length > short.MaxValue ||
             pose.World.Scale != Vector3.One)
             throw new NotSupportedException("Expected dense normal outputs with a unit-scale world frame.");
     }

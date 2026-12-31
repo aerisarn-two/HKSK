@@ -4023,7 +4023,9 @@ internal static class NativeComparison
     private static GraphInput ManagerInput(JsonElement row, int i, bool force = false)
     {
         var world = row.GetProperty("inputs")[i];
-        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force),
+        bool zero = row.TryGetProperty("counts", out _);
+        return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force,
+                BoneLimit: zero ? 0 : ushort.MaxValue, UseDistance: !zero || row.GetProperty("distance").GetBoolean()),
             world.ValueKind == JsonValueKind.Null ? null : Read(world),
             (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
             row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
@@ -4141,6 +4143,7 @@ internal static class NativeComparison
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
                 new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))).ToArray();
             GraphManager manager = new(bindings);
+            var locals = new BoneTransform[bindings.Length];
             void Pending(JsonElement source) => CheckPending(bindings, source, index);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
@@ -4189,9 +4192,12 @@ internal static class NativeComparison
                         Root(buffered.World, 0);
                         Root(buffered.Extracted, 1);
                     }
+                    if (row.TryGetProperty("counts", out var counts))
+                        check("BCC855 published locals", p.Pose.Local.Length, counts[i].GetInt32(), 0);
+                    if (p.Pose.Local.Length != 0) locals[i] = p.Pose.Local[0];
                     if (bindings[i].Player.Runtime.Current.m_stateId != row.GetProperty("states")[i].GetInt32() ||
-                        p.Pose.Local[0] != Read(row.GetProperty("poses")[i]) || p.World.Character != Read(row.GetProperty("worlds")[i]))
-                        throw new InvalidDataException($"Manager pose {index}:{i}: {p.Pose.Local[0]}, {p.World.Character} vs {row}.");
+                        locals[i] != Read(row.GetProperty("poses")[i]) || p.World.Character != Read(row.GetProperty("worlds")[i]))
+                        throw new InvalidDataException($"Manager pose {index}:{i}: {locals[i]}, {p.World.Character} vs {row}.");
                     var d = p.World.Event;
                     float[] delta = [d.M11, d.M21, d.M31, d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43];
                     for (int j = 0; j < delta.Length; j++) check(embedded ? "BC0999 embedded" : "BC0999 transform",
@@ -4302,7 +4308,9 @@ internal static class NativeComparison
             float Get(string key) => row.GetProperty(key).GetSingle();
             var eye = row.GetProperty("position").Deserialize<float[]>();
             GraphFrame frame = new(Get("dt"), eye == null ? null : new Vector3(eye), Get("radius"), Get("scale"),
-                row.GetProperty("limit").GetInt32(), Flag("force"), Flag("allow"), Flag("distance"), Flag("disabled"));
+                row.GetProperty("limit").GetInt32(), Flag("force"), Flag("allow"), Flag("distance"), Flag("disabled"),
+                row.TryGetProperty("root", out var root) && root.ValueKind == JsonValueKind.Array
+                    ? new Vector3(root.Deserialize<float[]>()!) : null);
             int calls = 0;
             var p = graph!.Step(frame, ClipHorizon.Earliest(row.GetProperty("controls").EnumerateArray().Select(Horizon)),
                 (dt, count) =>
@@ -6345,10 +6353,12 @@ internal static class NativeComparison
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
+        CadenceCases(data.GetProperty("zeroCadence"), Check);
         SceneCases(data.GetProperty("sceneBones"), Check);
         PumpCases(data.GetProperty("pump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
+        ManagerCases(data.GetProperty("zeroManager"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
         ManagerCases(data.GetProperty("actionGraphs"), Check);
         AnimationTweener tweener = new();
@@ -6721,7 +6731,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 645 : 623) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 646 : 624) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

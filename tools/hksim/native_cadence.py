@@ -57,7 +57,7 @@ def deadlines(native):
         u.mem_unmap(graph, 0x2000)
 
 
-def cadence(native):
+def cadence(native, zero=False):
     """Run BCEDB0 and BCF480 on the same pair of buffers. Supply the graph
     update/generate services, temporary pool and transform event observer."""
     u, base, put = native.u, native.base, native.movement.put
@@ -119,6 +119,15 @@ def cadence(native):
     try:
         for i in range(64):
             scene.reset()
+            extra = {}
+            if zero:
+                # Resolve slot zero as direct, flattened, forwarded or absent.
+                index = i//2 % 4
+                # Rotate the seven-slot map so the chosen slot is first.
+                entries = bytes(u.mem_read(scene.entries, 112))
+                u.mem_write(arena+0x7000, entries[16*index:]+entries[:16*index])
+                put(wrapper+0x160, "Q", arena+0x7000)
+                root = (scene.slots[0]+0x34, scene.slots[1]+0x34, scene.slots[2]+0x34, None)[index]
             put(wrapper+0x220, "QQ", first, second)
             put(world, "12f", *IDENTITY)
             u.mem_write(pose, bytes(48*7))
@@ -135,6 +144,15 @@ def cadence(native):
                 has_eye = step != 16
                 disabled = step == 21
                 limit = 3 if step in (6, 12) else 7
+                if zero:
+                    limit = 0
+                    distance = (step+i) % 8 in (2, 3, 4)
+                    center = (15, -12, 35)
+                    put(node+0xe4, "3f", *center)
+                    offset = (0, 0, radius + ((step+i//8) % 3-1))
+                    if root:
+                        put(root+0x24, "3f", *(a+b for a, b in zip(center, offset)))
+                    extra["root"] = offset if root else None
                 controls = [] if i < 32 else [dict(duration=1, head=0, tail=0, mode=1, parity=False,
                     speed=1, enforced=0, local=.1, triggers=[((.11, .22, .29, .41)[i % 4], False, False)])]
                 clips(native, graph, controls)
@@ -155,7 +173,7 @@ def cadence(native):
                 assert not generated or generated == [request]
                 current, previous = get(wrapper+0x220, "QQ")
                 assert {current, previous} == {first, second}
-                yield dict(start=step == 0, dt=dt, position=position if has_eye else None, scale=scale, radius=radius,
+                yield dict(**extra, start=step == 0, dt=dt, position=position if has_eye else None, scale=scale, radius=radius,
                            force=force, allow=allow, distance=distance, disabled=disabled, limit=limit,
                            controls=controls, updates=updates.copy(), request=request, flags=get(wrapper+0x245, "2B"),
                            offsets=get(wrapper+0x1e8, "ff"),
@@ -163,7 +181,7 @@ def cadence(native):
                            sample=tracks.result(current)["tracks"][:request+2] if generated else None,
                            count=get(wrapper+0x240, "H")[0], character=get(world, "12f"), event=events[0],
                            locals=[get(pose+48*b, "12f") for b in range(7)],
-                           targets=scene.targets, scene=scene.read())
+                           targets=scene.targets[index:]+scene.targets[:index] if zero else scene.targets, scene=scene.read())
     finally:
         for hook in hooks:
             u.hook_del(hook)

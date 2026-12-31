@@ -860,6 +860,7 @@ def collect(native, args, output):
     from native_cadence import deadlines, cadence
     result["deadlines"] = list(deadlines(native))
     result["cadence"] = list(cadence(native))
+    result["zeroCadence"] = list(cadence(native, zero=True))
     from native_scene import scene_bones
     result["sceneBones"] = list(scene_bones(native))
     import native_foot
@@ -886,6 +887,7 @@ def collect(native, args, output):
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
+    result["zeroManager"] = list(embedded(native, zero=True))
     from native_notify import notifications
     result["notifications"] = list(notifications(native))
     from native_actions import action_graphs

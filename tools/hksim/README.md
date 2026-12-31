@@ -1671,7 +1671,7 @@ wrapper. Supply `GraphFrame` with the scene delta, node translation minus
 eye position (null for no eye), bound radius, scale and update flags.
 Pass the minimum `ClipHorizon.Earliest` over the active clip controls,
 using `clock.Horizon(boundSpeed)` **before** advancing them. `Step` calls
-the supplied generator with graph seconds and a positive bone count;
+the supplied generator with graph seconds and a nonnegative bone count;
 return a fresh absolute dense output and keep its arrays immutable.
 An update of `null` reuses both buffers. An update of `0` still calls
 the generator and swaps buffers. Consume `Output.World.Event` on every
@@ -1699,6 +1699,14 @@ publication, including reuse.
   `UseDistance` describe the tested effects of update bytes `+2A..+2C`;
   `PredictionDisabled` is wrapper `+248`. Clearing `+2C` starts the
   prediction distance at `FLT_MAX`.
+* With `UseDistance` clear and limit zero, `BCC3DA` requests one local
+  only if the first mapped bone is strictly outside the scene bound.
+  Supply `GraphFrame.RootOffset` as its world translation minus the
+  bound center, or null for a missing slot. A zero request still needs
+  tracks 0 and 1 on generation; return an empty local array. `BCC855`
+  skips interpolation and preserves local slots and weights on that
+  publication. When a later positive request interpolates with a
+  zero-length buffer the resulting prefix can still be empty.
 
 [The fixture](native_cadence.py) runs `BCD150`, `BCEDB0` and `BCF480`
 with an active graph and a root node. It supplies clip records, graph
@@ -1737,7 +1745,8 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts and full poses, including embedded reference motion. Reentrant callbacks,
+direct clip cuts with full or zero-local output, including embedded
+reference motion. Partial positive manager requests, reentrant callbacks,
 deferred manager queues and scene IK are outside this comparison.
 
 `GraphPublication.BufferedRoot` exposes both tracks of the current output
@@ -2738,6 +2747,7 @@ when `/tmp` is a RAM filesystem.
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
+| `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

@@ -162,6 +162,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 probe.prepare(step)
             extra = {}
+            if config.get("zero"):
+                extra["distance"] = (step+config["mask"]) % 7 in (3, 4, 5)
+                put(frame+40, "H", 0)
+                put(frame+44, "B", extra["distance"])
             if notify:
                 # Direct ACC300 dispatch also intersects the AF2940 hook.
                 passes.append([])
@@ -196,6 +200,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 continue
             if "references" in config:
                 extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
+            if config.get("zero"):
+                extra["counts"] = [get(w+0x240, "H")[0] for w in wrappers]
             yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
@@ -235,11 +241,13 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native):
+def embedded(native, zero=False):
     for k in range(16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                       shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
                       references=references(k))
+        if zero:
+            config["zero"] = True
         rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
         assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
         yield dict(**config, rows=rows)

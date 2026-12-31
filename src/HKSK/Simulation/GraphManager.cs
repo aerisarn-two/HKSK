@@ -22,7 +22,7 @@ public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
     public NpcActionResult[] ActionResults { get; init; } = [];
 }
 
-/// <summary>BC0680 with independent direct-clip machines, full bone counts,
+/// <summary>BC0680 with independent direct-clip machines, full or root-track-only outputs,
 /// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
 {
@@ -138,8 +138,8 @@ public sealed class GraphManager
         {
             var player = graphs[i].Player;
             plans[i] = cadence[i].Schedule(inputs[i].Frame, player.DirectHorizon.Deadline());
-            if (plans[i].Count != player.BoneCount)
-                throw new NotSupportedException("Manager generation requires full bone counts.");
+            if (plans[i].Count != 0 && plans[i].Count != player.BoneCount)
+                throw new NotSupportedException("Partial positive manager bone counts are not verified.");
         }
         for (int i = 0; i < graphs.Length; i++)
             if (plans[i].Update is float dt)
@@ -167,7 +167,8 @@ public sealed class GraphManager
                 // frame. ACDE1C normalizes track 0 only, not track 1.
                 var delta = update.Pose.Extracted ?? throw new InvalidDataException("Missing clip delta.");
                 var world = GeneratorBlend.Compose(character, delta);
-                generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta, update.Pose.Local);
+                generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta,
+                    plans[i].Count == 0 ? [] : update.Pose.Local);
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character);
         }
