@@ -8,13 +8,19 @@ from native_pump import schedule
 
 
 class MovementTypes:
-    def __init__(self, native, arena, manager, wrappers, frame, config):
+    def __init__(self, native, arena, manager, wrappers, frame, config, feedback=None, actions=None):
         self.native, self.wrappers, self.manager = native, wrappers, manager
         self.seed = config["movt"]
         u, base, put = native.u, native.base, native.movement.put
         (self.actor, self.process, middle, high, race, self.mover, self.receiver, self.stub, self.message,
          forms, registry, overrides) = (arena+j for j in
             (0, 0x400, 0x800, 0xc00, 0x1200, 0x1800, 0x1a00, 0x1c00, 0x1e00, 0x2000, 0x2800, 0x3000))
+        self.feedback = feedback
+        if feedback:
+            self.actor, self.process, middle, high, race = (
+                feedback.actor, actions.process, feedback.middle, feedback.high, actions.race)
+            self.mover, = self.get(self.actor+0x150)
+            u.mem_write(high+0xf0, bytes(64))
         self.current = high+0xf0
         self.saved = [(base+r, bytes(u.mem_read(base+r, size))) for r, size in (
             (0x326fb40, 8), (0x3350a40, 8), (0x209a294, 36), (0x21a4280, 16))]
@@ -26,7 +32,8 @@ class MovementTypes:
             self.saved.append((base+0x369ac98, bytes(u.mem_read(base+0x369ac98, 4))))
             put(base+0x369ac98, "I", 2)
         put(base+0x21a4280, "I", 0)  # unresolved handle; use cached +200
-        put(frame+8, "QQ", base+0x6b2320, self.actor)
+        if not feedback:
+            put(frame+8, "QQ", base+0x6b2320, self.actor)
         put(self.actor+0x38, "Q", base+0x191bec0)
         put(self.actor+0xb8, "Q", self.receiver+64)
         put(self.actor+0xf8, "Q", self.process)
@@ -55,13 +62,21 @@ class MovementTypes:
         for j, w in enumerate(wrappers):
             project, graph = self.get(w+0x200, "QQ")
             slots, = self.get(graph+0xd8)
-            put(slots+24, "I", 2)
-            self.words.append(self.get(slots+16)[0]+4)
+            index = 14 if feedback else 1
+            self.words.append(self.get(slots+16)[0]+4*index)
             table = arena+0x4000+j*256
-            put(project+0x7c, "I", 1)
-            put(project+0x88, "Q", table+24)
+            if feedback:
+                # Prepend both keys to the shared channel/action bucket.
+                assert self.get(slots+24, "I")[0] == index
+                put(slots+24, "I", index+2)
+                put(table+24, "Qi4xQ", base+0x18043a8, index+1, self.get(project+0x98)[0])
+                put(config["feedback"][2]+0x588, "Q", base+0x18043a8)
+            else:
+                put(slots+24, "I", 2)
+                put(project+0x7c, "I", 1)
+                put(project+0x88, "Q", table+24)
             put(project+0x98, "Q", table)
-            put(table, "Qi4xQ", base+0x1a06360 if config["exposed"][j] else keys[0], 1, table+24)
+            put(table, "Qi4xQ", base+0x1a06360 if config["exposed"][j] else keys[0], index, table+24)
             order = config["order"][j]
             put(project+0xe8, "Q8xI", table+64, len(order))
             put(table+64, f"{len(order)}Q", *(keys[k] for k in order))
@@ -115,6 +130,8 @@ class MovementTypes:
         rcx, rdx = (u.reg_read(reg) for reg in (x.UC_X86_REG_RCX, x.UC_X86_REG_RDX))
         if r == 0xbcedb0:
             self.slot = self.wrappers.index(rcx)
+            if self.slot == 0:
+                self.immediate = len(self.writes)
         elif r == 0x6b2320:
             assert rcx == self.actor
             self.calls.append(self.slot)
@@ -154,8 +171,9 @@ class MovementTypes:
             states = [(0, 0, 1, 2, -1, 3, 5, 1, 0, 2, 1)[(k+3*j) % 11] for j in range(2)]
             for ptr, state in zip(self.words, states):
                 put(ptr, "i", state)
-        blocked, listener = k % 9 == 2, k % 7 != 5
-        scale = (73, 100, 145)[k % 3]
+        listener = k % 7 != 5
+        blocked = bool(self.get(self.process+0x137, "B")[0]) if self.feedback else k % 9 == 2
+        scale = self.feedback.scale if self.feedback else (73, 100, 145)[k % 3]
         self.speed = (100, 0, -85.25, 117.5, 50)[k % 5]
         load, mode = (0, 12.5, 90, 150, 200)[k//2 % 5], k % 8
         status = 7 if k % 4 == 2 else 1
@@ -173,6 +191,8 @@ class MovementTypes:
         data = dict(calls=self.calls, reads=self.reads, stores=self.stores, sent=self.sent, current=self.profile(self.current))
         if self.tagged:
             data.update(writes=self.writes, sampled=self.sampled, after=[self.get(ptr, "i")[0] for ptr in self.words])
+            if self.feedback:
+                data["immediate"] = self.immediate if self.feedback.ran else 0
         return data
 
     def close(self):
@@ -182,7 +202,7 @@ class MovementTypes:
             self.native.u.mem_write(ptr, data)
 
 
-def movement_types(native, tagged=False):
+def layouts(tagged):
     for seed in range(24):
         types = [[(i+1)*17.75+j*3.125 for j in range(14)] for i in range(3)]
         overrides = [[i, [12.4+3.1*j+(j % 2)*35+i*6 for j in range(11)]] for i in (1, 2, 1)]
@@ -193,6 +213,11 @@ def movement_types(native, tagged=False):
                       shared=False, mute=seed % 2 == 0, jobs=False)
         if tagged:
             config.update(tags=[[None, 1, 3, 2], [None, 3, 2, 1]], exposed=[True, True])
+        yield config
+
+
+def movement_types(native, tagged=False):
+    for config in layouts(tagged):
         rows = list(schedule(native, 900, .03125, .35, False, False, config))
         if tagged:
             assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))

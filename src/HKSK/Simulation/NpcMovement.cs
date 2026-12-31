@@ -47,6 +47,14 @@ public readonly record struct MovementSelection(MovementRoute Route, float? Spee
 
 public static class NpcMovement
 {
+    /// <summary>2E6F30 → 3C65C0. Reference +98 is an unsigned percentage.
+    /// Race is the base NPC's +158, independently of Actor +1F8 overrides.</summary>
+    public static float ActorScale(ushort reference, float height, bool female, Vector2? raceHeights)
+    {
+        float race = raceHeights is { } pair ? (female ? pair.Y : pair.X) : 1;
+        return (reference * .01f) * (race * height);
+    }
+
     /// <summary>Loaded unmounted NPC without flight correction. The callback
     /// receives the process speed and returns the selected command after
     /// arbitration. Only the ordinary, manager-backed route calls it.</summary>

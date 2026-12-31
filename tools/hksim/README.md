@@ -1818,6 +1818,20 @@ strictly below the saved threshold. The job and `+249` flags are
 reported separately from synchronous simulation. The viewer, keyword,
 handle, extra-data and locking services are supplied in the fixture.
 
+`GraphManager.StepNpc(ActorUpdateInput, ...)` combines preparation and
+the graph pass. `NpcGraphUpdate.Prepared` is valid even when `Frame`
+is null. The native comparison runs `2FDEB0` with an empty secondary
+equipment list; it builds the update on its own stack and installs both
+Actor callbacks. A channel action can change `iState` immediately even
+when both poses will be reused. Compare `GraphPublication.Requested`
+at `BCF480` entry and `Output.Pose.Local.Length` after publication:
+`BCC9D6` can shorten the prefix against an older buffer with no locals.
+
+`NpcMovement.ActorScale` uses the reference percentage times the product
+of NPC height and the base race's sex-specific height (one without
+a base race). Supply this live scale to both `MovementTypeInput` and
+`NpcMovement.Step`. The registered Speed channel retains its own scale.
+
 #### Movement type changes during graph update
 
 Set `GraphBinding.MovementNames` to each project's ordered runtime
@@ -2778,6 +2792,7 @@ when `/tmp` is a RAM filesystem.
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
+| `2FDEB0` → `553FC0` → `BC0680`, then `67C380` | [Prepared NPC feedback](native_feedback.py): 1,120 frames, 836 passes, 672 prediction reads, 830 action calls, 1,527 updates (731 jobs), 587 movement callbacks, 92 stores and 78 messages. 36 frames shortened at least one requested prefix. Exact published locals, world frames, tag samples, process data and displacement; includes 14 passes with tag writes and no generation. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

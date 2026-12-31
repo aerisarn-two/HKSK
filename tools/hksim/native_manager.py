@@ -11,6 +11,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
     u, base, put = native.u, native.base, native.movement.put
     scratch = arena+0x10000
     scratch_size = 0x48000 if "feedback" in config and "actions" in config else 0x40000
+    if config.get("prepared"):
+        scratch_size += 0x8000
     u.mem_map(scratch, scratch_size)
     manager, array, storage, stub = (scratch+i for i in (0x30000, 0x30100, 0x30200, 0x30600))
     wrappers = (arena, scratch)
@@ -83,7 +85,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
     # Leave the already activated first clip and its sorted triggers alone.
     for j in range(1, 4):
         put(0x13e840+256*j+shift, "f", .125)
-    trace, sent, jobs_seen = [], [], []
+    trace, sent, jobs_seen, requested = [], [], [], []
 
     def observe(u, at, size, _):
         r = at-base
@@ -113,6 +115,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             trace.append([r, i])
             if r == 0xbcedb0:
                 assert bool(u.reg_read(x.UC_X86_REG_R8)) == (i == selected)
+            elif r == 0xbcf480:
+                requested.append(get(rcx+0x240, "H")[0])
             return
         u.reg_write(x.UC_X86_REG_RIP, stub)
 
@@ -122,9 +126,6 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
     probe = feedback = notify = actions = movt = None
     try:
-        if "movt" in config:
-            from native_movt import MovementTypes
-            movt = MovementTypes(native, scratch+0x38000, manager, wrappers, frame, config)
         if "feedback" in config:
             from native_feedback import Feedback
             feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
@@ -134,12 +135,16 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
         elif "notify" in config:
             from native_notify import Notify
             notify = Notify(native, scratch+0x38000, manager, wrappers, shift, config["notify"])
+        if "movt" in config:
+            from native_movt import MovementTypes
+            movt = MovementTypes(native, scratch+(0x40000 if feedback else 0x38000), manager, wrappers,
+                                 frame, config, feedback, actions)
         if "channels" in config:
             from native_channels import ChannelProbe
             probe = ChannelProbe(native, scratch+0x38000, manager, wrappers, frame, config["channels"])
         for step in range(40):
             strings = []
-            for seq in (passes, steps, events, updates, trace, sent, jobs_seen):
+            for seq in (passes, steps, events, updates, trace, sent, jobs_seen, requested):
                 seq.clear()
             selected = (config["first"]+step//7) % 3
             mask = (step//4+config["mask"]) % 4
@@ -181,6 +186,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                     passes.clear()
             if feedback:
                 extra["feedback"] = feedback.run(step, actions)
+                if movt:
+                    extra["movt"].update(movt.snapshot())
+                    extra["requested"] = requested.copy()
                 if actions:
                     passes.pop(0)
                     assert (actions.queued is not None) == extra["feedback"]["ran"]
@@ -195,8 +203,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2 and len(steps) == len(updates)
-            assert jobs_seen == ([0xc41730, 0xacd1d0] if config["jobs"] else [0xacd1d0])*len(updates)
-            if movt:
+            jobs = extra["feedback"]["update"]["result"][4] if config.get("prepared") else config["jobs"]
+            assert jobs_seen == ([0xc41730, 0xacd1d0] if jobs else [0xacd1d0])*len(updates)
+            if movt and not feedback:
                 extra["movt"].update(movt.snapshot())
             if notify:
                 extra["pending"] = notify.pending()
@@ -207,7 +216,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 continue
             if "references" in config:
                 extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
-            if config.get("zero"):
+            if config.get("zero") or config.get("prepared"):
                 extra["counts"] = [get(w+0x240, "H")[0] for w in wrappers]
             yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],

@@ -29,6 +29,9 @@ public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
     public NpcActionResult[] ActionResults { get; init; } = [];
 }
 
+/// <summary>2FDEB0 consumes the one-shot actor flag even on a skipped graph call.</summary>
+public readonly record struct NpcGraphUpdate(ActorUpdate Prepared, ActorGraphFrame? Frame);
+
 /// <summary>BC0680 with independent direct-clip machines, full or root-track-only outputs,
 /// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
@@ -89,6 +92,18 @@ public sealed class GraphManager
         ActorChannelInput input, int selected, GraphInput[] inputs,
         IReadOnlySet<string>? suppressed = null, Action? afterChannels = null) =>
         StepActorCore(enabled, hasManager, channels, input, selected, inputs, suppressed, _ => afterChannels?.Invoke());
+
+    /// <summary>2FDEB0, ordinary NPC without secondary equipment graphs.
+    /// Read the selected graph before sampling channels. The actor supplies
+    /// the limit, prediction, distance and force policy for every wrapper.</summary>
+    public NpcGraphUpdate StepNpc(ActorUpdateInput policy, ActionActor actor, NpcActions actions,
+        ActorChannels channels, ActorChannelInput input, int selected, GraphInput[] scenes,
+        IReadOnlySet<string>? suppressed = null, Action<NpcActionResult>? delivered = null)
+    {
+        var update = ActorUpdate.Prepare(actor, selected, policy);
+        var inputs = Array.ConvertAll(scenes, scene => scene with { Frame = update.Apply(scene.Frame) });
+        return new(update, StepNpc(update.Enabled, actor, actions, channels, input, selected, inputs, suppressed, delivered));
+    }
 
     /// <summary>Actor +E0 callback at BC07B1. Copy the channel words, then
     /// drain the live action queue before computing any clip deadlines.

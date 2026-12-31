@@ -74,6 +74,7 @@ class Native:
                                             ("Actor", 0x191c018, 6, 0x6b5500),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0x79, 0x6b6300),
+                                            ("Actor", 0x191b548, 0x7f, 0x2ef5f0),
                                             ("Actor", 0x191b548, 0x20, 0x2fa0a0),
                                             ("Actor", 0x191b548, 0x48, 0x671bf0),
                                             ("TESNPC", 0x185ec20, 0x20, 0x146790),
@@ -470,6 +471,8 @@ class Native:
                            (0x6e2380, 0x700c80), (0x700cb6, 0x44ab10), (0x44ab14, 0x44b0a0),
                            (0x6e1dd0, 0x2f60c0), (0x6e1ddb, 0x5503f0),
                            (0x74bffb, 0x2fcb40), (0x2fcb50, 0x2eeb00), (0x6b638c, 0x726150),
+                           (0x789954, 0x2fdeb0), (0x2fdf23, 0x2eeb00), (0x2fdf46, 0x553fc0),
+                           (0x2e6f5e, 0x3c65c0), (0x3c65e1, 0x3afeb0),
                            (0x6b6406, 0x687c20), (0x6b6484, 0x687c20), (0x6b64d2, 0x6b13d0),
                            (0x6b64f4, 0x5503f0), (0x550473, 0x54d4c0), (0x6b6500, 0x285a30),
                            (0x6b149c, 0xbd3350), (0x6b14bc, 0xbd3350), (0x6b14dc, 0xbd3350),
@@ -556,7 +559,7 @@ class Native:
                        (0x3be000, 0x3bf000), (0x44a000, 0x44c000),
                        (0x146000, 0x147000), (0x185e000, 0x185f000), (0x2ee000, 0x2ef000),
                        (0x671000, 0x672000), (0x726000, 0x727000), (0x3336000, 0x3337000),
-                       (0x54d000, 0x54e000), (0x2fc000, 0x2fd000),
+                       (0x54d000, 0x54e000), (0x2fc000, 0x2fe000), (0x2ef000, 0x2f0000),
                        (0x71c000, 0x71d000), (0x6f6000, 0x6f7000), (0x6ae000, 0x6af000),
                        (0xbd0000, 0xbd1000), (0x393000, 0x394000), (0x3e6000, 0x3e7000),
                        (0x420000, 0x421000), (0x7a7000, 0x7a8000), (0x1931000, 0x1932000),
@@ -914,6 +917,7 @@ def collect(native, args, output):
     result["embeddedActors"] = list(synced(native, managed=True, embedded=True))
     result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))
     result["actionFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True))
+    result["preparedFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True, prepared=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))

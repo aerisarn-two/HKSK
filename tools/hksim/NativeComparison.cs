@@ -4033,19 +4033,26 @@ internal static class NativeComparison
     private static GraphInput ManagerInput(JsonElement row, int i, bool force = false)
     {
         var world = row.GetProperty("inputs")[i];
-        bool zero = row.TryGetProperty("counts", out _);
+        bool zero = row.TryGetProperty("distance", out var distance);
         return new(new(.03125f, new Vector3(i == 0 ? 900 : 0, 0, 0), 80, Force: force,
-                BoneLimit: zero ? 0 : ushort.MaxValue, UseDistance: !zero || row.GetProperty("distance").GetBoolean()),
+                BoneLimit: zero ? 0 : ushort.MaxValue, UseDistance: !zero || distance.GetBoolean()),
             world.ValueKind == JsonValueKind.Null ? null : Read(world),
             (row.GetProperty("mask").GetInt32() & (1 << i)) != 0,
             row.TryGetProperty("muted", out var mute) && (mute.GetInt32() & (1 << i)) != 0);
     }
 
     private static Variables[] ActionWords(JsonElement actions, params string[] prefix) =>
-        actions.GetProperty("slots").EnumerateArray().Select(layout => Variables.Of(
-            prefix.Select(name => (name, 0f)).Concat(actions.GetProperty("words").EnumerateArray().Select((name, j) =>
-                (layout.EnumerateArray().Any(v => v.GetInt32() == j) ? name.GetString()! : $"Unused{j}",
-                    BitConverter.Int32BitsToSingle(-77)))).ToArray())).ToArray();
+        actions.GetProperty("slots").EnumerateArray().Select(layout =>
+        {
+            var names = prefix.Concat(actions.GetProperty("words").EnumerateArray().Select((name, j) =>
+                layout.EnumerateArray().Any(v => v.GetInt32() == j) ? name.GetString()! : $"Unused{j}")).ToList();
+            var words = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new() { m_stringData = new() { m_variableNames = names } }
+            });
+            for (int j = prefix.Length; j < names.Count; j++) words.Set(j, -77);
+            return words;
+        }).ToArray();
 
     private static string[] EventNames(JsonElement test, int i, int count)
     {
@@ -4158,6 +4165,14 @@ internal static class NativeComparison
             (profiles[o[0].GetInt32()], Speeds(o[1]))), new(null, default, default));
     }
 
+    private static string?[] MovementNames(JsonElement test, int i) =>
+        test.GetProperty("order")[i].EnumerateArray().Select(k => test.GetProperty("names")[k.GetInt32()].GetString()).ToArray();
+
+    private static MovementTypeInput MovementInput(JsonElement m) =>
+        new(m.GetProperty("scale").GetSingle() * .01f, m.GetProperty("speed").GetSingle(),
+            m.GetProperty("load").GetSingle(), m.GetProperty("mode").GetInt32(), m.GetProperty("status").GetInt16(),
+            m.GetProperty("blocked").GetBoolean(), m.GetProperty("listener").GetBoolean());
+
     private static void CheckMovementTypes(JsonElement row, MovementProfile current, MovementTypeVisit[] visits,
         Action<string, double, double, double> check)
     {
@@ -4175,6 +4190,8 @@ internal static class NativeComparison
         var sent = row.GetProperty("sent");
         var messages = visits.Where(v => v.Message.HasValue).ToArray();
         if (!visits.Select(v => v.Source).SequenceEqual(row.GetProperty("calls").Deserialize<int[]>()!) ||
+            row.TryGetProperty("sampled", out var sampled) && !visits.Where(v => v.Read.HasValue)
+                .Select(v => v.State!.Value).SequenceEqual(sampled.Deserialize<int[]>()!) ||
             !visits.Where(v => v.Read.HasValue).Select(v => v.Read!.Value).SequenceEqual(row.GetProperty("reads").Deserialize<int[]>()!) ||
             !visits.Where(v => v.Stored).Select(v => v.Source).SequenceEqual(row.GetProperty("stores").Deserialize<int[]>()!) ||
             messages.Length != sent.GetArrayLength())
@@ -4205,8 +4222,7 @@ internal static class NativeComparison
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
                 new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))
                 {
-                    MovementNames = movement ? test.GetProperty("order")[i].EnumerateArray().Select(k =>
-                        test.GetProperty("names")[k.GetInt32()].GetString()).ToArray() : []
+                    MovementNames = movement ? MovementNames(test, i) : []
                 }).ToArray();
             GraphManager manager = new(bindings) { MovementTypes = movement ? MovementTypes(test) : null };
             var locals = new BoneTransform[bindings.Length];
@@ -4216,9 +4232,7 @@ internal static class NativeComparison
                 if (manager.MovementTypes is { } types)
                 {
                     var m = row.GetProperty("movt");
-                    types.Input = new(m.GetProperty("scale").GetSingle() * .01f, m.GetProperty("speed").GetSingle(),
-                        m.GetProperty("load").GetSingle(), m.GetProperty("mode").GetInt32(), m.GetProperty("status").GetInt16(),
-                        m.GetProperty("blocked").GetBoolean(), m.GetProperty("listener").GetBoolean());
+                    types.Input = MovementInput(m);
                     for (int j = 0; j < bindings.Length; j++)
                         if (tagged)
                             check("BCF2A6 state tags", words![j].Word(0), m.GetProperty("states")[j].GetInt32(), 0);
@@ -4240,9 +4254,7 @@ internal static class NativeComparison
                     var m = row.GetProperty("movt");
                     var writes = result.Updates.SelectMany((u, j) => (u?.MachineWrites ?? []).Select(w => (j, w.Value)));
                     if (!writes.SequenceEqual(m.GetProperty("writes").EnumerateArray().Select(w =>
-                            (w[0].GetInt32(), w[1].GetInt32()))) ||
-                        !result.MovementVisits.Where(v => v.Read.HasValue).Select(v => v.State!.Value)
-                            .SequenceEqual(m.GetProperty("sampled").Deserialize<int[]>()!))
+                            (w[0].GetInt32(), w[1].GetInt32()))))
                         throw new InvalidDataException($"Movement tag timing at {index}: {m}.");
                     for (int j = 0; j < bindings.Length; j++)
                         check("BCF2A6 state tags", words![j].Word(0), m.GetProperty("after")[j].GetInt32(), 0);
@@ -4569,6 +4581,7 @@ internal static class NativeComparison
     {
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
         string[] prefix = [.. names, "bIsSynced", "bSpeedSynced"];
+        BoneTransform[] locals = [];
         GraphBinding[] bindings = [];
         JsonElement actions = default;
         GraphManager manager = null!;
@@ -4592,13 +4605,16 @@ internal static class NativeComparison
             float scale = f.GetProperty("scale").GetInt32() * .01f;
             if (row.GetProperty("start").GetBoolean())
             {
-                words = row.TryGetProperty("actions", out actions) ? ActionWords(actions, prefix) :
+                bool prepared = row.TryGetProperty("profile", out var profile);
+                locals = new BoneTransform[2];
+                words = row.TryGetProperty("actions", out actions) ?
+                    ActionWords(actions, prepared ? [.. prefix, "iState", "bDisableInterp"] : prefix) :
                     Enumerable.Range(0, 2).Select(_ => Variables.Of(prefix.Select(n => (n, 0f)).ToArray())).ToArray();
                 attached = words[row.GetProperty("attached").GetInt32()].Space;
                 getter = new(attached, f.GetProperty("capacity").GetInt32());
                 bindings = words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v),
-                    EventNames(row, i, 100))).ToArray();
-                manager = new(bindings);
+                    EventNames(row, i, 100)) { MovementNames = prepared ? MovementNames(profile, i) : [] }).ToArray();
+                manager = new(bindings) { MovementTypes = prepared ? MovementTypes(profile) : null };
                 channels = new(scale, registered: names);
             }
             else if (angles != last.Angles || tilt != last.Tilt || previous != last.Process || motion != last.Next)
@@ -4606,7 +4622,7 @@ internal static class NativeComparison
             int state = row.GetProperty("state").GetInt32();
             NpcMovementState npc = new(state >> 14 & 15, state >> 18 & 7, state >> 21 & 15, state >> 25 & 7);
             bool noSim = row.GetProperty("noSim").GetBoolean(), blocked = row.GetProperty("blocked").GetBoolean();
-            bool force = Flag("force");
+            bool force = manager.MovementTypes == null && Flag("force");
             float dt = row.GetProperty("dt").GetSingle();
             attached.Set("bIsSynced", Flag("active") ? 1 : 0);
             attached.Set("bSpeedSynced", Flag("speedSync") ? 1 : 0);
@@ -4616,11 +4632,62 @@ internal static class NativeComparison
             ActorGraphFrame? result = null;
             if (row.TryGetProperty("action", out var action))
             {
-                CheckActions(actions, action, manager, words, call => CheckPending(bindings, call, index), check,
+                void Tags(JsonElement expected)
+                {
+                    for (int i = 0; i < words.Length; i++)
+                        check("2FDEB0 NPC feedback", words[i].Space.Word("iState"), expected[i].GetInt32(), 0);
+                }
+                CheckActions(actions, action, manager, words, call =>
+                {
+                    CheckPending(bindings, call, index);
+                    if (call.TryGetProperty("tags", out var tags)) Tags(tags);
+                }, check,
                     (queue, actor, compare) =>
                     {
                         actor = actor with { State = npc, Manager = Flag("available") ? manager : null };
-                        result = manager.StepNpc(Flag("enabled"), actor, queue, channels, input, source, inputs, delivered: compare);
+                        if (manager.MovementTypes is not { } types)
+                        {
+                            result = manager.StepNpc(Flag("enabled"), actor, queue, channels, input, source, inputs, delivered: compare);
+                            return;
+                        }
+                        var m = row.GetProperty("movt");
+                        Tags(m.GetProperty("states"));
+                        var u = f.GetProperty("update");
+                        scale = NpcMovement.ActorScale(f.GetProperty("scale").GetUInt16(), u.GetProperty("height").GetSingle(),
+                            actor.IsFemale, actor.Male == null ? null : new Vector2(u.GetProperty("race").Deserialize<float[]>()!));
+                        types.Input = MovementInput(m) with { Scale = scale };
+                        for (int i = 0; i < words.Length; i++)
+                            words[i].Space.Set("bDisableInterp", u.GetProperty("disable")[i].GetBoolean() ? 1 : 0);
+                        ActorUpdateInput policy = new(u.GetProperty("flags").GetUInt32(), false, 0, false,
+                            true, u.GetProperty("distant").GetBoolean(), false, null, false, false,
+                            u.GetProperty("jobs").GetBoolean(), u.GetProperty("predict").GetBoolean());
+                        var (update, frame) = manager.StepNpc(policy, actor, queue, channels, input, source, inputs, delivered: compare);
+                        result = frame;
+                        int[] actual = [update.BoneLimit, update.Force ? 1 : 0, update.AllowPrediction ? 1 : 0,
+                            update.UseDistance ? 1 : 0, update.Jobs ? 1 : 0, update.WrapperFlag ? 1 : 0];
+                        if (update.NextFlags != u.GetProperty("after").GetUInt32() ||
+                            update.PredictionReads != u.GetProperty("reads").GetInt32() ||
+                            !actual.SequenceEqual(u.GetProperty("result").Deserialize<int[]>()!) ||
+                            frame != null && !frame.Graphs.Publications.Select(p => p.Requested)
+                                .SequenceEqual(row.GetProperty("requested").Deserialize<int[]>()!))
+                            throw new InvalidDataException($"NPC preparation at {index}: {update} vs {u}.");
+                        Tags(m.GetProperty("after"));
+                        CheckMovementTypes(m, types.Current, frame?.Graphs.MovementVisits ?? [], check);
+                        var writes = m.GetProperty("writes").EnumerateArray().Skip(m.GetProperty("immediate").GetInt32());
+                        if (!(frame?.Graphs.Updates ?? []).SelectMany((step, i) =>
+                            (step?.MachineWrites ?? []).Select(w => (i, w.Value))).SequenceEqual(
+                                writes.Select(w => (w[0].GetInt32(), w[1].GetInt32()))))
+                            throw new InvalidDataException($"NPC pump tag order at {index}.");
+                        if (frame == null) return;
+                        for (int i = 0; i < words.Length; i++)
+                        {
+                            var output = frame.Graphs.Publications[i].Output;
+                            check("2FDEB0 NPC feedback", output.Pose.Local.Length, row.GetProperty("counts")[i].GetInt32(), 0);
+                            if (output.Pose.Local.Length != 0) locals[i] = output.Pose.Local[0];
+                            if (locals[i] != NativeComparison.Read(row.GetProperty("poses")[i]) ||
+                                output.World.Character != NativeComparison.Read(row.GetProperty("worlds")[i]))
+                                throw new InvalidDataException($"NPC pose at {index}:{i}.");
+                        }
                     });
                 if (result != null)
                 {
@@ -6437,6 +6504,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("embeddedActors"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
+        FeedbackCases(data.GetProperty("preparedFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -6824,7 +6892,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 648 : 626) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 649 : 627) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

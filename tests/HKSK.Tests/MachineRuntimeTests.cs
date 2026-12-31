@@ -80,6 +80,32 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void MissingManagerConsumesOneShotForceBeforeAttachment()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer player = new(Machine(), Variables.Empty, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        GraphManager manager = new(new GraphBinding(player, []));
+        NpcActions queue = new(new Dictionary<string, IReadOnlyList<ActionIdle?>>(), _ => null);
+        queue.Enqueue([97]);
+        ActorChannels channels = new(registered: []);
+        NpcGraphUpdate Run(uint flags, GraphManager? owner) => manager.StepNpc(
+            default(ActorUpdateInput) with { Flags = flags }, new(owner, null, null, false), queue, channels,
+            new(default, 0, .03125f), 0, [new(new(.03125f, null, 0, Force: true))]);
+        var first = Run(1 << 17, null);
+        Assert.True(first.Prepared.Force);
+        Assert.Null(first.Frame);
+        Assert.Null(Run(first.Prepared.NextFlags, manager).Frame);
+        Assert.Equal([97], queue.Pending);
+        var attached = Run(1 << 8, manager);
+        Assert.Empty(queue.Pending);
+        Assert.Empty(attached.Frame!.Graphs.Publications[0].Output.Pose.Local);
+    }
+
+    [Fact]
     public void ActorCallbackDrainsOldAndNewActionsAfterCopyBeforeTheFirstClipUpdate()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

@@ -14,10 +14,11 @@ class Feedback:
         self.manager, self.seed = manager, config["seed"]
         self.middle, high, strings = config["feedback"]
         self.high = high
+        self.prepared = config.get("prepared", False)
         u, base, put = native.u, native.base, native.movement.put
         self.stub, cache, self.actions = arena+0x1000, arena+0x1100, arena+0x1200
         install_mover(native, self.actor, arena+0x1400, arena+0x1800, arena+0x1b00, self.stub)
-        u.mem_write(self.stub, b"\xc3\xc3")
+        u.mem_write(self.stub, b"\xc3"*3)
         self.saved = bytes(u.mem_read(base+0x17c8e58, 8))
         put(base+0x17c8e58, "Q", self.stub+1)
         put(manager+8, "I", 17)
@@ -64,6 +65,14 @@ class Feedback:
                 put(table+24*k, "Qi4xQ", arena+0x410+64*k, k+1, tail)
         self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=a, end=a) for a in
                       (self.stub, self.stub+1, base+0x6b1160, base+0x6b60b0, base+0xbc0680)]
+        if self.prepared:
+            self.viewer, self.root = arena+0x3000, arena+0x3200
+            self.settings = [(base+r, bytes(u.mem_read(base+r, 8))) for r in
+                             (0x20b6c10, 0x20b6b98, 0x32432cc, 0x31df3d0, 0x31df3d8)]
+            put(base+0x31df3d0, "QI", 0, 0)  # no secondary equipment graphs
+            put(base+0x32432cc, "fI", .06666667, 0)
+            for r in (0x671bf0, 0x65c480, 0x553fc0, 0x2fdf4b, 0xbd3350):
+                self.hooks.append(u.hook_add(UC_HOOK_CODE, self.update, begin=base+r, end=base+r))
 
     def get(self, at, fmt="Q"):
         return struct.unpack("<"+fmt, self.native.u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -78,6 +87,47 @@ class Feedback:
             u.reg_write(x.UC_X86_REG_XMM0, bits(math.fmod(a, b)))
         else:
             self.trace.append(at-self.native.base)
+
+    def update(self, u, at, size, _):
+        r = at-self.native.base
+        if r == 0x553fc0:
+            frame = u.reg_read(x.UC_X86_REG_RDX)
+            assert self.get(frame+8, "4Q") == (
+                self.native.base+0x6b2320, self.actor, self.viewer+0xa0, self.actor+0xe0)
+            self.data.update(result=self.get(frame+0x28, "H5B"), after=self.get(self.actor+0x204, "I")[0])
+            self.trace.clear()  # prediction queried the manager before the gate
+        elif r == 0x2fdf4b:
+            self.ran = bool(u.reg_read(x.UC_X86_REG_RAX) & 255)
+        elif r == 0xbd3350:
+            if "result" not in self.data:
+                self.data["reads"] += 1
+        else:
+            u.reg_write(x.UC_X86_REG_RAX, self.viewer if r == 0x65c480 else 0)
+            u.reg_write(x.UC_X86_REG_RIP, self.stub+2)
+
+    def prepare(self, k, actions, enabled):
+        base, put = self.native.base, self.native.movement.put
+        flags = (int(enabled) << 8) | ((k % 7 in (1, 2)) << 17) | ((k % 5 == 3) << 23)
+        distant, jobs, predict = k % 5 in (0, 1), k % 4 != 2, k % 11 != 0
+        put(self.actor+0x204, "I", flags)
+        put(actions.npc, "Q", base+0x185ec20)
+        height = (1, .83, 1.12)[self.seed % 3]
+        race = (1.07, .91)
+        put(actions.npc+0x1f8, "f", height)
+        put(actions.race+0xf8, "ff", *race)
+        put(actions.frame+128+0x68, "Q", self.root)
+        put(self.root+0xf4, "I", distant << 20)
+        put(base+0x20b6c10, "B", jobs)
+        put(base+0x20b6b98, "B", predict)
+        disable = [(k+j*3) % 7 == 2 for j in range(2)]
+        for w, flag in zip(self.words, disable):
+            put(w+56, "I", flag)
+        self.data = dict(flags=flags, distant=distant, jobs=jobs, predict=predict, disable=disable, reads=0,
+                         height=height, race=race)
+        self.ran = None
+        self.native.call(0x2fdeb0, self.actor, xmm1=.03125, limit=1200000)
+        assert self.ran is not None
+        return bool(self.data["result"][1]), self.ran
 
     def run(self, step, actions=None):
         k = step+self.seed
@@ -94,8 +144,11 @@ class Feedback:
         self.command = ((.24, -.1, -2.6, 0, .35, -.15, -.4), (-.7, .33, .85, 5, -.8, .2, .001),
                         (.125, 0, 0, 47.8, 0, 0, .02), (0, 0, 2.71, 3, -.25, -.1, .2))[k % 4]
         self.trace, self.observed = [], []
-        self.native.call(0x553fc0, self.actor+0x38, self.frame, limit=1200000)
-        ran = bool(self.native.u.reg_read(x.UC_X86_REG_RAX) & 255)
+        if self.prepared:
+            force, ran = self.prepare(k, actions, enabled)
+        else:
+            self.native.call(0x553fc0, self.actor+0x38, self.frame, limit=1200000)
+            ran = bool(self.native.u.reg_read(x.UC_X86_REG_RAX) & 255)
         gate = ([] if force else [0x6b1160]) + ([0x6b60b0] if force or enabled else []) + (
             [0xbc0680] if ran else [])
         # A subscribed transform sink can independently query the manager
@@ -109,9 +162,12 @@ class Feedback:
         return dict(enabled=enabled, force=force, available=available, ran=ran, frozen=frozen, capacity=self.capacity,
                     speedSync=speed_sync, active=sync, scale=self.scale, command=self.command, values=values,
                     actions=(actions.queued or ()) if actions else self.get(self.actions, f"{self.get(self.high+0x410, 'I')[0]}i"),
-                    observed=self.observed)
+                    observed=self.observed, **({"update": self.data} if self.prepared else {}))
 
     def close(self):
+        if self.prepared:
+            for at, data in self.settings:
+                self.native.u.mem_write(at, data)
         for hook in self.hooks:
             self.native.u.hook_del(hook)
         self.native.u.mem_write(self.native.base+0x17c8e58, self.saved)

@@ -16,15 +16,17 @@ class Actions(Notify):
             arena+i for i in (0x400, 0x800, 0xa00, 0xe00, 0x1400, 0x1800, 0x19f0))
         self.roots, self.nodes, self.forms = arena+0x2000, arena+0x3000, arena+0x5000
         self.queue = arena+0x1a00
+        self.prepared = config.get("prepared")
         if feedback:
             self.actor, self.middle, self.high = feedback.actor, feedback.middle, feedback.high
             self.process, = self.get(self.actor+0xf8, "Q")
             put(self.actor+0x28, "I", 10)
             # Actor slot +3C8 installs the +E0 subobject as the post-channel functor.
-            u.reg_write(x.UC_X86_REG_RSI, self.actor)
-            u.reg_write(x.UC_X86_REG_RDI, feedback.frame)
-            u.emu_start(base+0x6b63f0, base+0x6b63fb, count=2)
-            assert self.get(feedback.frame+32, "Q")[0] == self.actor+0xe0
+            if not self.prepared:
+                u.reg_write(x.UC_X86_REG_RSI, self.actor)
+                u.reg_write(x.UC_X86_REG_RDI, feedback.frame)
+                u.emu_start(base+0x6b63f0, base+0x6b63fb, count=2)
+                assert self.get(feedback.frame+32, "Q")[0] == self.actor+0xe0
         self.trampolines = [(base+r, bytes(u.mem_read(base+r, 8))) for r in
                             (0x17c9170, 0x3243f28, 0x21a05f0, 0x31df410, 0x219e540, 0x219e548)]
         put(base+0x219e540, "QQ", 0, 0)  # initialized empty fixed string
@@ -163,7 +165,9 @@ class Actions(Notify):
             self.calls[-1].update(success=bool(u.reg_read(x.UC_X86_REG_RAX) & 255),
                                   words=[self.get(w, "5i") for w in self.words], delays=cooling,
                                   states=[self.get(SM+d+0x80, "i")[0] for d in (0, self.shift)],
-                                  pending=self.pending())
+                                   pending=self.pending())
+            if self.prepared:
+                self.calls[-1]["tags"] = [self.get(w+20, "i")[0] for w in self.words]
             return
         if r == 0x553580:
             key, = self.get(u.reg_read(x.UC_X86_REG_RDX), "Q")

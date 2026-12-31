@@ -7,7 +7,8 @@ from native_movement import bits
 from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False):
+def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
+           prepared=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -154,6 +155,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             if actions:
                 from native_actions import layouts
                 action_layouts = list(layouts())
+                if prepared:
+                    from native_movt import layouts as movement_layouts
+                    profiles = list(movement_layouts(True))
             if not feedback:
                 hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b61c0, end=base+0x6b61c0))
         for i in range(0, 252, 9 if managed else 1):
@@ -170,6 +174,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                         if actions:
                             layout = action_layouts[i//9 % len(action_layouts)]
                             config.update(actions=layout["actions"], notify=layout["notify"])
+                            if prepared:
+                                profile = profiles[i//9 % len(profiles)]
+                                config.update(profile, prepared=True, jobs=True)
                 schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
@@ -179,6 +186,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             put(middle+0x2a8, "f", 11)
             put(controller+0x218, "I", 0)
             sit, fly = i//7 % 9, i % 7
+            if prepared and i < 99:
+                sit = 0
             life = (sit+fly) % 9 if i >= 126 else 0
             knock = (1, 2, 3, 4, 5, 7)[i % 6] if i >= 189 else 0
             state = sit << 14 | fly << 18 | life << 21 | knock << 25
@@ -207,6 +216,12 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                                  mask=row["mask"], updates=row["updates"])
                     if feedback:
                         extra.update(feedback=row["feedback"], muted=row["muted"])
+                        if prepared:
+                            extra.update(movt=row["movt"], requested=row["requested"])
+                            if row["feedback"]["ran"]:
+                                extra.update({key: row[key] for key in ("counts", "poses", "worlds")})
+                            if not step:
+                                extra.update(profile=profile, tags=profile["tags"])
                         if actions:
                             extra.update(action=row["action"])
                             if row["feedback"]["ran"]:
