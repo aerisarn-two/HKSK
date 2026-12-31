@@ -287,18 +287,18 @@ public sealed class MotionPlayer
         Span<bool> suppressed = stackalloc bool[layers.Count];
         Suppression(suppressed);
         bool changed = false;
+        for (int i = layers.Count - 1; i >= 0; i--) layers[i].Tree?.SetSuppression(suppressed[i]);
         for (int i = layers.Count - 1; i >= 0; i--)
-            if (!suppressed[i])
+        {
+            if (!suppressed[i] && layers[i].Machine is { } child)
             {
-                if (layers[i].Machine is { } child)
-                {
-                    changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
-                    var delivery = child.Dispatch(id) with { Child = descendant };
-                    received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
-                }
-                if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
-                if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
+                changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
+                var delivery = child.Dispatch(id) with { Child = descendant };
+                received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
             }
+            if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
+            if (!suppressed[i] && layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
+        }
         return changed;
 
         static ChildDispatch AppendSibling(ChildDispatch head, ChildDispatch tail) =>
@@ -331,7 +331,7 @@ public sealed class MotionPlayer
 
     // Sharing is scoped to the immediate state trees of one effect stack.
     // Capture the old records before a cut or update can remove either path.
-    private BlenderPlayer.SharedLeaves? SharedArms(BlenderPlayer? entering = null)
+    internal BlenderPlayer.SharedLeaves? SharedArms(BlenderPlayer? entering = null)
     {
         if (layers.Count == 1 && entering == null) return null;
         var trees = layers.AsEnumerable().Reverse().Select(l => l.Tree).OfType<BlenderPlayer>().ToArray();
@@ -678,7 +678,7 @@ public sealed class MotionPlayer
             if (layers[i].Nested is { } child) child.Deactivate();
             else if (layers[i].Tree is { } tree)
             {
-                tree.Deactivate();
+                tree.Deactivate(shared);
                 if (shared == null)
                     foreach (int j in tree.Current.Active)
                         if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);

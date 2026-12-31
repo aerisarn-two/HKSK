@@ -229,7 +229,8 @@ public sealed class MachinePlayer
         return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
     }
 
-    private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry) =>
+    private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
+        MotionPlayer? owner = null) =>
         BlenderPlayer.FromState(group, variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
@@ -237,7 +238,7 @@ public sealed class MachinePlayer
                 if (player?.SharesModifiers(modifiers) == true)
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
-            });
+            }, owner);
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {
@@ -293,7 +294,7 @@ public sealed class MachinePlayer
             }
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(Tree(group, CreateNested, entry), fade, edge.m_toStateId, Activate(state.m_generator));
+            player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(state.m_generator));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }

@@ -453,6 +453,14 @@ The control survives cuts, changes of contributing parent and same-step
 handoffs. `ActiveClocks` enumerates records; `Pose.Clocks` reports
 contributions and can show the same clock through two weighted paths.
 
+If the repeated pointer identifies a whole blender under independent
+parents, `AF14B1` skips the second descent. The children may synchronize
+inside that blender. Preserve their published clocks, gate state and timer
+history when the first contributing parent changes. Each active modifier
+updates and generates once. Both parents apply their own weights and
+bone masks to the result. Retire a wrapper only after resolving the
+surviving branches, even if its previous parent disappears first.
+
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step

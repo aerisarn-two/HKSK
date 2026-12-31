@@ -24,12 +24,14 @@ public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights,
 /// <summary>Persistent tree of blenders and manual selectors with clip leaves.</summary>
 public sealed class BlenderPlayer
 {
-    private abstract class Node(int index, string name)
+    internal abstract class Node(int index, string name)
     {
         public readonly int Index = index;
         public readonly string Name = name;
         public GraphClock Sync = GraphClock.Inactive;
         public bool Active, Fresh;
+        public Node? Mirror;
+        public bool Suppressed;
         public float Step;
         public float[]? Mask;
         public hkbModifierGenerator? Wrapper;
@@ -47,12 +49,12 @@ public sealed class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
-        public bool Independent, Suppressed;
+        public bool Independent, CueSuppressed;
         public Leaf? Alias;
 
-        public void Inherit(Leaf owner)
+        public void Inherit(Leaf owner, bool sameGroup = false)
         {
-            if (!Independent || !owner.Independent)
+            if (!sameGroup && (!Independent || !owner.Independent))
                 throw new NotSupportedException($"Shared clip requires independent blender paths: {Name}.");
             Clock = owner.Clock;
             Rate = owner.Rate;
@@ -74,23 +76,50 @@ public sealed class BlenderPlayer
     {
         private readonly Dictionary<MotionClip, Leaf> previous = [];
         private readonly Dictionary<MotionClip, Leaf> next = [];
+        private readonly Dictionary<hkbGenerator, Node> oldGroups = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<hkbGenerator, Node> groups = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<Node, StateModifiers?> oldNodes = [];
+        private readonly HashSet<StateModifiers> retained = [];
+        private readonly List<StateModifiers> retiring = [];
 
         public void Remember(BlenderPlayer tree)
         {
-            foreach (var leaf in tree.active.OfType<Leaf>())
-                previous.TryAdd(leaf.Clip, leaf);
+            foreach (var node in tree.active)
+            {
+                if (node.Mirror != null) continue;
+                oldNodes.Add(node, node.Modifiers);
+                if (node is Leaf leaf) previous.TryAdd(leaf.Clip, leaf);
+                if (node is Branch { SharedKey: { } key }) oldGroups.TryAdd(key, node);
+            }
         }
+
+        public Node? Previous(hkbGenerator key) => oldGroups.GetValueOrDefault(key);
+        public bool WasActive(Node node) => oldNodes.ContainsKey(node);
+        public StateModifiers? Modifiers(Node node) => oldNodes[node];
+        public Node? Published(hkbGenerator key) => groups.GetValueOrDefault(key);
+        public void Retire(StateModifiers group) => retiring.Add(group);
 
         public bool Include(BlenderPlayer tree)
         {
             bool inherited = false;
+            foreach (var node in tree.active)
+            {
+                if (node.Modifiers != null) retained.Add(node.Modifiers);
+                if (node.Mirror != null) continue;
+                if (node is not Branch { SharedKey: { } key } branch) continue;
+                if (!groups.TryAdd(key, branch))
+                {
+                    tree.Mirror(branch, (Branch)groups[key], null);
+                    inherited = true;
+                }
+            }
             foreach (var leaf in tree.active.OfType<Leaf>())
             {
                 leaf.Alias = null;
                 if (!next.TryAdd(leaf.Clip, leaf)) leaf.Alias = next[leaf.Clip];
                 var owner = leaf.Alias ?? previous.GetValueOrDefault(leaf.Clip);
                 if (owner == null || owner == leaf) continue;
-                leaf.Inherit(owner);
+                if (leaf.Clock != owner.Clock) leaf.Inherit(owner);
                 inherited = true;
             }
             return inherited;
@@ -98,6 +127,8 @@ public sealed class BlenderPlayer
 
         public void Publish(Action<MotionClip, bool>? activation)
         {
+            foreach (var group in retiring)
+                if (!retained.Contains(group)) group.Run(ModifierPass.Deactivate);
             foreach (var clip in next.Keys)
                 if (!previous.ContainsKey(clip)) activation?.Invoke(clip, true);
             foreach (var clip in previous.Keys)
@@ -128,6 +159,8 @@ public sealed class BlenderPlayer
         BlenderInputs inputs, BlenderBindings? bindings) : Node(index, name)
     {
         public readonly BlenderBindings? Bindings = bindings;
+        public hkbGenerator? Saved;
+        public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
@@ -296,7 +329,7 @@ public sealed class BlenderPlayer
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         Func<hkbStateMachine, int?, NestedMachine>? create, int? entry,
-        Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null)
+        Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null)
     {
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
@@ -354,7 +387,7 @@ public sealed class BlenderPlayer
                 b.m_minCyclicBlendParameter, b.m_maxCyclicBlendParameter,
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
-                    b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings);
+                    b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings) { Saved = b };
             branch.Children = b.m_children.Select((c, i) =>
             {
                 Node child = Visit(c.m_generator, bindings, i);
@@ -364,11 +397,11 @@ public sealed class BlenderPlayer
             return branch;
         }
         var top = (Branch)Visit(root, null, -1);
-        return new(top, modifiers, machineArm) { SavedRoot = root };
+        return new(top, modifiers, machineArm, owner) { SavedRoot = root };
     }
 
     private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
-        MachineArm? machineArm = null)
+        MachineArm? machineArm = null, MotionPlayer? owner = null)
     {
         this.root = root;
         createModifiers = modifiers;
@@ -378,6 +411,7 @@ public sealed class BlenderPlayer
         {
             b.Validate(needsSync);
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
+            if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
             foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
             var list = b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
@@ -398,7 +432,7 @@ public sealed class BlenderPlayer
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
             throw new ArgumentException("Expected distinct clips on a common rig.");
         reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
-        Current = Evaluate(0);
+        Current = Finish(0, [], [], owner?.SharedArms(this));
     }
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
@@ -446,6 +480,7 @@ public sealed class BlenderPlayer
         bool changed = false;
         foreach (var node in active)
         {
+            if (node.Mirror != null || node.Suppressed) continue;
             if (node is Branch branch) branch.Matcher?.Dispatch(eventId);
             if (node.Modifiers != null) changed |= node.Modifiers.Receive(eventId,
                 trace ?? throw new InvalidOperationException("Arm modifiers require machine event dispatch."));
@@ -456,7 +491,8 @@ public sealed class BlenderPlayer
     internal void RebuildModifiers(bool entering)
     {
         if (exclusive.Count != 0)
-            foreach (var node in active) node.Modifiers?.Rebuild(entering);
+            foreach (var node in active)
+                if (node.Mirror == null) node.Modifiers?.Rebuild(entering);
     }
 
     /// <summary>65237 on published controls, before supplying the next frame's inputs.</summary>
@@ -501,13 +537,27 @@ public sealed class BlenderPlayer
     internal float MachineStep(float dt) =>
         arm?.Modifiers?.MapStep(dt, Machine!.Player.PublishedClock, []) ?? dt;
 
+    internal void SetSuppression(bool suppressed)
+    {
+        foreach (var node in active)
+        {
+            var record = node.Mirror ?? node;
+            record.Suppressed = suppressed;
+            // An unshared wrapper keeps its own suppression even when its
+            // clip's last parent is on the other side of the effect.
+            if (record is Leaf leaf) (leaf.Alias ?? leaf).CueSuppressed = suppressed;
+        }
+    }
+
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
     internal void MapSteps(float dt, bool suppressed)
     {
+        SetSuppression(suppressed);
         root.Step = dt;
         for (int j = active.Count - 1; j >= 0; j--)
         {
             var node = active[j];
+            if (node.Mirror != null) continue;
             if (node.Modifiers != null && node is not MachineArm)
                 node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought);
             if (node is Leaf leaf)
@@ -516,7 +566,6 @@ public sealed class BlenderPlayer
                 // replaces the first delta parent only for a synchronized
                 // edge, including the edge from a modifier wrapper.
                 var record = leaf.Alias ?? leaf;
-                record.Suppressed = suppressed;
                 if (leaf.Modifiers != null) record.Step = leaf.Step;
             }
             if (node is Branch b)
@@ -559,9 +608,59 @@ public sealed class BlenderPlayer
         }
     }
 
-    // AF10B0 activates on descent. Each blender synchronizes after its children.
-    private void Rebuild(Node node, List<Node> next, List<BlenderOperation> order)
+    // A group reached through two descriptors has one set of children,
+    // clocks and wrappers. Keep descriptor indices and masks path-local.
+    private void Inherit(Node node, Node source, StateModifiers? modifiers)
     {
+        node.Sync = source.Sync;
+        node.Sought = source.Sought;
+        node.Modifiers = modifiers;
+        if (modifiers != null) exclusive.UnionWith(modifiers.ExclusiveNodes);
+        if (node is Leaf leaf) leaf.Inherit((Leaf)source, sameGroup: true);
+        else if (node is Branch { Matching: null } branch && source is Branch group)
+        {
+            branch.Inputs = group.Inputs;
+            branch.Selection = group.Selection;
+            branch.Weights = group.Weights;
+            branch.Slots = group.Slots;
+        }
+        else throw new NotSupportedException($"Cannot share a matcher or machine arm: {node.Name}.");
+    }
+
+    private void Mirror(Node node, Node owner, List<Node>? next)
+    {
+        node.Mirror = owner;
+        Inherit(node, owner, owner.Modifiers);
+        if (node is Branch branch)
+            foreach (int i in branch.Slots) Mirror(branch.Children[i], ((Branch)owner).Children[i], next);
+        next?.Add(node);
+    }
+
+    // AF10B0 activates on descent. Each blender synchronizes after its children.
+    private void Rebuild(Node node, List<Node> next, List<BlenderOperation> order,
+        SharedLeaves? shared = null, Node? prior = null)
+    {
+        if (shared == null && node.Mirror is { } primary)
+        {
+            Mirror(node, primary, next);
+            return;
+        }
+        if (shared != null && node is Branch { SharedKey: { } key })
+        {
+            if (shared.Published(key) is { } existing)
+            {
+                Mirror(node, existing, next);
+                return;
+            }
+            prior = shared.Previous(key) ?? prior;
+        }
+        if (prior != null && prior != node && shared!.WasActive(prior))
+        {
+            Inherit(node, prior, shared.Modifiers(prior));
+            node.Step = active.Count == 0 ? 0 : prior.Step;
+            node.Active = true;
+        }
+        node.Mirror = null;
         node.Sought = null;
         node.Fresh = !node.Active;
         if (node.Fresh)
@@ -589,7 +688,8 @@ public sealed class BlenderPlayer
             live.Live!.Player.RetainArm();
         else if (node is Branch b)
         {
-            foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);
+            foreach (int i in b.Slots)
+                Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
             if (b.Matcher is { } matcher)
             {
                 b.Frozen = !matcher.Playing;
@@ -639,7 +739,7 @@ public sealed class BlenderPlayer
         {
             // ACF9EF: run each surviving wrapper on its private output
             // before the parent applies its bone mask or movement weight.
-            modifiers.Generate(pose.Local, pose.World);
+            if (node.Mirror == null) modifiers.Generate(pose.Local, pose.World);
             if (modifiers.ChangesPose) modifiers.Modify(pose.Local);
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
@@ -698,20 +798,28 @@ public sealed class BlenderPlayer
         Current = Publish(0, order, []);
     }
 
-    internal void Deactivate()
+    internal void Deactivate(SharedLeaves? shared = null)
     {
         if (Machine != null) arm!.Leave();
         List<BlenderOperation> order = [];
-        foreach (var node in active) Retire(node, order);
+        foreach (var node in active) Retire(node, order, shared);
     }
 
-    private void Retire(Node node, List<BlenderOperation> order)
+    private void Retire(Node node, List<BlenderOperation> order, SharedLeaves? shared)
     {
         node.Copy(order);
-        if (node.Modifiers is not { } group) return;
-        group.Run(ModifierPass.Deactivate);
-        exclusive.ExceptWith(group.ExclusiveNodes);
-        node.Modifiers = null;
+        if (node.Modifiers is { } group)
+        {
+            if (node.Mirror == null)
+            {
+                if (shared == null) group.Run(ModifierPass.Deactivate);
+                else shared.Retire(group);
+            }
+            exclusive.ExceptWith(group.ExclusiveNodes);
+            node.Modifiers = null;
+        }
+        node.Mirror = null;
+        if (node is Leaf leaf && !node.Active) leaf.Alias = null;
     }
 
     private BlenderFrame Evaluate(float dt)
@@ -729,6 +837,7 @@ public sealed class BlenderPlayer
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
+            if (node.Mirror != null) continue;
             if (node is MachineArm)
             {
                 // The owning MotionPlayer has already advanced the child.
@@ -738,7 +847,7 @@ public sealed class BlenderPlayer
             if (node is Leaf { Alias: { } primary } alias)
             {
                 alias.Inherit(primary);
-                alias.Modifiers?.Run(ModifierPass.Update, suppressed);
+                alias.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
                 continue;
             }
             node.Copy(order);
@@ -747,7 +856,7 @@ public sealed class BlenderPlayer
                 order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
                 b.UpdateMatch(entering: false);
                 b.Resolve();
-                b.Modifiers?.Run(ModifierPass.Update, suppressed);
+                b.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
                 continue;
             }
             var c = (Leaf)node;
@@ -759,8 +868,8 @@ public sealed class BlenderPlayer
             if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
             else if (c.Step != 0) c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.
-            MotionPlayer.Emit(events, first, c.Suppressed, cue);
-            c.Modifiers?.Run(ModifierPass.Update, suppressed);
+            MotionPlayer.Emit(events, first, c.CueSuppressed, cue);
+            c.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
             double after = (c.Clock.Cycles - cycles) * c.Clip.Duration + c.Clock.Local;
             c.Delta = c.Clip.Delta(before, after);
             c.Speed = (after - before) / frameTime;
@@ -773,14 +882,14 @@ public sealed class BlenderPlayer
         SharedLeaves? shared = null)
     {
         List<Node> next = [];
-        Rebuild(root, next, order);
+        Rebuild(root, next, order, shared);
         foreach (var node in active) node.Active = false;
         foreach (var node in next) node.Active = true;
         foreach (var node in active)
             if (!node.Active)
             {
                 if (node is MachineArm machine) machine.Leave();
-                Retire(node, order); // B2A21E, in the old record order
+                Retire(node, order, shared); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;

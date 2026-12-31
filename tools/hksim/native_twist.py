@@ -151,6 +151,13 @@ def shared_jobs(native):
                     reverse=reverse, twist=True, stack=stack, arms=arms)
         frames = [([1] if i in (1, 9) else [], 1/30, [.35, .2, 1, 0]) for i in range(19)]
         yield graph_steps(native, [], frames, [0, .2, .125, .25], seconds=.25, tree=tree, modifiers=spec)
+    for reverse, clone, stack, synchronized in itertools.product((False, True), repeat=4):
+        tree = dict(groups=[[1, -3], [3, -3], [2, 5]], states=[0, -1, -2, 0], blendFlags=16,
+                    groupFlags={"2": 17 if synchronized else 16}, initial=[.25]*3, sharedGroup=True)
+        spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
+                    reverse=reverse, twist=True, stack=stack, arms=[[0, 0], [1, 0], [2, 0], [2, 1]])
+        frames = [([1] if i in (1, 9) else [], 1/30, [.35, .2, 1, 0]) for i in range(19)]
+        yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, .1], seconds=.25, tree=tree, modifiers=spec)
 
 
 def machines(native):

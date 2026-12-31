@@ -55,7 +55,7 @@ step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
 state on entry. Use direct clips or [live blender and selector trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
-children. Use disjoint active leaves without a destination start fraction. A cut
+children. Use zero destination start fraction. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
 Synchronized effects require synchronized tree roots with cyclic leaves
@@ -111,7 +111,7 @@ A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with
 their own modifier chains. A fade can keep both child machines active.
-Use distinct active generators, immediate state changes and
+Use distinct active machines, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires cyclic clips, positive rates and compatible
@@ -169,6 +169,25 @@ reach full `Trot_B_RM` and `Trot_F_RM` on rows 29 and 84. On separate
 runs `attackStart_PineBite` and `attackStart_PineGuardBite` at step 20
 produce `HitFrame` on rows 35 and 38 and `attackStop` on 64 and 62.
 These are offline graph events with external speed inputs.
+
+Two historical controls exercise shared branches on the unmodified root,
+with `build/hksim/skin81aw.json` and a synthetic ground plane:
+
+* [Guard interruption](cases/root-guard-interruption.json): `combatStanceStart`
+  at step 2, `moveStart` at 45, a turn and speed change, `moveStop` at 50.
+  `Guard_Walk_L_RM` and `Guard_Walk_F_RM` enter on row 47, the two trot
+  clips on 49 and `Act_PlantTrot10` through `TrotLanding` on 52. Full
+  `Act_Combat_loop` returns on 59. Loaded rear-left slip reaches 3.311285
+  at vertex 104 on row 53.
+* [Guard reversal](cases/root-guard-check.json): from a sprint, change
+  `Direction` to 0.5 at step 63 and speed to 110 at 64. `GuardCheck`
+  selects `Act_CheckBound5` on row 65. `pcCheckAt5` arrives on 69,
+  backwards trot on 72, forward trot on 87 and `Act_PlantTrot16` on 102.
+  Full guard returns on 109. The abrupt sprint departure gives 11.731441
+  loaded front-left slip on row 47.
+
+These are negative physical controls. The measurements use projected
+motion, not observed controller travel or ground contact in Skyrim.
 
 An offline control isolated the historical 81aw `Standing` and `RestPosture`
 states, substituting `Idle_1` for the standing subtree. It retained the
@@ -517,7 +536,9 @@ Independent paths in sibling state trees can share a live clip, including
 a direct handoff on the same update. A single control supplies both pose
 paths. The first path supplies the movement weights, even if they do not
 sum to one. The last parent sets cue suppression. Sharing a live
-synchronized leaf between distinct blenders is unsupported.
+synchronized leaf between distinct blenders is unsupported. Two independent
+parents can instead share a whole blender, including its synchronized
+children, modifiers and gated timers. Only one parent updates the group.
 Nested trees require distinct clip leaves, no master indices and synchronized
 groups below any synchronized parent. In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
@@ -772,6 +793,8 @@ also require Python `lz4`. No game code is shipped.
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |
 | `C41730`, `B03D40` | 16 additional shared-clip schedules with private wrapper outputs, 304 generated translations exact and rotations within 5.97e−8. 576 damping evaluations, 696 feedback writes and 576 twist angles match. |
+| `AF14A9`, `AF1732`, `AD0FA4` | One blender under two independent parents, with gated timers and optional synchronized children. 144 schedules, 3,744 steps, 7,548 clip deltas, 489 seeks, 3,852 timer updates and 4,522 gate deliveries exact; 7,428 playing entries. |
+| `C41730` | Shared group generation: 16 additional schedules, 304 translations exact and rotations within 1.20e−7. 912 damping evaluations, 1,088 feedback writes and 912 twist angles match. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |
 | `C41730`, `ACF9EF`, `B196F0` | 64 schedules with damping and twist inside blender arms. 1,024 steps including 64 skipped jobs, 960 generated translations exact and rotations within 5.97e−8. 1,600 damping evaluations, 2,472 feedback writes and 1,344 angle copies match. |
 | `B0B670` | Replayed private inputs and synthetic ray responses from the seven historical movement runs above through the saved six `Scan*IK` and two `PadLevel` modifiers. 2,918 world tracks, 5,836 leg records, 9,896 rays and 134,228 local transforms exact. This checks the individual operations, not the scene or the whole graph. |

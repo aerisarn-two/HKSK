@@ -215,12 +215,13 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(SM + 0x7c, "i", -1)
         nodes = [0x13a910, 0x13ac20, 0x13b830][:len(tree["groups"])]
         selectors = tree.get("selectors", [False]*len(nodes))
-        for node, group, selector in zip(nodes, tree["groups"], selectors):
+        for index, (node, group, selector) in enumerate(zip(nodes, tree["groups"], selectors)):
             children = [clips[i] if i >= 0 else nodes[-1-i] for i in group]
             if selector:
                 selector_node(native, node, children)
             else:
-                blender_node(native, node, children, tree["blendFlags"], [.7, 1])
+                flags_for_node = tree.get("groupFlags", {}).get(str(index), tree["blendFlags"])
+                blender_node(native, node, children, flags_for_node, [.7, 1])
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
         bound = clips if tree.get("rates") else []
         fields = [[0x58 if s else 0x4c] for s in selectors] + [[0x64]]*len(bound)
@@ -498,7 +499,30 @@ def shared_arm_vectors(native):
                                   tree=tree, modifiers=spec)
 
 
+def shared_group_vectors(native):
+    """Two independent parents of one group, including synchronized grandchildren."""
+    for mode, seconds, dt, synchronized, layout in itertools.product(
+            (1, 2, 3), (0, .3125), (.0625, 1/30), (False, True), range(6)):
+        tree = dict(groups=[[1, -3], [3, -3], [2, 4]], states=[0, -1, -2, 0],
+                    blendFlags=16, groupFlags={"2": 17 if synchronized else 16},
+                    stayOnEntry=True, initial=[0]*3, sharedGroup=True)
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in
+                  ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))]
+        frames = []
+        for i in range(26):
+            a, b = [(.5, .75), (1, 1), (i < 9, i >= 9), (i >= 9, i < 9),
+                    (.5 if i < 9 else 0, .75 if i < 9 else 0),
+                    (0 if i < 8 else .25, 0 if i < 8 else .5)][layout]
+            phase = [.25, 1, .5, 0, .75, .4][i % 6]
+            events = {1: [1], 7: [1], 8: [8], 10: [7], 14: [8], 15: [7]}
+            frames.append((events.get(i, []), dt, [float(a), float(b), phase]))
+        spec = dict(single=True, alarm=.125, bound=False, event=60, arms=[[2, 0], [2, 1]], gate=[7, 8, True])
+        yield graph_steps(native, [(0, 5), (.35, 25), (.52, 14), (.59, 65)], frames, [0, .125, .2, .3, .28],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, tree=tree, modifiers=spec)
+
+
 def tree_machine_vectors(native):
+    yield from shared_group_vectors(native)
     yield from shared_arm_vectors(native)
     yield from dormant_vectors(native)
     layouts = [

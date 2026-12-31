@@ -20,7 +20,8 @@ internal sealed class NestedMachine
 {
     private readonly hkbStateMachine machine;
     private readonly Func<State, StateClip> clip;
-    internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry);
+    internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
+        MotionPlayer? owner = null);
     private readonly TreeFactory tree;
     private readonly Queue<int> queue;
     private readonly List<NestedLifetime> lifetimes;
@@ -114,7 +115,7 @@ internal sealed class NestedMachine
         }
         else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
         {
-            var group = tree(generator, create, entry);
+            var group = tree(generator, create, entry, Player);
             if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");
             Player.Transition(group, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));

@@ -370,7 +370,8 @@ internal static class NativeComparison
                     }
                 } : new hkbBlenderGenerator
                 {
-                    m_name = $"group{j}", m_flags = tree.GetProperty("blendFlags").GetInt16(),
+                    m_name = $"group{j}", m_flags = tree.TryGetProperty("groupFlags", out var overrides) &&
+                        overrides.TryGetProperty(j.ToString(), out var custom) ? custom.GetInt16() : tree.GetProperty("blendFlags").GetInt16(),
                     m_indexOfSyncMasterChild = -1,
                     m_variableBindingSet = new()
                     {
@@ -1076,7 +1077,8 @@ internal static class NativeComparison
                 else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
                 if (trees || nested || bound)
                 {
-                    string label = trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
+                    string label = trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
+                        trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
                         controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
                         : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
@@ -2500,7 +2502,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 299 : 289) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 301 : 291) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

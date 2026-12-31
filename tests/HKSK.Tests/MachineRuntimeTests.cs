@@ -153,6 +153,60 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void SharedSynchronizedGroupRetainsItsTimerAndSeeksOnlyNewChildren()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
+        var group = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "blendParameter", m_variableIndex = 0, m_bitIndex = -1 }]
+            },
+            m_children = [
+                new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbModifierGenerator
+                {
+                    m_generator = new hkbClipGenerator { m_name = "walk" },
+                    m_modifier = new hkbTimerModifier { m_enable = true, m_name = "alarm",
+                        m_alarmTimeSeconds = .2f, m_alarmEvent = new() { m_id = 60 } }
+                } },
+                new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = "trot" } }
+            ]
+        };
+        for (int i = 0; i < 2; i++)
+            graph.m_states[i].m_generator = new hkbBlenderGenerator
+            {
+                m_flags = 16, m_indexOfSyncMasterChild = -1, m_blendParameter = .5f,
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = new hkbClipGenerator { m_name = $"private{i}" } },
+                    new() { m_weight = 1, m_worldFromModelWeight = 1, m_generator = group }
+                ]
+            };
+        var words = Variables.Of(("pace", 0f));
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        player.Step(.125f, []);
+        words.Set(0, .5f);
+        var entry = player.Step(.125f, [1]);
+        Assert.Equal(.25f, Assert.Single(entry.Timers).Elapsed);
+        Assert.Single(entry.After, e => e.EventId == 60);
+        Assert.Equal("trot", Assert.Single(entry.Seeks).Clip);
+        Assert.Equal(["private1", "trot"], entry.Activated);
+        Assert.Equal(2, entry.Pose.Clocks.Count(c => c.Clip == "trot" && c.Local == .25f));
+        Assert.Equal(["private1", "walk", "trot", "private0"],
+            player.Step(.125f, []).ClipUpdates.Select(c => c.Clip));
+        var retired = player.Step(.25f, []);
+        Assert.Equal(["private0"], retired.Deactivated);
+        Assert.Equal(.625f, Assert.Single(retired.Timers).Elapsed);
+    }
+
+    [Fact]
     public void ControlledClipReversesAcrossRegularCuesWithoutCompletingOrAdvancingElapsed()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
