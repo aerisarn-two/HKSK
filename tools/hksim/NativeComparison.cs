@@ -7718,6 +7718,7 @@ internal static class NativeComparison
         TiltRayCases(data.GetProperty("tiltRays"), Check);
         PhantomContactCases(data.GetProperty("phantomContacts"), Check);
         SweepCases(data.GetProperty("sweeps"), Check);
+        PhantomRefreshCases(data.GetProperty("phantomRefresh"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7746,7 +7747,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 697 : 675) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 699 : 677) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7915,14 +7916,86 @@ internal static class NativeComparison
         }
     }
 
-    private static void SweepCases(JsonElement cases, Action<string, double, double, double> check)
+    private static Vector3 SweepVector(JsonElement v, int i = 0) =>
+        new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+
+    private static SweepBounds SweepBox(JsonElement v) => new(SweepVector(v), SweepVector(v, 3));
+
+    private static AxisSweep<T> NewSweep<T>(JsonElement row) where T : class
     {
-        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
-        static SweepBounds Box(JsonElement v) => new(V(v), V(v, 3));
+        var g = row.GetProperty("grid");
+        return new(SweepBox(row.GetProperty("bounds")), new(SweepVector(g[0]), SweepVector(g[1]), SweepVector(g[2])));
+    }
+
+    private static void PhantomRefreshCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
-            var g = row.GetProperty("grid");
-            AxisSweep<object> sweep = new(Box(row.GetProperty("bounds")), new(V(g[0]), V(g[1]), V(g[2])));
+            List<(int, FootRay)> visits = [];
+            var input = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment)));
+            var bodies = input.Phantom!;
+            var volumes = row.GetProperty("volumes");
+            var sweep = NewSweep<FootRayShape>(row);
+            FootRayShape controller = new(input.ControllerFilter, Matrix4x4.Identity, _ => throw new InvalidOperationException());
+            sweep.Add(controller, SweepBox(volumes[0]));
+            Dictionary<FootRayShape, int> ids = new(ReferenceEqualityComparer.Instance);
+            for (int j = 0; j < bodies.Count; j++)
+            {
+                ids.Add(bodies[j], j);
+                sweep.Add(bodies[j], SweepBox(volumes[j+1]));
+            }
+            int[] veto = [];
+            List<(string, int)> changes = [];
+            var cache = new FootPhantomContacts
+            {
+                World = new(sweep, controller)
+                {
+                    InspectPair = b => changes.Add(("pair", ids[b])),
+                    Accept = b => { changes.Add(("add", ids[b])); return !veto.Contains(ids[b]); },
+                    Removed = b => changes.Add(("remove", ids[b])),
+                    UpdateAgent = b => changes.Add(("update", ids[b]))
+                }
+            };
+            SkyrimCollisionFilter filter = new();
+            var scene = input with { Phantom = cache, CollisionFilter = filter, LocalQuery = r => visits.Add((-2, r)) };
+            SkyrimFootCaster caster = new(() => scene);
+            foreach (var step in row.GetProperty("rows").EnumerateArray())
+            {
+                changes.Clear();
+                visits.Clear();
+                if (step.GetProperty("removed").Deserialize<int?>() is { } removed) sweep.Remove(bodies[removed]);
+                filter.ControllerMask = step.GetProperty("mask").GetUInt64();
+                veto = step.GetProperty("veto").Deserialize<int[]>()!;
+                scene = scene.Apply(new(step.GetProperty("word").GetUInt32(), true));
+                var expected = step.GetProperty("changes").EnumerateArray()
+                    .Where(e => e[0].GetString() != "agents").Select(e => (e[0].GetString()!, e[1].GetInt32()));
+                if (!changes.SequenceEqual(expected)) throw new InvalidDataException($"Phantom refresh order {index}.");
+                check("B57710 phantom refresh", changes.Count, step.GetProperty("changes").GetArrayLength()-1, 0);
+                void Order(string key)
+                {
+                    if (!cache.Select(b => ids[b]).SequenceEqual(step.GetProperty(key).Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Phantom refresh {index} {key}.");
+                }
+                Order("before");
+                check("B57710 phantom refresh", cache.Dirty ? 1 : 0, step.GetProperty("dirty").GetInt32(), 0);
+                check("104FB60 refreshed rays", QuadrupedTilt.SampleHeight(new(0, 0, .75f), scene.LocalTiltFraction),
+                    step.GetProperty("height").GetSingle(), 0);
+                var hit = caster.Cast(new(new(0, 0, 24), new(0, 0, -16), null));
+                float[]? v = step.GetProperty("hit").Deserialize<float[]>();
+                FootRayHit? target = v == null ? null : new(v[0], new(v.AsSpan(1)));
+                if (hit != target) throw new InvalidDataException($"Refreshed ray {index}: {hit} vs {target}.");
+                Order("after");
+                VerifyCasts(visits, step.GetProperty("trace"), index++);
+            }
+        }
+    }
+
+    private static void SweepCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            var sweep = NewSweep<object>(row);
             Dictionary<int, object> handles = [];
             foreach (var op in row.GetProperty("ops").EnumerateArray())
             {
@@ -7934,9 +8007,9 @@ internal static class NativeComparison
                     var h = handles[ids[i]];
                     switch (op[0].GetString())
                     {
-                        case "add": added.AddRange(sweep.Add(h, Box(op[2][i])).Select(t => new SweepPair<object>(h, t))); break;
+                        case "add": added.AddRange(sweep.Add(h, SweepBox(op[2][i])).Select(t => new SweepPair<object>(h, t))); break;
                         case "remove": removed.AddRange(sweep.Remove(h).Select(t => new SweepPair<object>(h, t))); break;
-                        case "move": sweep.Move(h, Box(op[2][i]), added, removed); break;
+                        case "move": sweep.Move(h, SweepBox(op[2][i]), added, removed); break;
                         case "query": added.AddRange(sweep.Query(h).Select(t => new SweepPair<object>(h, t))); break;
                         default: throw new InvalidDataException($"Unknown sweep operation {op}.");
                     }

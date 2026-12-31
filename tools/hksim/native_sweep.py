@@ -1,8 +1,11 @@
 """1.7.104 hkp3AxisSweep: single insertion/removal, batched updates and
 handle queries. The caller supplies world bounds and the 32-bit grid."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import random
 import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_foot_cast import provider, tilt_scene
 from native_machine import STUB
 
 
@@ -113,3 +116,134 @@ def sweeps(native):
             for i in rng.sample(list(live), len(live)):
                 run("remove", [i])
             yield dict(bounds=bounds, grid=grid, ops=ops)
+
+
+def refresh(native):
+    """66CEA0 through the real world filter refresh, sweep, cache, then
+    tilt and foot rays. Supply world access, listener and agent services."""
+    u, base, put = native.u, native.base, native.movement.put
+    bounds = [-8]*3+[8]*3
+    grid = [[8]*3, [8]*3, [134209536]*3]
+    with ExitStack() as stack:
+        prepare, trace, cached, read = stack.enter_context(provider(native))
+        db = read(base+0x325bb88, "Q")[0]
+        wrapper, phantom, service, group, ptr = (db+i for i in (0x1800, 0x1900, 0x2000, 0x2400, 0x2900))
+        dispatcher, tls, world, array, objects = (db+i for i in (0x5000, 0x6000, 0x7000, 0x8000, 0x9800))
+        agent, listener, stub = db+0x3500, db+0x3600, db+0x3700
+        page = base+0x369a000
+        if not any(lo <= page <= hi for lo, hi, _ in u.mem_regions()):
+            u.mem_map(page, 4096)
+            stack.callback(u.mem_unmap, page, 4096)
+        assert read(page+0x278, "I")[0] == 0
+        stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+        put(tls+0x58, "Q", tls+0x100)
+        put(tls+0x100, "Q", tls+0x200)
+        put(tls+0x968, "I", 0x55)
+        put(phantom, "Q", base+0x19f4688)
+        put(phantom+0x10, "Q", world)
+        put(phantom+0x20, "Q", db+0x3200)
+        put(db+0x3218, "I", 5)
+        put(db+0x1000+0x218, "I", 1 << 18)
+        put(wrapper, "Q", db+0x3900)
+        put(db+0x3900+0x138, "QQ", db+0x310, db+0x306)
+        put(service, "Q", db+0x3b00)
+        put(db+0x3b00+0x140, "Q", stub)
+        put(world+0xc8, "QQ", db+0x3000, group)
+        put(world+0x418, "I", 64)
+        put(group+0x10, "Q", base+0x1a82618)
+        put(db+0x3000, "Q", dispatcher)
+        put(dispatcher+0xab0, "Q", stub+16)
+        put(agent, "Q", agent+8)
+        put(agent+8+0x38, "QQ", stub+32, stub+33)
+        put(phantom+0xd0, "QI", listener, 1)
+        put(listener, "QQQQ", listener+8, listener+16, stub+48, stub+32)
+        for i, value in enumerate((world, agent)):
+            u.mem_write(stub+i*16, b"\x48\xb8"+struct.pack("<Q", value)+b"\xc3")
+        u.mem_write(stub+32, b"\xc3\xc3")
+        u.mem_write(stub+48, bytes.fromhex("488b4208 0fb64030 894210 c3"))
+        changes = []
+
+        def watch(u, at, size, _):
+            if at == base+0xb66c20:
+                changes.append(["agents", -1])
+                return
+            if at == base+0xb66cc6:
+                other = u.reg_read(x.UC_X86_REG_R8)
+                op = "update"
+            else:
+                other = u.reg_read(x.UC_X86_REG_RDX)
+                op = {0xb5d5a0: "pair", 0xb66850: "add", 0xb66a50: "remove"}[at-base]
+            assert read(tls+0x968, "I")[0] == 0x30
+            assert read(world+0xf8, "I")[0] == 1
+            changes.append([op, (other-objects-32)//256])
+
+        for r in (0xb66c20, 0xb66cc6, 0xb5d5a0, 0xb66850, 0xb66a50):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        for seed in range(32):
+            native.call(0x107cbd0, group, limit=120000)
+            spec = tilt_scene(seed, False)
+            spec["shapes"] *= 5
+            spec["shapes"] = [(mask, (*m[:9], m[9]+(1.5 if (j+seed)%7 == 0 else 0), *m[10:]), box)
+                              for j, (mask, m, box) in enumerate(spec["shapes"])]
+            prepare(spec)
+            put(phantom+0x1a0, "QiiB", array, 0, 64, 0)
+            put(phantom+0x49, "b", -36)
+            rows, volumes = [], []
+            with sweep(native, bounds, grid) as a:
+                put(world+0x88, "Q", a)
+                for j in range(-1, len(spec["shapes"])):
+                    body = phantom if j == -1 else objects+256*j
+                    if j == -1:
+                        limits = [-.25]*3+[.25]*3
+                    else:
+                        put(body+0x40, "b", -32)
+                        put(body+0x48, "Bb", 1, -36)
+                        # Conservative supplied AABBs for the oriented boxes.
+                        center = spec["shapes"][j][1][9:]
+                        limits = [v+s for s in (-.875, .875) for v in center]
+                    put(ptr, "8f", *limits[:3], 0, *limits[3:], 0)
+                    volumes.append(read(ptr, "3f4x3f"))
+                    put(a+0x3000, "Qii", a+0x3010, 0, 64)
+                    native.call(0xc08250, a, body+0x44, ptr, a+0x3000)
+                heap = read(STUB+32, "Q")[0]
+
+                def order():
+                    n = read(phantom+0x1a8, "I")[0]
+                    return [(read(array+16*i+8, "Q")[0]-objects-32)//256 for i in range(n)]
+
+                for i in range(24):
+                    changes.clear()
+                    trace.clear()
+                    put(STUB+32, "Q", heap)
+                    # Compact a slot outside the phantom. The tail may
+                    # already be cached; +24 is read again on a dirty sort.
+                    removed = None
+                    if i in (4, 12, 19):
+                        removed = (-seed)%7 + 7*(4, 12, 19).index(i)
+                        put(a+0x3000, "Qii", a+0x3010, 0, 64)
+                        native.call(0xc09300, a, objects+256*removed+0x44, a+0x3000)
+                        assert all(read(a+0x3018+16*n, "Q")[0] != phantom+0x44
+                                   for n in range(read(a+0x3008, "I")[0]))
+                    word = (0x000c001e, 0x000c001e, 0x000c801e, 0x000c801e,
+                            0x000c401e, 0x0000001e, 0x8abc002c, 0x000c001e)[i%8]
+                    mask = (0, 2, 1 << 30)[i//8]
+                    put(group+0x3d0, "Q", mask)
+                    veto = [j for j in range(25) if (j+seed+3*i)%9 == 0]
+                    for j in range(25):
+                        put(objects+256*j+0x50, "B", j in veto)
+                    native.call(0x66cea0, wrapper, word, limit=200000)
+                    assert read(phantom+0x4c, "I")[0] == word
+                    assert read(tls+0x968, "I")[0] == 0x55 and not read(world+0xf8, "I")[0]
+                    assert ["agents", -1] in changes
+                    before, dirty = order(), read(phantom+0x1b0, "B")[0]
+                    put(ptr+16, "4f", 0, 0, .75, 0)
+                    native.call(0x10ca760, ptr, db+0x1000, 0, ptr+96, limit=200000)
+                    height = read(ptr+104, "f")[0]
+                    put(ptr, "8f", 0, 0, 24, 0, 0, 0, -16, 0)
+                    put(native.stack+40, "QQ", ptr+48, ptr+64)
+                    native.call(0x54af00, cached, ptr+32, ptr, ptr+16, limit=200000)
+                    hit = read(ptr+48, "f12x3f") if read(ptr+32, "B")[0] else None
+                    rows.append(dict(word=word, mask=mask, veto=veto, removed=removed, changes=changes.copy(), before=before,
+                                     dirty=dirty, after=order(), height=height, hit=hit, trace=trace.copy()))
+            yield dict(scene=spec, bounds=bounds, grid=grid, volumes=volumes, rows=rows)

@@ -123,6 +123,7 @@ class Native:
                                             ("hkpCachingShapePhantom", 0x19f4688, 9, 0xb66bd0),
                                             ("hkpCachingShapePhantom", 0x19f4688, 10, 0xb66a50),
                                             ("hkpCachingShapePhantom", 0x19f4688, 11, 0xb66660),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 13, 0xb66c20),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
@@ -334,6 +335,8 @@ class Native:
                            (0x689fef, 0x6740b0), (0x68a00c, 0x54abe0), (0x10ca8eb, 0x1096bd0),
                            (0x10ca8ca, 0x10542d0),
                            (0x689911, 0x66cea0), (0x6be94b, 0x66cea0), (0x66ceaf, 0x1047b20),
+                           (0x66cec9, 0x1047ba0), (0x1047bcf, 0x104fb60), (0x104fc47, 0xb57710),
+                           (0xb578b0, 0xb5d5a0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
                            (0x1a54bf, 0x30dd40), (0x1a54cb, 0x2bcbf0), (0x2b04df, 0x2aeef0),
                            (0x2b050b, 0x30de30), (0x2af0d8, 0x2ad1c0), (0x2af0f2, 0x2ad160),
@@ -695,6 +698,8 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb65000, 0xb67000), (0xb3a000, 0xb3b000), (0x19f4000, 0x19f6000),
                        (0xb4f000, 0xb50000),
+                       (0xb57000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
+                       (0x1a82000, 0x1a83000),
                        (0xc07000, 0xc0d000), (0xc10000, 0xc12000), (0xc1e000, 0xc1f000),
                        (0x1a0f000, 0x1a11000), (0x20c6000, 0x20c7000), (0xaa9000, 0xaaa000),
                        (0x7e9000, 0x7ea000),
@@ -1131,8 +1136,9 @@ def collect(native, args, output):
     result["collisionFilters"] = list(collision_filters(native))
     result["tiltRays"] = list(tilt_rays(native))
     result["phantomContacts"] = list(phantom_contacts(native))
-    from native_sweep import sweeps
+    from native_sweep import sweeps, refresh
     result["sweeps"] = list(sweeps(native))
+    result["phantomRefresh"] = list(refresh(native))
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["fallbackFootCast"] = list(casts(native, fallback_scene))

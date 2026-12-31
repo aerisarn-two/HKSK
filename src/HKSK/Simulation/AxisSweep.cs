@@ -37,6 +37,9 @@ public sealed class AxisSweep<T> where T : class
     public int Count => slots.Count;
     public T this[int index] => slots[index];
 
+    /// <summary>Current collidable +24, including the reserved slot zero.</summary>
+    public uint SortKey(T handle) => (uint)indices[handle]+1;
+
     public AxisSweep(SweepBounds world, SweepGrid grid)
     {
         world.Validate();

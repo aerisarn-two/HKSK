@@ -90,6 +90,18 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
     /// including queries which reach no shape.</summary>
     public Action<FootRay>? LocalQuery { get; init; }
 
+    /// <summary>66CEA0 stores the new word and requests an attached world
+    /// refresh even on an unchanged write. Retain the returned scene.</summary>
+    public FootRayScene Apply(ControllerFilterChange change)
+    {
+        if (!change.Written) return this;
+        var next = this with { ControllerFilter = change.Word };
+        if (Phantom is FootPhantomContacts { World: not null } cache)
+            cache.Refresh(change.Word, CollisionFilter ??
+                throw new InvalidDataException("Missing world collision filter."));
+        return next;
+    }
+
     /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise
     /// supply Get3D, or null for a missing handle. This lookup runs per ray.</summary>
     public static FootRayScene FromReference(FootRayScene? controller, Func<FootRayNode?>? get3D)
