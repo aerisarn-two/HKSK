@@ -781,7 +781,7 @@ public sealed partial class BlenderPlayer
         }
         // AF175D keeps the first synchronized parent. The wrapper still
         // receives its own step, but only drives an independent first arm.
-        if (Parallel && Machines[1].Player.Borrowed)
+        if (Parallel && Machines[1].Player.Borrowed && Machines[1].Player.DestinationMachine == Machines[0])
         {
             float wrapped = Machines[1].Player.MapBorrowedStep(arms[1].Step);
             if (!root.Synchronized) arms[0].Step = wrapped;

@@ -87,6 +87,39 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void BodyAndCameraShareOneChangingChildAndRetireItOnce()
+    {
+        var root = Machine(new Edge { m_eventId = 8, m_toStateId = 1 });
+        var body = Machine();
+        var camera = Machine();
+        var common = Machine(new Edge { m_eventId = 7, m_toStateId = 1 });
+        body.m_name = "body";
+        camera.m_name = "camera";
+        common.m_name = "common";
+        body.m_states[0].m_generator = camera.m_states[0].m_generator = common;
+        root.m_states[0].m_generator = new BSBoneSwitchGenerator
+        {
+            m_pDefaultGenerator = body,
+            m_ChildrenA = [new() { m_pGenerator = camera, m_spBoneWeight = new() { m_boneWeights = [1] } }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), clip => new(
+            clip == common.m_states[1].m_generator ? "changed" : "other", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+            }), int.Parse);
+        var step = player.Step(.125f, [7], predictionOffset: 0);
+        Assert.Equal(["common", "body", "camera"], step.NestedUpdates.Select(u => u.Machine));
+        Assert.Equal("changed", Assert.Single(step.ClipUpdates).Clip);
+        Assert.Equal(1, Assert.Single(step.Entries).Motion.Weight);
+        Assert.Equal(.125, Assert.Single(step.Pose.Clocks).Local);
+        var exit = player.Step(.125f, [8]);
+        Assert.Equal(["common", "body", "camera"], exit.NestedLifetimes.Select(l => l.Machine));
+        Assert.Equal("changed", Assert.Single(exit.Deactivated));
+    }
+
+    [Fact]
     public void SharedMachineAdvancesOnceAndKeepsPlayingWhenTheTurnPathLeaves()
     {
         var root = Machine();

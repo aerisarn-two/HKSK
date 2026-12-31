@@ -33,6 +33,7 @@ internal sealed class NestedMachine
     private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private Edge? pending;
+    private bool sharesDirectChild;
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
     internal hkbStateMachine Saved => machine;
     public MachineRuntime Runtime { get; }
@@ -76,7 +77,19 @@ internal sealed class NestedMachine
         if (shared && saved is not hkbModifierGenerator
                 { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
             throw new NotSupportedException($"Expected a turn wrapper around shared machine {generator!.m_name}.");
-        Player = shared ? new(sibling!, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
+        // Two fixed parents can alias a third machine directly. Only the
+        // first path owns the child, including dispatch and retirement.
+        NestedMachine? borrowed = shared ? sibling : null;
+        if (saved is hkbStateMachine common && sibling?.Player.DestinationMachine is { } owner &&
+            ReferenceEquals(common, owner.Saved) && ReferenceEquals(MachineRuntime.Playback(sibling.Runtime.Current), common))
+        {
+            if (Runtime.Current.m_transitions?.m_transitions.Count > 0 ||
+                sibling.Runtime.Current.m_transitions?.m_transitions.Count > 0)
+                throw new NotSupportedException($"Expected fixed parents of shared machine {common.m_name}.");
+            sharesDirectChild = sibling.sharesDirectChild = true;
+            borrowed = owner;
+        }
+        Player = borrowed != null ? new(borrowed, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
             : generator is hkbStateMachine nested
             ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : BlenderPlayer.IsTree(generator)
@@ -97,6 +110,8 @@ internal sealed class NestedMachine
     public ChildDispatch Dispatch(int id)
     {
         pending = Runtime.Dispatch(id);
+        if (pending != null && sharesDirectChild)
+            throw new NotSupportedException("Changing ownership of a common child machine is not verified.");
         if (pending != null) Runtime.Nested = null;
         Drain(false);
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };

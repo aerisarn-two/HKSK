@@ -231,6 +231,16 @@ is the nested target, while the default supplies world and movement
 tracks. A turn in the override can drive the shared child's clock without
 rotating the switch output.
 
+Both kinds of parallel parents may also point directly to the **same
+child machine**. The first path owns the child and its visitor entry.
+The second consumes its output without another update, dispatch or
+retirement. The child can transition while the two parent states stay
+fixed. [body-camera-idle.json](cases/body-camera-idle.json) selects the
+first-person branch of `1HM_Idle_RootBehavior` in `0_master.hkx`.
+Body and camera both reference `1HM_CameraNoTurn`. Each of 60 steps
+has one `1HM_Idle` update, clock and movement entry. This isolates the
+body/camera switch, not the complete first-person graph.
+
 A manual selector can also choose between two distinct state machines.
 Only the selected machine is live. When the bound index changes, the
 outgoing machine updates once more, the new one enters, then the old
@@ -1282,6 +1292,7 @@ when `/tmp` is a RAM filesystem.
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |
 | `ACE720`, `58510`, `65198` | [Two simultaneous machine arms](native_nested.py): 112 schedules, 2,800 steps, 6,278 clocks, 9,080 deliveries, 14,784 ordered output writes, 56 forced entries and 56 seeks exact. 2,800 masked translations within 4.77e−7. |
 | `ACE720`, `58510`, `63118`, `65198` | [Bone switches with two machines](native_nested.py): 224 schedules, 5,600 steps, 10,742 clocks, 16,394 deliveries, 29,856 ordered machine writes, 56 forced entries and 1,528 shared turn angles exact. Zero and positive masks, cuts, fades, simultaneous transitions and retiring wrappers. Generated translations within 4.77e−7. |
+| `ACE720`, `58510`, `65237` | [Common child](native_nested.py): 112 schedules, 2,800 steps, 3,944 clocks, 8,946 deliveries, 15,072 ordered writes, 672 lifecycle calls and 28 seeks exact. Both parent lookup tables resolve to descriptor 2; descriptor 2 points back to the first parent. Includes bone switches, independent and master-0 blenders with a zero-motion first path. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |

@@ -392,6 +392,7 @@ internal static class NativeComparison
             bool nested = test.TryGetProperty("nested", out var hierarchy) && hierarchy.ValueKind == JsonValueKind.Object;
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
+            bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -840,6 +841,15 @@ internal static class NativeComparison
                                     m_degreesPerSecond = 90, m_speedMultiplier = 1
                                 }
                             };
+                        if (commonChild)
+                        {
+                            var common = Inner("common", 96, 68, 17, config.GetProperty("fade").GetBoolean(), nodes[1], nodes[2]);
+                            foreach (var parent in new[] { child, other })
+                            {
+                                parent.m_states[0].m_generator = common;
+                                parent.m_states[0].m_transitions = null;
+                            }
+                        }
                         if (switchMachines)
                         {
                             graph.m_states[1].m_generator = new BSBoneSwitchGenerator
@@ -1130,7 +1140,7 @@ internal static class NativeComparison
                     }
                     var child = player.Nested;
                     bool siblings = selectedMachine || hierarchy.TryGetProperty("sibling", out _);
-                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, _ => throw new InvalidDataException(name) };
+                    static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, "common" => 3, _ => throw new InvalidDataException(name) };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
                         for (var c = e.Child; c is { } item; c = item.Sibling)
@@ -1148,6 +1158,7 @@ internal static class NativeComparison
                     var second = siblings ? (child?.Machine == "sibling" ? child : null) : parallel ? child?.Sibling : child?.Child;
                     if (!Matches(siblings && second != null ? second.Sibling : child, observed[0][0]) ||
                         (observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
+                        (commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
                             .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle()))) ||
@@ -1157,7 +1168,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(switchMachines ? "58510 switch machines" : mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
+                    check(commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
+                        mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
@@ -3310,6 +3322,7 @@ internal static class NativeComparison
         NativeTreeComparison.Run(data.GetProperty("cyclicTrees"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("switchTrees"), rig, Check);
         Graphs(data.GetProperty("switchMachines"), rig, Check);
+        Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
@@ -4241,7 +4254,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 448 : 426) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 449 : 427) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

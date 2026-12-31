@@ -8,9 +8,10 @@ from native_machine import SM, graph_steps
 
 CHILD = 0x134010
 GRAND = 0x135610
+COMMON = 0x962010
 
 
-def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False):
+def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -41,6 +42,13 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False)
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if common:
+        assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, COMMON, GRAND]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
+        for i in (1, 3):
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*i+32)), 8)) == (2, -1)
+        assert struct.unpack("<ii", u.mem_read(descriptors+96+40, 8)) == (1, 0)
+        return
     assert count == 2 + (deep or siblings or parallel) and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
     if ptr(graph + 0xb8):
         # A missing hkbBehaviorGraph class lookup silently assigns the
@@ -337,6 +345,11 @@ def install(native, graph, states, spec, tracks):
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, 0)
                 put(descriptor+128+48, "Q", GRAND)
+            if config.get("common"):
+                machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
+                for parent in (CHILD, GRAND):
+                    put(parent+0x258, "Q", COMMON)
+                    put(parent+0x250, "Q", 0)
             destination = states[5]
             if config.get("shared"):
                 # The lower state reaches the upper machine through its own
@@ -417,12 +430,15 @@ def install(native, graph, states, spec, tracks):
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
     two = parallel and not mixed
-    build_table(native, graph, deep, bool(sibling), "wild" in spec, two)
+    common = spec.get("parallel", {}).get("common", False)
+    build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if common:
+        probe.nodes.append(COMMON)
     probe.linked = "link" in spec
     return probe
 
@@ -779,6 +795,32 @@ def parallel_arms(native, shared=False, switch=False):
         frames = [(events.get(i, []), dt, []) for i in range(25)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
+def common_child(native):
+    """Body and camera both point directly at one nested state machine."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for dt, marked, seconds, mode, fade, layout in itertools.product(
+                (1/30, .0625), (False, True), (0, .25), (1, 2, 3), (False, True), range(4)):
+            if not seconds and (fade or mode != 1):
+                continue
+            config = dict(master=0 if layout == 3 else -1, event=16, fade=fade, common=True)
+            if layout < 2:
+                config["switch"] = layout
+            else:
+                config["masks"] = [.25, .75]
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False, wrapper=None, timers=None,
+                        arm=True, parallel=config, machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=int(layout == 3), initial=[0])
+            shapes = [(d, r, [(0, .125), (1, d*.675)] if marked else []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 5: [17], 15: [4]}
+            frames = [(events.get(i, []), dt, []) for i in range(25)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
 
 
 def sibling_arms(native):

@@ -1,0 +1,17 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "1HM_Idle_RootBehavior",
+  "initial": "1HM_Idle_1stPBodyCameraBoneSwitch",
+  "variables": {
+    "i1stPerson": 1,
+    "iSyncTurnState": 1,
+    "iLeftHandType": 0
+  },
+  "events": {},
+  "frames": 60,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

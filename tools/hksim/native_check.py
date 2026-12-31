@@ -717,12 +717,13 @@ def collect(native, args, output):
     result["machineProperties"] = list(properties(native, args.stock))
     from native_evaluate import vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
-    from native_nested import vectors as nested, parallel_arms, selected_machines
+    from native_nested import vectors as nested, parallel_arms, selected_machines, common_child
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
+    result["commonChildren"] = list(common_child(native))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
