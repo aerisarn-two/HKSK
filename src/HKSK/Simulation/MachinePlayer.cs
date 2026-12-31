@@ -137,7 +137,7 @@ public sealed class MachinePlayer
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             generator is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
             new(Tree(group, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
-            new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
+            new(Clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = defaultEvents };
         player.ActivationChanged = Activation;
         player.Seeked = (clip, seconds) => seeks.Add(new(clip.Name, seconds));
@@ -194,13 +194,12 @@ public sealed class MachinePlayer
         return group;
     }
 
-    private MotionClip Clip(hkbStateMachineStateInfo state)
+    private StateClip Clip(hkbStateMachineStateInfo state)
     {
         if (ActiveGenerators.Unwrap(state.m_generator) is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
-        if (clip.m_variableBindingSet?.m_bindings.Count > 0)
-            throw new NotSupportedException($"Unsupported binding on direct state clip {clip.m_name}.");
-        return Resolve(clip, resolve);
+        BlenderBindings? inputs = clip.m_variableBindingSet?.m_bindings.Count > 0 ? new(clip, variables) : null;
+        return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
     }
 
     private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry) =>
@@ -264,8 +263,10 @@ public sealed class MachinePlayer
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
-        var target = Clip(state);
+        var (target, inputs) = Clip(state);
         bool same = player.Destination == target;
+        if (same && inputs != null && fade != null)
+            throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
         if (same && (state.m_generator is hkbModifierGenerator || player.DestinationModifiers != null))
             throw new NotSupportedException("Cannot share a live wrapped clip.");
         if ((!same || player.ActiveTransitions > 0) && player.IsActive(target))
@@ -282,7 +283,7 @@ public sealed class MachinePlayer
         // A cut between states that keep the very same generator active
         // does not activate a new clip or rewind the control.
         if (fade != null || !same)
-            player.Transition(target, fade, modifiers, edge.m_toStateId);
+            player.Transition(target, fade, modifiers, edge.m_toStateId, inputs: inputs);
         if (same && fade?.Reentry == Reentry.Reset)
             sharedClock = GraphClock.From(target, player.DestinationClock!.Local);
         peak = Math.Max(peak, Runtime.ActiveCount);

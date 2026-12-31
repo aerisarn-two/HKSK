@@ -18,7 +18,7 @@ public readonly record struct NestedLifetime(string Machine, bool Entering, int?
 internal sealed class NestedMachine
 {
     private readonly hkbStateMachine machine;
-    private readonly Func<State, MotionClip> clip;
+    private readonly Func<State, StateClip> clip;
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry);
     private readonly TreeFactory tree;
     private readonly Queue<int> queue;
@@ -34,7 +34,7 @@ internal sealed class NestedMachine
         Runtime.PreviousId, Runtime.TimeInState, Runtime.ActiveTargets.ToArray(), Runtime.ActiveAges.ToArray())
         { Child = Player.Nested?.State };
 
-    public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, MotionClip> clip,
+    public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, StateClip> clip,
         TreeFactory tree, TransitionEvents mode, Queue<int> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
@@ -61,7 +61,7 @@ internal sealed class NestedMachine
             ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : generator is hkbBlenderGenerator or hkbManualSelectorGenerator
             ? new(tree(generator, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
-            : new(clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
+            : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
         Player.DestinationModifiers = activate(Runtime.Current.m_generator, Player);
@@ -119,10 +119,10 @@ internal sealed class NestedMachine
         }
         else
         {
-            var target = clip(Runtime.Current);
+            var (target, inputs) = clip(Runtime.Current);
             if (root.IsActive(target))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
-            Player.Transition(target, fade, activate(Runtime.Current.m_generator, Player), pending.m_toStateId);
+            Player.Transition(target, fade, activate(Runtime.Current.m_generator, Player), pending.m_toStateId, inputs: inputs);
         }
     }
 

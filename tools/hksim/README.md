@@ -53,7 +53,7 @@ The simulator does not infer a seed from an animation or a character.
 `variableFrames` can change scalar words before the first event pass of a
 step. Conditions see the new words immediately; a playing clip still uses
 its previously published control until its update. The adapter loads each
-state on entry. Use direct unbound clips or [live blender and selector trees](#live-blender-replay),
+state on entry. Use direct clips or [live blender and selector trees](#live-blender-replay),
 one phase and no directed overrides. Trees may synchronize their own
 children. Use disjoint trees without a destination start fraction. A cut
 with no active effect may keep the same tree root under a new wrapper.
@@ -62,6 +62,12 @@ Synchronized effects require synchronized tree roots with cyclic leaves
 and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
+
+Direct state clips accept graph REAL `playbackSpeed` (at least .001)
+and `startTime` (within the clip). The initial values are copied at
+activation. Updating `startTime` moves the synchronization origin without
+restarting the clip. Bound destinations require zero start fraction and
+distinct generators for fades.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
@@ -95,7 +101,7 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
-unbound direct clips, live blender/selector trees or another machine, with
+direct clips, live blender/selector trees or another machine, with
 their own modifier chains. Use one live child machine **per level**,
 distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
@@ -125,6 +131,12 @@ or foot control tracks out of this arm is unsupported.
   a cut the child sends entry and exit notifications for 22 but its clip
   never activates. With a fade the clip activates and can keep playing
   after the child's state exit notification.
+
+On the unmodified historical 81aw root, send one of `pcIdle1`–`pcIdle7`
+or `pcPlay` at step 2 at 30 Hz with `footPlaneZ: 0` and project SpeedData.
+The eight runs emit `IdleStop` on rows 102, 177, 127, 198, 227, 189, 136
+and 102 respectively. All return to `Idle_1`. `Idle_2` through `Idle_7`
+and `Act_Play` read the live `pcIdleRate` word.
 
 An offline control isolated the historical 81aw `Standing` and `RestPosture`
 states, substituting `Idle_1` for the standing subtree. It retained the
@@ -703,6 +715,7 @@ also require Python `lz4`. No game code is shipped.
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
+| `AD0EA0`, `ADBA30`, `AE8210`, `AE90A0` | 180 direct bound schedules, single and loop, cuts and overlapping effects. 4,320 exact steps, 5,508 clip deltas, 1,188 effect deltas and 84 seeks. 5,292 playing entries, peak weight error 1.79e−7. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |

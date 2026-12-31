@@ -395,6 +395,12 @@ published result even if the request and actual seek differ by only one
 float step. Refresh surviving trees on a parent rebuild before computing
 the next mapped delta.
 
+Direct state clips and blender leaves use the same REAL binding reader.
+`AD0EA0` maps the incoming step using the last published clock before
+`ADBA30` copies `playbackSpeed` and `startTime`. The new speed affects
+this update; the new start affects subsequent synchronization, not the
+live local time. Each layer owns its copied values.
+
 For a state with one or more modifier generators around its clip or blender,
 `MachineFrame.Timers` reports the wrapper delta, elapsed seconds, reset
 input, alarm ID and event suppression. A timer receives the wrapper step

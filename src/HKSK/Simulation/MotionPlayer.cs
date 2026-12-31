@@ -111,8 +111,24 @@ public sealed class MotionPlayer
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ?? GraphClock.From(Clip, Clock!.Local, markers);
+            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
+                GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
+        public float Start = (float)(clip?.Start ?? 0);
+        public BlenderBindings? Inputs;
+        public void CopyInputs()
+        {
+            if (Inputs == null) return;
+            float rate = (float)Rate;
+            Inputs.CopyClip(0, ref rate, ref Start, Clip.Animation.Duration, null);
+            Rate = rate;
+        }
+
+        public void Seek(float seconds)
+        {
+            Clock = new(Clip, GraphClock.SeekSeconds(Clip, seconds, (float)Rate, Start));
+            Time = Clock.Local;
+        }
         public float Age;
         public Fade? Fade;
         public PhaseMap? Link;
@@ -306,6 +322,15 @@ public sealed class MotionPlayer
         layers.Add(Create(initial, start));
     }
 
+    internal MotionPlayer(StateClip initial, int capacity)
+    {
+        if (capacity is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(capacity));
+        Rig = initial.Clip.Rig;
+        limit = capacity;
+        nativeClocks = true;
+        layers.Add(Create(initial.Clip, null, initial.Inputs));
+    }
+
     internal MotionPlayer(BlenderPlayer initial, int capacity)
     {
         if (capacity is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -323,11 +348,16 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, nested: initial));
     }
 
-    private Layer Create(MotionClip clip, double? start)
+    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
-        var layer = new Layer(clip, start ?? clip.Start);
+        var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
+            if (inputs != null)
+            {
+                layer.CopyInputs();
+                start ??= layer.Start == clip.Animation.Duration ? 0 : layer.Start;
+            }
             layer.Clock = new(clip, start);
             layer.Time = layer.Clock.Local;
         }
@@ -402,9 +432,11 @@ public sealed class MotionPlayer
         Transition(destination, fade, null, targetState, markers, entry);
 
     internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,
-        IReadOnlyCollection<string>? markers = null, double? entry = null)
+        IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
+        if (inputs != null && fade is { StartFraction: not 0 })
+            throw new NotSupportedException("Bound destinations require a zero start fraction.");
         if (markers != null && fade?.Timing != Timing.Markers)
             throw new ArgumentException("Marker selection requires marker synchronization.");
         if (entry.HasValue && (fade?.Timing != Timing.Independent || !(entry >= 0 && entry <= destination.Duration)))
@@ -413,7 +445,7 @@ public sealed class MotionPlayer
         {
             Deactivate(layers.Count);
             layers.Clear();
-            layers.Add(Create(destination, null));
+            layers.Add(Create(destination, null, inputs));
             DestinationModifiers = modifiers;
             ActivationChanged?.Invoke(destination, true);
             return;
@@ -443,7 +475,7 @@ public sealed class MotionPlayer
             }
             else entry = destination.Duration * fade.StartFraction;
         }
-        var next = Create(destination, entry);
+        var next = Create(destination, entry, inputs);
         next.Modifiers = modifiers;
         next.Fade = fade;
         next.TargetState = targetState;
@@ -463,9 +495,9 @@ public sealed class MotionPlayer
                 throw new ArgumentException("Expected distinct markers present in both clips.");
             if (nativeClocks)
             {
-                if (previous.Rate != previous.Clip.Rate || fade.StartFraction != 0 ||
-                    previous.Rate < .001 || destination.Rate < .001)
-                    throw new NotSupportedException("Native sync requires fixed rates >= .001 and no start fraction.");
+                if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) || fade.StartFraction != 0 ||
+                    previous.Rate < .001 || next.Rate < .001)
+                    throw new NotSupportedException("Native sync requires rates >= .001 and no start fraction.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
                 next.Sync = new(fade.Timing == Timing.Duration ? [] : markers);
@@ -717,8 +749,7 @@ public sealed class MotionPlayer
             else
             {
                 seeked?.Invoke(layer.Clip, child.Local);
-                layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, child.Local));
-                layer.Time = layer.Clock.Local;
+                layer.Seek(child.Local);
             }
             // A selector and its selected child alias the clock. The last
             // phase round trip becomes the effect's input for the next step.
@@ -764,8 +795,7 @@ public sealed class MotionPlayer
                     else
                     {
                         Seeked?.Invoke(layer.Clip, seek);
-                        layer.Clock = new(layer.Clip, GraphClock.SeekSeconds(layer.Clip, seek));
-                        layer.Time = layer.Clock.Local;
+                        layer.Seek(seek);
                     }
                 }
                 continue;
@@ -859,6 +889,9 @@ public sealed class MotionPlayer
             else
             {
                 updates?.Add(new(layer.Clip.Name, step));
+                // AD0EA0 has already mapped the delta with the previous
+                // publication. The local advance consumes this pass's inputs.
+                layer.CopyInputs();
                 clock.Advance(step, (float)layer.Rate, events);
                 layer.Time = clock.Cycles * layer.Clip.Duration + clock.Local;
             }

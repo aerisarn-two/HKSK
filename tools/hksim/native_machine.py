@@ -172,7 +172,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None, nested=None):
+                modifiers=None, nested=None, direct=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds:
@@ -201,6 +201,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     clips = [clip + (i*0x210 if starts else 0) for i in range(len(starts) if starts else 4)]
     words = None
     states = clips
+    if direct:
+        from native_blender import bind_reals
+        put(SM + 0x7c, "i", -1)
+        fields = [[0x64, 0x60] if direct["start"] else [0x64] for _ in clips]
+        words, count = bind_reals(put, graph, clips, fields, 0x13f300)
+        put(words, f"{count}f", *direct["initial"])
     if tree:
         from native_tree import blender_node, selector_binding, selector_node
         from native_blender import bind_reals
@@ -270,6 +276,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         probe = install(native, graph, states, nested)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
+        if direct:
+            native.call(0xadba30, states[0], CONTEXT)
         native.call(0xae7b20, states[0], CONTEXT)
     elif tree and not modifiers:
         native.call(0xadba30, states[0], CONTEXT)
@@ -280,7 +288,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                           probe if modifiers or nested else None) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
-        tree=tree, modifiers=modifiers, nested=nested)
+        tree=tree, modifiers=modifiers, nested=nested, direct=direct)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -479,6 +487,25 @@ def tree_machine_vectors(native):
                 row = test["rows"][8]
                 assert abs(row[11][row[8].index(2)] - expected) < 1e-7
             yield from controls[1:]
+
+
+def bound_vectors(native):
+    """Direct state leaves: old sync records map the delta before new REAL copies."""
+    for loop, dt, start, markers, schedule in itertools.product(
+            (False, True), (1/30, .1), (False, True), range(3), ((3, 12), (2, 4), (2, 2))):
+        shapes = [(d, 1, [(0, .125), (1, d*.675)][:markers]) for d in (1, 1.2, 1.375, 2)]
+        def values(i):
+            fields = []
+            for j in range(4):
+                fields.append([.75, 1, 1.4, .45, 1.1][(i+j)%5])
+                if start:
+                    fields.append([.125, .375, 0, .25][(i//3+j)%4])
+            return fields
+        frames = [([1]*schedule.count(i), dt, values(i)) for i in range(24)]
+        for seconds, sync in [(0, False), (.25, False)] + ([(.25, True)] if loop else []):
+            yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18)], frames, [0, .125, .2, 0],
+                              loop=loop, seconds=seconds, mode=1, sync=shapes, flags=[2*sync]*4,
+                              direct=dict(start=start, initial=values(-1)))
 
 
 def graph_vectors(native):

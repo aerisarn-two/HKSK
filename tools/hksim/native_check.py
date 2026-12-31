@@ -514,7 +514,7 @@ if __name__ == "__main__":
     if args.stock:
         from native_stock import stock
         result["stock"] = stock(native, args.stock)
-    from native_machine import vectors as machines, graph_vectors, tree_machine_vectors
+    from native_machine import vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors
     result["machines"] = list(machines(native))
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
@@ -530,6 +530,7 @@ if __name__ == "__main__":
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
     result["graphs"] = list(graph_vectors(native))
+    result["graphs"].extend(bound_vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

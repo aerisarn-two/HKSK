@@ -105,6 +105,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DirectClipVisitorReadsPublishedSpeedWhileTheNextUpdateCopiesLiveWords()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("rate", .5f), ("start", .25f));
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbClipGenerator
+        {
+            m_name = "rest",
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [
+                    new() { m_memberPath = "playbackSpeed", m_variableIndex = 0, m_bitIndex = -1 },
+                    new() { m_memberPath = "startTime", m_variableIndex = 1, m_bitIndex = -1 }
+                ]
+            }
+        };
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        words.Set(0, 2f);
+        words.Set(1, .125f);
+        var step = player.Step(.125f, [], 0);
+        var input = Assert.Single(step.Entries).Motion;
+        Assert.Equal(.5f, input.Rate);
+        Assert.Equal(.25f, input.LocalTime);
+        var output = Assert.Single(player.Collect(0)).Motion;
+        Assert.Equal(2, output.Rate);
+        Assert.Equal(.5f, output.LocalTime);
+    }
+
+    [Fact]
     public void InactiveBlenderArmConsumesForcedEntryOnlyOnceAndContributesItsOwnPose()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

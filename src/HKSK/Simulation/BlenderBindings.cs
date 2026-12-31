@@ -6,6 +6,8 @@ namespace HKSK.Simulation;
 /// <summary>Published scalar input members, before smoothing or parametric selection.</summary>
 public sealed record BlenderInputs(float Threshold, float Parameter, float[] Keys, float[] WorldWeights);
 
+internal readonly record struct StateClip(MotionClip Clip, BlenderBindings? Inputs);
+
 /// <summary>AE 58522 → 59467 → 60016. Resolve paths once, then read the live word table
 /// in binding-set order, including descriptors for inactive children.</summary>
 public sealed class BlenderBindings
@@ -34,6 +36,12 @@ public sealed class BlenderBindings
                 if (target is hkbClipGenerator) clipCopies[child].Add((index, b.m_memberPath));
                 else copies.Add((index, b.m_memberPath, child));
             }
+        }
+        if (generator is hkbClipGenerator direct)
+        {
+            clipCopies = [[]];
+            Add(direct, 0, "playbackSpeed", "startTime");
+            return;
         }
         if (generator is hkbManualSelectorGenerator selector)
         {
@@ -75,7 +83,7 @@ public sealed class BlenderBindings
         return ManualSelection.Read(node, variables);
     }
 
-    internal void CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation> order)
+    internal void CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation>? order)
     {
         foreach (var (index, path) in clipCopies[slot])
         {
@@ -92,7 +100,7 @@ public sealed class BlenderBindings
                     throw new NotSupportedException($"Expected a bound start within the clip for child {slot}.");
                 start = value;
             }
-            order.Add(new(BlenderAction.Copy, index));
+            order?.Add(new(BlenderAction.Copy, index));
         }
     }
 
