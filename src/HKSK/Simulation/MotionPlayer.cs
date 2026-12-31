@@ -192,10 +192,10 @@ public sealed class MotionPlayer
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public bool RepeatedClip => Leaf != null && RepeatedBy != null;
-        public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
+        public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip || UnwrappedBy != null ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
         public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
+            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? (UnwrappedBy ?? this).Tree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public long BeforeCycles;
@@ -225,6 +225,8 @@ public sealed class MotionPlayer
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
         public Layer? RepeatedBy;
+        // Only the outgoing modifier is private. The destination owns the tree.
+        public Layer? UnwrappedBy;
         public MotionClip? CarriedOverlay;
         public StateModifiers? OwnModifiers => RepeatedBy == null ? Modifiers : null;
         public ModifierTracks Controls;
@@ -294,7 +296,7 @@ public sealed class MotionPlayer
         get
         {
             for (int i = layers.Count - 1; i >= 0; i--)
-                if (layers[i].Borrowed || layers[i].RepeatedClip) continue;
+                if (layers[i].Borrowed || layers[i].RepeatedClip || layers[i].UnwrappedBy != null) continue;
                 else if (layers[i].Nested is { } child)
                 {
                     foreach (var c in child.Player.ActiveControls) yield return c;
@@ -369,9 +371,9 @@ public sealed class MotionPlayer
                 layer.Controls = owner.Controls;
                 continue;
             }
-            layer.Controls = layer.Borrowed ? layer.Nested!.Player.generated : layer.Tree != null
+            layer.Controls = layer.UnwrappedBy?.Controls ?? (layer.Borrowed ? layer.Nested!.Player.generated : layer.Tree != null
                 ? layer.Tree.Recompose(generateModifiers: true, characterPose: characterPose)
-                : layer.Nested?.Player.GenerateModifiers(characterPose) ?? default;
+                : layer.Nested?.Player.GenerateModifiers(characterPose) ?? default);
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
@@ -595,7 +597,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var l = layers[i];
-            if (l.Borrowed) continue;
+            if (l.Borrowed || l.UnwrappedBy != null) continue;
             var fade = l.Fade;
             float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
@@ -866,6 +868,24 @@ public sealed class MotionPlayer
         RefreshSync([]);
     }
 
+    // A zero-duration Continue is still an effect. On the second event pass
+    // its source latch survives generation and receives one last update.
+    internal bool UnwrapTree(hkbGenerator saved, Fade? fade, int targetState, int? entry)
+    {
+        if (layers.Count != 1 || entry != null || DestinationTree is not { } tree ||
+            tree.SavedRoot != saved || ActiveGenerators.SplitBasis(saved) is not hkbStateMachine ||
+            DestinationModifiers?.Saved is not { m_modifier: BSIsActiveModifier { m_enable: true } latch } wrapper ||
+            wrapper.m_generator != saved || (latch.m_userData & 2) == 0 ||
+            fade is not { Timing: Timing.Independent, Seconds: 0, Live: null, StartFraction: 0,
+                Reentry: Reentry.Continue, Root: RootSource.Blend }) return false;
+        RefreshDescendants();
+        var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState };
+        layers[0] = new(null, 0) { Modifiers = DestinationModifiers, UnwrappedBy = next };
+        layers.Add(next);
+        RefreshSync([]);
+        return true;
+    }
+
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
     {
         if (tree.TookMachine && fade is { Timing: not Timing.Independent })
@@ -977,13 +997,15 @@ public sealed class MotionPlayer
     {
         foreach (var layer in layers)
         {
-            layer.Tree?.RefreshSync();
             foreach (var child in layer.Machines)
             {
                 if (child.PendingRebuild) continue;
                 child.Player.RefreshDescendants();
                 child.Player.RefreshSync([]);
             }
+            // Publish from leaves upwards. A second-pass rebuild after a
+            // seek reads the actual control time, not the pre-update phase.
+            layer.Tree?.RefreshSync();
         }
     }
 
@@ -1056,7 +1078,7 @@ public sealed class MotionPlayer
                         if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
                 if (tree.MachineLast) tree.Deactivate(shared);
             }
-            else if (!layers[i].RepeatedClip) ActivationChanged?.Invoke(layers[i].Clip, false);
+            else if (!layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
             layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
         }
     }
@@ -1338,7 +1360,12 @@ public sealed class MotionPlayer
             }
             layer.SeekClocks = null;
             clipSteps[i] = step;
-            if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed);
+            // AF175D retains the synchronized modifier edge as +78, even
+            // though the direct destination enumerates the shared tree first.
+            if (layer.UnwrappedBy != null)
+                layer.UnwrappedBy.Tree!.MapSteps(step, suppressed[i+1], overlaySuppressed);
+            else if (layer.RepeatedBy == null && (i == 0 || layers[i-1].UnwrappedBy != layer))
+                layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed);
         }
         beforeRestart = null;
         // 59950 enumerates the destination before the source. 58329
@@ -1384,7 +1411,7 @@ public sealed class MotionPlayer
                     overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1]);
                 events.AddRange(pose.Crossings);
             }
-            if (layer.Nested != null)
+            if (layer.Nested != null || layer.UnwrappedBy != null)
             {
                 ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
                 continue;
@@ -1444,6 +1471,7 @@ public sealed class MotionPlayer
         {
             var l = layers[i];
             if (l.Fade != null && l.FixedWeight == null) l.Age += effectSteps[i - 1];
+            if (l.UnwrappedBy != null) continue;
             if (l.Nested != null || l.Tree != null)
             {
                 if (i >= retire) delta = MotionClip.Blend(delta, l.Nested?.Player.LastDelta ?? l.Tree!.LastDelta, (float)l.Weight);
@@ -1519,7 +1547,7 @@ public sealed class MotionPlayer
                 // validity words. Only source-owned bones can contribute.
                 l.SourcePose.CopyTo(local, 0);
             }
-            var pose = (l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
+            var pose = (l.UnwrappedBy ?? l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
             var bits = pose?.Valid ?? l.Leaf?.Valid;
             if (nativeClocks)
             {

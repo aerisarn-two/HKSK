@@ -388,7 +388,8 @@ public sealed class MachinePlayer
             }
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(saved));
+            if (!player.UnwrapTree(saved!, fade, edge.m_toStateId, entry))
+                player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }

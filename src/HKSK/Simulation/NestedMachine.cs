@@ -196,6 +196,7 @@ internal sealed class NestedMachine
         }
         else if (BlenderPlayer.IsTree(generator))
         {
+            if (Player.UnwrapTree(saved!, fade, pending.m_toStateId, entry)) return;
             var group = tree(generator!, create, entry, Player);
             if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");

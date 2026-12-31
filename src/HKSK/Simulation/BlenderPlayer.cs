@@ -321,7 +321,7 @@ public sealed partial class BlenderPlayer
     private readonly Branch root;
     private readonly MachineArm[] arms;
     private bool MachinePair => arms.Length == 2;
-    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && (root.Selector != null || root.Master == 0);
+    internal bool PublishesMachineClock => MachinePair || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
@@ -356,7 +356,7 @@ public sealed partial class BlenderPlayer
     // that one receives the cascading exit, and only while active.
     internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
-    internal bool MachineLast => arms is [{ SharedPath: true }];
+    internal bool MachineLast => !root.Split && arms is [{ SharedPath: true }];
     private IEnumerable<T> Ordered<T>(IEnumerable<T> machines, IEnumerable<T> clips) =>
         MachineLast ? clips.Concat(machines) : machines.Concat(clips);
     internal IEnumerable<MotionClip> ActiveClips => Ordered(Machines.SelectMany(m => m.Player.ActiveLeaves),
@@ -497,7 +497,7 @@ public sealed partial class BlenderPlayer
             manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
         List<MachineArm> machines = [];
-        BSCyclicBlendTransitionGenerator? locomotion = null;
+        var split = ActiveGenerators.SplitBasis(root);
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
             Dictionary<hkbGenerator, Node>? controls = null)
@@ -532,6 +532,7 @@ public sealed partial class BlenderPlayer
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
+                if (machine == split) controls!.Add(machine, arm);
                 return arm;
             }
             if (node is BSBoneSwitchGenerator bones)
@@ -615,7 +616,7 @@ public sealed partial class BlenderPlayer
                 }).ToArray();
                 return matching;
             }
-            if (node is BSCyclicBlendTransitionGenerator cyclic && (node == root || node == locomotion) &&
+            if (node is BSCyclicBlendTransitionGenerator cyclic && (node == root || split != null) &&
                 cyclic.m_pBlenderGenerator is hkbBlenderGenerator compass)
             {
                 var live = (Branch)Visit(compass, null, -1);
@@ -640,15 +641,9 @@ public sealed partial class BlenderPlayer
                 branch.Children = [basis, arm, arm];
                 return branch;
             }
-            if (b == root && b is { m_flags: 17, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
-                    m_children: [{ m_generator: hkbClipGenerator attack, m_variableBindingSet: null },
-                        { m_generator: hkbBlenderGenerator pairNode, m_variableBindingSet: null }] } &&
-                ActiveGenerators.IndependentPair(pairNode) && pairNode.m_children[0].m_generator == attack &&
-                pairNode.m_children[1].m_generator is hkbClipGenerator or BSCyclicBlendTransitionGenerator &&
-                pairNode.m_children[1].m_generator != attack)
+            if (b == root && split != null)
             {
                 branch.Split = true;
-                locomotion = pairNode.m_children[1].m_generator as BSCyclicBlendTransitionGenerator;
                 controls = new(ReferenceEqualityComparer.Instance);
                 branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls)).ToArray();
                 return branch;
@@ -1117,8 +1112,8 @@ public sealed partial class BlenderPlayer
                         {
                             float seconds = b.Sync.MapTo(child.Sync);
                             if (child is MachineArm arm)
-                                child.Sync = arm.Live!.Player.SeekMachine(seconds,
-                                    (clip, at) => InitialMachineSeeks.Add((clip, at)), false);
+                                child.Sync = arm.Live!.Player.SeekMachine(seconds, b.Fresh ?
+                                    (clip, at) => InitialMachineSeeks.Add((clip, at)) : arm.Live.Player.Seeked, false);
                             else Seek(child, seconds, order);
                         }
                     }

@@ -84,6 +84,17 @@ public static class ActiveGenerators
         node is hkbBlenderGenerator { m_flags: 0 } pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] });
 
+    // The same attack contributes directly and as the first child of a
+    // masked pair. The second child supplies independent locomotion.
+    internal static hkbGenerator? SplitBasis(hkbGenerator? node) =>
+        node is hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
+            m_children: [{ m_generator: var attack, m_variableBindingSet: null },
+                { m_generator: hkbBlenderGenerator pair, m_variableBindingSet: null }] } &&
+        attack is hkbClipGenerator or hkbStateMachine &&
+        IndependentPair(pair) && pair.m_children[0].m_generator == attack &&
+        pair.m_children[1].m_generator is hkbClipGenerator or BSCyclicBlendTransitionGenerator &&
+        pair.m_children[1].m_generator != attack ? attack : null;
+
     internal static bool ParallelMachines(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: hkbStateMachine layer }] } && !ReferenceEquals(basis, layer) ||
@@ -147,6 +158,7 @@ public static class ActiveGenerators
         if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
             return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
         if (OverlayBasis(node) is { } basis) return basis;
+        if (SplitBasis(node) is hkbStateMachine attack) return attack;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
         // A clip has no descriptor to overwrite the first arm's entry.

@@ -521,6 +521,67 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CueBypassesLatchWithoutRestartingTheSharedAttackMachine()
+    {
+        var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_selfTransitionMode = 1 } });
+        var attack = Machine();
+        attack.m_states[0].m_generator = new hkbClipGenerator { m_name = "attack" };
+        var pair = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = attack, m_weight = 1, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "walk" }, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var split = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_blendParameter = .375f,
+            m_children = [
+                new() { m_generator = attack, m_worldFromModelWeight = 1 },
+                new() { m_generator = pair, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        root.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = split, m_modifier = new BSIsActiveModifier
+            {
+                m_enable = true, m_userData = 2, m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 0 }]
+                }
+            }
+        };
+        root.m_states[1].m_generator = split;
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_BOOL }] }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: g.m_name == "attack" ? [new("7", .2), new("8", .3)] : []), int.Parse, TransitionEvents.IgnoreFrom);
+        player.Step(.125f, []);
+        var hit = player.Step(.125f, []);
+        Assert.Equal(1, Assert.Single(hit.After.Where(e => e.EventId == 7)).TargetState);
+        Assert.Equal(1, player.Runtime.ActiveCount);
+        Assert.True(words.Bool(0));
+        Assert.Empty(hit.NestedLifetimes);
+        Assert.Equal([0f, 0f], player.Collect(0).Select(c => c.Motion.Weight));
+        var next = player.Step(.125f, []);
+        Assert.Equal([true, false], next.Writes.Select(w => w.Value));
+        Assert.Single(next.After.Where(e => e.EventId == 8));
+        Assert.Empty(next.NestedLifetimes);
+        Assert.Equal(["attack", "walk"], next.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal([.375f, .375f], player.ActiveControls.Select(c => c.Local));
+        Assert.Equal([.625f, .375f], player.Collect(0).Select(c => c.Motion.Weight));
+    }
+
+    [Fact]
     public void AContinuingMachineKeepsItsForcedIndexUntilBlendReentry()
     {
         var root = Machine(

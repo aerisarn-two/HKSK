@@ -436,6 +436,8 @@ internal static class NativeComparison
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
+            bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
+            bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
                 ? path.GetString() : null;
             bool sharedOverlay = nested && hierarchy.TryGetProperty("sharedOverlay", out _);
@@ -915,6 +917,7 @@ internal static class NativeComparison
                     if (parallel) wordNames.AddRange(["secondActive", "secondState"]);
                     else wordNames.Add("start");
                     if (selectedMachine) wordNames.Add("slot");
+                    if (splitMachine) wordNames.Add("speed");
                     if (repeatedMachine) wordNames.Add("weight");
                     if (hands != null) wordNames.AddRange(["outer", "inner"]);
                     variables = Variables.Of(new hkbBehaviorGraph
@@ -1042,6 +1045,22 @@ internal static class NativeComparison
                                 ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? primary : alternative).ToArray()
                                 : [child, other];
                         }
+                        else if (splitMachine)
+                        {
+                            var blend = (hkbBlenderGenerator)states[1];
+                            blend.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
+                            blend.m_children[0].m_worldFromModelWeight = 1;
+                            blend.m_children[1].m_generator = new hkbBlenderGenerator
+                            {
+                                m_indexOfSyncMasterChild = -1,
+                                m_children = Enumerable.Range(0, 2).Select(j => new hkbBlenderGeneratorChild
+                                {
+                                    m_generator = j == 0 ? child : nodes[3],
+                                    m_weight = 1, m_worldFromModelWeight = 1,
+                                    m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] }
+                                }).ToList()
+                            };
+                        }
                         else
                         {
                             var blend = (hkbBlenderGenerator)states[1];
@@ -1118,14 +1137,15 @@ internal static class NativeComparison
                         owner.m_children[0].m_generator = driveWrappers[0];
                         descriptor.m_generator = driveWrappers[3];
                     }
-                    else if (blendLatch)
-                        owner.m_children[0].m_generator = new hkbModifierGenerator
+                    else if (blendLatch || unwrap)
+                    {
+                        var latch = new hkbModifierGenerator
                         {
-                            m_generator = child, m_modifier = new BSIsActiveModifier
+                            m_generator = unwrap ? owner : child, m_modifier = new BSIsActiveModifier
                             {
                                 m_name = "ready", m_enable = true,
-                                m_userData = hierarchy.GetProperty("parallel").GetProperty("userData").GetUInt64(),
-                                m_bInvertActive0 = hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean(),
+                                m_userData = unwrap ? 2UL : hierarchy.GetProperty("parallel").GetProperty("userData").GetUInt64(),
+                                m_bInvertActive0 = !unwrap && hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean(),
                                 m_variableBindingSet = new()
                                 {
                                     m_indexOfBindingToEnable = -1,
@@ -1133,8 +1153,15 @@ internal static class NativeComparison
                                 }
                             }
                         };
+                        if (unwrap)
+                        {
+                            owner.m_children[0].m_generator = child;
+                            graph.m_states[1].m_generator = latch;
+                        }
+                        else owner.m_children[0].m_generator = latch;
+                    }
                     else owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
-                    graph.m_states[2].m_generator = nodes[parallel ? 5 : 3];
+                    graph.m_states[2].m_generator = unwrap ? owner : nodes[parallel ? 5 : 3];
                     if (transfer != null)
                     {
                         var next = (hkbBlenderGenerator)states[5];
@@ -1164,6 +1191,12 @@ internal static class NativeComparison
                 }
                 var enter = graph.m_states[0].m_transitions!.m_transitions[0];
                 var leave = graph.m_states[1].m_transitions!.m_transitions[0];
+                if (unwrap)
+                {
+                    var effect = (hkbBlendingTransitionEffect)leave.m_transition!;
+                    effect.m_duration = hierarchy.GetProperty("parallel").GetProperty("unwrap").GetSingle();
+                    effect.m_selfTransitionMode = 1;
+                }
                 enter.m_toNestedStateId = hierarchy.GetProperty("target").GetInt32();
                 if (enter.m_toNestedStateId >= 0) enter.m_flags = 8192;
                 leave.m_fromNestedStateId = hierarchy.GetProperty("guard").GetInt32();
@@ -1338,7 +1371,7 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
-                else if (selectedMachine || hands != null)
+                else if (selectedMachine || hands != null || splitMachine)
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
@@ -1500,7 +1533,7 @@ internal static class NativeComparison
                     {
                         var copies = observed[5];
                         var machineCopies = copies[0].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()));
-                        if (blendLatch)
+                        if (blendLatch || unwrap)
                         {
                             var values = machineCopies.Where(c => c.Item1 == 4).Select(c => c.Item2);
                             if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(values) ||
@@ -1516,6 +1549,8 @@ internal static class NativeComparison
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, machineCopies.Count(), 0);
                         if (parallel) check(hands != null ? "65198 machine selector pose" :
+                            unwrap ? "65198 unwrapped machine pose" :
+                            splitMachine ? "65198 split machine pose" :
                             repeatedMachine ? "65198 repeated machine pose" :
                             transfer != null ? "65198 transferred machine pose" : mixedBlend ? "65198 mixed blender pose" :
                             switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
@@ -1586,6 +1621,8 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
+                        unwrap ? "58510 unwrapped machine" :
+                        splitMachine ? "58510 split machine" :
                         hands != null ? $"58510 machine selector {hands}" : repeatedMachine ? "58510 repeated machine" :
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
@@ -3819,6 +3856,8 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchDirect"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
+        Graphs(data.GetProperty("splitMachines"), rig, Check);
+        Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
         Graphs(data.GetProperty("sharedOverlays"), rig, Check);
         Graphs(data.GetProperty("machineReentry"), rig, Check);
@@ -4770,7 +4809,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 531 : 509) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 535 : 513) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

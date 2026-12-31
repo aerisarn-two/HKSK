@@ -1284,6 +1284,29 @@ distinct clip or a cyclic compass. External seeks into the split root
 are unsupported. The case supplies `SampledSpeed` and `Direction`; it
 does not predict the actor's speed or collision response.
 
+[werewolf-backhand.json](cases/werewolf-backhand.json) repeats a **machine**
+instead of a clip. With seed 37, `AttackBackhandBehavior` selects state 2.
+`WW AttackLeftBackHandL.hkx` updates once per row from 5 through 44.
+`HitFrame` and `00NextClip` arrive in that order on row 19, during a
+directional cross-blend. The latter moves `Behavior16` from 70 to 71
+without restarting the machine, the compass or its private clone.
+`AttackStop` returns the parent to state 83 on row 29.
+
+The zero-duration Continue effect bypasses a fixed `BSIsActiveModifier`
+with generation skipped (`userData & 2`). The source wrapper supplies
+the shared tree's mapped delta (`+78`); the direct destination supplies
+its event mask and the first movement visit. The second queue pass leaves
+the effect at age zero until the next update. On row 20 all seven cache
+entries resolve, but their weights are zero, so the movement request is
+unavailable. The latch writes `bFailMoveStart` true once more, then false
+on retirement. Row 21 has a nonzero request again.
+
+The native split-machine fixtures exercise 312 schedules and 9,672 updates,
+including 3,840 two-parent machine records. In all 80 snapshots taken
+between a cue-driven bypass and retirement the native visitor also reports
+zero movement weight. The fixtures use a single independent locomotion
+clip; the stock replay combines this with separately tested cyclic playback.
+
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and unverified sharing layouts are rejected.

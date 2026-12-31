@@ -250,15 +250,17 @@ class ParallelJob(MachineWords):
     def __init__(self, native, graph, spec, blend, config, tracks, clones=None):
         super().__init__(native, graph, spec, True)
         self.clones = clones
-        self.latch = "latch" in config
+        self.latch = "latch" in config or "unwrap" in config
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.transfer = config.get("transfer")
+        self.split = config.get("split")
+        self.unwrap = "unwrap" in config
         put = native.movement.put
-        selectors = [blend] if config.get("selector") else []
+        inputs = [blend] if config.get("selector") or self.split else []
         if "hands" in config:
-            selectors += [0x13ac20, 0x13ae00]
-        for i, node in enumerate(selectors):
+            inputs += [0x13ac20, 0x13ae00]
+        for i, node in enumerate(inputs):
             # Inputs follow the six machine output words.
             slot = 6+i
             put(0x13f318, "II", slot+1, slot+1)
@@ -267,7 +269,8 @@ class ParallelJob(MachineWords):
             table = 0x13fa00+i*256
             put(node+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
-            put(table+80, "iiiibBBBB", 0x59, 0, 0, slot, -1, 0, 3, 4, 0)
+            member, kind = (0x4d, 11) if self.split else (0x59, 3)
+            put(table+80, "iiiibBBBB", member, 0, 0, slot, -1, 0, kind, 4, 0)
             if "repeated" in config:
                 # The first machine descriptor copies a REAL weight. The
                 # other always keeps the same machine in the active set.
@@ -282,6 +285,8 @@ class ParallelJob(MachineWords):
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
         self.pose = IndexedPoseJob(native, graph, tracks)
+        if self.split:
+            blend = 0x13b800
         if self.transfer:
             for i, weight in enumerate(config["masks"][::-1]):
                 mask = self.pose.job+768+128*i
@@ -327,7 +332,7 @@ class ParallelJob(MachineWords):
         if self.latch:
             assert all(slot == 4 for slot, _ in self.writes[before:])
             result.append(len(self.writes)-before)
-        if self.transfer:
+        if self.transfer or self.split:
             read = self.native.u.mem_read
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
             start, count = struct.unpack("<QI", read(array, 12))
@@ -336,8 +341,19 @@ class ParallelJob(MachineWords):
             if CHILD in nodes:
                 record = start+144*nodes.index(CHILD)
                 refs, parent, suppression = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
-                assert refs == int(self.blend in nodes) + int(0x13ac20 in nodes)
-                if refs == 2:
+                if self.split:
+                    direct = self.native.call(0xb236f0, self.blend, 0) > 0
+                    assert refs == direct + (0x13b800 in nodes)
+                    assert nodes[parent] == (self.blend if direct else 0x13b800)
+                    if self.unwrap:
+                        root = start+144*nodes.index(self.blend)
+                        paths, owner, muted = struct.unpack("<i8xi8xB", read(root+0x6c, 25))
+                        if paths == 2:
+                            assert nodes[owner] == 0x134d00
+                            assert muted == suppression
+                else:
+                    assert refs == int(self.blend in nodes) + int(0x13ac20 in nodes)
+                if self.transfer and refs == 2:
                     assert nodes[parent] == (0x13ac20 if self.transfer == "direct" else 0x134d00)
                 result.append([refs, nodes[parent], suppression])
             else:
@@ -519,7 +535,15 @@ def install(native, graph, states, spec, tracks):
             else:
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, config.get("world", 0))
-                if not mixed:
+                if config.get("split"):
+                    from native_tree import blender_node
+                    pair = 0x13b800
+                    native.u.mem_write(pair, bytes(704))
+                    blender_node(native, pair, [CHILD, states[3]], 0, [1, 1])
+                    put(pair+384+64, "f", 1)
+                    put(descriptor+64, "ff", 0, 1)
+                    put(descriptor+128+48, "Q", pair)
+                elif not mixed:
                     put(descriptor+128+48, "Q", GRAND)
                 elif "latch" in config:
                     from native_modifiers import arm_latches, Probe as Outputs
@@ -540,6 +564,17 @@ def install(native, graph, states, spec, tracks):
                     put(parent+0x258, "Q", COMMON)
                     put(parent+0x250, "Q", 0)
             destination = states[5]
+            if "unwrap" in config:
+                # The transition bypasses a latch, retaining its exact child
+                # tree. The blend itself still owns the input binding.
+                from native_modifiers import arm_latches
+                wrapped = [child]
+                arm_latches(native, graph, wrapped, 4)
+                put(wrapped[0]+128+48, "Q", 2)
+                put(0x138558+128, "Q", wrapped[0])
+                destination = child
+                put(0x13bd00+0x48, "B", 1)
+                put(0x13bd00+0x50, "f", config["unwrap"])
             if config.get("transfer"):
                 put(destination+16, "Q", 0)
                 put(destination+384+64, "ff", 1, 1)
@@ -605,7 +640,8 @@ def install(native, graph, states, spec, tracks):
             modifier = timers
         for i, node in enumerate(nodes):
             put(CHILD + 0x258 + i*0x200, "Q", node)
-    put(0x138558 + 128, "Q", child)
+    if "unwrap" not in spec.get("parallel", {}):
+        put(0x138558 + 128, "Q", child)
     put(0x138558 + 256, "Q", destination)
     for i, (event, target, source, dest) in enumerate((
             (1, 1, -1, spec["target"]), (spec["event"], 2, spec["guard"], sibling["target"] if sibling else -1),
@@ -683,7 +719,8 @@ def install(native, graph, states, spec, tracks):
             targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
-                deep and spec["grand"].get("reverse", False), third, extra_arm, spec.get("parallel", {}).get("transfer"),
+                deep and spec["grand"].get("reverse", False), third, extra_arm,
+                spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
                 deep and spec["grand"].get("pairs", False))
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
@@ -1389,6 +1426,39 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
             variant = dict(spec, parallel=dict(config, pair=pair)) if repeated else spec
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
+
+
+def split_machines(native, unwrap=False):
+    """Keep the live machine when its direct synchronized edge drops out."""
+    for dt, markers, seconds, mode, fade, target, phase in itertools.product(
+            (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32), range(3)):
+        if not seconds and (fade or mode != 1):
+            continue
+        if unwrap and not seconds:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=17, initial=[0])
+        config = dict(master=-1, event=16, fade=fade, mixed=True, split=True, masks=[.25, .75])
+        spec = dict(target=target, guard=-1, event=4, seconds=seconds, childFade=fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 6: [2], 17: [2], 21: [4]}
+        speeds = [0, .375, 1, .625, 0, 1, 0, .25]
+        cues = [(0, 5), (.175, 10)]
+        if unwrap:
+            config["unwrap"] = 0
+            events = {1: [1], 17: [2], 26: [3]}
+            if phase == 0:
+                events[12] = [4]
+            else:
+                # An authored cue on the child reaches the second FIFO.
+                cues.append((.625, 3 if target == -1 else 2))
+                if phase == 2:
+                    speeds = [.375]*8
+        frames = [(events.get(i, []), dt, [speeds[(phase+i//2)%len(speeds)]]) for i in range(31)]
+        yield graph_steps(native, cues, frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
