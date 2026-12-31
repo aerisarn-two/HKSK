@@ -303,6 +303,100 @@ def ground_steps(native):
         u.mem_unmap(0x1801000, 4096)
 
 
+def support_steps(native):
+    """10657FA through 106592E with the real three controller state handlers."""
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    u.mem_map(0x1801000, 4096)
+    hooks = []
+    timer = bytes(u.mem_read(native.tls+8, 8))
+    try:
+        controller, data, air, stub = controller_scene(native)
+        table, orient = controller+0x400, controller+0x700
+        ground, jumping = controller+0xa60, controller+0xa90
+        for ctor, state in ((0x10c7c80, air), (0x10c82a0, ground), (0x10c8000, jumping)):
+            native.call(ctor, state)
+        put(controller+0x910, "QQ", ground, jumping)
+        put(controller+0x190, "Q", orient)
+        put(orient, "Q", orient+16)
+        put(orient+32, "Q", stub)
+        for i, offset in enumerate((0x68, 0x58, 0x40, 0x198), 1):
+            put(table+offset, "Q", stub+i)
+        u.mem_write(stub+1, b"\xc3"*4)
+        put(native.tls+8, "Q", native.tls+0x1000)  # full profiling buffer
+        def read(offset, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(controller+offset, struct.calcsize("<"+fmt)))
+        def supply(u, address, size, _):
+            rcx = u.reg_read(x.UC_X86_REG_RCX)
+            if address == stub+1:  # output of CheckSupportImpl
+                assert rcx == controller
+                flags, = read(0x218, "I")
+                assert flags & 0x10200 == 0x10000
+                put(controller+0x218, "I", flags | (0x200 if potential else 0))
+                put(controller+0x1a0, "I", surface)
+            elif address == stub+2:  # integration boundary
+                assert rcx == controller
+                at_integrate.append(read(0x21c, "i")[0])
+                u.reg_write(x.UC_X86_REG_RAX, 1)
+            elif address == stub+3:
+                put(u.reg_read(x.UC_X86_REG_RDX), "I", 0x1234)
+            else:
+                assert address == stub+4
+                casts.append(1)  # no hit
+        hooks.append(u.hook_add(UC_HOOK_CODE, supply, begin=stub+1, end=stub+4))
+        def before_state(u, address, size, _):
+            before.append(read(0x218, "I")[0])
+        hooks.append(u.hook_add(UC_HOOK_CODE, before_state, begin=base+0x1065889, end=base+0x1065889))
+        def bits(value):
+            return struct.unpack("<I", struct.pack("<f", value))[0]
+        def step():
+            before.clear()
+            at_integrate.clear()
+            casts.clear()
+            for reg, value in ((x.UC_X86_REG_RSP, native.stack-0x208), (x.UC_X86_REG_RSI, controller),
+                               (x.UC_X86_REG_R12, controller+0x90), (x.UC_X86_REG_R13, controller+0x1e0),
+                               (x.UC_X86_REG_XMM7, 0), (x.UC_X86_REG_XMM12, bits(1)),
+                               (x.UC_X86_REG_XMM13, bits(.05)), (x.UC_X86_REG_R15, 0)):
+                u.reg_write(reg, value)
+            u.emu_start(base+0x10657fa, base+0x1065938, count=4000)
+            assert u.reg_read(x.UC_X86_REG_RIP) == base+0x1065938
+            assert len(before) == len(at_integrate) == 1 and read(0x21c, "i") == (11,)
+            return dict(before=before[0], after=read(0x218, "I")[0], state=read(0x200, "i")[0],
+                        atIntegrate=at_integrate[0], casts=len(casts), output=read(0x90, "3f"), fall=read(0x240, "ff"))
+        before, at_integrate, casts = [], [], []
+        put(data+32, "4f", 0, 0, -9.81, 0)
+        put(controller+0x70, "4f", 0, 1, 0, 0)
+        put(controller+0x88, "f", 1/30)
+        put(controller+0xb0, "4f", 1, -3, 0, 0)
+        put(controller+0x300, "f", .6)
+        contact = list(itertools.product(range(3), (False, True), (False, True)))
+        starts = [(0, False, False, False), (0, False, True, False), (0, False, True, True),
+                  (1, False, False, False), (2, True, False, False), (2, False, False, False)]
+        for (mode, launched, requested, can_jump), (surface, potential, veto), normal, velocity in itertools.product(
+                starts, contact, ((0, 0, 1), (.8, 0, .6), (0, .8660254, .5)),
+                ((0, 0, 0), (0, 0, 1), (-1, 2, -3), (1, 0, -.125), (0, .8, -.6),
+                 (-1, 0, .125), (1, 0, .05), (1, 0, .051))):
+            put(controller+0x200, "i", mode)
+            put(controller+0x218, "Ii", 0x300 | (0x2000 if launched else 0) | (0x400 if can_jump else 0), 11)
+            put(controller+0x240, "fff", 150, 0, 1)
+            put(controller+0x31c, "BBB", veto, 0, 0)
+            put(controller+0x110, "4f", *normal, 0)
+            put(controller+0x90, "4f", *velocity, 0)
+            put(data+64, "4f", 0, 0, 2, 0)
+            put(data+80, "4f", *velocity, 0)
+            if mode == 1 or requested:
+                native.call(0x10645e0, controller, xmm1=64)
+                if mode == 1:
+                    put(controller+0x21c, "i", 11)
+            yield dict(mode=mode, jumping=launched, requested=requested, canJump=can_jump,
+                       surface=surface, potential=potential, veto=veto, normal=normal, velocity=velocity, **step())
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(native.tls+8, timer)
+        u.mem_unmap(0x1801000, 4096)
+
+
 def vectors(native):
     u, base, put = native.u, native.base, native.movement.put
     actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800

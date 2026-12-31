@@ -196,6 +196,7 @@ class Native:
                            (0x10c7e45, 0x11033f0), (0x1103695, 0xaa7180),
                            (0x10c8307, 0x1049b50), (0x10c8578, 0x1065f00), (0x10c8595, 0xb98550),
                            (0x10c85f0, 0x11033f0), (0x10c8628, 0x1066020),
+                           (0x10658c3, 0xb97880), (0x10658cd, 0xb98550),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -652,6 +653,7 @@ def collect(native, args, output):
     result["jumpActions"] = list(native_jump.actions(native))
     result["flight"] = list(native_jump.flight(native))
     result["ground"] = list(native_jump.ground_steps(native))
+    result["support"] = list(native_jump.support_steps(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

@@ -3817,6 +3817,40 @@ internal static class NativeComparison
         }
     }
 
+    private static void SupportCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        var jump = CharacterJump.FromMovementMessage(64, true, false);
+        var movement = new CharacterMovement(Vector3.UnitY, new(1, -3, 0), Vector3.Zero);
+        foreach (var test in cases.EnumerateArray())
+        {
+            int Word(string key) => test.GetProperty(key).GetInt32();
+            bool Flag(string key) => test.GetProperty(key).GetBoolean();
+            var mode = (ControllerMode)Word("mode");
+            var velocity = V(test.GetProperty("velocity"));
+            var contact = new ControllerContact((SurfaceSupport)Word("surface"), Flag("potential"), Flag("veto"),
+                V(test.GetProperty("normal")), .6f, Flag("canJump"));
+            var start = new ControllerState(mode, new(velocity, 150, 0), Flag("jumping"),
+                mode == ControllerMode.Jumping ? jump : null);
+            int casts = 0;
+            var result = start.Step(contact, movement, new(0, 0, 2), velocity, new(0, 0, -9.81f), 1f/30,
+                Flag("requested") ? jump : null, (_, _) => { casts++; return null; });
+            int Mask(bool supported, bool jumping) => (supported ? 0x100 : 0) | (jumping ? 0x2000 : 0) |
+                (contact.Potential ? 0x200 : 0) | (contact.CanJump ? 0x400 : 0);
+            int before = Mask(result.BeforeDispatch.Supported, result.BeforeDispatch.Jumping);
+            int after = Mask(result.Supported, result.State.Jumping) | (result.Hit ? 128 : 0) |
+                (result.AllowJumpNoContact ? 16 : 0);
+            var fall = test.GetProperty("fall");
+            var expected = new JumpAirState(V(test.GetProperty("output")), fall[0].GetSingle(), fall[1].GetSingle());
+            if (before != Word("before") || after != Word("after") || (int)result.State.Mode != Word("state") ||
+                casts != Word("casts") || (result.JumpPendingAtIntegration ? 1 : 11) != Word("atIntegrate") ||
+                result.State.Motion != expected || result.State.Launch != (Word("state") == 1 ? jump : null))
+                throw new InvalidDataException($"Controller substep: {test}, managed {result}");
+            check("1065827 support decision", before, Word("before"), 0);
+            check("10658DB controller dispatch", after, Word("after"), 0);
+        }
+    }
+
     private static void GroundCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -3876,6 +3910,7 @@ internal static class NativeComparison
         }
         LookCases(data.GetProperty("look"), Check);
         GroundCases(data.GetProperty("ground"), Check);
+        SupportCases(data.GetProperty("support"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -4941,7 +4976,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 542 : 520) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 544 : 522) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

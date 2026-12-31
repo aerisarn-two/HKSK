@@ -104,11 +104,12 @@ public readonly record struct CharacterJump
 
     /// <summary>bhkCharacterStateJumping with the request consumed. Position Z,
     /// incident velocity and world gravity are all in Havok units. Returns null
-    /// while the ground gate is closed; the caller retains the pending request.</summary>
+    /// while the ground gate is closed. The outer controller clears any
+    /// remaining request after its integration callback.</summary>
     public JumpAirState? LaunchFromGround(bool canJump, float positionZ, Vector3 velocity,
         Vector3 worldGravity, float gravityFactor, float fallTime = 0)
     {
-        // 10C8646: the request stays pending if controller flag 10 is clear.
+        // 10C8646 leaves the request pending until 106592E.
         if (!canJump) return null;
         if (!float.IsFinite(fallTime) || fallTime < 0) throw new ArgumentOutOfRangeException(nameof(fallTime));
         // 10C80C8–10C8179 clears world Z even for a tilted gravity vector.

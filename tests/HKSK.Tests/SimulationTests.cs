@@ -27,6 +27,39 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ControllerClearsBlockedRequestsAndDefersSupportAfterTakeoff()
+    {
+        var state = new ControllerState(ControllerMode.Grounded, default);
+        var floor = new ControllerContact(SurfaceSupport.Supported, true, false, Vector3.UnitZ, .6f, true);
+        var movement = new CharacterMovement(Vector3.UnitY, new(1, -3, 0), Vector3.Zero);
+        var jump = CharacterJump.FromAnimation(1, false, false, false);
+        ControllerResult Step(float vz, CharacterJump? request = null, bool canJump = true)
+        {
+            var result = state.Step(floor with { CanJump = canJump }, movement, new(0, 0, 2),
+                new(0, 0, vz), new(0, 0, -9.81f), 1f/30, request);
+            state = result.State;
+            return result;
+        }
+        Assert.True(Step(0, jump, false).JumpPendingAtIntegration);
+        Assert.Equal(ControllerMode.Grounded, Step(0).State.Mode);
+        Assert.Equal(ControllerMode.Jumping, Step(0, jump).State.Mode);
+        var takeoff = Step(0);
+        Assert.Equal(ControllerMode.InAir, takeoff.State.Mode);
+        Assert.Equal(3.794176f, takeoff.State.Motion.Velocity.Z);
+        Assert.True(takeoff.BeforeDispatch.Supported);
+        Assert.False(takeoff.Supported);
+        Assert.True(Step(1).State.Jumping);
+        var descending = Step(-1);
+        Assert.False(descending.State.Jumping);
+        Assert.False(descending.Supported);
+        Assert.Equal(ControllerMode.InAir, descending.State.Mode);
+        var landing = Step(-2);
+        Assert.True(landing.Hit);
+        Assert.Equal(ControllerMode.Grounded, landing.State.Mode);
+        Assert.Equal(0, landing.State.Motion.FallTime);
+    }
+
+    [Fact]
     public void UnsupportedGroundCastsOnlyAfterTheRecoveryAnchorExpires()
     {
         var gravity = new Vector3(.125f, 0, -9.81f);

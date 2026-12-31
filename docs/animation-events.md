@@ -554,6 +554,11 @@ player has a fallback even if dispatch fails. A mount resolved on behalf
 of a rider fails the identity test at `+67527F`. An animation cue alone
 cannot identify which path submitted the physical request.
 
+The ground-state handler leaves a blocked request pending at `+10C8652`.
+The outer controller calls its integration slot at `+106591C` and then
+clears the request at `+106592E`, even when `canJump` was false. A blocked
+request is not a promise to jump on a later frame.
+
 ## 8. Flight
 
 **FlightTakeOff, FlightCruising, FlightHovering, FlightLanding, FlightPerching,
