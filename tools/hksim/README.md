@@ -944,6 +944,21 @@ uses real embedded curves, crop settings and cache records with a synthetic
 one-key lookup. It does not decompress spline poses. The inventory reads HKX
 fixups; six Fishing tagfiles are listed separately, not counted as nulls.
 
+`--stock` also runs a separate [spline comparison](native_spline.py).
+`SplineSampler.Sample` returns transform and optional float tracks in file
+order. It evaluates the compressed curves at the requested time, before
+binding or normalizing rotations. `C4CA00` → `C4CA40` selects overlapping
+blocks, `C4DF90` finds spans by integer frame, and `C4E440`/`C4E5B0` evaluate
+linear/cubic bases in seconds. All 504,241 transform descriptors in the
+archive use `0x45` (16-bit vector channels and `C537E0` 40-bit rotations).
+Other encodings and spline degrees are rejected. The native fixture uses
+the original HKX blocks, relocated array pointers and the initialized
+Win64 TLS scale. Both endpoints, one interior time per block and three
+times around each seam give 19,894 samples across 6,126 files: 1,550,171
+transforms and 34,787 float samples agree component by component. This
+includes matching NaN positions in 311 transforms across 59 character
+and shared-killmove files. Those are not usable physical poses.
+
 `--bank` checks all keys and one interior sample per interval. On PineCat
 `fe6d4b07…`: 125 clips, 641,194 local transforms (zero XYZ, scale and
 quaternion error), 6,907 candidate movement steps (XYZ below 1e−6).

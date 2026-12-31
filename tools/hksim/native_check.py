@@ -146,6 +146,9 @@ class Native:
         if (base + 0x1a0bb88 not in pe.rtti_vftables("hkaSplineCompressedAnimation") or
                 pe.qword(base + 0x1a0bb88 + 104) != base + 0xbfbaf0):
             raise ValueError("Spline extracted motion slot")
+        for slot, function in ((3, 0xc4ca00), (4, 0xc4ca40), (8, 0xc4d1e0)):
+            if pe.qword(base + 0x1a0bb88 + 8 * slot) != base + function:
+                raise ValueError(("Spline", slot))
         for slot, function in ((3, 0xc4a170), (4, 0xc4a1b0), (8, 0xc4ab10), (10, 0xc4ab50)):
             if pe.qword(base + 0x1a0b998 + 8 * slot) != base + function:
                 raise ValueError(slot)
@@ -282,6 +285,9 @@ class Native:
                            (0xbba25c, 0xbbeab0), (0xbbf377, 0xbbf5c0), (0xbbf430, 0xbbf5c0),
                            (0xbbf630, 0xa9fc60), (0xbbfa92, 0xbbea80), (0xbbfcec, 0xaa46d0),
                            (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
+                           (0xc4cb65, 0xc52bd0), (0xc4cbe1, 0xc4d780), (0xc4cc17, 0xc4d720),
+                           (0xc4cc44, 0xc4d800), (0xc4cce4, 0xc4d880), (0xc4d972, 0xc4df90),
+                           (0xc4deb4, 0xc4df90), (0xc4dee1, 0xc4e150),
                            (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
             if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
@@ -339,7 +345,9 @@ class Native:
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
                        (0xaa6000, 0xaa8000), (0xad6000, 0xad9000), (0xadc000, 0xadd000),
                        (0xbf1000, 0xbf5000), (0x183d000, 0x183e000), (0xbec000, 0xbf0000),
-                       (0xc4a000, 0xc4c000), (0x1a0b000, 0x1a0c000),
+                       (0xc4a000, 0xc4f000), (0x1a0b000, 0x1a0c000),
+                       (0x20c8000, 0x20c9000), (0xc52000, 0xc54000), (0x1835000, 0x1836000),
+                       (0x1a15000, 0x1a17000), (0xcb9000, 0xcba000), (0x1a7b000, 0x1a7c000),
                        (0xadb000, 0xadc000), (0xb26000, 0xb27000), (0x1b5b000, 0x1b5c000), (0x1829000, 0x182a000),
                        (0x17c8000, 0x17c9000), (0x325a000, 0x325b000), (0x20bc000, 0x20bd000)]:
             offset = pe.va2off(base + lo)
@@ -531,6 +539,11 @@ if __name__ == "__main__":
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:
         from native_stock import stock
+        import native_spline
+        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+            native_spline.samples(native, args.stock, stream)
+            stream.seek(0)
+            subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)
         result["stock"] = stock(native, args.stock)
     from native_machine import vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors
     result["machines"] = list(machines(native))

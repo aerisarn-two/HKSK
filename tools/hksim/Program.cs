@@ -9,6 +9,7 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
 if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank", _])

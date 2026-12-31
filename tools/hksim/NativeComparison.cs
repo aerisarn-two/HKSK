@@ -1570,6 +1570,57 @@ internal static class NativeComparison
         }
     }
 
+    public static int Splines()
+    {
+        int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
+        while (Console.ReadLine() is { } line)
+        {
+            using var doc = JsonDocument.Parse(line);
+            var row = doc.RootElement;
+            var root = (hkRootLevelContainer)Util.ReadHKX(row[1].GetBytesFromBase64());
+            var clip = root.m_namedVariants.Select(v => v.m_variant).OfType<hkaAnimationContainer>()
+                .SelectMany(c => c.m_animations).OfType<hkaSplineCompressedAnimation>().Single();
+            var sampler = new SplineSampler(clip);
+            var tracks = new BoneTransform[sampler.TrackCount];
+            var floats = new float[sampler.FloatCount];
+            files++;
+            int before = nonfinite;
+            foreach (var sample in row[2].EnumerateArray())
+            {
+                float t = sample[0].GetSingle();
+                sampler.Sample(t, tracks, floats);
+                var bytes = sample[1].GetBytesFromBase64();
+                if (bytes.Length != 48*tracks.Length + 4*floats.Length) throw new InvalidDataException();
+                void Check(int lane, float value)
+                {
+                    float expected = BitConverter.ToSingle(bytes, lane*4);
+                    if (!value.Equals(expected))
+                        throw new InvalidDataException($"{row[0]}@{t}, lane {lane}: {expected:R} vs {value:R}");
+                    if (!float.IsFinite(value)) nonfinite++;
+                }
+                for (int i = 0; i < tracks.Length; i++)
+                {
+                    var a = tracks[i];
+                    for (int j = 0; j < 3; j++)
+                    {
+                        Check(i*12+j, a.Translation[j]);
+                        Check(i*12+8+j, a.Scale[j]);
+                    }
+                    for (int j = 0; j < 4; j++) Check(i*12+4+j, a.Rotation[j]);
+                }
+                for (int i = 0; i < floats.Length; i++) Check(tracks.Length*12+i, floats[i]);
+                samples++;
+                transforms += tracks.Length;
+                scalars += floats.Length;
+            }
+            if (before != nonfinite) affected++;
+        }
+        Console.WriteLine($"C4CA00 splines: {files} files, {samples} samples, {transforms} transforms, " +
+            $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files.");
+        return (files, samples, transforms, scalars, nonfinite, affected) ==
+            (6126, 19894, 1550171, 34787, 1866, 59) ? 0 : 1;
+    }
+
     public static int Bank(string directory)
     {
         var bank = new MotionBank(directory);
