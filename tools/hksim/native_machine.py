@@ -198,7 +198,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             put(template, "Q", native.base + 0x19e2d88)
             put(template + 0x48, "BB", reentry, mode)
             put(template + 0x50, "ffH", seconds, fraction, flags[i] if flags else 2 if sync else 0)
-    clips = [clip + (i*0x210 if starts else 0) for i in range(len(starts) if tree else 4)]
+    clips = [clip + (i*0x210 if starts else 0) for i in range(len(starts) if starts else 4)]
     words = None
     states = clips
     if tree:

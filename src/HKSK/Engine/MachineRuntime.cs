@@ -157,18 +157,18 @@ public sealed class MachineRuntime
 
     // AF9570 clears the low bit of +102. The child may keep updating and
     // entering states during the fade, but cannot exit the same state twice.
-    internal void Exit(Queue<int> output)
+    internal void Exit(Queue<int> output, bool cascade = false)
     {
         if (!entered) return;
         foreach (var e in Current.m_exitNotifyEvents?.m_events ?? [])
             if (e.m_id != -1) output.Enqueue(e.m_id);
         entered = false;
+        if (cascade) Nested?.Exit(output, cascade: true);
     }
 
     private void Enter(State target, bool returning, bool cascade = false)
     {
-        Exit(notifications);
-        if (cascade) Nested?.Exit(notifications);
+        Exit(notifications, cascade);
         PreviousId = returning ? target.m_stateId : Current.m_stateId;
         Current = target;
         TimeInState = 0;

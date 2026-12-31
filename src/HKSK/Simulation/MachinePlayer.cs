@@ -10,7 +10,15 @@ public readonly record struct DispatchResult(int EventId, int? TargetState, stri
 {
     public ChildDispatch? Child { get; init; }
 }
-public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect);
+public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect)
+{
+    // Keep the single-child value type allocation-free. Only deeper
+    // deliveries need indirection to represent the recursive trace.
+    private sealed record Link(ChildDispatch Delivery);
+    private readonly Link? next;
+    public ChildDispatch? Child { get => next?.Delivery; init => next = value is { } child ? new(child) : null; }
+    internal bool Transitioned => TargetState.HasValue || Child?.Transitioned == true;
+}
 public readonly record struct ClipUpdate(string Clip, float Delta);
 public readonly record struct ClipSeek(string Clip, float SyncSeconds);
 
@@ -52,7 +60,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
 }
 
 /// <summary>
-/// Machine with direct clips, blender trees or a direct child machine. AE 58510 consumes two snapshots of
+/// Machine with direct clips, blender trees or a chain of child machines. AE 58510 consumes two snapshots of
 /// the same FIFO, one on each side of the child-first graph update. No event
 /// remapping across files, world listeners or additional game-side pumps.
 /// </summary>
@@ -78,6 +86,7 @@ public sealed class MachinePlayer
     private readonly List<NestedLifetime> lifetimes = [];
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
+    private readonly hkbStateMachine root;
     public NestedState? Nested => player.Nested?.State;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
@@ -108,6 +117,7 @@ public sealed class MachinePlayer
         Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null)
     {
         this.resolve = resolve;
+        root = machine;
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.variables = variables;
         this.ragdoll = ragdoll;
@@ -150,7 +160,7 @@ public sealed class MachinePlayer
     private void Activation(MotionClip clip, bool entering) => (entering ? activated : deactivated).Add(clip.Name);
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
-        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate);
+        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate, [root]);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveClocks;
@@ -288,7 +298,7 @@ public sealed class MachinePlayer
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received };
             Apply(edge);
             CommitChild(child);
-            if (rebuild) player.RebuildModifiers(edge != null || received?.TargetState != null);
+            if (rebuild) player.RebuildModifiers(edge != null || received?.Transitioned == true);
         }
         return batch;
     }
@@ -296,8 +306,7 @@ public sealed class MachinePlayer
     private void CommitChild(NestedMachine? previous)
     {
         var current = player.Nested;
-        if (previous != current) previous?.Runtime.Exit(queue);
-        else current?.Rebuild(player);
+        if (previous == current) current?.Rebuild(player, player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
         Runtime.Nested = current != null && ActiveGenerators.Unwrap(Runtime.Current.m_generator) is hkbStateMachine
@@ -368,7 +377,7 @@ public sealed class MachinePlayer
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || initiated != null ||
-            after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
+            after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
         return new(Publish(pose), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)

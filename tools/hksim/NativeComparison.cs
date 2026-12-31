@@ -522,24 +522,37 @@ internal static class NativeComparison
             };
             if (nested)
             {
-                var child = new hkbStateMachine
+                hkbStateMachine Inner(string name, int change, int notify, int trigger, bool fade,
+                    hkbGenerator first, hkbGenerator second) => new()
                 {
-                    m_name = "child", m_startStateId = 22, m_maxSimultaneousTransitions = 3,
+                    m_name = name, m_startStateId = 22, m_maxSimultaneousTransitions = 3,
                     m_syncVariableIndex = -1, m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
                     m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
-                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 98 },
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = change },
                     m_states = Enumerable.Range(0, 2).Select(j => new hkbStateMachineStateInfo
                     {
-                        m_enable = true, m_stateId = 22 + 10*j, m_generator = trees ? states[j+1] : nodes[j+1],
-                        m_enterNotifyEvents = new() { m_events = [new() { m_id = 60+j }] },
-                        m_exitNotifyEvents = new() { m_events = [new() { m_id = 62+j }] },
+                        m_enable = true, m_stateId = 22 + 10*j, m_generator = j == 0 ? first : second,
+                        m_enterNotifyEvents = new() { m_events = [new() { m_id = notify+j }] },
+                        m_exitNotifyEvents = new() { m_events = [new() { m_id = notify+2+j }] },
                         m_transitions = new() { m_transitions = [new()
                         {
-                            m_eventId = 2, m_toStateId = 32 - 10*j,
-                            m_transition = hierarchy.GetProperty("childFade").GetBoolean() ? Effect(3) : null
+                            m_eventId = trigger, m_toStateId = 32 - 10*j, m_transition = fade ? Effect(3) : null
                         }] }
                     }).ToArray()
                 };
+                var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
+                    trees ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                if (hierarchy.TryGetProperty("grand", out var grand))
+                {
+                    child.m_states[0].m_generator = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
+                        grand.GetProperty("fade").GetBoolean(), nodes[1], nodes[4]);
+                    var into = child.m_states[1].m_transitions!.m_transitions[0];
+                    var away = child.m_states[0].m_transitions!.m_transitions[0];
+                    into.m_toNestedStateId = grand.GetProperty("target").GetInt32();
+                    if (into.m_toNestedStateId >= 0) into.m_flags = 8192;
+                    away.m_fromNestedStateId = grand.GetProperty("guard").GetInt32();
+                    if (away.m_fromNestedStateId >= 0) away.m_flags = 4096;
+                }
                 if (hierarchy.TryGetProperty("timers", out var timers) && timers.ValueKind == JsonValueKind.Object)
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
@@ -651,24 +664,32 @@ internal static class NativeComparison
                 if (nested)
                 {
                     var observed = row[14];
-                    var stateRow = observed[0];
                     var child = player.Nested;
-                    var deliveries = result.Before.Concat(result.After).SelectMany(e =>
-                        e.Child == null ? new[] { (false, e.EventId) } : [(true, e.EventId), (false, e.EventId)]);
-                    if (!(child == null ? stateRow.ValueKind == JsonValueKind.Null :
-                        stateRow.ValueKind == JsonValueKind.Array && child.Id == stateRow[0].GetInt32() &&
-                        child.TimeInState == stateRow[1].GetSingle() && child.PreviousId == stateRow[2].GetInt32() &&
-                        child.Active.Zip(child.Ages).SequenceEqual(stateRow[3].EnumerateArray().Select(v =>
-                            (v[0].GetInt32(), v[1].GetSingle())))) ||
-                        !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetBoolean(), v[1].GetInt32()))) ||
-                        !result.NestedUpdates.Select(u => (true, u.Delta)).Append((false, frame[1].GetSingle()))
-                            .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetBoolean(), v[1].GetSingle()))) ||
-                        !result.NestedLifetimes.Select(l => l.Entering).SequenceEqual(observed[3].Deserialize<bool[]>()!) ||
-                        !result.NestedLifetimes.Where(l => l.EntryIndex.HasValue).Select(l => l.EntryIndex!.Value)
-                            .SequenceEqual(observed[4].Deserialize<int[]>()!))
+                    static int Level(string name) => name switch { "child" => 1, "grand" => 2, _ => throw new InvalidDataException(name) };
+                    static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
+                    {
+                        if (e.Child?.Child is { } grand) yield return (Level(grand.Machine), e.EventId);
+                        if (e.Child is { } child) yield return (Level(child.Machine), e.EventId);
+                        yield return (0, e.EventId);
+                    }
+                    var deliveries = result.Before.Concat(result.After).SelectMany(Delivery);
+                    static bool Matches(NestedState? c, JsonElement r) => c == null ? r.ValueKind == JsonValueKind.Null :
+                        r.ValueKind == JsonValueKind.Array && c.Id == r[0].GetInt32() &&
+                        c.TimeInState == r[1].GetSingle() && c.PreviousId == r[2].GetInt32() &&
+                        c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
+                    if (!Matches(child, observed[0][0]) ||
+                        (observed[0].GetArrayLength() > 1 && !Matches(child?.Child, observed[0][1])) ||
+                        !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
+                        !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
+                            .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle()))) ||
+                        !result.NestedLifetimes.Select(l => (Level(l.Machine), l.Entering))
+                            .SequenceEqual(observed[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetBoolean()))) ||
+                        !result.NestedLifetimes.Where(l => l.EntryIndex.HasValue).Select(l => (Level(l.Machine), l.EntryIndex!.Value))
+                            .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
+                    check(observed[0].GetArrayLength() > 1 ? "58510 three levels" :
+                        trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
                     for (int j = 0; j < result.Seeks.Length; j++)
                         check("59259 nested seek", result.Seeks[j].SyncSeconds, seekRow[j][1].GetSingle(), 0);
                     foreach (var delivery in deliveries.Zip(observed[1].EnumerateArray()))
@@ -2370,7 +2391,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 279 : 269) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 280 : 270) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

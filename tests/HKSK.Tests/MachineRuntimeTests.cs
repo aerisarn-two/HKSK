@@ -105,6 +105,37 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CueRebuildsGrandchildPoseBeforePublicationAndCutsRetireInsideOut()
+    {
+        var root = Machine(new Edge { m_eventId = 15, m_toStateId = 1 });
+        var child = Machine();
+        var grand = Machine(new Edge { m_eventId = 16, m_toStateId = 1 });
+        root.m_states[0].m_generator = child;
+        child.m_name = "motion";
+        child.m_states[0].m_generator = grand;
+        grand.m_name = "posture";
+        grand.m_states[0].m_generator!.m_name = "sit";
+        grand.m_states[1].m_generator!.m_name = "stand";
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            var key = BoneTransform.Identity with { Translation = clip.m_name == "stand" ? Vector3.UnitZ : Vector3.Zero };
+            return new(clip.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1, Transforms = [key, key]
+            }, cues: clip.m_name == "sit" ? [new("16", .05)] : []);
+        }
+        var player = new MachinePlayer(root, Variables.Empty, Resolve, int.Parse);
+        var frame = player.Step(.1f, []);
+        Assert.Equal(1, frame.After.Single(e => e.EventId == 16).Child?.Child?.TargetState);
+        Assert.Equal(1, player.Nested!.Child!.Id);
+        Assert.Equal(Vector3.UnitZ, frame.Pose.Local[0].Translation);
+        Assert.Equal(["posture", "motion"], player.Step(.1f, [15]).NestedLifetimes.Select(l => l.Machine));
+        grand.m_states[0].m_generator = root;
+        Assert.Throws<NotSupportedException>(() => new MachinePlayer(root, Variables.Empty, Resolve, int.Parse));
+    }
+
+    [Fact]
     public void SynchronizedNestedEdgesRebuildOncePerEventAndSeekBothLiveChildren()
     {
         static Edge Blend(int id, int target) => new() { m_eventId = id, m_toStateId = target,

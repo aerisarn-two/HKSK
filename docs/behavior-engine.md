@@ -364,14 +364,18 @@ before the clip update. A timer-triggered second-pass cut changes generation
 immediately but the clip advances on the next step. See the [two-state
 recovery control](../tools/hksim/README.md#pose-matching).
 
-`MachinePlayer` also schedules [one nested machine](../tools/hksim/README.md#nested-machines)
+`MachinePlayer` also schedules [nested machines](../tools/hksim/README.md#nested-machines)
 with direct clips, blender/selector trees and independent or synchronized
 transitions. `Nested` shows the live
 child, including a fading source. The child receives an event before
 the parent checks flag 4096 against the child's **new** state ID.
 Flag 8192 on entry selects `m_toNestedStateId` for that activation only.
-Do not dispatch the same event separately to two players: both share
-one FIFO and one rebuild after dispatch.
+Each machine may have one live child machine. Follow `Nested.Child`
+to inspect a grandchild. The whole chain shares one FIFO and one
+rebuild per event. Entry runs outside in. On a cut the removed machines
+exit inside out during deactivation; on a fade the current descendants
+exit outside in before the destination's entry. A fading descendant
+can enter another state and owe a new exit at retirement.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

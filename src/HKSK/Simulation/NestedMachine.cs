@@ -6,7 +6,10 @@ using State = HKX2.hkbStateMachineStateInfo;
 namespace HKSK.Simulation;
 
 public sealed record NestedState(string Machine, int Id, string State, int PreviousId, float TimeInState,
-    int[] Active, float[] Ages);
+    int[] Active, float[] Ages)
+{
+    public NestedState? Child { get; init; }
+}
 public readonly record struct NestedUpdate(string Machine, float Delta, float[] EffectSteps);
 public readonly record struct NestedLifetime(string Machine, bool Entering, int? EntryIndex);
 
@@ -21,18 +24,25 @@ internal sealed class NestedMachine
     private readonly List<NestedLifetime> lifetimes;
     private readonly List<NestedUpdate> updates;
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
+    private readonly Func<hkbStateMachine, int?, NestedMachine> create;
     private Edge? pending;
-    internal bool PendingRebuild => pending != null;
+    internal bool PendingRebuild => pending != null || Player.Nested?.PendingRebuild == true;
     public MachineRuntime Runtime { get; }
     public MotionPlayer Player { get; }
     public NestedState State => new(machine.m_name, Runtime.Current.m_stateId, Runtime.Current.m_name,
-        Runtime.PreviousId, Runtime.TimeInState, Runtime.ActiveTargets.ToArray(), Runtime.ActiveAges.ToArray());
+        Runtime.PreviousId, Runtime.TimeInState, Runtime.ActiveTargets.ToArray(), Runtime.ActiveAges.ToArray())
+        { Child = Player.Nested?.State };
 
     public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, MotionClip> clip,
         Func<hkbGenerator, BlenderPlayer> tree, TransitionEvents mode, Queue<int> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
-        Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate)
+        Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
+        hkbStateMachine[] ancestors)
     {
+        if (ancestors.Any(a => ReferenceEquals(a, machine)))
+            throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
+        create = (child, start) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
+            activation, activate, [.. ancestors, machine]);
         this.machine = machine;
         this.clip = clip;
         this.tree = tree;
@@ -40,18 +50,21 @@ internal sealed class NestedMachine
         this.lifetimes = lifetimes;
         this.updates = updates;
         this.activate = activate;
-        Runtime = new(machine, words, graphClocks: true, entryId: entry);
+        Runtime = new(machine, words, graphClocks: true, entryId: entry, allowNested: true);
+        // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
+        lifetimes.Add(new(machine.m_name, true, entry == null ? null :
+            machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
+        Drain(false);
         var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);
-        Player = generator is hkbBlenderGenerator or hkbManualSelectorGenerator
+        Player = generator is hkbStateMachine nested
+            ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
+            : generator is hkbBlenderGenerator or hkbManualSelectorGenerator
             ? new(tree(generator), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : new(clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
         Player.DestinationModifiers = activate(Runtime.Current.m_generator, Player);
-        // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
-        lifetimes.Add(new(machine.m_name, true, entry == null ? null :
-            machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
-        Drain(false);
+        Runtime.Nested = Player.Nested?.Runtime;
     }
 
     private void Drain(bool suppressed)
@@ -63,34 +76,54 @@ internal sealed class NestedMachine
     public ChildDispatch Dispatch(int id)
     {
         pending = Runtime.Dispatch(id);
+        if (pending != null) Runtime.Nested = null;
         Drain(false);
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name);
     }
 
-    public void Rebuild(MotionPlayer parent)
+    public void Rebuild(MotionPlayer parent, MotionPlayer root)
     {
-        if (pending == null) return;
+        if (!PendingRebuild) return;
+        var previous = Player.Nested;
+        Player.Seeked = parent.Seeked;
+        if (pending != null) Apply(root);
+        if (previous == Player.Nested) previous?.Rebuild(Player, root);
+        Runtime.Nested = ActiveGenerators.Unwrap(Runtime.Current.m_generator) is hkbStateMachine
+            ? Player.Nested?.Runtime : null;
+        parent.ChildRebuilt();
+        pending = null;
+    }
+
+    private void Apply(MotionPlayer root)
+    {
+        var pending = this.pending!;
         var fade = pending.m_transition is hkbBlendingTransitionEffect fx ? Fade.FromEffect(fx) : null;
         if (Runtime.Current.m_stateId != pending.m_toStateId || fade is { StartFraction: not 0 })
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
-        Player.Seeked = parent.Seeked;
         var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);
-        if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
+        if (generator is hkbStateMachine nested)
+        {
+            int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
+                pending.m_toNestedStateId : null;
+            var child = create(nested, entry);
+            if (child.Player.ActiveLeaves.Any(root.IsActive))
+                throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
+            Player.Transition(child, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));
+        }
+        else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
         {
             var group = tree(generator);
-            if (group.Clips.Any(parent.IsActive))
+            if (group.Clips.Any(root.IsActive))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");
             Player.Transition(group, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));
         }
         else
         {
             var target = clip(Runtime.Current);
-            if (parent.IsActive(target))
+            if (root.IsActive(target))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
             Player.Transition(target, fade, activate(Runtime.Current.m_generator, Player), pending.m_toStateId);
         }
-        parent.ChildRebuilt();
-        pending = null;
     }
 
     public PoseFrame Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
@@ -100,18 +133,20 @@ internal sealed class NestedMachine
         // the order, including the child's destination before its source.
         Player.CueRaised = cue;
         float[] steps = new float[Runtime.ActiveCount];
-        var pose = Player.Step(dt, true, steps, clips, suppressAll: suppressed,
-            retiringBranch: retiringBranch, frameTime: frameTime);
-        if (Runtime.Update(dt, steps) != null)
-            throw new NotSupportedException("Delayed nested initiation requires a joint graph rebuild.");
-        updates.Add(new(machine.m_name, dt, steps));
-        Drain(suppressed);
-        return pose;
+        return Player.Step(dt, true, steps, clips, suppressAll: suppressed,
+            retiringBranch: retiringBranch, frameTime: frameTime, updateMachine: () =>
+            {
+                if (Runtime.Update(dt, steps) != null)
+                    throw new NotSupportedException("Delayed nested initiation requires a joint graph rebuild.");
+                updates.Add(new(machine.m_name, dt, steps));
+                Drain(suppressed);
+            });
     }
 
     public void Deactivate()
     {
         Player.DeactivateAll();
+        Runtime.Exit(queue);
         lifetimes.Add(new(machine.m_name, false, null));
     }
 }

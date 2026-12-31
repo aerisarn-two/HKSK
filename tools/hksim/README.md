@@ -95,21 +95,22 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
-unbound direct clips or live blender/selector trees, with their own
-modifier chains. Use one live
-child machine, distinct active generators, immediate state changes and
+unbound direct clips, live blender/selector trees or another machine, with
+their own modifier chains. Use one live child machine **per level**,
+distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
-Cuts, independent fades and synchronized fades work at either level.
+Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires cyclic clips, positive rates and compatible
-marker order. Deeper nesting and machines inside blenders are outside this path.
+marker order. Machines inside blenders are outside this path.
 
 * `machine.nested` reports the child's current and previous IDs, time and
-  effects. A child can remain live after its parent changes state.
+  effects. Follow `child` for deeper levels. A child can remain live after its parent changes state.
   `nestedUpdates` records its actual delta and effect steps. `nestedLifetimes`
   records activation, the optional forced entry **index**, and deactivation.
 * In `before` and `after`, `child` identifies a delivery to the child.
   A null child means no delivery, while a null target means no transition.
-  Both machines share the queue. An event that selects a child does not
+  Follow `child` recursively for each delivery, innermost first in execution.
+  All levels share the queue. An event that selects a child does not
   also reach that newly activated child.
 * In the native fixture the child starts in ID 32, then event 2 selects
   ID 22. The parent accepts a guard for 22 on that **same** event. With
@@ -682,6 +683,7 @@ also require Python `lz4`. No game code is shipped.
 | 59688 `B084A0` → 59694 `B08C90`, 59687 `B083F0`, 59686 `B08130` → 59696 `B08F90` | [Expression modifiers](native_evaluate.py) under 58510 with `--stock`: 340 sequences, 3,020 steps, 8,876 statement evaluations, 6,510 ordered word writes and 1,035 event requests exact. |
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
+| `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
 | Nested blenders and selectors | 352 of the schedules use two live trees inside the child. 5,680 exact steps, 11,631 clip deltas and 2,068 seeks. Parameters change on entry, interruption and retirement. |
 | Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
 | 65198 nested outputs | 36 additional drive schedules within that total. 981 wrapper outputs, 20,115 exact final fields. Parent writes preserve the other tracks' partial on-fractions from the child effect. |
@@ -817,8 +819,8 @@ at `graph+0xB0` from the saved topology. The external class registry is
 stubbed to identify `hkbStateMachine` by vtable. The traversal requests
 generator children with flag 2: `B03BB0` returns the wrapped generator
 without its modifier, and `AD0C52` preserves the parent state index through
-that edge. The test checks the resulting two descriptors and four child
-indices. Replacing the hand-built table with this traversal produced
+that edge. The test checks the resulting two or three descriptors and
+the child indices at both parent levels. Replacing the hand-built table with this traversal produced
 identical traces in all 213 direct cases.
 
 Native code looks up the child at `AF72B0`,

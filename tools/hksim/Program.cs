@@ -226,7 +226,7 @@ try
     };
     if (machine != null)
     {
-        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine, direct clips, blender/selector trees or one child machine");
+        coverage.assumptions.Add("AE 58510 two queue passes, isolated machine chain with direct clips or blender/selector trees");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping and dense bone twists");
         coverage.assumptions.Add("Ragdoll tracks per wrapper and after transitions; reference character pose without scene writeback");

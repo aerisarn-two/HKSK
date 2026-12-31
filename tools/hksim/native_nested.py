@@ -1,4 +1,4 @@
-"""Two state machines in one 58510 update, including the 59400 lookup table."""
+"""State machine chains in one 58510 update, including the 59400 lookup table."""
 import itertools
 import struct
 from unicorn import UC_HOOK_CODE
@@ -7,9 +7,10 @@ from native_machine import SM, graph_steps
 
 
 CHILD = 0x134010
+GRAND = 0x135610
 
 
-def build_table(native, graph):
+def build_table(native, graph, deep):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -32,17 +33,22 @@ def build_table(native, graph):
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
-    assert count == 2 and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
+    assert count == 2 + deep and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
     by_state = ptr(ptr(descriptors + 0x20))
     assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, -1, -1)
+    if deep:
+        assert ptr(descriptors + 96) == GRAND
+        by_state = ptr(ptr(descriptors + 48 + 0x20))
+        assert struct.unpack("<2i", u.mem_read(by_state, 8)) == (2, -1)
 
 
 class Probe:
     collect = True
 
-    def __init__(self, native, modifier):
+    def __init__(self, native, modifier, deep):
         self.native = native
         self.modifier = modifier
+        self.nodes = [SM, CHILD, GRAND] if deep else [SM, CHILD]
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
                       for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339)]
 
@@ -54,33 +60,35 @@ class Probe:
     def observe(self, u, address, size, data):
         rva = address - self.native.base
         if rva == 0xaf7339:
-            assert u.reg_read(x.UC_X86_REG_RSI) == CHILD
-            self.indices.append(u.reg_read(x.UC_X86_REG_EAX))
+            level = self.nodes.index(u.reg_read(x.UC_X86_REG_RSI))
+            self.indices.append([level, u.reg_read(x.UC_X86_REG_EAX)])
             return
         node = u.reg_read(x.UC_X86_REG_RCX)
-        assert node in (SM, CHILD)
+        level = self.nodes.index(node)
         if rva == 0xaf2940:
             event, = struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))
-            self.events.append([node == CHILD, event])
+            self.events.append([level, event])
         elif rva == 0xaf2690:
             delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
-            self.steps.append([node == CHILD, delta])
+            self.steps.append([level, delta])
         else:
-            assert node == CHILD
-            self.lifecycle.append(rva == 0xaf2340)
+            assert level > 0
+            self.lifecycle.append([level, rva == 0xaf2340])
+
+    def state(self, node):
+        read = self.native.u.mem_read
+        if not read(node + 0x88, 1)[0]:
+            return None
+        count, = struct.unpack("<i", read(node + 0xb8, 4))
+        effects = []
+        for j in range(count):
+            effect, target = struct.unpack("<Q24xi", read(node + 0x800 + j*40, 36))
+            effects.append([target, struct.unpack("<f", read(effect + 0x84, 4))[0]])
+        return [struct.unpack("<i", read(node + 0x80, 4))[0],
+                *struct.unpack("<f4xi", read(node + 0xf0, 12)), effects]
 
     def snapshot(self):
-        read = self.native.u.mem_read
-        state = None
-        if read(CHILD + 0x88, 1)[0]:
-            count, = struct.unpack("<i", read(CHILD + 0xb8, 4))
-            effects = []
-            for j in range(count):
-                effect, target = struct.unpack("<Q24xi", read(CHILD + 0x800 + j*40, 36))
-                effects.append([target, struct.unpack("<f", read(effect + 0x84, 4))[0]])
-            state = [struct.unpack("<i", read(CHILD + 0x80, 4))[0],
-                     *struct.unpack("<f4xi", read(CHILD + 0xf0, 12)), effects]
-        return [state, self.events, self.steps, self.lifecycle, self.indices,
+        return [[self.state(node) for node in self.nodes[1:]], self.events, self.steps, self.lifecycle, self.indices,
                 self.modifier.snapshot() if self.modifier else None]
 
     def close(self):
@@ -90,37 +98,51 @@ class Probe:
             self.native.u.hook_del(hook)
 
 
-def install(native, graph, states, spec):
+def machine(native, node, leaves, change, event, notify, fade):
     put, u = native.movement.put, native.u
-    u.mem_write(0x134000, bytes(4096))
-    put(SM + 0x7c, "i", -1)
-    put(CHILD, "Q", native.base + 0x19e37f0)
-    put(CHILD + 0x28, "B", 1)
-    put(CHILD + 0x48, "i", 98)
-    put(CHILD + 0x68, "7i", 22, -1, -1, -1, -1, -1, -1)
-    put(CHILD + 0x85, "B", 3)
-    put(CHILD + 0xfc, "i", -1)
-    put(CHILD + 0x90, "QII", CHILD + 0x110, 2, 2)
-    put(CHILD + 0xa8, "Q", CHILD + 0x130)
-    put(CHILD + 0x130, "QII", CHILD + 0x150, 2, 7)
-    u.mem_write(CHILD + 0x150, b"\xff"*128)
+    u.mem_write(node-16, bytes(0xa00 if node == GRAND else 4096))
+    put(node, "Q", native.base + 0x19e37f0)
+    put(node + 0x28, "B", 1)
+    put(node + 0x48, "i", change)
+    put(node + 0x68, "7i", 22, -1, -1, -1, -1, -1, -1)
+    put(node + 0x85, "B", 3)
+    put(node + 0xfc, "i", -1)
+    put(node + 0x90, "QII", node + 0x110, 2, 2)
+    put(node + 0xa8, "Q", node + 0x130)
+    put(node + 0x130, "QII", node + 0x150, 2, 7)
+    u.mem_write(node + 0x150, b"\xff"*128)
     for i in range(4):
-        put(CHILD + 0xb0 + i*16, "QII", CHILD + 0x800 + i*128, 0, 3)
+        put(node + 0xb0 + i*16, "QII", node + 0x800 + i*128, 0, 3)
     for i, key in enumerate((22, 32)):
-        state = CHILD + 0x200 + i*0x200
-        put(CHILD + 0x110 + i*8, "Q", state)
-        put(CHILD + 0x150 + 16*(key >> 4), "QQ", key, i)
-        put(state + 0x50, "QQ", state + 0x80, states[1+i])
+        state = node + 0x200 + i*0x200
+        put(node + 0x110 + i*8, "Q", state)
+        put(node + 0x150 + 16*(key >> 4), "QQ", key, i)
+        put(state + 0x50, "QQ", state + 0x80, leaves[i])
         put(state + 0x68, "ifB", key, 1, True)
         put(state + 0x90, "QII", state + 0xa0, 1, 1)
-        put(state + 0xd0, "iiiihh", 2, 32 if not i else 22, -1, -1, 0, 0)
-        if spec["childFade"]:
+        put(state + 0xd0, "iiiihh", event, 32 if not i else 22, -1, -1, 0, 0)
+        if fade:
             put(state + 0xc0, "Q", 0x13bf00)
         for side in range(2):
             events = state + 0x100 + 64*side
             put(state + 0x40 + 8*side, "Q", events)
             put(events + 16, "QII", events + 32, 1, 1)
-            put(events + 32, "i", 60 + i + 2*side)
+            put(events + 32, "i", notify + i + 2*side)
+
+
+def install(native, graph, states, spec):
+    put = native.movement.put
+    put(SM + 0x7c, "i", -1)
+    machine(native, CHILD, states[1:3], 98, 2, 60, spec["childFade"])
+    deep = "grand" in spec
+    if deep:
+        g = spec["grand"]
+        machine(native, GRAND, [states[1], states[4]], 97, g["event"], 64, g["fade"])
+        put(CHILD + 0x258, "Q", GRAND)
+        if g["guard"] >= 0:
+            put(CHILD + 0x2d8, "i6xH", g["guard"], 0x1000)
+        if g["target"] >= 0:
+            put(CHILD + 0x4dc, "i2xH", g["target"], 0x2000)
     modifier, child, destination = None, CHILD, states[3]
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
@@ -154,23 +176,30 @@ def install(native, graph, states, spec):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
-    build_table(native, graph)
-    return Probe(native, modifier)
+    build_table(native, graph, deep)
+    return Probe(native, modifier, deep)
 
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
-             child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False):
+             child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
+             grand=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
     shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
               for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
     flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
+    starts = [0, .125, .2, .25]
+    if grand:
+        spec["grand"] = grand
+        shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
+        starts.append(.3)
     return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
-                       [0, .125, .2, .25], seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec)
+                       starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec)
 
 
 def vectors(native):
+    yield from three_levels(native)
     # Non-contiguous child IDs deliberately differ from their array indices.
     for target, guard, dt, (seconds, mode, fade) in itertools.product(
             (-1, 22, 32), (-1, 22, 32), (1/30, .1, .125),
@@ -253,6 +282,33 @@ def trees(native):
             layouts, range(3), (22, 32), (1/30, .1),
             ([[1, 2], [], [4]], [[1], [2, 4]], [[1], [4], [2]], [[1], [], [], [2], [], [], [], [4]])):
         yield replay(selectors, 17, markers, .25, 1, 2, target, dt, [[], []]+sequence+[[]]*10)
+
+
+def three_levels(native):
+    for seconds, mode, markers, dt in itertools.product((0, .25), (1, 2, 3), (-1, 0, 1, 2), (.1, 1/30)):
+        if not seconds and (markers != -1 or mode != 1):
+            continue
+        wait = [[]] * (int(seconds/dt) + 2)
+
+        def replay(sequence, target=22, event=4, inner=16, guard=-1, entry=32, fade=True, cues=None):
+            grand = dict(event=inner, guard=guard, target=entry, fade=bool(seconds))
+            return scenario(native, target, -1, event, seconds, mode, dt, [[], *sequence, *wait],
+                            fade and bool(seconds), cues=cues, markers=max(markers, 0),
+                            outer_sync=markers >= 0, inner_sync=markers >= 0, grand=grand)
+
+        yield replay([[1], *wait, [16], *wait, [2], *wait, [2], *wait, [4]], guard=32)
+        yield replay([[1], *wait, [2], *wait, [16], *wait, [4]], target=32)
+        yield replay([[1], *wait, [2]], inner=2, event=2)
+        yield replay([[1], *wait, [2]], inner=2, event=2, fade=False)
+        yield replay([[1], *wait, [2]], inner=2, guard=32)
+        yield replay([[1], *wait, [2]], inner=2, guard=22)
+        yield replay([[1], *wait, [4], [16]])
+        yield replay([[1], *wait, [2], [16]])
+        yield replay([[1], [16], [2], [4]])
+        yield replay([[1, 16, 2], [4]])
+        yield replay([[1], *wait, [16, 2, 4]])
+        yield replay([[1], *wait, [2], *wait, [4]], target=32, entry=22)
+        yield replay([[1], *wait, [4]], cues=[(.175, 15 if seconds else 16)])
 
 
 def synchronized(native):

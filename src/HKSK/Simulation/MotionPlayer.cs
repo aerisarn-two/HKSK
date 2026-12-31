@@ -262,8 +262,8 @@ public sealed class MotionPlayer
             {
                 if (layers[i].Nested is { } child)
                 {
-                    changed |= child.Player.DispatchModifiers(id, trace, out _);
-                    received = child.Dispatch(id);
+                    changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
+                    received = child.Dispatch(id) with { Child = descendant };
                 }
                 layers[i].Tree?.Dispatch(id);
                 if (layers[i].Modifiers is { } group) changed |= group.Receive(id, trace);
@@ -537,17 +537,10 @@ public sealed class MotionPlayer
                 while (count < ActiveTransitions && layers[count + 1].TargetState == id) count++;
             Retire(count);
         }
-        foreach (var l in layers)
-        {
-            l.Tree?.RefreshSync();
-            if (l.Nested is { PendingRebuild: false } childMachine)
-            {
-                foreach (var inner in childMachine.Player.layers) inner.Tree?.RefreshSync();
-                childMachine.Player.RefreshSync([]);
-            }
-        }
+        RefreshDescendants();
         layers.Add(next);
-        var initial = next.Nested?.Player.layers[^1] ?? next;
+        var initial = next;
+        while (initial.Nested is { } machine) initial = machine.Player.layers[^1];
         if (initial.Tree is { } tree)
         {
             foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
@@ -557,6 +550,17 @@ public sealed class MotionPlayer
         // A single event can select edges at both levels. AF10B0
         // synchronizes the surviving child first, then the parent once.
         if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
+    }
+
+    private void RefreshDescendants()
+    {
+        foreach (var layer in layers)
+        {
+            layer.Tree?.RefreshSync();
+            if (layer.Nested is not { PendingRebuild: false } child) continue;
+            child.Player.RefreshDescendants();
+            child.Player.RefreshSync([]);
+        }
     }
 
     internal void DeactivateAll() => Deactivate(layers.Count);
@@ -683,7 +687,9 @@ public sealed class MotionPlayer
                 target = destination;
             }
             var child = layer.SeekThroughWrappers(target);
-            if (layer.Tree is { } tree)
+            if (layer.Nested is { } nested)
+                layer.SeekClocks![^1] = nested.Player.SeekMachine(child.Local, seeked);
+            else if (layer.Tree is { } tree)
             {
                 tree.SeekFromEffect(child.Local, seeked);
                 layer.SeekClocks![^1] = tree.Sync;
@@ -804,7 +810,7 @@ public sealed class MotionPlayer
             if (layer.Nested is { } child)
             {
                 child.Player.Seeked = Seeked;
-                var pose = child.Advance(step, frameTime ?? (float)dt, suppressed[i], i < retire, updates, CueRaised);
+                var pose = child.Advance(step, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire, updates, CueRaised);
                 events.AddRange(pose.Crossings);
                 layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
                 continue;
