@@ -1,7 +1,7 @@
 """AE 1.7.104: jump requests and bhkCharacterStateJumping through the in-air handoff."""
 import itertools
 import struct
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_PROT_READ, UC_PROT_WRITE
 from unicorn import x86_const as x
 
 
@@ -124,15 +124,10 @@ def actions(native):
         u.mem_unmap(actor, 0x5000)
 
 
-def vectors(native):
+def controller_scene(native):
     u, base, put = native.u, native.base, native.movement.put
-    actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800
     controller, table, world, data = 0x1801000, 0x1801400, 0x1801600, 0x1801800
     manager, state, stub = 0x1801900, 0x1801a00, 0x1801b00
-    u.mem_map(actor, 0x3000)
-    put(actor+0xf8, "Q", process)
-    put(process+8, "Q", high)
-    put(high+0x250, "Q", controller)
     put(controller, "Q", table)
     put(controller+0x1f8, "Q", manager)
     put(manager+0x20, "Q", state)
@@ -147,6 +142,90 @@ def vectors(native):
         put(table+offset, "Q", stub+2*offset)
         u.mem_write(stub+2*offset, b"\x48\xb8"+struct.pack("<Q", source)+bytes.fromhex("0f1000 0f1102 c3"))
     put(table+0x40, "Q", base+0x10c7cc0)
+    return controller, data, state, stub
+
+
+def movement_settings(native):
+    """CRT up axis and the settings copy before the object loop at 3FD878."""
+    u, base = native.u, native.base
+    for page in (0x3337000, 0x20d1000):
+        u.mem_protect(base+page, 4096, UC_PROT_READ | UC_PROT_WRITE)
+    try:
+        native.call(0xeb0f0)
+        assert struct.unpack("<4f", u.mem_read(base+0x3337700, 16)) == (0, 0, 1, 0)
+        u.reg_write(x.UC_X86_REG_RSP, native.stack)
+        u.emu_start(base+0x3fd820, base+0x3fd878, count=32)
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x3fd878
+        assert u.mem_read(base+0x33376cc, 4) == struct.pack("<f", 0)
+        assert u.mem_read(base+0x20d197c, 4) == struct.pack("<f", .3)
+    finally:
+        for page in (0x3337000, 0x20d1000):
+            u.mem_protect(base+page, 4096, UC_PROT_READ)
+
+
+def flight(native):
+    """Call the whole InAir update with supplied support and scene samples."""
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    u.mem_map(0x1801000, 4096)
+    try:
+        controller, data, state, _ = controller_scene(native)
+        native.call(0x10c7c80, state)
+        assert struct.unpack("<f", u.mem_read(state+16, 4)) == (2000,)
+        def read(offset, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(controller+offset, struct.calcsize("<"+fmt)))
+        def run(position, peak, elapsed, support, pending, velocity, steering=None):
+            gravity, factor, dt = (1.25, -2, -9.81), .875, 1/30
+            put(data+32, "4f", *gravity, 0)
+            put(data+64, "4f", *position, 0)
+            put(controller+0x88, "f", dt)
+            put(controller+0x90, "4f", *velocity, 0)
+            put(controller+0xe0, "4f", 9, 8, 7, 0)
+            put(controller+0x200, "i", 2)
+            flags = 0x2410 | (0x100 if support else 0)
+            if steering:
+                flags |= steering["flags"]
+                put(controller+0x70, "4f", *steering["forward"], 0)
+                put(controller+0xb0, "4f", *steering["velocityMod"], 0)
+                put(controller+0x1c0, "4f", *steering["surface"], 0)
+            put(controller+0x218, "Ii", flags, 1 if pending else 11)
+            put(controller+0x230, "f", steering["acrobatics"] if steering else 0)
+            put(controller+0x240, "fff", peak, elapsed, factor)
+            put(controller+0x31e, "B", 0)
+            distance = native.call(0x1064a70, controller)
+            native.call(0x10c7cc0, state, controller)
+            assert read(0x21c, "i") == (11,)
+            assert read(0x218, "I") == (flags | (128 if support else 0),)
+            recovery = bool(read(0x31e, "B")[0])
+            if not recovery:
+                assert read(0xe0, "3f") == (9, 8, 7)
+            return dict(position=position, peak=peak, elapsed=elapsed, support=support, pending=pending,
+                        velocity=velocity, steering=steering, gravity=gravity, factor=factor, dt=dt,
+                        distance=distance, state=read(0x200, "i")[0], recovery=read(0xe0, "3f") if recovery else None,
+                        output=read(0x90, "3f"), fall=read(0x240, "ff"))
+        for (z, peak), elapsed, support, pending in itertools.product(
+                ((0, .099999994), (0, .1), (0, .10000001), (-2, 0), (-2, -140), (4, 275), (4, 320)),
+                (0, .99999994, 1, 1.00000012, 4), (False, True), (False, True)):
+            yield run((1.5, -3.25, z), peak, elapsed, support, pending, (1, -3, -9))
+        for forward, velocity_mod, surface, acrobatics, flags in itertools.product(
+                ((0, 1, 0), (1, 0, 0), (.6, -.8, .25), (0, 0, 1), (.0001, 0, 1)),
+                ((0, 0, 0), (1, -4, 50), (-5000, 8200, -450)),
+                ((0, 0, 0), (.5, 2, -1.5)), (.1, 1, 4), (0, 0x800, 0x1000)):
+            steering = dict(forward=forward, velocityMod=velocity_mod, surface=surface,
+                            acrobatics=acrobatics, flags=flags)
+            yield run((0, 0, 1), 65, .25, False, False, (-1.75, 4, -2), steering)
+    finally:
+        u.mem_unmap(0x1801000, 4096)
+
+
+def vectors(native):
+    u, base, put = native.u, native.base, native.movement.put
+    actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800
+    u.mem_map(actor, 0x3000)
+    controller, data, state, stub = controller_scene(native)
+    put(actor+0xf8, "Q", process)
+    put(process+8, "Q", high)
+    put(high+0x250, "Q", controller)
     hooks = []
     handoff = []
     def observe(u, address, size, _):

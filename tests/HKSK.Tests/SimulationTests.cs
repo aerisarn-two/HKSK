@@ -27,6 +27,24 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void GroundContactWinsOverAnotherJumpAndLongFallRecoveryUsesStrictThresholds()
+    {
+        var start = new JumpAirState(new(2, 1, -3), .1f, 1);
+        var position = new Vector3(3, 5, 0);
+        JumpAirResult Step(JumpAirState air, bool support = false, bool requested = false) =>
+            air.Step(position, new(0, 0, -9.81f), 1, .05f, support, requested);
+        var near = start with { FallStartZ = MathF.BitDecrement(.1f) };
+        var late = near with { FallTime = MathF.BitIncrement(1) };
+        Assert.Equal(JumpAirTransition.Airborne, Step(near).Transition);
+        Assert.Equal(JumpAirTransition.Airborne, Step(late with { FallStartZ = .1f }).Transition);
+        Assert.Equal(JumpAirTransition.Airborne, Step(late, requested: true).Transition);
+        Assert.Equal(new JumpAirResult(late with { FallTime = 0 }, JumpAirTransition.Recovered, position), Step(late));
+        Assert.Equal(new JumpAirResult(late with { FallTime = 0 }, JumpAirTransition.Supported),
+            Step(late, support: true, requested: true));
+        Assert.Equal(0, (late with { FallStartZ = 0 }).FallDistance(-10));
+    }
+
+    [Fact]
     public void JumpUsesTheAcceptedRequestHeightAndReplacesIncomingVerticalSpeed()
     {
         Assert.Null(CharacterJump.FromMovementMessage(16, false, false));

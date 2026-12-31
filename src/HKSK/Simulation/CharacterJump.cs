@@ -5,25 +5,53 @@ namespace HKSK.Simulation;
 /// <summary>Actor resolved at 6D3890 relative to the requesting controller.</summary>
 public enum JumpActionTarget { SelfNpc, SelfPlayer, OtherMount }
 
+public enum JumpAirTransition { Airborne, Supported, Recovered }
+
+/// <summary>At either ground transition FallTime is reset. RecoveryPosition
+/// is the controller's saved anchor, not an integrated displacement.</summary>
+public readonly record struct JumpAirResult(JumpAirState State, JumpAirTransition Transition,
+    Vector3? RecoveryPosition = null);
+
 /// <summary>Velocity in Havok units/second and the running peak Z in game units.</summary>
 public readonly record struct JumpAirState(Vector3 Velocity, float FallStartZ, float FallTime)
 {
-    /// <summary>Airborne, zero-acrobatics branch of 10C7CC0. Supply the actual
-    /// controller position in Havok units, including on the launch step.</summary>
+    /// <summary>1064A70 in game units. Zero peak is a sentinel.</summary>
+    public float FallDistance(float positionZ) =>
+        FallStartZ == 0 ? 0 : MathF.Max(0, FallStartZ - positionZ * CharacterJump.ToGame);
+
+    /// <summary>Zero-acrobatics continuation, including on the launch step.
+    /// Use Step to handle a transition back to ground.</summary>
     public JumpAirState StepWithoutSupport(float positionZ, Vector3 worldGravity, float gravityFactor,
         float delta, float fallingGravityMult = 1.35f)
     {
-        if (!(FallTime is >= 0 and <= 1))
-            throw new NotSupportedException("Long falls require the controller's recovery query.");
+        var result = Step(new(0, 0, positionZ), worldGravity, gravityFactor, delta, false,
+            fallingGravityMult: fallingGravityMult);
+        return result.Transition == JumpAirTransition.Airborne ? result.State :
+            throw new InvalidOperationException("Controller recovered to ground. Use Step to retain the anchor.");
+    }
+
+    /// <summary>10C7CC0 with measured controller position and support flag.
+    /// The only optional pending request here is a second jump.</summary>
+    public JumpAirResult Step(Vector3 position, Vector3 worldGravity, float gravityFactor, float delta,
+        bool supported, bool pendingJump = false, CharacterMovement movement = default,
+        float acrobatics = 0, float jumpMoveBase = 0, float jumpMoveMult = .3f, float fallingGravityMult = 1.35f)
+    {
+        if (!float.IsFinite(FallTime) || FallTime < 0 || !float.IsFinite(FallStartZ) ||
+            !float.IsFinite(Velocity.LengthSquared()) || !float.IsFinite(position.LengthSquared()))
+            throw new InvalidDataException("Invalid in-air state.");
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
-        float z = positionZ * CharacterJump.ToGame;
+        if (!float.IsFinite(acrobatics)) throw new ArgumentOutOfRangeException(nameof(acrobatics));
+        if (supported) return new(this with { FallTime = 0 }, JumpAirTransition.Supported);
+        if (!pendingJump && FallTime > 1 && FallDistance(position.Z) < .1f)
+            return new(this with { FallTime = 0 }, JumpAirTransition.Recovered, position);
+        float z = position.Z * CharacterJump.ToGame;
         // 10C7D7B drops a second jump request. 10C7EE3 compares position
         // against the old peak, not vertical velocity or the previous sample.
         float factor = z > FallStartZ ? gravityFactor : fallingGravityMult * gravityFactor;
-        var velocity = Velocity + worldGravity * factor * delta;
-        if (!float.IsFinite(velocity.LengthSquared()) || !float.IsFinite(z) || !float.IsFinite(FallStartZ))
+        var velocity = movement.SteerAir(Velocity, acrobatics, jumpMoveBase, jumpMoveMult) + worldGravity * factor * delta;
+        if (!float.IsFinite(velocity.LengthSquared()) || !float.IsFinite(z) || !float.IsFinite(FallTime + delta))
             throw new InvalidDataException("Nonfinite in-air state.");
-        return new(velocity, MathF.Max(z, FallStartZ), FallTime + delta);
+        return new(new(velocity, MathF.Max(z, FallStartZ), FallTime + delta), JumpAirTransition.Airborne);
     }
 }
 

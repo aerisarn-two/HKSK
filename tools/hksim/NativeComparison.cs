@@ -3831,6 +3831,39 @@ internal static class NativeComparison
             stats[name] = (count + 1, Math.Max(error, peak));
         }
         LookCases(data.GetProperty("look"), Check);
+        foreach (var test in data.GetProperty("flight").EnumerateArray())
+        {
+            static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+            var start = new JumpAirState(V(test.GetProperty("velocity")), test.GetProperty("peak").GetSingle(),
+                test.GetProperty("elapsed").GetSingle());
+            var position = V(test.GetProperty("position"));
+            bool support = test.GetProperty("support").GetBoolean();
+            var steering = test.GetProperty("steering");
+            CharacterMovement airMovement = default;
+            float acrobatics = 0;
+            if (steering.ValueKind != JsonValueKind.Null)
+            {
+                int flags = steering.GetProperty("flags").GetInt32();
+                airMovement = new(V(steering.GetProperty("forward")), V(steering.GetProperty("velocityMod")),
+                    V(steering.GetProperty("surface")), (flags & 0x800) != 0, (flags & 0x1000) != 0);
+                acrobatics = steering.GetProperty("acrobatics").GetSingle();
+            }
+            var result = start.Step(position, V(test.GetProperty("gravity")), test.GetProperty("factor").GetSingle(),
+                test.GetProperty("dt").GetSingle(), support, test.GetProperty("pending").GetBoolean(), airMovement, acrobatics);
+            var fall = test.GetProperty("fall");
+            var anchor = test.GetProperty("recovery");
+            var expected = new JumpAirResult(new(V(test.GetProperty("output")), fall[0].GetSingle(), fall[1].GetSingle()),
+                test.GetProperty("state").GetInt32() switch
+                {
+                    2 => JumpAirTransition.Airborne,
+                    0 => support ? JumpAirTransition.Supported : JumpAirTransition.Recovered,
+                    _ => throw new InvalidDataException("Unexpected in-air transition.")
+                }, anchor.ValueKind == JsonValueKind.Null ? null : V(anchor));
+            if (result != expected || start.FallDistance(position.Z) != test.GetProperty("distance").GetSingle())
+                throw new InvalidDataException($"In-air update: {test}, managed {result}");
+            Check(acrobatics > 0 ? "11033F0 air steering" : "10C7D20 support and recovery",
+                Vector3.Distance(result.State.Velocity, expected.State.Velocity), 0);
+        }
         foreach (var test in data.GetProperty("jumpActions").EnumerateArray())
         {
             var target = test.GetProperty("target").GetString() switch
@@ -4863,7 +4896,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 538 : 516) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 540 : 518) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

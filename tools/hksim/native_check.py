@@ -192,6 +192,8 @@ class Native:
         for site, dest in ((0x6752ba, 0x10645e0), (0x7cf269, 0x10645e0), (0x6a96af, 0x10645e0),
                            (0x675145, 0x722110), (0x675171, 0x6d3890), (0x6751b1, 0x7ae440),
                            (0x675237, 0x78db80), (0x67528f, 0x2e6f30), (0x6752a2, 0xb97880),
+                           (0x10c7d20, 0x1064a70), (0x10c7d71, 0x1065f00),
+                           (0x10c7e45, 0x11033f0), (0x1103695, 0xaa7180),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -372,7 +374,9 @@ class Native:
                        (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
                        (0x17e000, 0x17f000),
                        (0x722000, 0x723000), (0x285000, 0x286000), (0x157000, 0x158000),
-                       (0x1049000, 0x104a000), (0x1064000, 0x1066000), (0x10c7000, 0x10c9000),
+                        (0x1049000, 0x104a000), (0x1064000, 0x1066000), (0x10c7000, 0x10c9000),
+                       (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
+                       (0x3fd000, 0x3fe000), (0x219d000, 0x219e000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
                        (0x121b000, 0x121c000), (0xb97000, 0xb99000), (0x17fd000, 0x17fe000),
                        (0x20a8000, 0x20a9000), (0xce3000, 0xce4000),
@@ -643,6 +647,7 @@ def collect(native, args, output):
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))
+    result["flight"] = list(native_jump.flight(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags
