@@ -438,6 +438,8 @@ internal static class NativeComparison
             bool linkedNotifications = nested && hierarchy.TryGetProperty("payloads", out childPayloads);
             bool guardedGlobal = nested && hierarchy.TryGetProperty("wild", out var globalSpec) &&
                 globalSpec.TryGetProperty("guards", out _);
+            bool competing = nested && hierarchy.TryGetProperty("wild", out var globalPair) &&
+                globalPair.TryGetProperty("other", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -1058,6 +1060,18 @@ internal static class NativeComparison
                 {
                     var other = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    if (competing)
+                    {
+                        var pair = hierarchy.GetProperty("wild");
+                        var e = pair.GetProperty("other");
+                        other.m_wildcardTransitions = new() { m_transitions = [new()
+                        {
+                            m_eventId = e[0].GetInt32(), m_toStateId = e[1].GetInt32(), m_priority = e[2].GetInt16(),
+                            m_flags = e[3].GetInt16(), m_transition = pair.GetProperty("otherFade").GetBoolean() ? Effect(3) : null,
+                            m_condition = guardedGlobal ? new hkbExpressionCondition
+                                { m_expression = pair.GetProperty("texts")[1].GetString()! } : null
+                        }] };
+                    }
                     if (trees)
                     {
                         ((hkbBlenderGenerator)states[3]).m_children[0].m_generator = other;
@@ -1239,7 +1253,17 @@ internal static class NativeComparison
                 if (nested)
                 {
                     var observed = row[14];
-                    if (guardedGlobal)
+                    if (competing)
+                    {
+                        var attempts = result.Before.Concat(result.After).SelectMany(e => e.GlobalAttempts ?? []).ToArray();
+                        var forced = attempts.Where(a => a.EntryState.HasValue)
+                            .Select(a => (Level(a.Owner), (a.EntryState!.Value - 22)/10));
+                        if (!forced.SequenceEqual(observed[6].EnumerateArray().Select(e => (e[0].GetInt32(), e[1].GetInt32()))) ||
+                            guardedGlobal && !attempts.Select(a => a.Condition!.Value).SequenceEqual(observed[5].Deserialize<bool[]>()!))
+                            throw new InvalidDataException($"Competing globals {i}: native {observed}, managed {JsonSerializer.Serialize(attempts)}");
+                        check("ACFFDC competing owners", forced.Count(), observed[6].GetArrayLength(), 0);
+                    }
+                    else if (guardedGlobal)
                     {
                         var decisions = result.Before.Concat(result.After).Where(e => e.GlobalCondition.HasValue)
                             .Select(e => e.GlobalCondition!.Value).ToArray();
@@ -3568,6 +3592,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Graphs(data.GetProperty("deepGlobals"), rig, Check);
         Graphs(data.GetProperty("guardedGlobals"), rig, Check);
+        Graphs(data.GetProperty("competingGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4444,7 +4469,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 475 : 453) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 476 : 454) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

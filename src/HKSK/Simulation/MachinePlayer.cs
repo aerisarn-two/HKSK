@@ -11,10 +11,12 @@ public readonly record struct DispatchResult(int EventId, int? TargetState, stri
     public string? Payload { get; init; }
     public GlobalDispatch? Global { get; init; }
     public bool? GlobalCondition { get; init; }
+    public GlobalAttempt[]? GlobalAttempts { get; init; }
     public ChildDispatch? Child { get; init; }
     public bool SkippedRoot { get; init; }
 }
 public readonly record struct GlobalDispatch(string Owner, string Ancestor, int TargetState, string? Effect);
+public readonly record struct GlobalAttempt(string Owner, bool? Condition, int? EntryState, GlobalDispatch? Transition);
 public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect)
 {
     public int LocalEventId { get; init; }
@@ -119,6 +121,7 @@ public sealed class MachinePlayer
             MachineRuntime.EvaluateGuard(guard ??= MachineRuntime.CompileGuard(Edge), words);
     }
     private readonly Dictionary<int, List<GlobalEntry>> globalEntries = [];
+    private readonly Dictionary<hkbStateMachine, int> deferredEntries = new(ReferenceEqualityComparer.Instance);
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
     public IReadOnlyList<ExpressionUpdate> InitialExpressions { get; }
@@ -244,9 +247,14 @@ public sealed class MachinePlayer
     }
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
-        NestedMachine.ForcedEntry? below = null) =>
-        new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
+        NestedMachine.ForcedEntry? below = null)
+    {
+        // AD022D writes the dormant machine itself. A later cut can remove
+        // its layer before AF8D6A consumes it. AF7339 may overwrite it.
+        if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
+        return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
             [root], pendingChanges, links, machineWrites, sibling, below);
+    }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
@@ -399,6 +407,48 @@ public sealed class MachinePlayer
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
 
+    private GlobalAttempt[] DispatchSiblings(List<GlobalEntry> routes)
+    {
+        if (routes.Count != 2 || Runtime.ActiveCount != 0 || player.HasMachines ||
+            routes.Any(r => r.Owner.Parent?.Machine != root ||
+                !ReferenceEquals(MachineRuntime.Playback(states[r.Owner.ParentState]), r.Owner.Machine)))
+            throw new NotSupportedException("Competing globals require two dormant direct siblings of an idle root.");
+        var attempts = new GlobalAttempt[routes.Count];
+        var layers = new List<(GlobalEntry Route, Fade? Fade)>();
+        for (int i = 0; i < routes.Count; i++)
+        {
+            var route = routes[i];
+            var owner = route.Owner.Machine;
+            bool? condition = route.Test(links?.Of(owner).Words ?? variables);
+            if (condition == false)
+            {
+                attempts[i] = new(owner.m_name, false, null, null);
+                continue;
+            }
+            int entry = route.Edge.m_toStateId;
+            deferredEntries[owner] = entry;
+            var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge, sameDelivery: layers.Count > 0);
+            var fade = Runtime.StartedFade;
+            if (fade == null) layers.Clear();
+            else if (fade.StartFraction != 0 || fade.Live != null ||
+                layers.Count(l => l.Fade != null) >= root.m_maxSimultaneousTransitions)
+                throw new NotSupportedException("Expected fixed competing effects within the root stack capacity.");
+            layers.Add((route, fade));
+            attempts[i] = new(owner.m_name, condition, entry,
+                new(owner.m_name, root.m_name, started.m_toStateId, started.m_transition?.m_name));
+        }
+        EnqueueNotifications();
+        if (layers.Count == 0) return attempts;
+        var children = new NestedMachine[layers.Count];
+        for (int i = layers.Count - 1; i >= 0; i--)
+            children[i] = CreateNested(layers[i].Route.Owner.Machine, null);
+        for (int i = 0; i < layers.Count; i++)
+            player.Transition(children[i], layers[i].Fade, layers[i].Route.Owner.ParentState, null, deferRebuild: true);
+        player.FinishNestedBatch(layers.Count);
+        peak = Math.Max(peak, Runtime.ActiveCount);
+        return attempts;
+    }
+
     private DispatchResult[] DispatchBatch()
     {
         var batch = new DispatchResult[queue.Count];
@@ -410,6 +460,7 @@ public sealed class MachinePlayer
             var edge = local < 0 ? null : Runtime.Dispatch(local);
             GlobalDispatch? global = null;
             bool? globalCondition = null;
+            GlobalAttempt[]? attempts = null;
             NestedMachine.ForcedEntry? below = null;
             // ACFE04: a transition taken by a live record consumes the event
             // before the graph considers inactive owners.
@@ -420,7 +471,12 @@ public sealed class MachinePlayer
                 {
                     if (player.FindActive(route.Owner.Machine) != null) continue;
                     if (selected != null)
-                        throw new NotSupportedException($"Competing transitions on global event {id}.");
+                    {
+                        attempts = DispatchSiblings(routes);
+                        global = attempts.LastOrDefault(a => a.Transition != null).Transition;
+                        selected = null;
+                        break;
+                    }
                     selected = route;
                 }
                 if (selected != null)
@@ -445,8 +501,10 @@ public sealed class MachinePlayer
                     if (live == null) (edge, below) = (started, entry.Child);
                 }
             }
-            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name)
-                { Child = received, SkippedRoot = local < 0, Payload = payload, Global = global, GlobalCondition = globalCondition };
+            batch[i] = new(id, attempts != null ? global?.TargetState : edge?.m_toStateId,
+                attempts != null ? global?.Effect : edge?.m_transition?.m_name)
+                { Child = received, SkippedRoot = local < 0, Payload = payload, Global = global,
+                    GlobalCondition = globalCondition, GlobalAttempts = attempts };
             Apply(edge, below);
             CommitChildren();
             if (rebuild) player.RebuildModifiers(global != null || edge != null || received?.Transitioned == true);

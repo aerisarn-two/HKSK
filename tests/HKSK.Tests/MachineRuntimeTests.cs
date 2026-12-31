@@ -80,6 +80,32 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CompetingGlobalCutsLeaveAnUnvisitedEntryForTheNextActivation()
+    {
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        root.m_states[2].m_transitions = new() { m_transitions = [new() { m_eventId = 3, m_toStateId = 0 }] };
+        for (int i = 1; i <= 2; i++)
+        {
+            var child = Machine();
+            child.m_name = $"child{i}";
+            child.m_wildcardTransitions = new() { m_transitions = [new()
+                { m_eventId = 7, m_toStateId = i, m_flags = 0x500, m_priority = (short)(2-i) }] };
+            root.m_states[i].m_generator = child;
+        }
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        var step = player.Step(.0625f, [7]);
+        Assert.Equal(["child1", "child2"], step.Before[^1].GlobalAttempts!.Select(a => a.Owner));
+        Assert.Equal("child2", Assert.Single(step.NestedLifetimes).Machine);
+        Assert.Equal(2, player.Nested!.Id);
+        player.Step(.0625f, [3, 1]);
+        Assert.Equal("child1", player.Nested!.Machine);
+        Assert.Equal(1, player.Nested.Id);
+    }
+
+    [Fact]
     public void DormantGlobalStopsAtTheFirstLiveAncestorAndConsumesEachIndexOnce()
     {
         var root = Machine();

@@ -761,7 +761,8 @@ public sealed class MotionPlayer
         Append(next, notify: fade.Reentry == Reentry.Reset);
     }
 
-    internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers)
+    internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers,
+        bool deferRebuild = false)
     {
         if (fade != null && !(fade.StartFraction >= 0 && fade.StartFraction <= 1))
             throw new NotSupportedException("Invalid nested destination start fraction.");
@@ -778,7 +779,16 @@ public sealed class MotionPlayer
         var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
             SeekOnEntry = fade?.Timing == Timing.Independent };
         if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
-        Append(next);
+        if (deferRebuild) layers.Add(next);
+        else Append(next);
+    }
+
+    // ACFE90 can start more than one edge before the single ACFE4A rebuild.
+    // Layers compose oldest first; new records activate destination first.
+    internal void FinishNestedBatch(int count)
+    {
+        for (int i = layers.Count - 1; i >= layers.Count - count; i--) NotifyInitial(layers[i]);
+        RefreshSync([]);
     }
 
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)

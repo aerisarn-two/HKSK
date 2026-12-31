@@ -79,6 +79,7 @@ class Probe:
 
     def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
+        self.global_entries = []
         if hasattr(self, "guard_word"):
             self.decisions = []
             self.native.movement.put(self.guard_word, "i", inputs[0])
@@ -94,6 +95,7 @@ class Probe:
         if rva == 0xad022d:
             level = self.nodes.index(u.reg_read(x.UC_X86_REG_RDI))
             self.pending[level] = u.reg_read(x.UC_X86_REG_EAX)
+            self.global_entries.append([level, self.pending[level]])
             return
         if rva == 0xaf7339:
             level = self.nodes.index(u.reg_read(x.UC_X86_REG_RSI))
@@ -129,8 +131,11 @@ class Probe:
                 *struct.unpack("<f4xi", read(node + 0xf0, 12)), effects]
 
     def snapshot(self):
-        return [[self.state(node) for node in self.nodes[1:]], self.events, self.steps, self.lifecycle, self.indices,
-                self.modifier.snapshot() if self.modifier else getattr(self, "decisions", None)]
+        result = [[self.state(node) for node in self.nodes[1:]], self.events, self.steps, self.lifecycle, self.indices,
+                  self.modifier.snapshot() if self.modifier else getattr(self, "decisions", None)]
+        if self.competing:
+            result.append(self.global_entries)
+        return result
 
     def close(self):
         if self.modifier:
@@ -439,9 +444,10 @@ def install(native, graph, states, spec, tracks):
     put(0x139a18, "I", 1)
     if "wild" in spec:
         wild = spec["wild"]
-        for j, node in enumerate((SM, GRAND if deep else CHILD)):
+        owners = (SM, CHILD, GRAND) if "other" in wild else (SM, GRAND if deep else CHILD)
+        for j, node in enumerate(owners):
             table = 0x139000 + 0x100*j
-            entries = wild["edges"] if j else [(47, 2, 0, 0x500)]
+            entries = [wild["other"]] if j == 2 else wild["edges"] if j else [(47, 2, 0, 0x500)]
             put(node+160, "Q", table)
             put(table+16, "QII", table+32, len(entries), len(entries))
             for k, (event, target, priority, flags) in enumerate(entries):
@@ -449,8 +455,8 @@ def install(native, graph, states, spec, tracks):
                 native.u.mem_write(at, bytes(72))
                 put(at+48, "4i2h", event, target, -1, -1, priority, flags)
                 if j and "guards" in wild:
-                    put(at+40, "Q", native.conditions[wild["guards"][k]])
-                if j and wild["fade"]:
+                    put(at+40, "Q", native.conditions[wild["guards"][1 if j == 2 else k]])
+                if j and wild["otherFade" if j == 2 else "fade"]:
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
         if "guards" in wild:
@@ -471,6 +477,7 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    probe.competing = "other" in spec.get("wild", {})
     if "guards" in spec.get("wild", {}):
         probe.guard_word = graph+0x500
         def decision(u, address, size, data):
@@ -715,6 +722,25 @@ def guarded_globals(native):
                                parent=0, fade=bool(style), guards=guards, texts=[GUARDS[i] for i in guards], words=words))
     finally:
         native.u.mem_unmap(0x940000, 0xb000)
+
+
+def competing_globals(native):
+    """Two dormant state-owned machines subscribe to the same event."""
+    from native_expression import GUARDS
+    for fades, priority, sync, target, request, guards in itertools.product(
+            range(4), (-1, 0, 1), (False, True), (22, 32), (-1, 22, 32),
+            (None, (2, 1), (1, 3), (3, 1), (0, 0))):
+        wait = [[]]*4
+        # A cut to the second owner can leave the first entry unconsumed.
+        # Revisit the first via a normal edge with or without a forced ID.
+        sequence = [[], [48], *wait, [4], *wait, [3], *wait, [1], *wait, [4], *wait, [3], *wait]
+        wild = dict(edges=[(48, target, 0, 0x500)], parent=0, fade=bool(fades & 1),
+                    other=(48, 32, priority, 0x500), otherFade=bool(fades & 2))
+        if guards:
+            wild.update(guards=guards, texts=[GUARDS[i] for i in guards], words=[0]*len(sequence))
+        yield scenario(native, request, -1, 4, .1875, 1, .0625, sequence,
+                       markers=2, outer_sync=sync, inner_sync=sync, wild=wild,
+                       sibling=dict(event=16, guard=-1, target=-1, fade=False))
 
 
 def global_vectors(native):
