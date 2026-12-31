@@ -889,6 +889,48 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void AddingAStaffOverlayKeepsTheSynchronizedTurnAndItsCueStream()
+    {
+        var words = HKSK.Engine.Variables.Of(("slot", 0));
+        var turns = new hkbBlenderGenerator
+        {
+            m_flags = 17, m_indexOfSyncMasterChild = -1, m_blendParameter = -30,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "fast" }, m_weight = -60, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "slow" }, m_weight = -20, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var staff = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = turns, m_weight = 1, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "staff" }, m_weight = 1,
+                    m_boneWeights = new() { m_boneWeights = [1] } }
+            ]
+        };
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [turns, staff], m_variableBindingSet = Bind("selectedGeneratorIndex", 0)
+        };
+        var player = BlenderPlayer.FromGenerator(selector, words, g => Clip(g.m_name,
+            cues: g.m_name == "slow" ? [new("step", .2)] : []));
+        player.Step(.125f);
+        words.Set("slot", 1);
+        var enter = player.Step(.125f);
+        Assert.Equal([2], enter.Activated);
+        Assert.Empty(enter.Seeks);
+        Assert.Equal([.25, .25, 0], enter.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal("step", Assert.Single(enter.Pose.Crossings).Event);
+        Assert.Equal([.25f, .75f, 0f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        words.Set("slot", 0);
+        var leave = player.Step(.125f);
+        Assert.Equal([2], leave.Deactivated);
+        Assert.Empty(leave.Seeks);
+        Assert.Equal([.375, .375], leave.Pose.Clocks.Select(c => c.Local));
+    }
+
+    [Fact]
     public void SelectingASynchronizedBlenderSeeksTheRetainedFollowerWithoutReactivation()
     {
         var words = HKSK.Engine.Variables.Of(("slot", 0));

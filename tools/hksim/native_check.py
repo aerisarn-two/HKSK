@@ -816,6 +816,7 @@ def collect(native, args, output):
     result["selectorTrees"] = list(native_selectors.trees(native))
     result["maskedPaths"] = list(native_selectors.masked_paths(native))
     result["syncPaths"] = list(native_selectors.synchronized_paths(native))
+    result["sharedLadders"] = list(native_selectors.shared_ladders(native))
     result["selectorMachines"] = list(native_selectors.machines(native))
     write_groups(output, result)
     output.write(b"}")

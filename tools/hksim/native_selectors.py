@@ -150,6 +150,32 @@ def synchronized_paths(native):
                          keys=[[0, 1] if f == 16 else None for f in flags])
 
 
+def shared_ladders(native):
+    """Keep the synchronized blender itself when a selector adds one or two masks."""
+    layouts = [
+        ("MLB", [[-2, -3, -2], [0, 1, 2], [-2, 3]]),
+        ("MBL", [[-2, -3, 3], [-3, 2], [0, 1]]),
+        ("MLMBB", [[-2, -3], [0, 1], [-4, -5], [-2, 2], [-2, 2, 3]]),
+        ("MBLB", [[-2, -4, 3], [-3, 2], [0, 1], [-3, 3]])]
+    for (layout, groups), dt, marked, loop, sparse, reverse in itertools.product(
+            layouts, (1/30, .125), (False, True), (False, True), (False, True), (False, True)):
+        specs = [(d, 1, [(0, .125), (1, d*.7)] if marked else []) for d in (.75, 1, 1.25, 1.5)]
+        kinds = [3 if c == "M" else None for c in layout]
+        masks = [[None, [0, .25, 1, 0], [1, 0, 0, .5]][:len(g)] if c == "B" else None
+                 for c, g in zip(layout, groups)]
+        keys = [[-j if reverse else j for j in range(len(g))] if c == "L" else None
+                for c, g in zip(layout, groups)]
+        def values(i):
+            at = [0, .25, .75, .5, 1, 1.25, 1.75, 2, 1, .5, 0, .25][i%12]
+            return ([(-at if reverse else at) if c == "L" else (i//(2 if j else 5))%len(g) if c == "M" else 0
+                     for j, (c, g) in enumerate(zip(layout, groups))],
+                    [.75+i%3*.25, 1.25-i%2*.5, .8, 1.2], [.025*(i%4), .125, 0, .25])
+        bindings = [[0, 2], [1, 2, 3], [0, 1], [2, 3]] if sparse else [[0, 1, 2, 3]]*4
+        yield tree_steps(native, specs, groups, [17 if c == "L" else 0 for c in layout], values(0),
+                         [(values(i), dt) for i in range(1, 31)], kinds, loop,
+                         overlays=[(False, mapping) for mapping in bindings], masks=masks, keys=keys)
+
+
 def trees(native):
     yield from shared_paths(native)
     layouts = [([[0, 1, 2, 3]], [0], [True]), ([[0, 1, 0, 1]], [0], [True]),

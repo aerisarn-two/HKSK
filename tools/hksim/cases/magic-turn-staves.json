@@ -1,0 +1,31 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "magicbehavior.hkx",
+  "machine": "DefaultMagicReadyBehavior",
+  "initial": "MagicReadyStanding_MSG",
+  "variables": {
+    "iRightHandType": 9, "iLeftHandType": 9, "iSyncIdleLocomotion": 0,
+    "iSyncTurnState": 1, "i1stPerson": 0, "TurnDelta": -26
+  },
+  "variableFrames": {
+    "12": { "iLeftHandType": 8 },
+    "19": { "iRightHandType": 8 },
+    "27": { "iRightHandType": 9 },
+    "33": { "iLeftHandType": 9 },
+    "59": { "TurnDelta": 90 },
+    "69": { "iLeftHandType": 8 },
+    "75": { "iRightHandType": 8 },
+    "83": { "iLeftHandType": 9 },
+    "86": { "iRightHandType": 9 }
+  },
+  "events": {
+    "4": ["turnRight"], "40": ["turnStop"],
+    "60": ["turnLeft"], "93": ["turnStop"]
+  },
+  "randomState": 37,
+  "changes": [],
+  "frames": 115,
+  "hz": 30,
+  "trace": true,
+  "agent": {}
+}

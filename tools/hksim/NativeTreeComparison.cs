@@ -183,9 +183,9 @@ internal static class NativeTreeComparison
                             $"native {JsonSerializer.Serialize(e)}, managed {JsonSerializer.Serialize(a)}.");
                     check(group, a.Length, e.Length, 0);
                 }
-                string label = paths ? pathLabel ?? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
+                string label = pathLabel ?? (paths ? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
                     : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
-                    : selectors == null ? "tree" : "selector";
+                    : selectors == null ? "tree" : "selector");
                 if (player.Cyclic is { } state)
                 {
                     Match("63132 cyclic state", new[] { (float)state.Mode, state.Parameter, state.Remaining, state.Age },

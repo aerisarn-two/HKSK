@@ -1151,6 +1151,17 @@ and receives a seek to 0.25 s. The newly activated master stays at zero
 until the next 0.125 s step advances both clips to 0.375 s. Simultaneous
 shared synchronized parents, wrappers and subtraction are outside this scope.
 
+A selector can also keep the **same synchronized blender** when adding
+or removing masked overlays. Its existing inputs keep their timing
+parent. [magic-turn-staves.json](cases/magic-turn-staves.json) exercises
+this on the male `DefaultMagicReadyBehavior`. `TurnDelta` −26 mixes
+`Magic_TurnRight60` and `Magic_TurnRightSlow` at 0.32/0.68. Adding staves
+on rows 13 and 20 and removing them on rows 28 and 34 never restarts
+the turn. At +90 the left turn mixes 60 and 180 at 0.75/0.25. Both
+staff masks leave together on row 84. Each staff has zero movement
+weight. The supported synchronized group has flags 17, automatic
+timing, private direct clips and unbound child descriptors.
+
 For a saved tree set `subtree:true`, `initial` to the root blender, bone switch, cyclic transition or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See
@@ -1667,6 +1678,7 @@ when `/tmp` is a RAM filesystem.
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
 | `AF14B1`, `B01DF0`, `C436B0` | [Masked selector and blender paths](native_selectors.py): 144 schedules, 3,600 snapshots, 14,360 active records, 6,624 clip updates, 2,460 events, 6,896 visitor entries and 13,392 exact valid local transforms. Includes sparse clips, simultaneous parents and repeated descriptors within one blender. |
 | `B021B0`, `B2686D`, `AD0EA0` | [Changes of timing parent](native_selectors.py): 144 schedules, 3,600 snapshots, 13,344 active records, 5,808 clip updates, 1,400 seeks, 3,268 events, 6,072 visitor entries and 12,384 exact valid local transforms. Includes automatic and explicit masters, nested selectors and independent parametric inputs. |
+| `AF14B1`, `B021B0`, `AD0EA0` | [Shared synchronized groups](native_selectors.py): 128 schedules, 3,968 snapshots, 17,088 active records, 7,264 clip updates, 1,184 seeks, 2,284 events, 7,488 visitor entries and 14,496 exact valid local transforms. Includes ascending and descending keys, masked overlays and repeated selector slots. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
 | 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 682 activation times and 12,216 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |

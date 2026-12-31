@@ -628,6 +628,17 @@ public sealed partial class BlenderPlayer
                 branch.Children = [basis, arm, arm];
                 return branch;
             }
+            // A selector may reach the same synchronized ladder directly
+            // or under a masked blender. Keep the whole timing parent;
+            // its individual controls are private to the ladder.
+            if (controls != null && b.m_flags == 17 && b.m_indexOfSyncMasterChild == -1 &&
+                !b.m_subtractLastChild && b.m_children.All(c => c.m_generator is hkbClipGenerator &&
+                    c.m_variableBindingSet == null))
+            {
+                branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i)).ToArray();
+                controls.Add(b, branch);
+                return branch;
+            }
             if ((b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 || b.m_flags == 1 && controls != null) &&
                 !b.m_subtractLastChild &&
                 b.m_children.All(c => (b.m_flags == 16 || c.m_weight > 0) &&
