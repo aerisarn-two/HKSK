@@ -63,7 +63,12 @@ public static class AnimationMovement
                 b.Z*a.W + a.Z*b.W + a.X*b.Y - a.Y*b.X,
                 a.W*b.W - b.X*a.X - b.Y*a.Y - a.Z*b.Z);
             var r = Euler(q);
-            d = Vector3.TransformNormal(d, Matrix4x4.CreateFromQuaternion(a));
+            // 548B38..548BAF rounds each product before summing X, Y, Z.
+            // TransformNormal can fuse multiply-adds and change the request.
+            var m = Matrix4x4.CreateFromQuaternion(a);
+            d = new(d.X * m.M11 + d.Y * m.M21 + d.Z * m.M31,
+                d.X * m.M12 + d.Y * m.M22 + d.Z * m.M32,
+                d.X * m.M13 + d.Y * m.M23 + d.Z * m.M33);
             if (e.Mirrored)
             {
                 d.X = -d.X;

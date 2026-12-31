@@ -5431,6 +5431,8 @@ internal static class NativeComparison
                 a[5], a[8], a[11], 0, a[0], a[1], a[2], 1);
             if (isolated != expected)
                 throw new InvalidDataException($"7AAE50 composition {isolated}, expected {expected}: {row}");
+            if (result.Transform != expected)
+                throw new InvalidDataException($"7AAE50 from cache {result.Transform}, expected {expected}: {row}");
             Check("7AAE50 pitched displacement", Vector3.Distance(result.Transform.Translation, expected.Translation), 0);
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
@@ -5513,6 +5515,9 @@ internal static class NativeComparison
                         if (!requests.MoveNext()) throw new InvalidDataException(p.Name);
                         var a = requests.Current.Deserialize<float[]>()!;
                         var r = AnimationMovement.Request([new(sampler, a[0], 1, 1)], 1f / 30);
+                        if (!r.Available || r.Translation != new Vector3(a[1], a[2], a[3]) ||
+                            r.Angles != new Vector3(a[4], a[5], a[6]))
+                            throw new InvalidDataException($"32703 mismatch: {p.Name}/{movementBlock.CacheIndex} at {a[0]}");
                         Check("32584 -> 32703 stock XYZ", Vector3.Distance(r.Translation, new(a[1], a[2], a[3])), 0);
                         Check("32584 -> 32703 stock angles", Vector3.Distance(r.Angles, new(a[4], a[5], a[6])), 0);
                     }

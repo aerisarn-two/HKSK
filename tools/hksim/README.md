@@ -1496,12 +1496,12 @@ does not rearm the flag. New activations start in state 1.
 
 The [native fixture](native_movement.py) runs activation, sampling and
 retirement with supplied handle resolution and collected entries. The
-576 isolated compositions match exactly from identical raw requests.
-With managed cache sampling, peak translation error is `1.461e-7` or less.
+576 compositions match exactly both from identical raw requests and
+with managed cache sampling.
 In `cases/werewolf-directional.json` at pitch `-0.37`, 50 of 116 requests
 change translation. A separate replay of the 197 collected entries through
-the native tweener and stock cache matched all flags and rotations, with
-maximum component error `9.537e-7` in translation.
+the native tweener and stock cache matched all flags, rotations and
+translations exactly.
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
 and `variables` to the required scalar bindings. For explicit children use
@@ -2343,8 +2343,8 @@ error below 1.3e−7). Cyclic comparisons identify 0 with the end of a loop.
 
 `--stock` independently parses the merged cache, supplies synthetic runtime
 tables and preallocated packer buffers, and checks 10,597 remapped entries
-and two requests per movement block (13,450 total, peak XYZ error 9.54e−7,
-angles exact). The [dragon experiment](../../docs/animation-data.md#44-differential-check-on-17104)
+and two requests per movement block (13,450 total, XYZ and angles exact).
+The [dragon experiment](../../docs/animation-data.md#44-differential-check-on-17104)
 uses real embedded curves, crop settings and cache records with a synthetic
 one-key lookup. On all 1,344 updates of 15 generators, the managed control
 time, embedded XYZ and quaternion deltas, and AnimationData XYZ and angle
@@ -2524,7 +2524,9 @@ events `AddCharacterControllerToWorld` and `Reanimated` at the same time.
 
 `--bank` checks all keys and one interior sample per interval. On PineCat
 `fe6d4b07…`: 125 clips, 641,194 local transforms (zero XYZ, scale and
-quaternion error), 6,907 candidate movement steps (XYZ below 1e−6).
+quaternion error), 6,907 candidate movement steps (XYZ and angles exact).
+The bank fixture uses `strtof` to match direct JSON-to-binary32 rounding.
+Parsing through binary64 changed four X deltas in the two 90° arcs.
 `C4AD4E`–`C4AE11` selects the quaternion hemisphere and normalizes even
 at the first key. At the endpoint `C4A20D` copies the last key verbatim.
 These results use Unicorn's reciprocal-square-root estimate; physical

@@ -588,6 +588,16 @@ def track_vectors(native):
 
 def bank_samples(native, directory, stream):
     """Run AE ClipGenerate on the complete authored sample arrays, with identity motion."""
+    # Match the bank reader's direct decimal -> binary32 conversion. Going
+    # through Python binary64 can create a tie (e.g. -3.291539343308614e-7).
+    import ctypes
+    import locale
+    import os
+    if locale.localeconv()["decimal_point"] != ".":
+        raise ValueError("Bank verification requires a dot decimal separator")
+    strtof = ctypes.CDLL("ucrtbase" if os.name == "nt" else None).strtof
+    strtof.argtypes = (ctypes.c_char_p, ctypes.c_void_p)
+    strtof.restype = ctypes.c_float
     data = (directory / "bank.json").read_bytes()
     stream.write(hashlib.sha256(data).digest())
     bank = json.loads(data)
@@ -601,7 +611,7 @@ def bank_samples(native, directory, stream):
         data = (directory / "clips" / (name + ".json")).read_bytes()
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             raise ValueError(name)
-        source = json.loads(data)
+        source = json.loads(data, parse_float=lambda value: strtof(value.encode("ascii"), None))
         frames = source["frames"]
         if len(frames) < 2 or len(frames)*n*48 > 0x400000 or any(len(f) != n for f in frames):
             raise ValueError(name)
