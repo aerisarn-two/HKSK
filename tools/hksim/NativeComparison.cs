@@ -3353,6 +3353,43 @@ internal static class NativeComparison
             stats[name] = (count + 1, Math.Max(error, peak));
         }
         LookCases(data.GetProperty("look"), Check);
+        foreach (var test in data.GetProperty("launches").EnumerateArray())
+        {
+            static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
+            bool Flag(string key) => test.TryGetProperty(key, out var value) && value.GetBoolean();
+            string path = test.GetProperty("path").GetString()!;
+            float scale = test.GetProperty("scale").GetInt32() * .01f;
+            if (test.TryGetProperty("npc", out var npc))
+                scale *= test.GetProperty("race").GetSingle() * npc.GetSingle();
+            var request = path == "message"
+                ? CharacterJump.FromMovementMessage(test.GetProperty("height").GetSingle(),
+                    !test.TryGetProperty("accepted", out var accepted) || accepted.GetBoolean(), Flag("flag"))
+                : CharacterJump.FromAnimation(scale, path == "swim", Flag("flag"), Flag("interaction"));
+            float? stored = test.GetProperty("stored").Deserialize<float?>();
+            if (request?.HavokHeight != stored)
+                throw new InvalidDataException($"Controller request: {test}, managed {request}");
+            Check("10645E0 jump request", request?.HavokHeight ?? 0, stored ?? 0);
+            if (!test.TryGetProperty("output", out var output)) continue;
+            float z = test.GetProperty("z").GetSingle(), factor = test.GetProperty("factor").GetSingle();
+            var gravity = V(test.GetProperty("gravity"));
+            var incident = V(test.GetProperty("velocity"));
+            if (request!.Value.LaunchFromGround(false, z, incident, gravity, factor) != null)
+                throw new InvalidDataException("Launched without canJump.");
+            var launch = request.Value.LaunchFromGround(true, z, incident, gravity, factor,
+                test.GetProperty("elapsed").GetSingle())!.Value;
+            if (launch != new JumpAirState(V(output), test.GetProperty("fall").GetSingle(), test.GetProperty("launchTime").GetSingle()))
+                throw new InvalidDataException($"Controller launch: {test}, managed {launch}");
+            Check("10C8030 jump velocity", Vector3.Distance(launch.Velocity, V(output)), 0);
+            Check("10C819E fall start", launch.FallStartZ, test.GetProperty("fall").GetSingle());
+            var air = launch;
+            foreach (var row in test.GetProperty("air").EnumerateArray())
+            {
+                air = air.StepWithoutSupport(row[0].GetSingle(), gravity, factor, test.GetProperty("dt").GetSingle());
+                if (air != new JumpAirState(V(row, 1), row[4].GetSingle(), row[5].GetSingle()))
+                    throw new InvalidDataException($"In-air step {row}: {test}, managed {air}");
+                Check("10C7CC0 airborne velocity", Vector3.Distance(air.Velocity, V(row, 1)), 0);
+            }
+        }
         Expressions(data.GetProperty("expressions"), Check);
         Machines(data.GetProperty("machines"), Check);
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
@@ -4298,7 +4335,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 461 : 439) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 465 : 443) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

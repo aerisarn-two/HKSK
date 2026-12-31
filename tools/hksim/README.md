@@ -650,6 +650,45 @@ select `Apex`, `Dropping` and `Bracing` on rows 18, 24 and 30. The
 last alarm is set to 0.2 s and fires at 0.20000002 s. This isolates the
 animation machine from the parent landing guard and the physical jump.
 
+### Jump requests and controller velocity
+
+The directional jump cases above test animation. The independent
+[`CharacterJump`](../../src/HKSK/Simulation/CharacterJump.cs) API models
+the controller boundary on 1.7.104. It assumes a valid controller and
+world. Supply the actual response or movement request, not the name of
+a selected clip.
+
+* `FromAnimation` models `JumpBegin` → `JumpAnimEventHandler` (`7CF1E0`).
+  The stock horse's `ForwardJumpBegin.hkx` and `JumpStart Sprint.hkx`
+  trigger local event 100 `jumpBegin` at 0.467 and 0.333 seconds. Use
+  the actor's effective scale, including NPC and race height. The image
+  defaults for `fJumpHeightMin` and `fJumpSwimmingMult` are 64 and 2.
+  Supply effective settings if overridden. Mount status bypasses both
+  the interaction rejection and the swimming multiplier.
+* `FromMovementMessage` models `6A9681` after the action result. The
+  `MovementMessageJump` height at `+18` is already in game units. This
+  route rejects mounts. `11C0A10` resolves a linked triangle edge to
+  extra info type 2 (`LedgeDown`). After successful geometry checks,
+  `11C0E26` uses `fLedgeJumpHeightBuffer:Pathfinding` (image default 16)
+  to construct this message. Water changes also reach the geometry
+  checks but do not by themselves create a jump message. This site
+  does not establish automatic climbing over unmarked obstacles.
+* Both routes call `10645E0`. `LaunchFromGround` tests the supplied
+  `canJump` flag at the `10C862D` decision. When false the request
+  remains pending. With vertical gravity, launch keeps horizontal
+  velocity and replaces vertical velocity with `sqrt(2 |g| |h|)`.
+  `JumpAirState` captures the instant **before** the first in-air update.
+* Call `StepWithoutSupport` immediately on the same step, then for
+  subsequent unsupported steps. Supply measured controller Z in Havok
+  units. `10C7EE3` uses normal gravity when Z sets a new peak; otherwise
+  the default multiplier is 1.35, including equality at takeoff. The
+  state tracks the peak in game units. The zero-acrobatics branch
+  discards another jump request. Stop at contact or a state change.
+  Fall times above one second require an external recovery check.
+
+These are velocity calculations. Scene support, position integration,
+collision, action selection and landing are not inferred by graph replay.
+
 ### Input before assembly
 
 A directory containing `bank.json` takes precedence over HBT detection.
@@ -1347,6 +1386,7 @@ when `/tmp` is a RAM filesystem.
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `B018D9`, `B021B0`, `63140` | [Jump compass](native_tree.py): 48 schedules, 1,584 snapshots, 384 crossings, 7,088 active records, 3,432 clip updates, 928 seeks, 2,636 visitor entries and 6,336 local transforms exact. Master 0 has zero pose weight in 976 snapshots. Reactivating the frozen compass clears its previous descriptor membership, including for clips still active on the other path. |
 | `BBAEB0`, `BBAF10`, `BBB160` | [One-shot assignments](native_evaluate.py): 96 schedules, 2,496 steps, 128 initial and 1,472 subsequent ordered writes exact. Entry only, exit only, paired, direct and listed, in-place and cloned. Includes 88 steps with multiple private calls. |
+| `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `63118`, `ACDD80` | [Stock left-hand equip](native_saved_blender.py): 91 snapshots, 182 clocks, 4 deliveries and 9,009 exact published local transforms. The native fixture supplies the resolved mask from the character file. Managed replay loads the original descriptor binding. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |

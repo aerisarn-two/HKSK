@@ -532,7 +532,19 @@ is the reference scale (`+0x98`, in hundredths) times the race's jump height
 state (`0x140b7ae60` on the context at `+0x1E0`) is 5, swimming, and bit 1 of
 `Actor+0x204` is clear, it is multiplied again; then `0x140e9ea30` sets the wanted
 state to 1 (jumping) and stores the height at `+0x23C` in Havok units. The jump
-happens here, not at the clip's start.
+is requested here, not necessarily at the clip's start.
+
+**1.7.104 correction and controller check.** The actor response `JumpBegin`
+maps to `JumpAnimEventHandler` (`+7CF1E0`). Controller slot 15 returns
+the Havok world. The separate ground decision at `+10C8646` tests
+`canJump` (controller `+218`, bit 10). `+7CF220` loads `fJumpHeightMin`
+(image default 64), then `+2E6F30` returns the **actor scale**. For an
+NPC base this includes the sex-specific race height and NPC height
+(`+3C65C0`), not a dedicated racial jump-height field. The handler
+does not read a numerical event payload to choose the height.
+`+10645E0` stores the request; `+10C8030` produces the launch velocity
+and dispatches `InAir` in the same step. A second request in unsupported
+flight is cleared at `+10C7D7B`. See the [native controller differential](../tools/hksim/README.md#jump-requests-and-controller-velocity).
 
 ## 8. Flight
 

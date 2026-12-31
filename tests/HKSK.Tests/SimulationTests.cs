@@ -10,6 +10,27 @@ namespace HKSK.Tests;
 
 public sealed class SimulationTests
 {
+    [Fact]
+    public void JumpUsesTheAcceptedRequestHeightAndReplacesIncomingVerticalSpeed()
+    {
+        Assert.Null(CharacterJump.FromMovementMessage(16, false, false));
+        Assert.Null(CharacterJump.FromAnimation(1, false, false, true));
+        var path = CharacterJump.FromMovementMessage(16, true, false)!.Value;
+        var animation = CharacterJump.FromAnimation(1, false, false, false)!.Value;
+        var gravity = new Vector3(0, 0, -9.81f);
+        var incident = new Vector3(-1.25f, 3.125f, -12);
+        Assert.Null(path.LaunchFromGround(false, -2.75f, incident, gravity, 1));
+        var launch = path.LaunchFromGround(true, -2.75f, incident, gravity, 1)!.Value;
+        Assert.Equal(launch, path.LaunchFromGround(true, -2.75f, incident with { Z = 8 }, gravity, 1));
+        Assert.Equal(new Vector3(-1.25f, 3.125f, 2.117813f), launch.Velocity);
+        Assert.Equal(2 * launch.Velocity.Z, animation.LaunchFromGround(true, -2.75f, incident, gravity, 1)!.Value.Velocity.Z);
+        Assert.Equal(-192.47594f, launch.FallStartZ);
+        var same = launch.StepWithoutSupport(-2.75f, gravity, 1, .1f);
+        var higher = launch.StepWithoutSupport(-2.5f, gravity, 1, .1f);
+        Assert.True(same.Velocity.Z < higher.Velocity.Z);
+        Assert.Equal(higher.FallStartZ, higher.StepWithoutSupport(-3, gravity, 1, .1f).FallStartZ);
+    }
+
     private readonly Skeleton rig = new()
     {
         Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)]

@@ -36,6 +36,13 @@ class Native:
         if hashlib.sha256(pe.d).hexdigest() != SHA:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
+        for tag, table, slot, function in (("JumpAnimEventHandler", 0x19385f8, 1, 0x7cf1e0),
+                                            ("bhkCharacterStateOnGround", 0x1a92808, 8, 0x10c82d0),
+                                            ("bhkCharacterStateJumping", 0x1a92640, 8, 0x10c8030),
+                                            ("bhkCharacterStateInAir", 0x1a925c8, 8, 0x10c7cc0),
+                                            ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
+            if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
+                raise ValueError(tag)
         for table, tag, generate, sync in (
             (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
             (0x19de110, "hkbBlenderGenerator", 0xb01df0, 0xb01e50),
@@ -181,7 +188,10 @@ class Native:
         for slot, function in enumerate((0xbb3b60, 0xbb3c80, 0xbb3da0, 0xbb3c20, 0xbb40e0, 0xbb40f0), 4):
             if pe.qword(base+0x1a03548+8*slot) != base+function:
                 raise ValueError(("Cyclic", slot))
-        for site, dest in ((0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
+        for site, dest in ((0x6752ba, 0x10645e0), (0x7cf269, 0x10645e0), (0x6a96af, 0x10645e0),
+                           (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
+                           (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
+                           (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
                            (0xbb3be1, 0xb1b5d0), (0xbb3bf9, 0xace3f0), (0xbb3d1f, 0xb1bff0),
                            (0xbb3ce2, 0xbb44d0), (0xbb3ddd, 0xbb44d0), (0xbb442c, 0xb1bab0),
                            (0xce09d2, 0x15a97f2), (0xce0bf1, 0x15a97f2),
@@ -352,6 +362,13 @@ class Native:
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),
+                       (0x7cf000, 0x7d0000), (0x6a9000, 0x6aa000), (0x675000, 0x676000),
+                       (0x722000, 0x723000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x1049000, 0x104a000), (0x1064000, 0x1066000), (0x10c7000, 0x10c9000),
+                       (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
+                       (0x121b000, 0x121c000), (0xb97000, 0xb99000), (0x17fd000, 0x17fe000),
+                       (0x20a8000, 0x20a9000), (0xce3000, 0xce4000),
+                       (0x11c0000, 0x11c1000), (0x20d3000, 0x20d4000),
                        (0xbb3000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
                        (0xbd6000, 0xbd7000), (0xbdf000, 0xbe0000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
@@ -615,6 +632,8 @@ def collect(native, args, output):
     from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
+    import native_jump
+    result["launches"] = list(native_jump.vectors(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

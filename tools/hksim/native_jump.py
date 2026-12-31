@@ -1,0 +1,170 @@
+"""AE 1.7.104: jump requests and bhkCharacterStateJumping through the in-air handoff."""
+import itertools
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+
+
+def ledge_messages(native, mesh):
+    """Run the edge lookup and message construction with a successful geometry query."""
+    u, base, put = native.u, native.base, native.movement.put
+    tris, extra, first, second, edge, msg = (mesh+256*i for i in range(1, 7))
+    put(mesh+40, "Q", tris)
+    put(mesh+64, "Q8xI", extra, 1)
+    put(first, "QH", mesh, 0)
+    put(second, "QH", mesh, 1)
+    def stop(u, address, size, data):
+        u.emu_stop()
+    hooks = [u.hook_add(UC_HOOK_CODE, stop, begin=base+rva, end=base+rva)
+             for rva in (0x11c0ebe, 0x11c0e45)]
+    try:
+        for slot, link, kind, water in itertools.product(range(3), (0, 1), range(4), (0, 512)):
+            put(edge+16, "I", slot)
+            put(tris+12, "I", link << slot)
+            put(tris+28, "I", water)
+            put(extra, "I", kind)
+            for reg, value in ((x.UC_X86_REG_RSP, native.stack), (x.UC_X86_REG_RCX, mesh),
+                               (x.UC_X86_REG_RDX, first), (x.UC_X86_REG_R8, edge), (x.UC_X86_REG_R9, second)):
+                u.reg_write(reg, value)
+            u.emu_start(base+0x11c0a10, base+0x11c0ad1, count=100)
+            ledge = link and kind == 2
+            assert u.reg_read(x.UC_X86_REG_RIP) == base+(0x11c0ad1 if ledge or water else 0x11c0ebe)
+            if not (ledge or water):
+                continue
+            # Keep the resolved r14 across the omitted geometry checks.
+            u.emu_start(base+0x11c0e0a, base+0x11c0e15, count=10)
+            assert u.reg_read(x.UC_X86_REG_RIP) == base+(0x11c0e15 if ledge else 0x11c0e45)
+            if ledge:
+                u.reg_write(x.UC_X86_REG_RAX, msg)  # successful 32-byte allocation
+                u.emu_start(base+0x11c0e1d, base+0x11c0e37, count=40)
+                assert u.reg_read(x.UC_X86_REG_RIP) == base+0x11c0e37
+                assert struct.unpack("<Q16xf", u.mem_read(msg, 28)) == (base+0x1ac4f70, 16)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+
+
+def vectors(native):
+    u, base, put = native.u, native.base, native.movement.put
+    actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800
+    controller, table, world, data = 0x1801000, 0x1801400, 0x1801600, 0x1801800
+    manager, state, stub = 0x1801900, 0x1801a00, 0x1801b00
+    u.mem_map(actor, 0x3000)
+    put(actor+0xf8, "Q", process)
+    put(process+8, "Q", high)
+    put(high+0x250, "Q", controller)
+    put(controller, "Q", table)
+    put(controller+0x1f8, "Q", manager)
+    put(manager+0x20, "Q", state)
+    put(state, "Q", table)
+    put(world, "Q", table)
+    # Scene accessors only. Supply position, velocity and world gravity.
+    u.mem_write(stub, b"\xc3")
+    for offset, value in ((0x78, world), (0x138, data), (0x140, 0)):
+        put(table+offset, "Q", stub+2*offset)
+        u.mem_write(stub+2*offset, b"\x48\xb8"+struct.pack("<Q", value)+b"\xc3")
+    for offset, source in ((0x10, data+64), (0x30, data+80)):
+        put(table+offset, "Q", stub+2*offset)
+        u.mem_write(stub+2*offset, b"\x48\xb8"+struct.pack("<Q", source)+bytes.fromhex("0f1000 0f1102 c3"))
+    put(table+0x40, "Q", base+0x10c7cc0)
+    hooks = []
+    handoff = []
+    def observe(u, address, size, _):
+        if address == base+0x10c7cc0:
+            assert u.reg_read(x.UC_X86_REG_RCX) == state and u.reg_read(x.UC_X86_REG_RDX) == controller
+            handoff.append((read(0x90, "3f"), *read(0x240, "ff")))
+        else:
+            # Lock operations on the synthetic actor's extra-data list.
+            u.reg_write(x.UC_X86_REG_RIP, stub)
+    for at in (base+0x10c7cc0, base+0xce3250, base+0xce3510):
+        hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
+    def read(offset, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(controller+offset, struct.calcsize("<"+fmt)))
+    def ground(can_jump):
+        # 10C862D after the movement solver. Isolate the actual decision on
+        # wantState=1 without synthesizing scene support or surface motion.
+        put(controller+0x200, "i", 0)
+        put(controller+0x218, "I", 0x110 | (0x400 if can_jump else 0))
+        u.reg_write(x.UC_X86_REG_RDI, controller)
+        u.reg_write(x.UC_X86_REG_RSP, native.stack-0x1f8)
+        u.emu_start(base+0x10c862d, base+0x10c8652, count=64)
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x10c8652
+        return read(0x200, "i")[0], read(0x21c, "i")[0]
+    def request(path, scale, height, flag=False, interaction=False, accepted=True):
+        put(controller+0x200, "i", int(path == "swim")*5)
+        put(controller+0x21c, "i", 11)
+        put(controller+0x23c, "f", -99)
+        put(actor+0x98, "H", scale)
+        put(actor+0x204, "I", 2 if flag else 0)
+        put(actor+0x80, "Q", actor+0x300)
+        put(actor+0x300+0xa9//8, "B", 2 if interaction else 0)
+        if path == "message":
+            native.call(0x121b2e0, message, xmm1=height)
+            assert int.from_bytes(u.mem_read(message, 8), "little") == base+0x1ac4f70
+            # Enter immediately after the action result. No path search.
+            for reg, value in ((x.UC_X86_REG_RAX, int(accepted)), (x.UC_X86_REG_RBX, actor),
+                               (x.UC_X86_REG_RDI, message), (x.UC_X86_REG_RSP, native.stack-0xa8)):
+                u.reg_write(reg, value)
+            u.emu_start(base+0x6a9681, base+0x6a96b5, count=100)
+            assert u.reg_read(x.UC_X86_REG_RIP) == base+0x6a96b5
+        else:
+            native.call(0x7cf1e0, 0, actor)
+        if read(0x21c, "i") == (11,):
+            assert read(0x23c, "f") == (-99,)
+            return None
+        assert read(0x21c, "i") == (1,)
+        return read(0x23c, "f")[0]
+    try:
+        ledge_messages(native, actor+0x2000)
+        for path, flag, interaction, accepted in itertools.product(
+                ("message", "animation", "swim"), (False, True), (False, True), (False, True)):
+            stored = request(path, 100, 16, flag, interaction, accepted)
+            yield dict(path=path, scale=100, height=16, flag=flag, interaction=interaction,
+                       accepted=accepted, stored=stored)
+        npc, race = actor+0x900, actor+0xc00
+        put(actor+0x40, "Q", npc)
+        put(npc+0x1a, "B", 0x2b)
+        put(npc+0x158, "Q", race)
+        put(race+0xf8, "ff", .95, 1.125)
+        for path, sex, height, scale in itertools.product(("animation", "swim"), (0, 1), (.6, 1.15), (50, 133)):
+            put(npc+0x38, "B", sex)
+            put(npc+0x1f8, "f", height)
+            yield dict(path=path, scale=scale, npc=height, race=(.95, 1.125)[sex],
+                       stored=request(path, scale, 0))
+        put(actor+0x40, "Q", 0)
+        cases = [("message", 100, h) for h in (0, 16, 64, 113.125, -17.5)]
+        cases += [(p, scale, 0) for p in ("animation", "swim") for scale in (35, 100, 143, 200)]
+        for (path, scale, height), gravity, factor, velocity, z in itertools.product(
+                cases, ((0, 0, -9.81), (0, 0, 0), (1.25, -2, -15.75)), (.5, 1, 1.35),
+                ((0, 0, 0), (-1.25, 3.125, -12), (4, -2, 8)), (-2.75, 38.125)):
+            stored = request(path, scale, height)
+            put(data+32, "4f", *gravity, 0)
+            put(data+64, "4f", 0, 0, z, 0)
+            put(data+80, "4f", *velocity, 0)
+            put(controller+0x248, "f", factor)
+            assert ground(False) == (0, 1)
+            assert ground(True) == (1, 11)
+            dt = 1/30 if z < 0 else .015625
+            put(controller+0x88, "f", dt)
+            elapsed = 0 if z < 0 else .125
+            put(controller+0x244, "f", elapsed)
+            handoff.clear()
+            native.call(0x10c8030, state, controller)
+            assert len(handoff) == 1 and read(0x200, "i") == (2,) and read(0x218, "Ii") == (0x2410, 11)
+            def sample(position):
+                return (position, *read(0x90, "3f"), *read(0x240, "ff"))
+            air = [sample(z)]
+            for dz in (.125, 0, -.125):
+                put(data+72, "f", z+dz)
+                if dz == 0:
+                    native.call(0x10645e0, controller, xmm1=128)
+                native.call(0x10c7cc0, state, controller)
+                assert read(0x200, "i") == (2,) and read(0x21c, "i") == (11,)
+                air.append(sample(z+dz))
+            yield dict(path=path, scale=scale, height=height, gravity=gravity, factor=factor,
+                       velocity=velocity, z=z, stored=stored, output=handoff[0][0], fall=handoff[0][1],
+                       elapsed=elapsed, launchTime=handoff[0][2], dt=dt, air=air)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_unmap(actor, 0x3000)
