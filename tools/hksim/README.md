@@ -1099,6 +1099,36 @@ manifold. It covers motion types 1, 4 and 5, with a Z-up character.
   apply different adjustments. Scene collision detection, material
   lookup and orientation callbacks are outside this comparison.
 
+### Integrating a proxy against one surface
+
+[`ProxyIntegration.Step`](../../src/HKSK/Simulation/ProxyIntegration.cs)
+starts at `1098C90` with the controller's output velocity and ends at
+the phantom position store in `B65EB0`. The verified path starts with
+an empty manifold, one fixed or translating layer-1 surface, a cached
+material and ordinary grounded movement. Supply `canStep` for steep
+contacts. `ProxyHalfSpace.Cast` provides an analytical test scene:
+`Distance` is the clearance at `Origin`, with the shape radius already
+accounted for. The comparison uses a proximity of 0.075 Havok units.
+The same scene geometry is queried throughout a step. A moving surface
+changes plane velocity and offset at the elapsed time.
+
+The first cast uses `PreviousDisplacement` and collects nearby contacts.
+A proposal differing by more than 0.001 on any axis gets a second cast.
+For a new impact, `BA0AE0` backs off by the keep distance and consumes
+only the accepted fraction of the solve time. The next iteration uses
+the **full** proposal as its prediction and reloads the original
+incident velocity. The proxy publishes the last solver velocity. Use
+`result.Position - start` to measure proxy travel, not the prediction.
+`quick` permits one iteration instead of ten and can leave time unused.
+`Fast` is independent: squared velocity above 500 skips the accepted
+step's constraint edits.
+
+The native fixture runs the collectors, `B9F720` manifold refresh,
+Bethesda listener, repeated simplex solves and phantom position store.
+It supplies phantom queries and steep-step decisions. Multi-surface
+refresh, world broadphase updates, dynamic body impulses and conversion
+from phantom position to actor displacement remain outside this path.
+
 ### Testing a step against a box
 
 [`ProxyStep.CheckBox`](../../src/HKSK/Simulation/ProxyStep.cs) provides a
@@ -1988,6 +2018,7 @@ when `/tmp` is a RAM filesystem.
 | `1098E90`, `B9D340`, `BA04D0`, `10976A0` | [Proxy support](native_proxy.py): 1,320 manifolds, 3,714 extracted contacts, 2,124 supplied step decisions and 6,241 final constraints. Exactly 772 supported, 186 sliding and 362 unsupported surfaces; 350 `CanJump` and 664 `TryStep` results. |
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
+| `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |

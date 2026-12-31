@@ -339,3 +339,127 @@ def tilt(native):
         u.mem_write(atan, saved)
         u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
         u.mem_unmap(arena, 0x3000)
+
+
+def integration(native):
+    """1098C90 through phantom position publication. Supply single-plane scene queries."""
+    from native_jump import movement_settings
+    from native_machine import STUB
+    movement_settings(native)
+    u, base, put = native.u, native.base, native.movement.put
+    gs = u.reg_read(x.UC_X86_REG_GS_BASE)
+    arena = 0x1800000
+    u.mem_map(arena, 0x6000)
+    tls = base+0x369a000
+    own_tls = not any(lo <= tls <= hi for lo, hi, _ in u.mem_regions())
+    if own_tls:
+        u.mem_map(tls, 4096)
+    hooks = []
+    saved = bytes(u.mem_read(STUB+32, 8))
+    try:
+        assert u.mem_read(tls+0x278, 4) == bytes(4)
+        u.reg_write(x.UC_X86_REG_GS_BASE, arena)
+        put(arena+0x58, "QQ", arena+0x60, arena)
+        controller, proxy, phantom, body = arena+0x1010, arena+0x2000, arena+0x2800, arena+0x3000
+        orient, table, stub, world = arena+0x1800, arena+0x1900, arena+0x1c00, arena+0x4000
+        put(controller-16, "Q8xQ", base+0x1a89540, base+0x1a89578)
+        put(controller+0x330, "Q8xQ", table, proxy)
+        put(controller+0x190, "Q", orient)
+        put(orient, "Q", base+0x1a8ab30)
+        put(world+0x20, "4f", 0, 0, -9.81, 0)
+        put(table+0x138, "Q", stub)
+        put(table+0x78, "Q", stub+16)
+        u.mem_write(stub, b"\x48\xb8"+struct.pack("<Q", world)+b"\xc3")
+        u.mem_write(stub+16, b"\xc3\xc3")
+        put(proxy, "Q", base+0x1a96970)
+        put(proxy+0x80, "Qff4f", phantom, .75, .125, *UP, 0)
+        put(proxy+0xa0, "4f", .05, .1, .05, .025)
+        put(proxy+0xb4, "if", 4, 20)
+        put(proxy+0xc8, "QiiQ", proxy+0x100, 1, 1, 0)
+        put(proxy+0x100, "Q", controller-16)
+        put(proxy+0xd8, "ff", .6, 2.5)
+        put(phantom, "Q", table)
+        put(phantom+0x40, "b7xB", -32, 2)
+        put(phantom+0xf0, "12f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+        put(body+0x40, "b7xB3xI", -32, 1, 1)
+        put(body+0x2b8, "Q", body+0x300)
+        put(controller+0x300, "fI", .6, 1)
+        native.call(0x10dd3d0, controller+0x350)
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def observe(u, address, size, _):
+            arg = u.reg_read(x.UC_X86_REG_RCX)
+            if address == stub+16:
+                start = read(u.reg_read(x.UC_X86_REG_RDX), "3f")
+                end = read(u.reg_read(x.UC_X86_REG_R8), "3f")
+                near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                gap = distance + sum((a-b)*c for a,b,c in zip(start, position, normal))
+                approach = sum((a-b)*c for a,b,c in zip(start, end, normal))
+                separation = gap if near and gap <= .075 else None
+                fraction = gap/approach if 0 < gap <= approach else None
+                for collector, value in ((near, separation), (u.reg_read(x.UC_X86_REG_R9), fraction)):
+                    if value is not None:
+                        ptr, count = read(collector+16, "Qi")
+                        assert count == 0
+                        put(ptr, "8fQi4xQi", *start, 0, *normal, value, phantom+0x20, -1, body+0x20, -1)
+                        put(collector+24, "I", 1)
+                casts.append((bool(near), start, end, separation, fraction))
+            elif address == base+0x1067e90:
+                u.reg_write(x.UC_X86_REG_RAX, int(allow))
+                u.reg_write(x.UC_X86_REG_RIP, stub+17)
+            elif address == base+0xc2cf30:
+                ptr, count = read(arg+72, "Qi")
+                constraints = [read(ptr+64*j, "7f4x4fi") for j in range(count)]
+                inputs.append((read(arg, "3f4x3f36x2f"), constraints))
+            elif address == base+0xb9f488:
+                bp = u.reg_read(x.UC_X86_REG_RBP)
+                remaining = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM7) & 0xffffffff))[0]
+                count, = read(proxy+0x28, "i")
+                assert count <= 1
+                advances.append((read(bp+0x20, "3f"), remaining, read(proxy+0x21c, "f")[0] if count else None))
+            else:
+                outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
+        for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
+            hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
+        position = (.25, -.5, 1.25)
+        primary = itertools.product(
+                (UP, (-1, 0, 0), (.6, 0, .8)), ((1, 0, -2), ZERO, (3, -1, -3)),
+                (1, .05, .02, .125), (ZERO, (.125, 0, -.25)), (.125, .03), (False, True))
+        rng = random.Random(62646)
+        def extra():
+            for i in range(1200):
+                normal = rng.choice((UP, (-1, 0, 0), (0, 0, -1), (.6, 0, .8), (-.96, 0, .28)))
+                v = tuple(rng.uniform(-4, 4) for _ in range(3)) if i % 10 else (24, 0, -1)
+                old = rng.choice((ZERO, (.25, .125, -.2), (-.1, 0, .125)))
+                speed = rng.choice((ZERO, (.5, .25, -.25), (-.125, 0, .5)))
+                yield normal, v, rng.uniform(-.015, .225), old, rng.choice((.016, .05, .125)), \
+                    i % 3 == 0, speed, i % 4 < 2, i % 7 != 0
+        for normal, velocity, distance, old, dt, quick, speed, allow, moving in itertools.chain(
+                ((*r, ZERO, False, True) for r in primary), extra()):
+            casts, inputs, outputs, advances = [], [], [], []
+            nx, ny, nz, distance = struct.unpack("<4f", struct.pack("<4f", *normal, distance))
+            normal = (nx, ny, nz)
+            put(STUB+32, "Q", native.machine_scratch)
+            put(controller+0x80, "8f", 0, dt, dt, 1/dt, *velocity, 0)
+            put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
+            put(proxy+0x20, "QiiQiiQii", proxy+0x200, 0, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
+            put(proxy+0x70, "4f", *old, 0)
+            put(phantom+0x120, "4f", *position, 0)
+            put(body+0x310, "QHH", body+0x340, 0, 8)
+            put(body+0x160, "B", 5 if speed == ZERO else 4)
+            put(body+0x230, "4f", *speed, 0)
+            native.call(0x1098c90, controller, limit=500000)
+            assert u.reg_read(x.UC_X86_REG_RAX) & 255 and read(proxy+0xe0, "i")[0] == 10
+            assert len(inputs) == len(outputs) == len(advances)
+            yield dict(position=position, normal=normal, velocity=velocity, old=old, dt=dt, quick=quick,
+                       speed=speed, allow=allow, moving=moving, advances=advances, distance=distance,
+                       casts=casts, inputs=inputs, outputs=outputs, result=read(phantom+0x120, "3f"),
+                       final=read(proxy+0x60, "3f4x3f"), fast=bool(read(controller+0x598, "B")[0]))
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(STUB+32, saved)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        if own_tls:
+            u.mem_unmap(tls, 4096)
+        u.mem_unmap(arena, 0x6000)

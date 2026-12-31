@@ -3817,6 +3817,61 @@ internal static class NativeComparison
         }
     }
 
+    private static void IntegrationCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        static float? Optional(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null : v.GetSingle();
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        foreach (var test in cases.EnumerateArray())
+        {
+            var origin = V(test.GetProperty("position"));
+            var normal = V(test.GetProperty("normal"));
+            var speed = V(test.GetProperty("speed"));
+            var scene = new ProxyHalfSpace(origin, normal, test.GetProperty("distance").GetSingle());
+            var casts = test.GetProperty("casts");
+            int calls = 0;
+            ProxyHits Cast(ProxySweep query)
+            {
+                var hits = scene.Cast(query, .075f);
+                var expected = casts[calls++];
+                if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()) ||
+                    hits != new ProxyHits(Optional(expected[3]), Optional(expected[4])))
+                    throw new InvalidDataException($"Phantom cast {calls}: {test}, managed {query}, {hits}");
+                check("B9E824 phantom sweeps", hits.Fraction ?? -1, Optional(expected[4]) ?? -1, 0);
+                return hits;
+            }
+            float remaining = test.GetProperty("dt").GetSingle();
+            var result = ProxyIntegration.Step(model, origin, V(test.GetProperty("velocity")), V(test.GetProperty("old")),
+                remaining, normal, new(default, speed, default, speed == default ? 5 : 4), Cast,
+                test.GetProperty("moving").GetBoolean(), test.GetProperty("quick").GetBoolean(),
+                _ => test.GetProperty("allow").GetBoolean());
+            var final = test.GetProperty("final");
+            if (calls != casts.GetArrayLength() || result.Advances.Length != test.GetProperty("advances").GetArrayLength() ||
+                result.Position != V(test.GetProperty("result")) || result.Velocity != V(final) ||
+                result.PreviousDisplacement != V(final, 3) || result.Fast != test.GetProperty("fast").GetBoolean())
+                throw new InvalidDataException($"Proxy publication: {test}, managed {result}");
+            check("1098C90 proxy integration", result.Position.Z, V(test.GetProperty("result")).Z, 0);
+            for (int i = 0; i < result.Advances.Length; i++)
+            {
+                var step = result.Advances[i];
+                var input = test.GetProperty("inputs")[i];
+                var output = test.GetProperty("outputs")[i];
+                var advance = test.GetProperty("advances")[i];
+                var planes = input[1].EnumerateArray().Select(p => new ProxyPlane(V(p), p[3].GetSingle(),
+                    V(p, 4), p[7].GetSingle(), p[8].GetSingle(), p[9].GetSingle(), p[10].GetSingle(), p[11].GetInt32()));
+                if (V(input[0]) != default || V(input[0], 3) != V(test.GetProperty("velocity")) ||
+                    input[0][6].GetSingle() != remaining || input[0][7].GetSingle() != step.MinimumTime ||
+                    !step.Constraints.SequenceEqual(planes) || step.Solve.Position != V(output) ||
+                    step.Solve.Velocity != V(output, 3) || step.Solve.Elapsed != output[6].GetSingle() ||
+                    step.Position != V(advance[0]) || step.Remaining != advance[1].GetSingle() ||
+                    step.ContactDistance != Optional(advance[2]))
+                    throw new InvalidDataException($"Proxy advance {i}: {test}, managed {step}, {string.Join("; ", step.Constraints)}");
+                check("B9E4E0 proxy advances", step.Remaining, advance[1].GetSingle(), 0);
+                remaining = step.Remaining;
+            }
+        }
+    }
+
     private static void TiltCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -4115,6 +4170,7 @@ internal static class NativeComparison
         ManifoldCases(data.GetProperty("manifold"), Check);
         StepCases(data.GetProperty("steps"), Check);
         TiltCases(data.GetProperty("tilt"), Check);
+        IntegrationCases(data.GetProperty("integration"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5180,7 +5236,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 555 : 533) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 558 : 536) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -95,6 +95,34 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
+    {
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var start = new Vector3(.25f, -.5f, 1.25f);
+        var scene = new ProxyHalfSpace(start, Vector3.UnitZ, .125f);
+        ProxyResult Run(bool quick, Vector3 previous = default) =>
+            ProxyIntegration.Step(model, start, new(1, 0, -2), previous, .125f, scene.Normal,
+                new(default, default, default, 5), query => scene.Cast(query, .075f), true, quick);
+
+        var quick = Run(true);
+        Assert.Single(quick.Advances);
+        Assert.Equal(new Vector3(.2875f, -.5f, 1.175f), quick.Position);
+        Assert.Equal(new Vector3(.125f, 0, -.25f), quick.PreviousDisplacement);
+        Assert.Equal(.0875f, quick.Remaining);
+        var full = Run(false);
+        Assert.Equal(2, full.Advances.Length);
+        Assert.Equal(quick.Position, full.Advances[0].Position);
+        Assert.Equal(0, full.Remaining);
+        Assert.Equal(0, full.Velocity.Z);
+        Assert.True(full.Position.X > quick.Position.X);
+        Assert.Equal(quick.Position.Z, full.Position.Z);
+        var predicted = Run(false, quick.PreviousDisplacement);
+        Assert.Empty(full.Advances[0].Constraints);
+        Assert.Single(predicted.Advances[0].Constraints);
+        Assert.Equal(full.Position, predicted.Position);
+    }
+
+    [Fact]
     public void ProxyStopsAtFirstImpactBeforeResolvingTheRemainingSlide()
     {
         ProxyPlane floor = new(Vector3.UnitZ, 0, new(0, 0, .5f));

@@ -57,10 +57,11 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
         return plane with { Normal = n * scale, Offset = plane.Offset * scale };
     }
 
-    /// <summary>Supply the scene's 1067E90 decision for each steep contact.
-    /// Layers 1 and 2, default orientation, no mount or material override.</summary>
-    public ProxySupport Check(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
-        bool moving, bool chaseBip = false, Func<int, bool>? canStep = null)
+    internal readonly record struct Prepared(List<ProxyPlane> Planes, bool TryStep, bool CanJump,
+        bool LayerTwo, int Count, bool Veto, Vector3 Normal);
+
+    internal Prepared Prepare(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
+        bool moving, bool chaseBip, Func<int, bool>? canStep, float elapsed, bool fast)
     {
         if (!Enum.IsDefined(mode) || !Enum.IsDefined(previousMode) || !float.IsFinite(NormalThreshold) ||
             !float.IsFinite(MaxSlopeCosine) || !float.IsFinite(KeepDistance) || !float.IsFinite(RecoverySpeed))
@@ -69,7 +70,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
         for (int i = 0; i < points.Count; i++)
         {
             if (points[i].Layer is not (1 or 2)) throw new NotSupportedException("Unverified proxy layer.");
-            planes.Add(Extract(points[i]));
+            planes.Add(Extract(points[i], elapsed));
         }
         for (int i = 0; i < points.Count; i++)
         {
@@ -98,10 +99,14 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             }
             else if (canStep?.Invoke(i) ?? throw new InvalidDataException("Missing steep-contact step decision."))
             {
-                tryStep = true;
-                canJump |= mode == previousMode;
-                plane = Tilt(plane, 1);
-                planes[i] = chaseBip ? plane : plane with { Dynamic = 0 };
+                // 1097D15 skips the step edits above squared speed 500.
+                if (!fast)
+                {
+                    tryStep = true;
+                    canJump |= mode == previousMode;
+                    plane = Tilt(plane, 1);
+                    planes[i] = chaseBip ? plane : plane with { Dynamic = 0 };
+                }
             }
             else
             {
@@ -115,7 +120,16 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             }
             normal = count++ == 0 ? plane.Normal : normal + plane.Normal;
         }
+        return new(planes, tryStep, canJump, layerTwo, count, count == steepOnly, Normalize(normal));
+    }
 
+    /// <summary>Supply the scene's 1067E90 decision for each steep contact.
+    /// Layers 1 and 2, default orientation, no mount or material override.</summary>
+    public ProxySupport Check(IReadOnlyList<ProxyPoint> points, ControllerMode mode, ControllerMode previousMode,
+        bool moving, bool chaseBip = false, Func<int, bool>? canStep = null)
+    {
+        var prepared = Prepare(points, mode, previousMode, moving, chaseBip, canStep, 0, false);
+        var planes = prepared.Planes;
         // B9D730 removes surface motion for the downward solve, then
         // averages the original velocities of the contributing planes.
         var stationary = planes.Select(p => p with { Velocity = default }).ToArray();
@@ -135,9 +149,9 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             if (touches == 0) surface = SurfaceSupport.Unsupported;
             else velocity *= 1f / touches;
         }
-        var contact = new ControllerContact(surface, count > 0, count == steepOnly, Normalize(normal),
-            NormalThreshold, canJump);
-        return new(contact, tryStep, layerTwo, count, Normalize(axis), velocity, planes.ToArray());
+        var contact = new ControllerContact(surface, prepared.Count > 0, prepared.Veto, prepared.Normal,
+            NormalThreshold, prepared.CanJump);
+        return new(contact, prepared.TryStep, prepared.LayerTwo, prepared.Count, Normalize(axis), velocity, planes.ToArray());
     }
 
     private SurfaceSupport Classify(Vector3 velocity)
