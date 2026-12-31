@@ -370,7 +370,7 @@ public sealed class MachineRuntime
 
     // AD01B0 enters a dormant child by transitioning its live parent.
     // AF4A70 looks for an effect by destination, not by triggering event.
-    internal Edge EnterGlobal(int target, Edge global)
+    internal Edge EnterGlobal(int target, int entry, Edge global)
     {
         if (active.Count != 0 || pending.Count != 0 || !states[target].m_enable ||
             global.m_flags is not (0x500 or 0xd00) || global.m_condition != null)
@@ -399,7 +399,7 @@ public sealed class MachineRuntime
             throw new NotSupportedException("Expected a fixed blending effect on global entry.");
         return Start(new(new Edge
         {
-            m_toStateId = target, m_toNestedStateId = global.m_toStateId, m_flags = (short)FLAG_TO_NESTED_STATE_ID_IS_VALID,
+            m_toStateId = target, m_toNestedStateId = entry, m_flags = (short)FLAG_TO_NESTED_STATE_ID_IS_VALID,
             m_priority = global.m_priority, m_transition = effect, m_eventId = global.m_eventId
         }, null));
     }

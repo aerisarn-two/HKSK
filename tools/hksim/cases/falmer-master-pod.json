@@ -1,0 +1,13 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "speedCache": "meshes/speeddatasinglefile.txt",
+  "behavior": "falmerbehavior.hkx",
+  "machine": "Falmer_Master_Behavior",
+  "initial": "RootModifierGenerator",
+  "randomState": 37,
+  "events": { "3": ["idleSleepPodEnterInstant"] },
+  "frames": 30,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

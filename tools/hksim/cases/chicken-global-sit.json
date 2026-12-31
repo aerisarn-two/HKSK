@@ -1,0 +1,12 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "chickenbehavior.hkx",
+  "machine": "RootBehavior",
+  "initial": "DefaultBehavior",
+  "randomState": 37,
+  "events": { "3": ["PickNewSit_Idle"] },
+  "frames": 30,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

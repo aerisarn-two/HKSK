@@ -20,7 +20,9 @@ internal sealed class NestedMachine
 {
     private readonly hkbStateMachine machine;
     private readonly Func<State, StateClip> clip;
-    internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null);
+    internal sealed record ForcedEntry(int State, ForcedEntry? Child = null);
+    internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
+        ForcedEntry? below = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
         MotionPlayer? owner = null);
     private readonly TreeFactory tree;
@@ -33,6 +35,7 @@ internal sealed class NestedMachine
     private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private Edge? pending;
+    private ForcedEntry? pendingBelow;
     private bool sharesDirectChild;
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
     internal hkbStateMachine Saved => machine;
@@ -47,7 +50,7 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        List<MachineWrite> writes, NestedMachine? sibling = null)
+        List<MachineWrite> writes, NestedMachine? sibling = null, ForcedEntry? below = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -55,8 +58,8 @@ internal sealed class NestedMachine
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
-        create = (child, start, peer) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, writes, peer);
+        create = (child, start, peer, path) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
+            activation, activate, [.. ancestors, machine], pendingChanges, links, writes, peer, path);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -89,9 +92,11 @@ internal sealed class NestedMachine
             sharesDirectChild = sibling.sharesDirectChild = true;
             borrowed = owner;
         }
+        if (below != null && (borrowed != null || generator is not hkbStateMachine))
+            throw new NotSupportedException("Global entry requires a direct, unshared machine chain.");
         Player = borrowed != null ? new(borrowed, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
             : generator is hkbStateMachine nested
-            ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
+            ? new(create(nested, below?.State, below: below?.Child), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : BlenderPlayer.IsTree(generator)
             ? new(tree(generator!, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
@@ -117,6 +122,17 @@ internal sealed class NestedMachine
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };
     }
 
+    internal Edge EnterGlobal(int target, ForcedEntry entry, Edge global)
+    {
+        if (pending != null || sharesDirectChild)
+            throw new NotSupportedException("Global entry requires an idle, unshared ancestor.");
+        pending = Runtime.EnterGlobal(target, entry.State, global);
+        pendingBelow = entry.Child;
+        Runtime.Nested = null;
+        Drain(false);
+        return pending;
+    }
+
     public void Rebuild(MotionPlayer parent, MotionPlayer root)
     {
         Player.Seeked = parent.Seeked;
@@ -124,6 +140,7 @@ internal sealed class NestedMachine
         Player.RebuildChildren(root);
         Runtime.Nested = Player.DestinationMachine?.Runtime;
         pending = null;
+        pendingBelow = null;
     }
 
     private void Apply(MotionPlayer root)
@@ -140,7 +157,7 @@ internal sealed class NestedMachine
             pending.m_toNestedStateId : null;
         if (generator is hkbStateMachine nested)
         {
-            var child = create(nested, entry);
+            var child = create(nested, entry, below: pendingBelow);
             if (child.Player.ActiveLeaves.Any(root.IsActive))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
             Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));

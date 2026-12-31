@@ -214,9 +214,26 @@ The global wildcard on inactive `PodBehavior` then takes `RootBehavior`
 to state 9 and selects child state 8 (array index 0). Row 4 plays
 `PodExitIdle.HKX` and publishes `bAnimationDriven = 1`.
 
-The verified dormant route is one level deep, one winning owner, with
-unconditional flags `0x500` or `0xd00`, no pending parent transition and
-a cut or fixed blend. An already active owner needs the local wildcard bit.
+The global route walks from the inactive owner to the nearest live
+ancestor, which alone starts the transition. `global` on a delivery
+identifies both machines and the ancestor's target. In
+[falmer-master-pod.json](cases/falmer-master-pod.json) the same event
+reaches `RootBehavior` while `Falmer_Master_Behavior` stays in state 0.
+The trace therefore shows `global.targetState: 9` and a null root target.
+
+In [chicken-global-sit.json](cases/chicken-global-sit.json) on
+`meshes/actors/ambient/chicken/chickenproject.hkx`, both the owner and
+its parent start inactive. `PickNewSit_Idle` on row 4 selects state 12
+of `RootBehavior`. The new `IdleSleepBehavior` consumes array index 1,
+then `IdleLayDownDefault_Behavior` consumes index 2. `MainIdle` retires
+on row 18, leaving `Idle SitdHeadturn.HKX`. This is a routing probe;
+it deliberately bypasses the normal lie-down animation.
+
+Native comparisons cover one and two dormant levels along direct machine
+chains, including a reference, one winning owner, unconditional flags
+`0x500` or `0xd00`, no pending ancestor transition and a cut or fixed
+blend. An already active owner needs the local wildcard bit. Routes
+through arbitrary selector and blender arms remain outside this lookup.
 
 For `meshes/actors/goat/goatproject.hkx`, [goat-linked-idle.json](cases/goat-linked-idle.json)
 starts `StandingIdleBehavior` in `quadrupedbehavior.hkx`. Its `NonCombatIdle_BFR`
@@ -1393,6 +1410,7 @@ when `/tmp` is a RAM filesystem.
 | `AEB484`, `AE82FD`, `AEA1E8`, `AE9F35` | Mode 2: 24 controls, 288 exact clock, completion and queue results, including reverse sweeps with embedded reference motion. 48 graph schedules, 1,248 exact steps, 1,893 clip deltas, 396 effect deltas and 1,797 playing entries (peak weight error 1.20e−7). |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
+| `AD022D`, `AD0277`, `AD0362`, `AF8D6A` | [Dormant grandchildren](native_nested.py): 128 schedules, 4,424 steps, 14,157 ordered deliveries, 5,902 clocks, 6,408 clip deltas, 1,984 effect deltas, 800 lifecycle calls and 464 consumed indices exact. Includes 120 two-level global entries, active intermediate ancestors, reversed state arrays, private event IDs and second-pass clip cues. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

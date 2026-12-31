@@ -256,6 +256,16 @@ public sealed class MotionPlayer
     internal bool HasMachines => layers.Exists(l => l.Machines.Length > 0 || l.Borrowed);
     internal bool IsActive(hkbStateMachine machine) =>
         layers.Exists(l => l.Machines.Any(m => ReferenceEquals(m.Saved, machine)));
+    internal NestedMachine? FindActive(hkbStateMachine machine)
+    {
+        foreach (var layer in layers)
+            foreach (var child in layer.Machines)
+            {
+                if (ReferenceEquals(child.Saved, machine)) return child;
+                if (child.Player.FindActive(machine) is { } live) return live;
+            }
+        return null;
+    }
     internal bool PendingChildren => layers.Exists(l => l.Machines.Any(m => m.PendingRebuild));
     internal NestedState? NestedState
     {

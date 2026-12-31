@@ -9,9 +9,11 @@ namespace HKSK.Simulation;
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect)
 {
     public string? Payload { get; init; }
+    public GlobalDispatch? Global { get; init; }
     public ChildDispatch? Child { get; init; }
     public bool SkippedRoot { get; init; }
 }
+public readonly record struct GlobalDispatch(string Owner, string Ancestor, int TargetState, string? Effect);
 public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect)
 {
     public int LocalEventId { get; init; }
@@ -105,7 +107,8 @@ public sealed class MachinePlayer
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
     private readonly hkbStateMachine root;
-    private sealed record GlobalEntry(int State, hkbStateMachine Child, hkbStateMachineTransitionInfo Edge);
+    private sealed record Descriptor(hkbStateMachine Machine, Descriptor? Parent, int ParentState);
+    private sealed record GlobalEntry(Descriptor Owner, hkbStateMachineTransitionInfo Edge);
     private readonly Dictionary<int, List<GlobalEntry>> globalEntries = [];
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
@@ -153,29 +156,7 @@ public sealed class MachinePlayer
                 ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        // AD09B6 registers one winner per event per child. A tie keeps
-        // the first saved edge. This replay covers direct child machines.
-        foreach (var state in machine.m_states)
-        {
-            var child = ActiveGenerators.Unwrap(MachineRuntime.Playback(state)) switch
-            {
-                hkbStateMachine direct => direct,
-                hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
-                _ => null
-            };
-            if (child?.m_wildcardTransitions == null) continue;
-            foreach (var candidates in child.m_wildcardTransitions.m_transitions
-                .Where(e => e.m_eventId >= 0 && (e.m_flags & (short)TransitionFlags.FLAG_IS_GLOBAL_WILDCARD) != 0)
-                .GroupBy(e => e.m_eventId))
-            {
-                var scope = links?.Of(child);
-                if (scope != null && candidates.Key >= scope.Global.Length)
-                    throw new InvalidDataException($"Invalid global event {candidates.Key} on {child.m_name}.");
-                int id = scope?.Global[candidates.Key] ?? candidates.Key;
-                if (!globalEntries.TryGetValue(id, out var routes)) globalEntries.Add(id, routes = []);
-                routes.Add(new(state.m_stateId, child, candidates.MaxBy(e => e.m_priority)!));
-            }
-        }
+        RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine });
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites, links: links);
         EnqueueNotifications();
         var first = MachineRuntime.Playback(Runtime.Current) ?? throw new NotSupportedException("Missing initial generator.");
@@ -209,6 +190,35 @@ public sealed class MachinePlayer
         Runtime.Nested = player.DestinationMachine?.Runtime;
     }
 
+    // ACE720 retains the first parent descriptor. AD09B6 keeps the first
+    // priority tie per event in each machine.
+    private void RegisterGlobals(Descriptor parent, HashSet<hkbStateMachine> seen)
+    {
+        foreach (var state in parent.Machine.m_states)
+        {
+            var child = ActiveGenerators.Unwrap(MachineRuntime.Playback(state)) switch
+            {
+                hkbStateMachine direct => direct,
+                hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
+                _ => null
+            };
+            if (child == null || !seen.Add(child)) continue;
+            var owner = new Descriptor(child, parent, state.m_stateId);
+            RegisterGlobals(owner, seen);
+            foreach (var candidates in (child.m_wildcardTransitions?.m_transitions ?? [])
+                .Where(e => e.m_eventId >= 0 && (e.m_flags & (short)TransitionFlags.FLAG_IS_GLOBAL_WILDCARD) != 0)
+                .GroupBy(e => e.m_eventId))
+            {
+                var scope = links?.Of(child);
+                if (scope != null && candidates.Key >= scope.Global.Length)
+                    throw new InvalidDataException($"Invalid global event {candidates.Key} on {child.m_name}.");
+                int id = scope?.Global[candidates.Key] ?? candidates.Key;
+                if (!globalEntries.TryGetValue(id, out var routes)) globalEntries.Add(id, routes = []);
+                routes.Add(new(owner, candidates.MaxBy(e => e.m_priority)!));
+            }
+        }
+    }
+
     // Sibling trees reconcile shared controls before notifying the graph.
     // Reject a second owner outside that effect stack.
     private void Enter(MotionClip clip)
@@ -224,9 +234,10 @@ public sealed class MachinePlayer
         (entering ? activated : deactivated).Add(clip.Name);
     }
 
-    private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null) =>
+    private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
+        NestedMachine.ForcedEntry? below = null) =>
         new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, machineWrites, sibling);
+            [root], pendingChanges, links, machineWrites, sibling, below);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
@@ -314,7 +325,7 @@ public sealed class MachinePlayer
         while (Runtime.TryDequeueEvent(out var item)) queue.Enqueue(item);
     }
 
-    private void Apply(hkbStateMachineTransitionInfo? edge)
+    private void Apply(hkbStateMachineTransitionInfo? edge, NestedMachine.ForcedEntry? below = null)
     {
         EnqueueNotifications();
         if (edge == null) return;
@@ -331,7 +342,7 @@ public sealed class MachinePlayer
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId, Activate(saved));
+            player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -388,6 +399,8 @@ public sealed class MachinePlayer
             int local = events.Local(id);
             bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
             var edge = local < 0 ? null : Runtime.Dispatch(local);
+            GlobalDispatch? global = null;
+            NestedMachine.ForcedEntry? below = null;
             // ACFE04: a transition taken by a live record consumes the event
             // before the graph considers inactive owners.
             if (edge == null && received?.Transitioned != true && globalEntries.TryGetValue(id, out var routes))
@@ -395,18 +408,36 @@ public sealed class MachinePlayer
                 GlobalEntry? selected = null;
                 foreach (var route in routes)
                 {
-                    if (player.IsActive(route.Child)) continue;
+                    if (player.FindActive(route.Owner.Machine) != null) continue;
                     if (selected != null)
                         throw new NotSupportedException($"Competing transitions on global event {id}.");
                     selected = route;
                 }
-                if (selected != null) edge = Runtime.EnterGlobal(selected.State, selected.Edge);
+                if (selected != null)
+                {
+                    // AD022D seeds the owner, AD0277 pushes an entry for
+                    // each dormant parent. Only the first live ancestor blends.
+                    var node = selected.Owner;
+                    var entry = new NestedMachine.ForcedEntry(selected.Edge.m_toStateId);
+                    NestedMachine? live = null;
+                    while (node.Parent is { Parent: not null } parent &&
+                           (live = player.FindActive(parent.Machine)) == null)
+                    {
+                        entry = new(node.ParentState, entry);
+                        node = parent;
+                    }
+                    var started = live != null ? live.EnterGlobal(node.ParentState, entry, selected.Edge) :
+                        Runtime.EnterGlobal(node.ParentState, entry.State, selected.Edge);
+                    global = new(selected.Owner.Machine.m_name, node.Parent!.Machine.m_name,
+                        started.m_toStateId, started.m_transition?.m_name);
+                    if (live == null) (edge, below) = (started, entry.Child);
+                }
             }
             batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name)
-                { Child = received, SkippedRoot = local < 0, Payload = payload };
-            Apply(edge);
+                { Child = received, SkippedRoot = local < 0, Payload = payload, Global = global };
+            Apply(edge, below);
             CommitChildren();
-            if (rebuild) player.RebuildModifiers(edge != null || received?.Transitioned == true);
+            if (rebuild) player.RebuildModifiers(global != null || edge != null || received?.Transitioned == true);
         }
         return batch;
     }
@@ -490,7 +521,7 @@ public sealed class MachinePlayer
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.Turns.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null ||
-            after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
+            after.Any(e => e.Global != null || e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
         var pending = queue.ToArray();

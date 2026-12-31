@@ -742,7 +742,8 @@ def collect(native, args, output):
     from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import vectors as nested, parallel_arms, selected_machines, common_child
+    from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
+    result["deepGlobals"] = list(deep_globals(native))
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))

@@ -11,7 +11,7 @@ GRAND = 0x135610
 COMMON = 0x962010
 
 
-def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False):
+def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -62,7 +62,8 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert ptr(descriptors + 96) == GRAND
     if deep:
         by_state = ptr(ptr(descriptors + 48 + 0x20))
-        assert struct.unpack("<2i", u.mem_read(by_state, 8)) == (2, -1)
+        assert struct.unpack("<2i", u.mem_read(by_state, 8)) == ((-1, 2) if reverse else (2, -1))
+        assert struct.unpack("<ii", u.mem_read(descriptors+96+40, 8)) == (1, int(reverse))
 
 
 class Probe:
@@ -74,7 +75,7 @@ class Probe:
         self.nodes = [SM, CHILD, GRAND] if deep else [SM, CHILD]
         self.pending = {}
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
-                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339, 0xaf8d6a, 0xad022d)]
+                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339, 0xaf8d6a, 0xad022d, 0xad0277)]
 
     def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
@@ -83,6 +84,10 @@ class Probe:
 
     def observe(self, u, address, size, data):
         rva = address - self.native.base
+        if rva == 0xad0277:
+            level = self.nodes.index(u.reg_read(x.UC_X86_REG_RAX))
+            self.pending[level] = u.reg_read(x.UC_X86_REG_ECX)
+            return
         if rva == 0xad022d:
             level = self.nodes.index(u.reg_read(x.UC_X86_REG_RDI))
             self.pending[level] = u.reg_read(x.UC_X86_REG_EAX)
@@ -290,6 +295,12 @@ def install(native, graph, states, spec, tracks):
         g = spec["grand"]
         machine(native, GRAND, [states[1], states[4]], 97, g["event"], 64, g["fade"])
         put(CHILD + 0x258, "Q", GRAND)
+        if g.get("reverse"):
+            # Keep state IDs and edges fixed, exchange the array slots
+            # and the values in both ID -> index tables.
+            for node in (CHILD, GRAND):
+                put(node+0x110, "QQ", node+0x400, node+0x200)
+                put(node+0x160, "4Q", 22, 1, 32, 0)
         if g["guard"] >= 0:
             put(CHILD + 0x2d8, "i6xH", g["guard"], 0x1000)
         if g["target"] >= 0:
@@ -425,7 +436,7 @@ def install(native, graph, states, spec, tracks):
     put(0x139a18, "I", 1)
     if "wild" in spec:
         wild = spec["wild"]
-        for j, node in enumerate((SM, CHILD)):
+        for j, node in enumerate((SM, GRAND if deep else CHILD)):
             table = 0x139000 + 0x100*j
             entries = wild["edges"] if j else [(47, 2, 0, 0x500)]
             put(node+160, "Q", table)
@@ -439,7 +450,8 @@ def install(native, graph, states, spec, tracks):
         put(0x139520+64, "h", wild["parent"])
     two = parallel and not mixed
     common = spec.get("parallel", {}).get("common", False)
-    build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common)
+    build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
+                deep and spec["grand"].get("reverse", False))
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
     elif "machineWords" in spec:
@@ -622,6 +634,41 @@ def global_links(native):
             yield scenario(native, -1, -1, 4, seconds, 1, dt, sequence, False,
                            wrapper=wrapper, markers=2, outer_sync=style == 3, inner_sync=style == 2,
                            wild=dict(edges=edges, parent=0, fade=style >= 2), link=ids)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
+
+
+def deep_globals(native):
+    """AD0277 stores the intervening state index until AF8D6A consumes it."""
+    for dt, style, priority, target, active in itertools.product(
+            (1/30, .1), range(4), (-1, 0, 1), (22, 32), (False, True)):
+        seconds = .1875 if style else 0
+        wait = [[]]*(int(seconds/dt)+2)
+        path = [[1], *wait] if active else []
+        sequence = [[], *path, [48], *wait, [48], [16], *wait, [2], *wait,
+                    [48], *wait, [4], *wait, [3], *wait]
+        if not active:
+            sequence.extend([[48], *wait])
+        yield scenario(native, 32, -1, 4, seconds, 1, dt, sequence, bool(seconds),
+                       grand=dict(event=16, guard=-1, target=-1, fade=bool(seconds)),
+                       markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                       wild=dict(edges=[(48, target, 0, 0x500)], parent=priority, fade=style >= 2))
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for style, target, private, cue in itertools.product(range(4), (22, 32), (False, True), (False, True)):
+            ids = list(range(100))
+            if private:
+                ids[48] = 100
+            else:
+                ids[48], ids[49] = 49, 48
+            seconds = .1875 if style else 0
+            wait = [[]]*6
+            sequence = [[], ([1] if private else []) if cue else [ids[48]], *wait, [2], *wait, [ids[48]], *wait]
+            yield scenario(native, -1, -1, 4, seconds, 1, .0625, sequence, bool(seconds),
+                           grand=dict(event=16, guard=-1, target=-1, fade=False, reverse=True),
+                           cues=[(.0625, 49)] if cue and not private else None, link=ids,
+                           markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                           wild=dict(edges=[(48, target, 0, 0x500)], parent=0, fade=style >= 2))
     finally:
         native.u.mem_unmap(0x940000, 0xb000)
 

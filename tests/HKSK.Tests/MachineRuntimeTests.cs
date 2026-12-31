@@ -53,6 +53,36 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DormantGlobalStopsAtTheFirstLiveAncestorAndConsumesEachIndexOnce()
+    {
+        var root = Machine();
+        var parent = Machine();
+        var owner = Machine();
+        root.m_name = "root";
+        parent.m_name = "parent";
+        owner.m_name = "owner";
+        root.m_states[1].m_generator = parent;
+        parent.m_states[2].m_generator = owner;
+        parent.m_states[2].m_stateId = 12;
+        parent.m_states[2].m_transitions = new() { m_transitions = [new() { m_eventId = 8, m_toStateId = 0 }] };
+        owner.m_wildcardTransitions = new() { m_transitions = [new() { m_eventId = 7, m_toStateId = 1, m_flags = 0x500 }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), g => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), int.Parse);
+        var first = player.Step(.0625f, [7, 7]);
+        Assert.Equal(new GlobalDispatch("owner", "root", 1, null), first.Before[^2].Global);
+        Assert.Null(first.Before[^1].Global);
+        Assert.Equal([2, 1], first.NestedLifetimes.Select(l => l.EntryIndex));
+        Assert.Equal(12, player.Nested!.Id);
+        var second = player.Step(.0625f, [8, 7]);
+        Assert.Equal(new GlobalDispatch("owner", "parent", 12, null), second.Before[^1].Global);
+        Assert.Null(second.Before[^1].TargetState);
+        Assert.Equal(1, player.Nested!.Child!.Id);
+        Assert.Equal(.125f, player.Runtime.TimeInState);
+    }
+
+    [Fact]
     public void ParallelMachinesUseTheLastDescriptorForEntryAndTheFirstForTiming()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });
