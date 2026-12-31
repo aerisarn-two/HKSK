@@ -94,7 +94,7 @@ try
     if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
         (plan.Events == null || plan.Subtree || plan.SpeedCache != null && plan.PassThroughSpeed))
         throw new InvalidDataException("Use either speedCache or passThroughSpeed with machine event replay.");
-    if (plan.VariableFrames != null && (plan.Events == null || ragdoll != null && plan.Subtree))
+    if (plan.VariableFrames != null && (plan.Events == null || plan.Subtree))
     {
         if (project == null || !plan.Subtree || plan.Machine != null ||
             plan.Mix != null || plan.Blend != null || plan.Capacity != null || plan.Changes.Length != 0 ||
@@ -103,6 +103,13 @@ try
             plan.VariableFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("variableFrames requires a saved blender or selector, in-range inputs and no directed overrides.");
         (savedBlender, words) = project.LiveSubtree(plan.Initial, plan.Variables, clips, ragdoll);
+        if (plan.Events != null && ragdoll == null)
+        {
+            if (savedBlender.Cyclic == null || !plan.Trace ||
+                plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
+                throw new InvalidDataException("Subtree events require a cyclic transition, trace and in-range events.");
+            events = plan.Events.ToDictionary(p => p.Key, p => p.Value.Select(project.EventId).ToArray());
+        }
         var namesUsed = savedBlender.VariableIndices.Select(words.NameOf).ToHashSet();
         foreach (var key in plan.Variables.Keys.Concat(plan.VariableFrames.Values.SelectMany(v => v.Keys)))
             if (!namesUsed.Contains(key)) throw new InvalidDataException($"Unused live variable: {key}");
@@ -373,13 +380,14 @@ try
                     blender = blender?.Current is { } b ? new
                     {
                         b.Active, b.Weights, b.Elapsed, b.Activated, b.Deactivated, b.Updates, b.Seeks,
-                        b.Frequency, b.SyncTime, b.Rates, b.Starts, b.Order, b.Nodes, blender.Inputs
+                        b.Frequency, b.SyncTime, b.Rates, b.Starts, b.Order, b.Nodes, blender.Inputs, blender.Cyclic
                     } : null,
                     machine = machine == null ? null : new
                     {
                         id = machine.Runtime.Current.m_stateId, state = machine.Runtime.Current.m_name,
                         machine.Runtime.PreviousId, machine.Runtime.TimeInState,
                         matches = machine.Matches.ToArray(),
+                        cyclicTransitions = machine.CyclicTransitions.ToArray(),
                         active = machine.Runtime.ActiveTargets.ToArray(), ages = machine.Runtime.ActiveAges.ToArray(),
                         durations = machine.Runtime.ActiveDurations.ToArray(),
                         remaining = machine.Runtime.ActiveRemaining.ToArray(),
@@ -500,7 +508,7 @@ try
                         e.LocalTime, e.Rate, e.Weight, e.Mirrored, resolved = e.Cache != null })
                 };
             }
-            pose = ragdoll != null && blender != null ?
+            pose = (ragdoll != null || blender?.Cyclic != null) && blender != null ?
                 blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
                 step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
                 mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);

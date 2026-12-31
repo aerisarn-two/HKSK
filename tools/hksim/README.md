@@ -566,6 +566,21 @@ first entry or last exit writes the word. Last exit clears it to zero.
 An unrelated write can therefore survive a lower-priority entry or exit.
 This models the direct state rewrite, not arbitrary serialized listeners.
 
+[equip-to-move.json](cases/equip-to-move.json) continues the third-person
+handoff into `1hm_locomotion.hkx` and back. Supply both `Speed` and
+`SpeedSampled`: the external sampler is outside this subtree. `moveStart`
+enters `Melee_Direction_Behavior` and writes `iState = 6` on row 61.
+The new direction is copied on row 73 and changes the active ladder on
+row 74. `CyclicFreeze` holds forward-right at 0.125 on row 78. The cross
+starts at age zero on row 81; backward clips contribute on row 82.
+Row 84 shows why pose and movement weights are separate: two disjoint
+ladders contribute about 0.5 each to the pose, but the movement visitor
+passes the full incoming weight to each (total ≈2 before normalization).
+The clone leaves on row 88. `moveStop` clears `iState` on row 101,
+before the last walking clips retire on row 109. All 115 pre-step
+requests resolve. These are replay inputs and requests, not measured
+controller displacement or evidence of the scene's steering policy.
+
 [unequip-to-equip.json](cases/unequip-to-equip.json) exercises the same
 stock project starting in state 12 instead. `Weap_UnequipBlend` reads
 `1HM_Unequip` once, with a private turn on the lower path. Row 4 takes
@@ -764,7 +779,7 @@ and nested paths to `1HM_Equip` and `Stf_Equip`. The native fixture checks
 1,200 snapshots across 48 schedules, including sparse poses and changes
 of rate and start time. A blender or wrapper ends this selector-only scope.
 
-For a saved tree set `subtree:true`, `initial` to the root blender or selector
+For a saved tree set `subtree:true`, `initial` to the root blender, cyclic transition or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See
 [bound-blender.json](cases/bound-blender.json). `variables` overrides the
@@ -789,6 +804,25 @@ hint, including through another selector. An unwrapped group or selector
 can also supply the final subtraction descriptor. Selecting an additive
 arm disables subtraction immediately. Top-level `weights` are products
 along each leaf path.
+
+`BSCyclicBlendTransitionGenerator` accepts a graph-local REAL
+`fBlendParameter`, an unbound synchronized cyclic compass (flags 49,
+master −1) and ordinary clips or synchronized parametric speed ladders.
+Use `events` with `trace:true` and `variableFrames` for an isolated
+wrapper. `blender.cyclic` or `machine.cyclicTransitions` reports the
+live parameter, mode, age and remaining time. Compass groups keep their
+preorder IDs; the wrapper and private clone follow them.
+Activation copies the parameter before descent. On update the compass
+resolves first, so the wrapper's new value applies one update later.
+Freeze stops writes to that field only. Cross while tracking is ignored;
+cross while frozen arms the clone for the next update when the duration
+exceeds float epsilon (2⁻²³). A repeated cross during the fade copies
+the current direction and reflects the effect age. The clone shares
+descendants with the live compass. Shared controls update once and take
+their delta and seek phase from the clone (`+78`, `ACE0F2`), while the
+movement visitor takes their first path. External seeks into a running
+cross-blend and arbitrary wrapped or additive compass arms are unsupported.
+
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and sharing within a tree are rejected.
@@ -1226,6 +1260,7 @@ when `/tmp` is a RAM filesystem.
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
+| `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |

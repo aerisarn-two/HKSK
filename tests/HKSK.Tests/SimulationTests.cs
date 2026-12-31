@@ -722,6 +722,37 @@ public sealed class SimulationTests
     };
 
     [Fact]
+    public void CyclicFreezeHoldsDirectionButNotClocksAndTheVisitorDoesNotUsePoseFadeWeights()
+    {
+        var words = HKSK.Engine.Variables.Of(("Direction", 0));
+        var compass = new hkbBlenderGenerator
+        {
+            m_flags = 49, m_indexOfSyncMasterChild = -1, m_maxCyclicBlendParameter = 2,
+            m_children = [new() { m_generator = new hkbClipGenerator { m_name = "left" }, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "right" }, m_weight = 1, m_worldFromModelWeight = 1 }]
+        };
+        var player = BlenderPlayer.FromGenerator(new BSCyclicBlendTransitionGenerator
+        {
+            m_pBlenderGenerator = compass, m_variableBindingSet = Bind("fBlendParameter", 0),
+            m_EventToFreezeBlendValue = new() { m_id = 40 }, m_EventToCrossBlend = new() { m_id = 41 },
+            m_fTransitionDuration = .5f
+        }, words, c => Clip(c.m_name, x: c.m_name == "left" ? 0 : 8));
+        words.Set("Direction", 1);
+        player.StepEvents(.125f, [40], int.Parse);
+        Assert.Equal(.25, Assert.Single(player.Step(.125f).Pose.Clocks).Local);
+        Assert.Equal(CyclicMode.Frozen, player.Cyclic!.Value.Mode);
+        Assert.Equal([0], player.StepEvents(.125f, [41], int.Parse).Active);
+        var fade = player.Step(.125f);
+        Assert.Equal([1, 0], fade.Active);
+        Assert.Equal(1.25f, fade.Pose.Local[0].Translation.X);
+        Assert.Equal([1f, 1f], player.Collect(_ => null, 0).Select(c => c.Motion.Weight));
+        for (int i = 0; i < 3; i++) player.Step(.125f);
+        Assert.Equal(CyclicMode.Tracking, player.Cyclic.Value.Mode);
+        Assert.Equal([1], player.Current.Active);
+        Assert.Equal(0, compass.m_blendParameter);
+    }
+
+    [Fact]
     public void ManualSelectorKeepsAliasedArmsAndFinishesTheOutgoingUpdateBeforeSwitching()
     {
         var words = HKSK.Engine.Variables.Of(new hkbBehaviorGraph

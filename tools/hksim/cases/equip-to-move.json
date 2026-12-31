@@ -1,0 +1,35 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "Default_Behavior",
+  "initial": "WeapEquipModifierGenerator",
+  "variables": {
+    "currentDefaultState": 10,
+    "iRightHandType": 1,
+    "iLeftHandType": 0,
+    "iSyncIdleLocomotion": 0,
+    "iSyncTurnState": 1,
+    "i1stPerson": 0,
+    "IsFirstPerson": 0
+  },
+  "variableFrames": {
+    "60": { "Speed": 95, "SpeedSampled": 95, "Direction": 0, "iSyncIdleLocomotion": 1 },
+    "72": { "Direction": 0.125 },
+    "77": { "Direction": 0.5 },
+    "85": { "Direction": 0.625, "Speed": 180, "SpeedSampled": 180 },
+    "92": { "Direction": 0.9375 },
+    "100": { "Speed": 0, "SpeedSampled": 0, "iSyncIdleLocomotion": 0 }
+  },
+  "randomState": 12345,
+  "events": {
+    "60": ["moveStart"],
+    "77": ["CyclicFreeze"],
+    "80": ["CyclicCrossBlend"],
+    "100": ["moveStop"]
+  },
+  "frames": 115,
+  "hz": 30,
+  "agent": {},
+  "trace": true,
+  "changes": []
+}

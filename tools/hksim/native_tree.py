@@ -38,7 +38,7 @@ def selector_binding(put, arena, index, kind):
 
 
 def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False,
-               masters=None):
+               masters=None, cyclic=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -46,6 +46,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     blends = [root + i*0x410 for i in range(len(groups))]
     nodes = {**{i: p for i, p in enumerate(clips)}, **{-1-i: p for i, p in enumerate(blends)}}
     ids = {p: i for i, p in nodes.items()}
+    if cyclic:
+        root = 0x138e00
+        wrapper_id, clone_id = -1-len(groups), -2-len(groups)
+        nodes[wrapper_id] = root
     t.graph([root])
     put(STUB + 32, "Q", HEAP)
     put(STUB + 48, "B", 0)
@@ -71,7 +75,12 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             put(node+0x5c, "B", 1)
     fields = [[0x4c if k is None else 0x58] for k in kinds]
     fields += [[0x60, 0x64] if i % 2 else [0x64, 0x60] for i in range(len(clips))]
-    words, count = bind_reals(put, graph, [*blends, *clips], fields)
+    if cyclic:
+        put(root, "Q", native.base+0x1a03548)
+        put(root+0x50, "Qi12xi12xff", blends[0], 40, 41, 0, cyclic["duration"])
+        fields[0] = [0x78]
+        put(blends[0]+0x50, "ff", 0, len(groups[0]))
+    words, count = bind_reals(put, graph, [root, *blends[1:], *clips], fields)
     for i, kind in enumerate(kinds):
         if kind is not None:
             selector_binding(put, 0x139000, i, kind)
@@ -89,6 +98,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
              0xb01990: "Update", 0xae8210: "Update", 0xae90a0: "Seek",
              0xb01b00: "Deactivate", 0xae85b0: "Deactivate", 0xacfc70: "Event"}
     log, events = [], []
+    if cyclic:
+        calls[0xbb3b60] = "Activate"
+        calls[0xbb3c80] = "Update"
+        ids[root] = wrapper_id
 
     def observe(u, address, size, data):
         op = calls[address-native.base]
@@ -114,6 +127,15 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             node, = struct.unpack("<Q", u.mem_read(record + 0x58, 8))
             index = ids[node]
             freq, sync = struct.unpack("<ff", u.mem_read(record + 0x40, 8))
+            if cyclic and node == root:
+                assert i == length-1
+                if u.mem_read(root+0xa8, 1)[0] != 2:
+                    assert u.mem_read(record, 0x4e) == u.mem_read(record-144, 0x4e)
+                active.append([index, freq, sync])
+                continue
+            if cyclic and index == clone_id:
+                active.append([index, freq, sync, *[native.call(0xb236f0, node, j) for j in range(len(groups[0]))]])
+                continue
             if index < 0 and kinds[-1-index] is not None:
                 assert u.mem_read(record+0x89, 1)[0]
                 alias, = struct.unpack("<i", u.mem_read(record+0x68, 4))
@@ -133,21 +155,41 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         put(CONTEXT + 8, "Q", 0)
         playing = [struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(entries)]
         row = dict(active=active, log=log.copy(), events=events.copy(), playing=playing)
+        if cyclic:
+            effect, = struct.unpack("<Q", u.mem_read(root+0xa0, 8))
+            row["cyclic"] = [u.mem_read(root+0xa8, 1)[0], struct.unpack("<f", u.mem_read(blends[0]+0x4c, 4))[0],
+                             *struct.unpack("<ff", u.mem_read(effect+128, 8))]
+            size, looping = u.mem_read(record+0x4c, 2)
+            row["points"] = [struct.unpack("<if", u.mem_read(record+8*j, 8)) for j in range(size)]
+            row["looping"] = bool(looping)
+            if row["cyclic"][0] == 2:
+                # The last descriptor can still own the phase even when
+                # ACDFE0 starts at the other compass.
+                for j, child in enumerate(groups[0]):
+                    if active[-2][3+j] and active[next(i for i, a in enumerate(active) if a[0] == -1)][3+j]:
+                        rec = records+144*next(i for i, a in enumerate(active) if a[0] == child)
+                        parents, owner = struct.unpack("<i8xi", u.mem_read(rec+0x6c, 16))
+                        assert parents == 2 and owner == length-2
         if overlays:
             # Generate in native active-record order. Feed the child output
             # directly to the parent, including sparse bits and the blend hint.
             outputs = {}
-            inputs = 0x13bf00
+            # Four clip buffers end at 13AFC0. A cyclic clone can occupy
+            # the eighth child output, ending at 13C000.
+            inputs = 0x13f000
             u.mem_write(0x13b000, bytes(0x1000))
             u.mem_write(OUTPUT, bytes(512))
             native.offset(0)
             for j, (index, *_) in enumerate(active):
                 node = nodes[index]
-                output = OUTPUT if index == -1 else 0x13b000+j*512
+                output = OUTPUT if node == root else 0x13b000+j*512
                 t.output(output)
                 if index >= 0:
                     native.call(0xae87d0, node, CONTEXT, 0, output)
-                elif kinds[-1-index] is not None:
+                elif cyclic and node == root:
+                    put(inputs, "QQ", outputs[-1], outputs.get(clone_id, 0))
+                    native.call(0xbb42e0, root, CONTEXT, inputs, output)
+                elif not cyclic and kinds[-1-index] is not None:
                     # B03820 flattens selector aliases; B037F0 receives the
                     # current arm, not all descriptors with a live pointer.
                     source = outputs[groups[-1-index][active[j][4]]]
@@ -158,11 +200,15 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                     assert hint == bool(u.mem_read(output+16+0x3c, 1)[0] & 1)
                     row.setdefault("selectorHints", []).append((index, hint))
                 else:
-                    sources = [outputs[c] for c in groups[-1-index] if c in outputs]
+                    if cyclic:
+                        children = groups[0 if index == clone_id else -1-index]
+                        sources = [outputs[c] for k, c in enumerate(children) if active[j][3+k] > 0]
+                    else:
+                        sources = [outputs[c] for c in groups[-1-index] if c in outputs]
                     assert len(sources) == int.from_bytes(u.mem_read(node+0x94, 4), "little")
                     put(inputs, f"{len(sources)}Q", *sources)
                     native.call(0xb01df0, node, CONTEXT, inputs, output)
-                    if index == -2:
+                    if index == -2 and not cyclic:
                         row["difference"] = bool(u.mem_read(node+0x9d, 1)[0])
                         row["hint"] = bool(u.mem_read(records+144*j+0x4f, 1)[0])
                         assert row["hint"] == bool(u.mem_read(output+16+0x3c, 1)[0] & 1)
@@ -177,12 +223,21 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         control(initial)
         put(CONTEXT + 8, "Q", graph)
         native.call(0xadba30, root, CONTEXT)
-        native.call(0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
+        native.call(0xbb3b60 if cyclic else 0xb018b0 if kinds[0] is None else 0xb034e0, root, CONTEXT)
+        if cyclic:
+            clone, = struct.unpack("<Q", u.mem_read(root+0x90, 8))
+            ids[clone] = clone_id
+            nodes[clone_id] = clone
         native.call(0xb29f40, graph, CONTEXT)
         put(CONTEXT + 8, "Q", 0)
         rows = [snapshot()]
-        for values, dt in frames:
+        for step, (values, dt) in enumerate(frames):
             control(values)
+            if cyclic:
+                for event in cyclic["events"][step]:
+                    tail, count_queued = struct.unpack("<II", u.mem_read(QUEUE+16, 8))
+                    put(QUEUE+64+(tail%128)*24, "i20x", event)
+                    put(QUEUE+16, "II", tail%128+1, count_queued+1)
             native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=200000)
             rows.append(snapshot())
     finally:
@@ -190,7 +245,40 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
                 world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
-                masters=masters)
+                 masters=masters, **({"cyclic": cyclic} if cyclic else {}))
+
+
+def cyclic_vectors(native):
+    """63130–40: live direction, freeze, arm, cross-fade and re-cross."""
+    for nested, marked, dt, mode in itertools.product((False, True), (False, True), (1/30, .0625), range(8)):
+        groups = [[-2, -3], [0, 1], [2, 3]] if nested else [[0, 1, 2]]
+        n = 4 if nested else 3
+        specs = [(d, 1, [(0, .125+i*.025), (1, .7*d)] if marked else [])
+                 for i, d in enumerate((1, 1.2, 1.375, .875)[:n])]
+        params = [.25, .6, .75, .2, 0, 1, .5, .25, 1, 1.3, 1.9, 0, .25, .8, 1, 0]
+        if mode >= 6:
+            params = [0, 0, 0, 1, 1, 1, 1, 1, len(groups[0])-.125, .125, 0, 1, 1.5, 0]
+        def values(i):
+            direction = params[i % len(params)]
+            return ([direction, .25 if i < 10 else .6, .8] if nested else [direction],
+                    [1, .75, 1.3, .9][:n], [0]*n)
+        events = [[] for _ in range(24)]
+        if mode:
+            events[0] = [41]  # ignored before freeze
+            events[2] = [40]
+            events[3] = [40]
+        if mode >= 2:
+            events[4] = [41]
+        if mode == 4:
+            events[7] = [41]
+        if mode == 5:
+            events[15] = [40, 41]
+        if mode == 7:
+            events[5] = [41]  # reflect at zero age
+        yield tree_steps(native, specs, groups, [49]+[17]*(len(groups)-1), values(0),
+                         [(values(i+1), dt) for i in range(len(events))],
+                         overlays=[(False, [0, 1, 2, 3])]*n,
+                         cyclic=dict(events=events, duration=0 if mode == 2 else .2))
 
 
 def master_vectors(native):

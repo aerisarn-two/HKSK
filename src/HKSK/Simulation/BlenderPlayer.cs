@@ -26,7 +26,7 @@ public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights,
     float[] Starts, BlenderNodeState[] Nodes);
 
 /// <summary>Persistent tree of blenders and manual selectors with clip leaves.</summary>
-public sealed class BlenderPlayer
+public sealed partial class BlenderPlayer
 {
     internal abstract class Node(int index, string name)
     {
@@ -195,6 +195,9 @@ public sealed class BlenderPlayer
         public hkbGenerator? Saved;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
+        public CyclicBlend? Cyclic;
+        public bool Compass;
+        public int[] PreviousSlots = [];
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
         public bool CandidateGroup;
@@ -246,6 +249,11 @@ public sealed class BlenderPlayer
 
         public void Resolve()
         {
+            if (Cyclic != null)
+            {
+                Cyclic.Resolve(this);
+                return;
+            }
             if (Matcher != null) Inputs = Inputs with { Keys = Matcher.Weights.ToArray() };
             if (Selection is { } choice)
             {
@@ -263,6 +271,7 @@ public sealed class BlenderPlayer
                 : keys.Select(v => GeneratorBlend.Weight(v, (flags & 4) != 0)).ToArray();
             if (Weights.All(w => w == 0))
                 throw new NotSupportedException("A material replay requires a contributing child.");
+            if (Compass) PreviousSlots = Slots;
             Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
         }
 
@@ -307,6 +316,9 @@ public sealed class BlenderPlayer
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
     public PoseMatcher? Matcher => root.Matcher;
+    public CyclicState? Cyclic => root.Cyclic?.State;
+    internal IEnumerable<CyclicState> CyclicTransitions => Cyclic is { } state ? [state] :
+        Machines.SelectMany(m => m.Player.CyclicTransitions);
     public IEnumerable<MatchState> Matches => Machines.SelectMany(m => m.Player.Matches)
         .Concat(active.OfType<Branch>().Select(b => b.State).OfType<MatchState>());
     internal Skeleton Rig => rig;
@@ -417,8 +429,8 @@ public sealed class BlenderPlayer
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null)
     {
-        if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
-            throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
+        if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator))
+            throw new NotSupportedException($"Expected a blender, cyclic transition or manual selector: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root);
@@ -524,7 +536,11 @@ public sealed class BlenderPlayer
             }).ToArray();
             return branch;
         }
-        var top = (Branch)Visit(root, null, -1);
+        var cyclic = root as BSCyclicBlendTransitionGenerator;
+        if (cyclic != null && cyclic.m_pBlenderGenerator is not hkbBlenderGenerator)
+            throw new NotSupportedException($"Expected a compass on {root.m_name}.");
+        var top = (Branch)Visit(cyclic?.m_pBlenderGenerator ?? root, null, -1);
+        if (cyclic != null) top = CyclicBlend.Wrap(cyclic, variables, top, --group);
         return new(top, modifiers, machines.ToArray(), owner) { SavedRoot = root };
     }
 
@@ -555,7 +571,9 @@ public sealed class BlenderPlayer
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
             foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
-            return b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
+            // The private cyclic clone references the very same descendants.
+            var children = b.Cyclic == null ? b.Children : b.Children[..1];
+            return children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
                 Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)c]).ToArray();
         }
         leaves = Validate(root).Distinct().ToArray();
@@ -625,7 +643,11 @@ public sealed class BlenderPlayer
         foreach (var node in active)
         {
             if (node.Mirror != null || node.Suppressed) continue;
-            if (node is Branch branch) branch.Matcher?.Dispatch(eventId);
+            if (node is Branch branch)
+            {
+                branch.Matcher?.Dispatch(eventId);
+                branch.Cyclic?.Dispatch(eventId);
+            }
             if (node.Modifiers != null) changed |= node.Modifiers.Receive(eventId,
                 trace ?? throw new InvalidOperationException("Arm modifiers require machine event dispatch."));
         }
@@ -657,7 +679,7 @@ public sealed class BlenderPlayer
                 // C438EE checks for the exact blender class. A pose matcher
                 // takes C43E20 instead: enumerate active children and forward
                 // both incoming visitor weights unchanged (C43F25).
-                float weight = b.Matcher == null ? b.Weights[i] : 1;
+                float weight = b.Matcher == null && b.Cyclic == null ? b.Weights[i] : 1;
                 float world = b.Matcher == null ? b.Inputs.WorldWeights[i] : 1;
                 if (weight == 0 && !b.KeepActive) continue;
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
@@ -666,7 +688,7 @@ public sealed class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
-                    if (c.Alias != null || c.SharedOverlay && !(visited ??= []).Add(c)) continue;
+                    if (c.Alias != null || (c.SharedOverlay || root.Cyclic?.Crossing == true) && !(visited ??= []).Add(c)) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -720,6 +742,10 @@ public sealed class BlenderPlayer
                 foreach (int i in b.Slots)
                 {
                     var child = b.Children[i];
+                    // Both compass paths consume the pose. Record +78
+                    // points to the frozen clone for their shared children.
+                    if (b.Compass && root.Cyclic?.Crossing == true && b == root.Children[0] &&
+                        ((Branch)root.Children[1]).Slots.Contains(i)) continue;
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
@@ -737,7 +763,7 @@ public sealed class BlenderPlayer
     }
 
     // ACDFE0 visits the selected subtree in reverse active-record order.
-    private static void Seek(Node node, float syncTime, List<BlenderOperation> order)
+    private static void Seek(Node node, float syncTime, List<BlenderOperation> order, Branch? sharedParent = null)
     {
         node.Sync = node.Sync with { Local = syncTime };
         if (node.Modifiers != null)
@@ -755,12 +781,17 @@ public sealed class BlenderPlayer
         if (node is MachineArm)
             throw new NotSupportedException("Effect seeks through a synchronized machine blender are not verified.");
         var b = (Branch)node;
+        if (b.Cyclic?.Crossing == true)
+            throw new NotSupportedException("External seeks during a cyclic cross-blend are not verified.");
         for (int j = b.Slots.Length - 1; j >= 0; j--)
         {
             var child = b.Children[b.Slots[j]];
+            // ACE0F2 reads record +78, even when it points outside the
+            // subtree being sought (the cyclic transition's private clone).
+            var parent = sharedParent?.Slots.Contains(b.Slots[j]) == true ? sharedParent.Sync : b.Sync;
             // ACE14A copies sync seconds if either side lacks a frequency.
-            Seek(child, b.Sync.Frequency == 0 || child.Sync.Frequency == 0
-                ? b.Sync.Local : b.Sync.MapTo(child.Sync), order);
+            Seek(child, parent.Frequency == 0 || child.Sync.Frequency == 0
+                ? parent.Local : parent.MapTo(child.Sync), order);
             // ACE0D4 and ACE10A resolve to the same storage for a selector.
             // Its child's phase round trip overwrites the original seek.
             if (b.Selector != null) b.Sync = child.Published;
@@ -858,7 +889,8 @@ public sealed class BlenderPlayer
         else if (node is Branch b)
         {
             foreach (int i in b.Slots)
-                Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
+                if (!b.Compass || !next.Contains(b.Children[i]))
+                    Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
             b.ResolveHint();
             if (b == root && b.DeltaOutput)
                 throw new NotSupportedException($"Live additive overlays require an active normal base: {b.Name}.");
@@ -888,7 +920,8 @@ public sealed class BlenderPlayer
                         matcher.ResetConsumed();
                     }
             }
-            if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
+            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order);
+            else if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
             else if (b.Synchronized)
             {
                 // AE902F publishes the binding hint at sync +4F. B02085
@@ -905,7 +938,8 @@ public sealed class BlenderPlayer
                     foreach (int i in b.Slots)
                     {
                         var child = b.Children[i];
-                        if (child.Fresh && i != b.Master && child.Sync.Frequency != 0)
+                        if ((child.Fresh || b.Compass && !b.PreviousSlots.Contains(i)) &&
+                            i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);
                             if (child is MachineArm arm)
@@ -916,6 +950,7 @@ public sealed class BlenderPlayer
                     }
             }
             else b.Sync = b.Master < 0 ? GraphClock.Inactive : b.Children[b.Master].Sync;
+            if (b.Compass) b.PreviousSlots = b.Slots;
         }
         if (node.Fresh && node.Wrapper != null)
         {
@@ -975,7 +1010,14 @@ public sealed class BlenderPlayer
         }
         var b = (Branch)node;
         // 59551 forwards the selected output without another blend/normalization.
-        if (b.Selector != null)
+        if (b.Cyclic is { Crossing: true } cyclic)
+        {
+            var to = Generate(b.Children[0], weight * b.Weights[0], weights, clocks, generateModifiers);
+            var from = Generate(b.Children[1], weight * b.Weights[1], weights, clocks, generateModifiers);
+            return (GeneratorBlend.Transition(from.Pose, to.Pose, cyclic.Effect, cyclic.Age, cyclic.Remaining),
+                MotionClip.Blend(from.Delta, to.Delta, b.Weights[0]));
+        }
+        if (b.Selector != null || b.Cyclic != null)
         {
             var selected = b.Children[b.Slots[0]];
             var output = Generate(selected, weight, weights, clocks, generateModifiers);
@@ -1196,6 +1238,9 @@ public sealed class BlenderPlayer
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
         var (pose, delta) = Generate(root, 1, weights, samples);
+        if (root.Cyclic?.Crossing == true)
+            samples = active.OfType<Leaf>().Select(c =>
+                new ClockSample(c.Name, c.Clock.Local, weights[c.Index], c.Speed)).ToList();
         if (advance)
         {
             trajectory = MotionClip.Matrix(delta) * trajectory;

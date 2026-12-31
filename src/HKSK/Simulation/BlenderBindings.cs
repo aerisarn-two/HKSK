@@ -47,6 +47,12 @@ public sealed class BlenderBindings
             }
             else Add(clip, slot, "playbackSpeed", "startTime");
         }
+        if (generator is BSCyclicBlendTransitionGenerator cyclic)
+        {
+            clipCopies = [];
+            Add(cyclic, -1, "fBlendParameter");
+            return;
+        }
         if (generator is hkbClipGenerator direct)
         {
             clipCopies = [[]];
@@ -127,7 +133,7 @@ public sealed class BlenderBindings
             switch (path)
             {
                 case "referencePoseWeightThreshold": threshold = value; break;
-                case "blendParameter": parameter = value; break;
+                case "blendParameter" or "fBlendParameter": parameter = value; break;
                 case "weight": keys[child] = value; break;
                 case "worldFromModelWeight": world[child] = value; break;
             }

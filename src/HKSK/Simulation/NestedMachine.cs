@@ -79,7 +79,7 @@ internal sealed class NestedMachine
         Player = shared ? new(sibling!, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
             : generator is hkbStateMachine nested
             ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
-            : generator is hkbBlenderGenerator or hkbManualSelectorGenerator
+            : generator is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator
             ? new(tree(generator, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = mode };
@@ -130,7 +130,7 @@ internal sealed class NestedMachine
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
             Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));
         }
-        else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
+        else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator)
         {
             var group = tree(generator, create, entry, Player);
             if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))

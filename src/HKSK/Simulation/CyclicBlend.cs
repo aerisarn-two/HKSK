@@ -1,0 +1,109 @@
+using HKSK.Engine;
+using HKX2;
+
+namespace HKSK.Simulation;
+
+public enum CyclicMode { Tracking, Frozen, Crossing, Armed }
+public readonly record struct CyclicState(string Generator, CyclicMode Mode, float Parameter, float Remaining, float Age);
+
+public sealed partial class BlenderPlayer
+{
+    // BB3B60 clones the compass and its descriptors, not their generators.
+    // BB40F0 enumerates the live destination before the frozen source.
+    private sealed class CyclicBlend(BSCyclicBlendTransitionGenerator node, Branch live, Branch clone)
+    {
+        private CyclicMode mode;
+        public readonly Fade Effect = new(node.m_fTransitionDuration, Timing.Markers, (BlendCurve)0);
+        public float Remaining, Age;
+        public bool Crossing => mode == CyclicMode.Crossing;
+        public CyclicState State => new(node.m_name, mode, live.Inputs.Parameter, Remaining, Age);
+        private readonly SyncPair pair = new();
+
+        public static Branch Wrap(BSCyclicBlendTransitionGenerator node, Variables variables, Branch live, int id)
+        {
+            static bool Supported(Node child) => child.Wrapper == null && child switch
+            {
+                Leaf l => !l.Clip.Additive,
+                Branch { Saved: hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
+                    m_subtractLastChild: false } } group => group.Children.All(Supported),
+                _ => false
+            };
+            if (node.m_pBlenderGenerator is not hkbBlenderGenerator
+                { m_flags: 49, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false } b ||
+                b.m_variableBindingSet?.m_bindings.Count > 0 ||
+                b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0) ||
+                !live.Children.All(Supported) || !float.IsFinite(node.m_fTransitionDuration) ||
+                node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
+                throw new NotSupportedException($"Expected an unbound synchronized compass with ordinary speed ladders: {node.m_name}.");
+            var clone = new Branch(id-1, b.m_name, b.m_flags, -1, b.m_minCyclicBlendParameter,
+                b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
+            live.Compass = true;
+            return new Branch(id, node.m_name, 1, -1, 0, 0,
+                new(0, node.m_fBlendParameter, [], [1, 1]), new(node, variables))
+                { Children = [live, clone], Cyclic = new(node, live, clone) };
+        }
+
+        public void Dispatch(int id)
+        {
+            if (mode == CyclicMode.Tracking)
+            {
+                if (id == node.m_EventToFreezeBlendValue.m_id) mode = CyclicMode.Frozen;
+                return;
+            }
+            if (id != node.m_EventToCrossBlend.m_id) return;
+            clone.Inputs = clone.Inputs with { Parameter = live.Inputs.Parameter };
+            float duration = Effect.CurrentSeconds;
+            if (duration <= 1.1920929e-7f) return;
+            if (Crossing)
+            {
+                // BB3EAE reflects the effect age, without swapping the children.
+                Age = (1 - Age / duration) * duration;
+                Remaining = duration - Age;
+            }
+            else
+            {
+                mode = CyclicMode.Armed;
+                Age = 0;
+                Remaining = duration;
+            }
+        }
+
+        public void Resolve(Branch wrapper)
+        {
+            // The child has already resolved its weights on update. This copy
+            // affects the next update, but precedes child activation on entry.
+            if (!wrapper.Active)
+            {
+                mode = CyclicMode.Tracking;
+                Age = Remaining = 0;
+            }
+            if (mode != CyclicMode.Frozen)
+                live.Inputs = live.Inputs with { Parameter = wrapper.Inputs.Parameter };
+            if (mode == CyclicMode.Armed) mode = CyclicMode.Crossing;
+            else if (Crossing)
+            {
+                Age += wrapper.Step;
+                Remaining -= wrapper.Step;
+                if (Remaining <= 0) mode = CyclicMode.Tracking;
+            }
+            wrapper.Slots = Crossing ? [0, 1] : [0];
+            wrapper.Weights = [1, 0];
+        }
+
+        public void Synchronize(Branch wrapper, List<BlenderOperation> order)
+        {
+            if (!Crossing) { wrapper.Sync = live.Sync; return; }
+            if (Age == 0)
+            {
+                if (pair.Initialize(clone.Sync, live.Sync) is float at) Seek(live, at, order, clone);
+            }
+            else pair.Update(clone.Sync, live.Sync, wrapper.Step, Age, Remaining);
+            wrapper.Sync = pair.Parent;
+            // B1C0DA decrements the old deadline for synchronization.
+            // B1C1E9 replaces it before generation, unless already retired.
+            Remaining = Effect.CurrentSeconds - Age;
+            float to = Effect.PoseWeight(Age, Remaining, 0);
+            wrapper.Weights = [to, 1-to];
+        }
+    }
+}

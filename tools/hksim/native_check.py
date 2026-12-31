@@ -47,6 +47,7 @@ class Native:
             (0x19c09f0, "hkbBehaviorGraph", 0xacc560, 0xacc590),
             (0x19ddfc0, "hkbBehaviorReferenceGenerator", 0xae7230, 0xae7260),
             (0x1a03b98, "BSiStateTaggingGenerator", 0xbb5770, 0xbb5830),
+            (0x1a03548, "BSCyclicBlendTransitionGenerator", 0xbb42e0, 0xbb4400),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -174,7 +175,12 @@ class Native:
             raise ValueError("Clip update/collection slots")
         if (pe.qword(base+0x1a12bc8+24), pe.qword(base+0x1a12bc8+40)) != (base+0xc44d00, base+0xc44d30):
             raise ValueError("iState listener")
-        for site, dest in ((0xce09d2, 0x15a97f2), (0xce0bf1, 0x15a97f2),
+        for slot, function in enumerate((0xbb3b60, 0xbb3c80, 0xbb3da0, 0xbb3c20, 0xbb40e0, 0xbb40f0), 4):
+            if pe.qword(base+0x1a03548+8*slot) != base+function:
+                raise ValueError(("Cyclic", slot))
+        for site, dest in ((0xbb3be1, 0xb1b5d0), (0xbb3bf9, 0xace3f0), (0xbb3d1f, 0xb1bff0),
+                           (0xbb3ce2, 0xbb44d0), (0xbb3ddd, 0xbb44d0), (0xbb442c, 0xb1bab0),
+                           (0xce09d2, 0x15a97f2), (0xce0bf1, 0x15a97f2),
                            (0xc44e14, 0xbafcf0), (0xc44eb3, 0xaf3bd0), (0xc44eca, 0xaf3b90),
                            (0xc44d23, 0xbca490), (0xc44d53, 0xbca620), (0xbca5f5, 0xbd69e0),
                            (0xbca77e, 0xbd69e0), (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120),
@@ -342,7 +348,7 @@ class Native:
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),
-                       (0xbb5000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
+                       (0xbb3000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
                        (0xbd6000, 0xbd7000), (0xbdf000, 0xbe0000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
@@ -732,6 +738,8 @@ def collect(native, args, output):
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
     result["trees"].extend(nested_deltas(native))
+    from native_tree import cyclic_vectors
+    result["cyclicTrees"] = list(cyclic_vectors(native))
     import native_selectors
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))
