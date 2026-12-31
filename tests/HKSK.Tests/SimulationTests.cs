@@ -323,6 +323,29 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void BlockedJumpRequestsLandBeforeTheUnsupportedDropStarts()
+    {
+        var geometry = new ControllerGeometry(.25f, 1.5f, .375f);
+        var settings = new ProxyManifold(geometry.NormalThreshold, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
+            new(0, 0, .375f), settings, 1, RotationFlags.Quadruped);
+        var scene = new ProxyScene(new(0, 0, -9.81f), _ => [], _ => throw new InvalidOperationException(),
+            _ => 1, _ => false, (_, _) => null, (_, _) => null);
+        var proxy = new QuadrupedProxy(body, Matrix4x4.CreateTranslation(0, 0, 2), default, default, [], default);
+        var actor = new MoveFinishActor(default, -500, 100);
+        var frame = new ActorFrame(.016f, default, 0, .025f, 1);
+        var blocked = frame.Step(proxy, scene, actor, CharacterJump.FromMovementMessage(64, true, false));
+        Assert.False(blocked.Proxy.Steps[0].Dispatch.Hit);
+        Assert.Equal(new ActorAirRequest(ActorAirAction.Land, false, 0), blocked.Request);
+        var drop = frame.Step(blocked.Proxy.State, scene, actor);
+        Assert.Equal(ControllerMode.InAir, drop.Proxy.State.Controller.Mode);
+        Assert.Null(drop.Request);
+        var falling = frame.Step(drop.Proxy.State, scene, actor);
+        Assert.Equal(new ActorAirRequest(ActorAirAction.Fall, false, null), falling.Request);
+        Assert.Equal(falling.Request, frame.Step(falling.Proxy.State, scene, actor).Request);
+    }
+
+    [Fact]
     public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

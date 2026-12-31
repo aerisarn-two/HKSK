@@ -36,6 +36,10 @@ class Native:
         if hashlib.sha256(pe.d).hexdigest() != SHA:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
+        # 224BE0 constructs the string table returned by 1544F0.
+        if pe.d[pe.va2off(base+0x225971):pe.va2off(base+0x225983)] != bytes.fromhex(
+                "48 8d 8b 00 05 00 00 48 89 4d 18 48 8d 15 ed e8 5d 01"):
+            raise ValueError("Unexpected VelocityZ string slot")
         for tag, table, slot, function in (("JumpAnimEventHandler", 0x19385f8, 1, 0x7cf1e0),
                                             ("hkbStringEventPayload", 0x19dd3d8, 0, 0xae5670),
                                             ("bhkCharacterStateOnGround", 0x1a92808, 8, 0x10c82d0),
@@ -55,6 +59,8 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
+                                            ("Actor", 0x191b548, 0xc8, 0x689370),
+                                            ("PlayerCharacter", 0x19296c0, 0xc8, 0x689370),
                                             ("PlayerCharacter", 0x192a298, 1, 0x6b21b0),
                                             ("PlayerCharacter", 0x19296c0, 0x70, 0x747af0),
                                             ("PlayerCharacter", 0x19296c0, 0x71, 0x76b0b0),
@@ -243,6 +249,10 @@ class Native:
                            (0xb9fac9, 0xba18f0), (0xb9fc64, 0xba06a0), (0xb9fd5d, 0xba06a0),
                            (0xb9fe20, 0xba18f0), (0xb9f24e, 0xba06a0),
                            (0x1098973, 0xaa7180), (0x10989e5, 0xb9dd80), (0x1098e79, 0x6c0470),
+                           (0x6899e7, 0x65c480), (0x6899fa, 0x14e68f0), (0x689be0, 0x723330),
+                           (0x689c78, 0x1064d20), (0x689cc6, 0x5535a0),
+                           (0x5535af, 0x555650), (0x689d2b, 0x78db80), (0x689de0, 0x78db80),
+                           (0x689d89, 0x7ae440), (0x225983, 0xeb0f90),
                            (0x6b21f2, 0x7dd840), (0x7dd869, 0x675310), (0x7dd894, 0x54abe0),
                            (0x7dd8b3, 0x2f0ef0), (0x6b2248, 0x1064a70), (0x6b225b, 0x6bd530),
                            (0x6bd564, 0x685c30), (0x6bd5c4, 0x15a98ca), (0x6bd5dc, 0x38cff0),
@@ -434,7 +444,10 @@ class Native:
                        (0x7ae000, 0x7af000), (0x78c000, 0x78e000), (0x20b6000, 0x20b7000),
                        (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
                        (0x17e000, 0x17f000),
-                       (0x722000, 0x723000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x722000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x689000, 0x68a000), (0x553000, 0x554000), (0x555000, 0x556000),
+                       (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
+                       (0x154000, 0x155000), (0x3275000, 0x3276000), (0x1804000, 0x1805000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
                        (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
@@ -749,6 +762,9 @@ def collect(native, args, output):
     import native_stride
     result["stride"] = list(native_stride.stride(native))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
+    import native_actor
+    result["airActions"] = list(native_actor.actions(native))
+    result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

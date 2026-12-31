@@ -1330,6 +1330,31 @@ velocity, unit gravity factor, no `ChaseBip` and the controller's previous
 state word (`+204`) set to ground throughout. No external state manager
 changes this word in the tested calls.
 
+### Actor movement and air actions
+
+`ActorFrame.Step` wraps `QuadrupedProxy.Step` for the ordinary branch of
+`689370` (Actor and PlayerCharacter slot `C8`). Supply the displacement
+already selected by actor policy, actor yaw, the global tilt interval
+(`3275608`), process movement speed and the resolved scene refresh test.
+`689971` copies XYZ directly on this path. `689B8E` writes tilt gain as
+`fQuadrupedPitchMult:HAVOK` (default 10) times the global interval, even
+when the movement interval differs. The tilt update itself caps the gain.
+`723330` supplies frame `+1C` only for nonzero displacement. Player
+frames force support refresh. `ChaseBip` and the separate `1065C60`
+branch are outside this model.
+
+Read `result.Proxy` for the physical result and `result.Request` for
+the subsequent action-service call. The action gate uses the **incoming**
+mode (jump or air) or a pending jump. If the **outgoing** mode is ground,
+write `VelocityZ` using the previous controller `+98` times `69.991249`
+and request `Land`. Otherwise request `Fall` on every eligible frame with
+nonpositive outgoing controller Z. These are controller outputs **before**
+collision response, not the measured proxy velocities. In 50 of 80
+physical landings the preceding proxy Z would give the wrong graph value.
+The [actor fixture](native_actor.py) observes the graph setter and player
+or NPC action request. Action selection, acceptance and graph delivery
+remain external.
+
 ### Input before assembly
 
 A directory containing `bank.json` takes precedence over HBT detection.
@@ -2183,6 +2208,7 @@ when `/tmp` is a RAM filesystem.
 | `106531F`, `10660B0`, `1066290`, `1098A80`, `B65E30` | [Yaw and rotation](native_proxy.py): 1,024 adjusted yaw calls, 512 direct quaternion inputs, 1,488 exact phantom stores and 48 skips. [Full controller frames](native_jump.py) with modifiers: 1,424 frames, 216 skipped, 784 cancellations, 424 active adjustments and 1,440 exact integration inputs. |
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
+| `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

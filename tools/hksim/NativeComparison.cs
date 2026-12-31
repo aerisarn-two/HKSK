@@ -3817,6 +3817,35 @@ internal static class NativeComparison
         }
     }
 
+    private static void CheckAirAction(JsonElement test, ActorAirRequest? request,
+        Action<string, double, double, double> check)
+    {
+        var calls = test.GetProperty("calls");
+        int index = 0;
+        if (request?.VelocityZ is float z)
+        {
+            if (calls.GetArrayLength() == 0 || calls[0][0].GetString() != "VelocityZ")
+                throw new InvalidDataException($"Missing VelocityZ: {test}");
+            check("689CC6 VelocityZ", z, calls[index++][1].GetSingle(), 0);
+        }
+        if (calls.GetArrayLength() != index + (request.HasValue ? 1 : 0) ||
+            request.HasValue && calls[index][0].GetString() != (request.Value.Player ? "player" : "npc"))
+            throw new InvalidDataException($"Unexpected action sequence {request}: {test}");
+        check("689C0E air actions", request.HasValue ? (int)request.Value.Action : 0,
+            index < calls.GetArrayLength() ? calls[index][1].GetInt32() : 0, 0);
+    }
+
+    private static void AirActions(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            ControllerState State(string mode, string z) => new((ControllerMode)test.GetProperty(mode).GetInt32(),
+                new(new(0, 0, test.GetProperty(z).GetSingle()), 0, 0));
+            CheckAirAction(test, ActorAirRequest.Resolve(State("before", "old"), test.GetProperty("pending").GetBoolean(),
+                State("after", "vz"), test.GetProperty("player").GetBoolean()), check);
+        }
+    }
+
     private static void StrideCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -3876,7 +3905,21 @@ internal static class NativeComparison
                 QuickSim: (flags & 0x100000) != 0, ForceSupport: test.GetProperty("force").GetBoolean());
             var request = jumping && height.ValueKind == JsonValueKind.Number
                 ? CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
-            var frame = state.Step(input, scene, actor, request, jumping ? F("acrobatics") : 0);
+            ProxyFrameResult frame;
+            if (test.TryGetProperty("clock", out var clock))
+            {
+                var call = new ActorFrame(input.Delta, input.Displacement, input.Yaw, clock.GetSingle(),
+                    1.25f, input.ForceSupport, input.QuickSim).Step(state, scene, actor, request, F("acrobatics"));
+                frame = call.Proxy;
+                var args = test.GetProperty("inputs");
+                if (args[0].GetSingle() != call.Input.Delta || V(args, 1) != new Vector3(0, 0, call.Input.Yaw) ||
+                    V(args, 4) != call.Input.Displacement || args[7].GetSingle() != call.Input.MovementSpeed ||
+                    args[8].GetInt32() != (call.Input.ForceSupport ? 1 : 0))
+                    throw Error($"actor input {call.Input}");
+                CheckAirAction(test, call.Request, check);
+                check("689C78 controller Z", frame.State.Controller.Motion.Velocity.Z, F("outputZ"), 0);
+            }
+            else frame = state.Step(input, scene, actor, request, jumping ? F("acrobatics") : 0);
             state = frame.State;
             var rows = test.GetProperty("steps");
             if (frame.Steps.Length != rows.GetArrayLength() || boxes != test.GetProperty("tests").GetArrayLength() ||
@@ -4604,6 +4647,8 @@ internal static class NativeComparison
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
+        AirActions(data.GetProperty("airActions"), Check);
+        StrideCases(data.GetProperty("actorStride"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5670,7 +5715,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 585 : 563) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 588 : 566) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

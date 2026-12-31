@@ -1,18 +1,23 @@
 """Uninterrupted 1064D20 quadruped frames through the actor's move-finish sink."""
 import random
 import struct
+from contextlib import nullcontext
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
+from native_actor import actor_frame
 from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native, jumping=False):
-    with proxy_scene(native, True) as scene:
-        yield from with_materials(native, run(native, scene, jumping))
+def stride(native, jumping=False, actor_call=False):
+    if actor_call and not jumping:
+        raise ValueError("Actor replay needs the attached controller and jump state manager")
+    with proxy_scene(native, True) as scene, (
+            actor_frame(native, scene.arena+0x400, scene.controller) if actor_call else nullcontext()) as step:
+        yield from with_materials(native, run(native, scene, jumping, step))
 
 
-def run(native, scene, jumping):
+def run(native, scene, jumping, step):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
@@ -57,6 +62,11 @@ def run(native, scene, jumping):
         put(actor+0x60, "QQ", loaded, loaded)
         put(loaded+0x28, "I", 16)
         put(loaded+0x68, "Q", loaded)
+        if step:
+            put(loaded, "Q", table)
+            put(table+0x28, "Q", stub+128)
+            u.mem_write(stub+128, b"\x48\x89\xc8\xc3")  # supplied scene node
+            put(high+0x2a8, "f", 1.25)
 
         def watch(u, at, size, _):
             rva = at-base
@@ -142,6 +152,7 @@ def run(native, scene, jumping):
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
             put(c+0x218, "Iiffff", flags, 11, 0, .75, .065, 0)
             if jumping:
+                put(c+0x90, "4f", *ZERO, 0)
                 put(c+0x200, "ii", 0, 0)
                 put(c+0x240, "ff", 0, 0)
                 acrobatics = (0, .5, 1, 1.5)[i//8 % 4]
@@ -187,7 +198,12 @@ def run(native, scene, jumping):
                         move = (1, 0, 0) if i % 2 else ZERO
                     extra = dict(jump=height, acrobatics=acrobatics, clearance=clearance, miss=drop and k < 2)
                 put(frame, "8fB", dt, 0, 0, yaw, *move, 1, force)
-                native.call(0x1064d20, c, frame, limit=1000000)
+                if step:
+                    clock = (.016, .025, .05, .125)[(i+k) % 4]
+                    inputs, calls = step(frame, clock)
+                    extra.update(clock=clock, inputs=inputs, calls=calls, outputZ=read(c+0x98, "f")[0])
+                else:
+                    native.call(0x1064d20, c, frame, limit=1000000)
                 assert len(events) == 1
                 if jumping:
                     extra.update(impact=bool(read(c+0x218, "I")[0] & 128))

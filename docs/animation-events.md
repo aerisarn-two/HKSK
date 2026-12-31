@@ -566,6 +566,18 @@ in game units. The actor sink `+6B21B0` applies the position and checks
 bit 7 for fall damage. This is separate from the animation graph's
 landing events. See the [move-finish differential](../tools/hksim/README.md#publishing-a-proxy-position-to-the-actor).
 
+The ordinary actor update (`+689C0E`) checks for jump/air mode or a
+pending jump **before** calling the controller. If this gate was open
+and the controller returns grounded, `+689CC6` requests a `VelocityZ`
+write with the **previous** controller output in game units/s, then
+requests action 58 (`Land`). The string at `+1804270` is assigned slot
+`+500` by `+225971`. If still jumping or airborne, nonpositive **new**
+controller Z requests action 57 (`Fall`), potentially on consecutive
+frames. NPCs use `+78DB80`, players `+7AE440`. Eight blocked requests
+in the [actor differential](../tools/hksim/README.md#actor-movement-and-air-actions)
+requested `Land` without any physical impact. Neither action identifies
+the animation event ultimately sent to a graph.
+
 ## 8. Flight
 
 **FlightTakeOff, FlightCruising, FlightHovering, FlightLanding, FlightPerching,

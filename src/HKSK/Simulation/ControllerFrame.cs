@@ -9,6 +9,9 @@ public readonly record struct ControllerFrame(float Delta, Vector3 Displacement,
     bool TryStep = false, bool QuickSim = false, bool ChaseBip = false,
     bool ForceSupport = false, bool FixedBodyStep = false)
 {
+    /// <summary>+1C, read from the actor's process for nonzero displacement.</summary>
+    public float MovementSpeed { get; init; }
+
     public ControllerPlan Plan()
     {
         ControllerYaw modifier = default;
