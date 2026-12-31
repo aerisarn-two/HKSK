@@ -118,7 +118,36 @@ def sweeps(native):
             yield dict(bounds=bounds, grid=grid, ops=ops)
 
 
-def refresh(native):
+def cancel_pairs(native):
+    """C03D90: one-to-one cancellation versus counted addition groups."""
+    rng = random.Random(0xc03d90)
+    with sweep(native, [-8]*3+[8]*3, [[8]*3, [8]*3, [134209536]*3]) as a:
+        u, put = native.u, native.movement.put
+        h = a+0x1000
+        heap, = struct.unpack("<Q", u.mem_read(STUB+32, 8))
+        for i in range(128):
+            put(h+16*i, "I", 128-i)
+        for step in range(192):
+            put(STUB+32, "Q", heap)
+            n = (0, 1, 31, 32, 33, 48, 64, 96)[step%8]
+            m = (31, 32, 33, 64, 81, 0)[step//8%6]
+            def pair():
+                return rng.sample(range(6 if step//48%2 else 128), 2)
+            added = [pair() for _ in range(n)]
+            removed = [rng.choice(added)[::-1] if added and i%3 else pair() for i in range(m)]
+            for ptr, pairs in ((a+0x3000, added), (a+0x5000, removed)):
+                put(ptr, "Qii", ptr+16, len(pairs), 128)
+                for i, (x, y) in enumerate(pairs):
+                    put(ptr+16+16*i, "QQ", h+16*x, h+16*y)
+            native.call(0xc03d90, a+0x3000, a+0x5000, limit=500000)
+            def result(ptr):
+                length, = struct.unpack("<I", u.mem_read(ptr+8, 4))
+                assert length <= 128
+                return [[(x-h)//16, (y-h)//16] for x, y in struct.iter_unpack("<QQ", u.mem_read(ptr+16, length*16))]
+            yield [added, removed, result(a+0x3000), result(a+0x5000)]
+
+
+def refresh(native, moving=False):
     """66CEA0 through the real world filter refresh, sweep, cache, then
     tilt and foot rays. Supply world access, listener and agent services."""
     u, base, put = native.u, native.base, native.movement.put
@@ -158,34 +187,67 @@ def refresh(native):
         put(agent+8+0x38, "QQ", stub+32, stub+33)
         put(phantom+0xd0, "QI", listener, 1)
         put(listener, "QQQQ", listener+8, listener+16, stub+48, stub+32)
+        if moving:
+            put(world+0x41c, "I", 64)
+            put(world+0xa0, "Q", db+0x7800)
+            put(db+0x7800+8*(2*8+1), "Q", db+0x7b00)
+            put(db+0x7b00, "Q", base+0x19f4f98)
+            for i, vector in enumerate(grid):
+                put(db+0x3030+i*16, "4f", *vector, 0)
         for i, value in enumerate((world, agent)):
             u.mem_write(stub+i*16, b"\x48\xb8"+struct.pack("<Q", value)+b"\xc3")
         u.mem_write(stub+32, b"\xc3\xc3")
         u.mem_write(stub+48, bytes.fromhex("488b4208 0fb64030 894210 c3"))
-        changes = []
+        changes, motion = [], {}
 
         def watch(u, at, size, _):
             if at == base+0xb66c20:
                 changes.append(["agents", -1])
                 return
-            if at == base+0xb66cc6:
+            if at == base+0xb6f9f0:
+                motion["box"] = read(u.reg_read(x.UC_X86_REG_RDX), "3f4x3f")
+                return
+            if at == base+0xc03d90:
+                motion["raw"] = [read(u.reg_read(reg)+8, "I")[0] for reg in
+                                 (x.UC_X86_REG_RCX, x.UC_X86_REG_RDX)]
+                return
+            if at in (base+0xc04200, base+0xc042b0):
+                motion["add" if at == base+0xc04200 else "remove"] = u.reg_read(x.UC_X86_REG_R8D)
+                return
+            if at == base+0x107c570:
+                if not motion:
+                    return
+                other = u.reg_read(x.UC_X86_REG_R9)
+                op = "pair"
+            elif at == base+0xb66cc6:
                 other = u.reg_read(x.UC_X86_REG_R8)
                 op = "update"
             else:
                 other = u.reg_read(x.UC_X86_REG_RDX)
                 op = {0xb5d5a0: "pair", 0xb66850: "add", 0xb66a50: "remove"}[at-base]
-            assert read(tls+0x968, "I")[0] == 0x30
+            assert read(tls+0x968, "I")[0] == (0x55 if motion else 0x30)
             assert read(world+0xf8, "I")[0] == 1
             changes.append([op, (other-objects-32)//256])
 
-        for r in (0xb66c20, 0xb66cc6, 0xb5d5a0, 0xb66850, 0xb66a50):
+        extra = (0xb6f9f0, 0xc03d90, 0xc04200, 0xc042b0, 0x107c570) if moving else ()
+        for r in (0xb66c20, 0xb66cc6, 0xb5d5a0, 0xb66850, 0xb66a50, *extra):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         for seed in range(32):
             native.call(0x107cbd0, group, limit=120000)
             spec = tilt_scene(seed, False)
-            spec["shapes"] *= 5
+            spec["shapes"] *= 10 if moving and seed%2 else 5
             spec["shapes"] = [(mask, (*m[:9], m[9]+(1.5 if (j+seed)%7 == 0 else 0), *m[10:]), box)
                               for j, (mask, m, box) in enumerate(spec["shapes"])]
+            if moving:
+                spec["shapes"] = [(mask, (*m[:9], m[9]+(j//5-2)*.33, m[10]+(j%3-1)*.23, m[11]), box)
+                                  for j, (mask, m, box) in enumerate(spec["shapes"])]
+                tolerance = (.01, .04, 0, .125)[seed%4]
+                capsule = (.15+.025*(seed%3), .13, .52, .26, -.07, -.46, .21)
+                put(db+0x3010, "f", tolerance)
+                put(db+0x3200, "Q", base+0x19e7248)
+                put(db+0x3220, "f12x8f", capsule[0], *capsule[1:4], 0, *capsule[4:], 0)
+                put(phantom+0xf0, "16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,0)
+                spec.update(capsule=read(db+0x3220, "f12x3f4x3f"), tolerance=read(db+0x3010, "f")[0])
             prepare(spec)
             put(phantom+0x1a0, "QiiB", array, 0, 64, 0)
             put(phantom+0x49, "b", -36)
@@ -202,7 +264,11 @@ def refresh(native):
                         # Conservative supplied AABBs for the oriented boxes.
                         center = spec["shapes"][j][1][9:]
                         limits = [v+s for s in (-.875, .875) for v in center]
-                    put(ptr, "8f", *limits[:3], 0, *limits[3:], 0)
+                    if moving:
+                        native.call(0xb3b840 if j == -1 else 0xb37190, read(body+32, "Q")[0],
+                                    body+(0xf0 if j == -1 else 128), 0, ptr, xmm2=tolerance*.5)
+                    else:
+                        put(ptr, "8f", *limits[:3], 0, *limits[3:], 0)
                     volumes.append(read(ptr, "3f4x3f"))
                     put(a+0x3000, "Qii", a+0x3010, 0, 64)
                     native.call(0xc08250, a, body+0x44, ptr, a+0x3000)
@@ -215,11 +281,12 @@ def refresh(native):
                 for i in range(24):
                     changes.clear()
                     trace.clear()
+                    motion.clear()
                     put(STUB+32, "Q", heap)
                     # Compact a slot outside the phantom. The tail may
                     # already be cached; +24 is read again on a dirty sort.
                     removed = None
-                    if i in (4, 12, 19):
+                    if not moving and i in (4, 12, 19):
                         removed = (-seed)%7 + 7*(4, 12, 19).index(i)
                         put(a+0x3000, "Qii", a+0x3010, 0, 64)
                         native.call(0xc09300, a, objects+256*removed+0x44, a+0x3000)
@@ -229,13 +296,29 @@ def refresh(native):
                             0x000c401e, 0x0000001e, 0x8abc002c, 0x000c001e)[i%8]
                     mask = (0, 2, 1 << 30)[i//8]
                     put(group+0x3d0, "Q", mask)
-                    veto = [j for j in range(25) if (j+seed+3*i)%9 == 0]
-                    for j in range(25):
+                    veto = [j for j in range(len(spec["shapes"])) if (j+seed+3*i)%9 == 0]
+                    for j in range(len(spec["shapes"])):
                         put(objects+256*j+0x50, "B", j in veto)
-                    native.call(0x66cea0, wrapper, word, limit=200000)
+                    if moving and i%6:
+                        word = read(phantom+0x4c, "I")[0]
+                        t = (i+seed)%8
+                        pos = ((-1.6, 1.6, .05, -.13, 1, -.32, 0, 0)[t],
+                               (t%4-2)*.2, (.0, .8, -.3)[(i+seed)%3])
+                        put(ptr+48, "4f", *pos, 0)
+                        if i%3 == 1:
+                            basis = spec["shapes"][i%5][1][:9]
+                            put(ptr, "12f", *(v for k in range(3) for v in (*basis[3*k:3*k+3], 0)))
+                            native.call(0xb65e30, phantom, ptr, limit=300000)
+                        else:
+                            put(db+0x17a8, "2f", .05, .025)
+                            native.call(0xb9dda0, db+0x1700, ptr+48, limit=300000)
+                        motion.update(full=i%3 == 1, frame=read(phantom+0xf0, "3f4x3f4x3f4x3f"),
+                                      cached=read(phantom+0x50, "3I4x3I"))
+                    else:
+                        native.call(0x66cea0, wrapper, word, limit=200000)
+                        assert ["agents", -1] in changes
                     assert read(phantom+0x4c, "I")[0] == word
                     assert read(tls+0x968, "I")[0] == 0x55 and not read(world+0xf8, "I")[0]
-                    assert ["agents", -1] in changes
                     before, dirty = order(), read(phantom+0x1b0, "B")[0]
                     put(ptr+16, "4f", 0, 0, .75, 0)
                     native.call(0x10ca760, ptr, db+0x1000, 0, ptr+96, limit=200000)
@@ -246,4 +329,6 @@ def refresh(native):
                     hit = read(ptr+48, "f12x3f") if read(ptr+32, "B")[0] else None
                     rows.append(dict(word=word, mask=mask, veto=veto, removed=removed, changes=changes.copy(), before=before,
                                      dirty=dirty, after=order(), height=height, hit=hit, trace=trace.copy()))
+                    if motion:
+                        rows[-1]["motion"] = motion.copy()
             yield dict(scene=spec, bounds=bounds, grid=grid, volumes=volumes, rows=rows)

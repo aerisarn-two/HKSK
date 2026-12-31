@@ -102,6 +102,13 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
         return next;
     }
 
+    /// <summary>B6F9F0 for a single caching phantom in an unlocked world
+    /// of rigid candidates. Pass the new world bounds after each store.</summary>
+    public PhantomCrossings MovePhantom(SweepBounds bounds) =>
+        Phantom is FootPhantomContacts cache && CollisionFilter != null
+            ? cache.Move(bounds, ControllerFilter, CollisionFilter)
+            : throw new InvalidDataException("Expected a caching phantom and world collision filter.");
+
     /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise
     /// supply Get3D, or null for a missing handle. This lookup runs per ray.</summary>
     public static FootRayScene FromReference(FootRayScene? controller, Func<FootRayNode?>? get3D)

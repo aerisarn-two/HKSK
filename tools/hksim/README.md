@@ -1206,6 +1206,25 @@ bias on a 16-bit grid, so reinserting an object can change its keys.
 This fixture supplies the bounds; it does not cook shapes or apply
 world listeners to the raw crossing lists.
 
+For the attached motion path, use `SweepBounds.Box` for each oriented
+rigid box and `SweepBounds.Capsule` for the controller. A full phantom
+transform store uses half the world's collision tolerance. A position
+store from `B9DDA0` adds the sum of proxy `+AC` and `+A8` first.
+`SweepGrid.Encode` returns the six 31-bit keys cached at phantom `+50`
+and `+60`, independently of the sweep's motion grid.
+
+`FootRayScene.MovePhantom(bounds)` updates the attached sweep, cancels
+transient pairs, dispatches all removals, then filters additions before
+the listener. Removal can run even if an earlier filter or listener
+refused that candidate. Retain the same cache for subsequent casts.
+For raw batches, `AxisSweep<T>.CancelPairs` modifies both lists in
+place. Below 32 entries in either list, each removal cancels the first
+unordered match. With at least 32 in both, repeated additions count
+toward cancellation but only their first occurrence can survive.
+The comparison uses one phantom, rigid candidates and supplied listener
+decisions; it stops at agent callbacks rather than computing contact
+points for those agents.
+
 ### Publishing a proxy position to the actor
 
 [`ProxyMoveFinish.Publish`](../../src/HKSK/Simulation/ProxyMoveFinish.cs)
@@ -3260,6 +3279,7 @@ when `/tmp` is a RAM filesystem.
 | `B66850`, `B66BD0`, `B66A50`, `1096BD0` → `B66660` → `B66D70` | [Caching phantom](native_foot_cast.py): 3,200 operations, 59,790 ordered slots, 402 foot and 337 tilt casts, 12,916 local shape calls. Of 690 removals, 508 found a contact and 99 left another instance present. Supplied listeners, fixed capacity and a null collision-agent factory. |
 | `C07770`, `C10200`, `C08250`, `C09300`, `C0A2F0`, `C0CE00` | [Three-axis sweep](native_sweep.py): 24 worlds, 1,052 insertions and removals each, 384 queries and 1,104 moves in 384 batches. Exact 12,936 endpoint keys, 79,260 slot identities and 30,291 ordered pairs. 2,176 directed pairs appeared in both lists of the same batch. |
 | `66CEA0` → `104FB60` → `B57710`, `B5D5A0`, `B66C20` | [Attached filter refresh](native_sweep.py): 768 writes in 32 worlds, 16,488 pair decisions, 3,107 insert attempts (335 vetoes), 2,329 removals, 8,810 ordered agent updates. 96 out-of-range removals compacted sweep slots. 1,536 subsequent rays, 16,404 box calls, 666 foot hits. Supplied world access, listener and agent services. |
+| `C03D90`, `B65E30` / `B9DDA0` → `B65EB0`, `B6F9F0`, `C042B0`, `C04200` | [Moving phantom](native_sweep.py): 192 isolated cancellation lists (80 counted), then 256 transform and 384 position stores over 25 or 50 boxes. 7,283 raw additions and 7,308 removals became 4,692 and 4,717. 300 moves cancelled pairs, 10 used the counted path. Exact 3,840 cached keys, 1,536 rays and 5,631 shape calls. |
 | `54B280` → `675310`, `722110`, `1052030` | [Reference fallback](native_foot_cast.py): 720 probes, including 120 missing handles, 120 non-Actors and 360 missing process, middle or controller pointers. Matched 273 fallback world calls, filter groups, target selection and hit history. Handle resolution and scene object accessors supplied. |
 | `54A6E0`, `54A2A0`–`54AC90`, `54BF10`, `54C6F0` | [Foot registry](native_foot_cast.py): 599 operations on 72 character keys and two handles, 261 graph reads, 144 refreshes and 56,550 exact slot records. In 95 snapshots a later matching hit did not preserve Z. Heap, handles, graph getters and manager access supplied. |
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |

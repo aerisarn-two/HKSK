@@ -13,6 +13,10 @@ public sealed record FootPhantomWorld(AxisSweep<FootRayShape> Sweep, FootRayShap
     public Action<FootRayShape>? UpdateAgent { get; init; }
 }
 
+/// <summary>Raw and surviving pair counts for a single B6F9F0 move,
+/// before filtering the entries through the controller word.</summary>
+public readonly record struct PhantomCrossings(int RawAdded, int RawRemoved, int Added, int Removed);
+
 /// <summary>Persistent hkpCachingShapePhantom overlaps, in storage order.
 /// Use one FootRayShape instance per collidable. Both tilt and foot rays
 /// sort this same list on demand; membership queries never sort it.</summary>
@@ -79,6 +83,30 @@ public sealed class FootPhantomContacts : IReadOnlyList<FootRayShape>
         // B66C20 visits the remaining agents before any ray sorts the list.
         if (world.UpdateAgent is { } update)
             foreach (var entry in entries) update(entry.Shape!);
+    }
+
+    internal PhantomCrossings Move(SweepBounds bounds, uint word, SkyrimCollisionFilter filter)
+    {
+        var world = World ?? throw new InvalidDataException("Missing phantom world.");
+        List<SweepPair<FootRayShape>> added = [], removed = [];
+        world.Sweep.Move(world.Controller, bounds, added, removed);
+        int rawAdded = added.Count, rawRemoved = removed.Count;
+        AxisSweep<FootRayShape>.CancelPairs(added, removed);
+        // C042B0 notifies even for previously denied pairs. C04200 tests
+        // the current filter before calling the addition listener.
+        foreach (var pair in removed)
+        {
+            world.Removed?.Invoke(pair.Other);
+            Remove(pair.Other);
+        }
+        foreach (var pair in added)
+        {
+            var other = pair.Other;
+            world.InspectPair?.Invoke(other);
+            if (filter.Allows(word, other.Filter))
+                Add(new(world.Sweep.SortKey(other), other), world.Accept?.Invoke(other) ?? true);
+        }
+        return new(rawAdded, rawRemoved, added.Count, removed.Count);
     }
 
     /// <summary>B66660 clears the dirty flag even for zero or one entry.</summary>

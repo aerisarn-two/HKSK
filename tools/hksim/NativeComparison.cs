@@ -7718,7 +7718,9 @@ internal static class NativeComparison
         TiltRayCases(data.GetProperty("tiltRays"), Check);
         PhantomContactCases(data.GetProperty("phantomContacts"), Check);
         SweepCases(data.GetProperty("sweeps"), Check);
+        SweepPairCases(data.GetProperty("sweepPairs"), Check);
         PhantomRefreshCases(data.GetProperty("phantomRefresh"), Check);
+        PhantomRefreshCases(data.GetProperty("phantomMotion"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7747,7 +7749,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 699 : 677) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 703 : 681) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7933,17 +7935,31 @@ internal static class NativeComparison
         foreach (var row in cases.EnumerateArray())
         {
             List<(int, FootRay)> visits = [];
-            var input = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment)));
+            var spec = row.GetProperty("scene");
+            var input = RayScene(spec, (id, segment) => visits.Add((id, segment)));
             var bodies = input.Phantom!;
             var volumes = row.GetProperty("volumes");
             var sweep = NewSweep<FootRayShape>(row);
             FootRayShape controller = new(input.ControllerFilter, Matrix4x4.Identity, _ => throw new InvalidOperationException());
-            sweep.Add(controller, SweepBox(volumes[0]));
+            bool moving = spec.TryGetProperty("capsule", out var capsule);
+            float tolerance = moving ? spec.GetProperty("tolerance").GetSingle() * .5f : 0;
+            SweepBounds Capsule(Matrix4x4 frame, float extra) => SweepBounds.Capsule(frame, SweepVector(capsule, 1),
+                SweepVector(capsule, 4), capsule[0].GetSingle(), tolerance + extra);
+            SweepBounds Match(SweepBounds actual, JsonElement v)
+            {
+                var expected = SweepBox(v);
+                if (actual != expected) throw new InvalidDataException($"World bounds {index}: {actual} vs {expected}.");
+                check("B37190/B3B840 world bounds", actual.Max.Z, expected.Max.Z, 0);
+                return actual;
+            }
+            sweep.Add(controller, moving ? Match(Capsule(Matrix4x4.Identity, 0), volumes[0]) : SweepBox(volumes[0]));
             Dictionary<FootRayShape, int> ids = new(ReferenceEqualityComparer.Instance);
             for (int j = 0; j < bodies.Count; j++)
             {
                 ids.Add(bodies[j], j);
-                sweep.Add(bodies[j], SweepBox(volumes[j+1]));
+                var box = spec.GetProperty("shapes")[j][2];
+                sweep.Add(bodies[j], moving ? Match(SweepBounds.Box(new(bodies[j].Transform, SweepVector(box),
+                    box[3].GetSingle()), tolerance), volumes[j+1]) : SweepBox(volumes[j+1]));
             }
             int[] veto = [];
             List<(string, int)> changes = [];
@@ -7967,19 +7983,41 @@ internal static class NativeComparison
                 if (step.GetProperty("removed").Deserialize<int?>() is { } removed) sweep.Remove(bodies[removed]);
                 filter.ControllerMask = step.GetProperty("mask").GetUInt64();
                 veto = step.GetProperty("veto").Deserialize<int[]>()!;
-                scene = scene.Apply(new(step.GetProperty("word").GetUInt32(), true));
+                bool moved = step.TryGetProperty("motion", out var motion);
+                if (moved)
+                {
+                    var m = motion.GetProperty("frame").Deserialize<float[]>()!;
+                    Matrix4x4 frame = new(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, m[9], m[10], m[11], 1);
+                    var box = Match(Capsule(frame, motion.GetProperty("full").GetBoolean() ? 0 : .025f + .05f),
+                        motion.GetProperty("box"));
+                    var g = row.GetProperty("grid");
+                    SweepGrid grid = new(SweepVector(g[0]), SweepVector(g[1]), SweepVector(g[2]));
+                    int[] encoded = new int[6];
+                    grid.Encode(box, encoded);
+                    for (int k = 0; k < 6; k++)
+                        check("B6FDB0 cached bounds", encoded[k], motion.GetProperty("cached")[k].GetInt32(), 0);
+                    var crossings = scene.MovePhantom(box);
+                    var targetPairs = motion.TryGetProperty("raw", out var raw) ?
+                        new PhantomCrossings(raw[0].GetInt32(), raw[1].GetInt32(), motion.GetProperty("add").GetInt32(),
+                            motion.GetProperty("remove").GetInt32()) : default;
+                    if (crossings != targetPairs) throw new InvalidDataException($"World pairs {index}: {crossings} vs {targetPairs}.");
+                    check("B6F9F0 phantom crossings", crossings.Added, targetPairs.Added, 0);
+                }
+                else scene = scene.Apply(new(step.GetProperty("word").GetUInt32(), true));
                 var expected = step.GetProperty("changes").EnumerateArray()
                     .Where(e => e[0].GetString() != "agents").Select(e => (e[0].GetString()!, e[1].GetInt32()));
                 if (!changes.SequenceEqual(expected)) throw new InvalidDataException($"Phantom refresh order {index}.");
-                check("B57710 phantom refresh", changes.Count, step.GetProperty("changes").GetArrayLength()-1, 0);
+                check(moved ? "B6F9F0 phantom crossings" : "B57710 phantom refresh",
+                    changes.Count, step.GetProperty("changes").GetArrayLength()-(moved ? 0 : 1), 0);
                 void Order(string key)
                 {
                     if (!cache.Select(b => ids[b]).SequenceEqual(step.GetProperty(key).Deserialize<int[]>()!))
                         throw new InvalidDataException($"Phantom refresh {index} {key}.");
                 }
                 Order("before");
-                check("B57710 phantom refresh", cache.Dirty ? 1 : 0, step.GetProperty("dirty").GetInt32(), 0);
-                check("104FB60 refreshed rays", QuadrupedTilt.SampleHeight(new(0, 0, .75f), scene.LocalTiltFraction),
+                check(moved ? "B6F9F0 phantom crossings" : "B57710 phantom refresh",
+                    cache.Dirty ? 1 : 0, step.GetProperty("dirty").GetInt32(), 0);
+                check(moved ? "10CA760 tilt height" : "104FB60 refreshed rays", QuadrupedTilt.SampleHeight(new(0, 0, .75f), scene.LocalTiltFraction),
                     step.GetProperty("height").GetSingle(), 0);
                 var hit = caster.Cast(new(new(0, 0, 24), new(0, 0, -16), null));
                 float[]? v = step.GetProperty("hit").Deserialize<float[]>();
@@ -7988,6 +8026,21 @@ internal static class NativeComparison
                 Order("after");
                 VerifyCasts(visits, step.GetProperty("trace"), index++);
             }
+        }
+    }
+
+    private static void SweepPairCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var handles = Enumerable.Range(0, 128).Select(_ => new object()).ToArray();
+        List<SweepPair<object>> Pairs(JsonElement pairs) => pairs.EnumerateArray()
+            .Select(p => new SweepPair<object>(handles[p[0].GetInt32()], handles[p[1].GetInt32()])).ToList();
+        foreach (var row in cases.EnumerateArray())
+        {
+            var added = Pairs(row[0]);
+            var removed = Pairs(row[1]);
+            AxisSweep<object>.CancelPairs(added, removed);
+            check("C03D90 pair cancellation", added.SequenceEqual(Pairs(row[2])) ? 1 : 0, 1, 0);
+            check("C03D90 pair cancellation", removed.SequenceEqual(Pairs(row[3])) ? 1 : 0, 1, 0);
         }
     }
 
