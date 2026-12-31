@@ -1735,8 +1735,36 @@ independent controls and buffers. It supplies thread identity, storage,
 string interning, job synchronization and observing subscribers. It checks
 both generation routes against each other, including changing absolute
 frames, prediction reuse and different event-name tables. The API covers
-direct clip cuts, full poses and no embedded motion. It assumes no external
-channel writes, reentrant callbacks, deferred manager queue or scene IK.
+direct clip cuts, full poses and no embedded motion. Reentrant callbacks,
+deferred manager queues and scene IK are outside this comparison.
+
+#### Actor channels
+
+Keep one `ActorChannels` per registration. Supply the actual ordered channel
+names, initialized history and resolved scale. `Sample` reads the middle
+process `MovementCommand`, target speed and actor inputs, including resolved
+weapon data and actor values. `TimeDelta` uses the global timer and NPC
+multiplier, independently of the wrapper's predicted update delta.
+
+Pass `frame.Channels` to `GraphManager.StepWithChannels` **every frame**.
+`BCF570` copies the raw 32-bit words by name into each project's exposed
+variables. Missing names are skipped. The optional `afterChannels` callback
+runs once after all copies and before any wrapper schedules an update.
+The [fixture](native_channels.py) executes all twelve Actor vtable methods,
+the high-process action queue and two live wrappers with different name
+tables. The weapon actor values and temporary storage are supplied.
+
+* `Speed` is process speed divided by scale. Start/stop actions 97 and 98
+  use **unscaled** speed crossing 5. High-process `+46E` inhibits 98.
+* `TurnDelta` negates yaw rate and converts to degrees/s. Crossing a
+  magnitude of one degree/s queues 99/100 on entry and 101 on exit.
+* `Direction` is a fraction of a turn. Forward is outside `[.25,.75)`,
+  right is `(0,.5]`. Changes queue 102/103 before 104/105. Exact positive
+  and negative full turns both yield 1 rather than 0.
+* High-process `+46D` freezes those three values and their history. In
+  contrast, names in manager list `+28` still output live values but skip
+  history updates and actions. `ChannelFrame.Actions` contains ordered
+  integer queue entries, not delivered graph events.
 
 #### Scene bone writes
 
@@ -2583,6 +2611,7 @@ when `/tmp` is a RAM filesystem.
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
+| `BC0732`, `BC0743`, `6F3110`, `BCF570`, `BC07B1` | 480 manager frames, 708 updates, 5,760 channel samples, 570 queued actions and 24,960 graph words before/after the callback, all exact. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

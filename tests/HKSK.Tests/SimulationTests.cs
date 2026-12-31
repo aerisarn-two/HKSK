@@ -1291,6 +1291,23 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SuppressedChannelsWriteLiveValuesButKeepTheirThresholdHistory()
+    {
+        ActorChannels channels = new(2, registered: ["Speed", "TurnDelta"]);
+        ActorChannelInput input = new(new(default, 10, Vector3.UnitZ), 0, .03125f);
+        var first = channels.Sample(input, new HashSet<string> { "Speed" });
+        Assert.Equal(5, BitConverter.Int32BitsToSingle(first.Channels[0].Word));
+        Assert.Equal([99], first.Actions);
+        Assert.Equal(0, first.History.Speed);
+        var next = channels.Sample(input);
+        Assert.Equal([97], next.Actions);
+        var frozen = channels.Sample(input with { Freeze = true, Process = default });
+        Assert.Equal(next.Channels, frozen.Channels);
+        Assert.Empty(frozen.Actions);
+        Assert.Equal([98, 101], channels.Sample(input with { Process = default }).Actions);
+    }
+
+    [Fact]
     public void SyncedMovementSkipsTheRegistryAndSpeedSyncOnlySeedsTheMover()
     {
         var words = new HKSK.Engine.VariableSpace();

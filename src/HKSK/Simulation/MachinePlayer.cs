@@ -140,6 +140,7 @@ public sealed class MachinePlayer
     public MachineRuntime Runtime { get; }
     public string InitialGenerator { get; }
     internal int BoneCount => player.Rig.Count;
+    internal Variables GraphWords => variables;
     public PoseFrame Snapshot() => player.Snapshot().Publish(player.Rig);
 
     /// <summary>BE03D0 input for a single direct, unbound clip.</summary>

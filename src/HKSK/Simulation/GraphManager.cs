@@ -18,7 +18,7 @@ public sealed record ManagerFrame(MachineFrame?[] Updates, AnimationDelivery[] D
     GraphPublication[] Publications);
 
 /// <summary>BC0680 with independent direct-clip machines, full bone counts,
-/// no external callbacks and synchronous completion of all generation work.</summary>
+/// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
 {
     private readonly GraphBinding[] graphs;
@@ -34,10 +34,24 @@ public sealed class GraphManager
 
     /// <summary>A selected index outside the array collects no animation
     /// events. Transform publication still runs for every wrapper.</summary>
-    public ManagerFrame Step(int selected, params GraphInput[] inputs)
+    public ManagerFrame Step(int selected, params GraphInput[] inputs) =>
+        StepWithChannels(selected, [], null, inputs);
+
+    /// <summary>BCF570 copies matching raw words to each wrapper before
+    /// BC07B1 invokes the optional non-reentrant post-channel functor.</summary>
+    public ManagerFrame StepWithChannels(int selected, ReadOnlySpan<GraphChannel> channels,
+        Action? afterChannels, params GraphInput[] inputs)
     {
         if (inputs.Length != graphs.Length || inputs.Any(i => i.Frame.Delta != inputs[0].Frame.Delta))
             throw new ArgumentException("Supply one input per wrapper with a common frame delta.");
+        foreach (var binding in graphs)
+        {
+            var words = binding.Player.GraphWords;
+            foreach (var channel in channels)
+                if (words.IndexOf(channel.Name) >= 0)
+                    words.Space.Set(channel.Name, channel.Word);
+        }
+        afterChannels?.Invoke();
         var plans = new GraphCadence.Plan[graphs.Length];
         var updates = new MachineFrame?[graphs.Length];
         for (int i = 0; i < graphs.Length; i++)

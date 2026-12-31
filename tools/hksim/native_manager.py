@@ -111,7 +111,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
+    probe = None
     try:
+        if "channels" in config:
+            from native_channels import ChannelProbe
+            probe = ChannelProbe(native, scratch+0x38000, manager, wrappers, frame, config["channels"])
         for step in range(40):
             strings = []
             for seq in (passes, steps, events, updates, trace, sent, jobs_seen):
@@ -135,17 +139,24 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                     inputs.append(None)
             put(manager+0xb0, "I", selected)
             put(frame, "f", dt)
+            if probe:
+                probe.prepare(step)
             native.call(0xbc0680, manager, frame, limit=600000)
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2 and len(steps) == len(updates)
             assert jobs_seen == ([0xc41730, 0xacd1d0] if config["jobs"] else [0xacd1d0])*len(updates)
             assert all(get(QUEUE+d+20, "I")[0] == 0 for d in (0, shift))
+            if probe:
+                yield probe.snapshot(updates)
+                continue
             yield dict(selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
     finally:
+        if probe:
+            probe.close()
         for hook in hooks:
             u.hook_del(hook)
         for at, data in saved:

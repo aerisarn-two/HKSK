@@ -3863,7 +3863,8 @@ internal static class NativeComparison
         }
     }
 
-    private static MachinePlayer WrapperPlayer(bool cycle, float trigger, JsonElement? manager = null, int slot = 0)
+    private static MachinePlayer WrapperPlayer(bool cycle, float trigger, JsonElement? manager = null, int slot = 0,
+        Variables? variables = null)
     {
         var id = BoneTransform.Identity;
         Skeleton rig = new() { Name = "wrapper", Bones = [new Bone("root", -1, id)] };
@@ -3896,7 +3897,71 @@ internal static class NativeComparison
             return new(node.m_name, rig, new() { Duration = 1, TrackCount = 1, FrameCount = 2,
                 FrameDuration = 1, Transforms = [Key(i), Key(i+1)] }, cues: [new("1", time), new("6", .0625)]);
         }
-        return new(machine, Variables.Empty, Resolve, int.Parse);
+        return new(machine, variables ?? Variables.Empty, Resolve, int.Parse);
+    }
+
+    private static void ChannelCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        string[] names = ["Speed", "TargetSpeed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta",
+            "weaponSpeedMult", "leftWeaponSpeedMult", "iWantBlock", "bHeadTracking", "TimeDelta"];
+        string Name(JsonElement j) => names[j.GetInt32()];
+        int index = 0;
+        foreach (var test in cases.EnumerateArray())
+        {
+            var init = test.GetProperty("initial").Deserialize<float[]>()!;
+            ActorChannels channels = new(test.GetProperty("scale").GetSingle(), new(init[0], init[1], init[2]),
+                test.GetProperty("order").EnumerateArray().Select(Name));
+            var words = test.GetProperty("layouts").EnumerateArray().Select(layout => Variables.Of(
+                layout.EnumerateArray().Select(Name).Concat(Enumerable.Range(0, 13-layout.GetArrayLength())
+                    .Select(j => $"Unused{j}")).Select(name => (name, BitConverter.Int32BitsToSingle(-77))).ToArray())).ToArray();
+            GraphManager manager = new(words.Select((v, i) => new GraphBinding(
+                WrapperPlayer(false, .35f, slot: i, variables: v), [])).ToArray());
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                bool Flag(string field) => row.GetProperty(field).GetBoolean();
+                float[] Read(string field) => row.GetProperty(field).Deserialize<float[]>()!;
+                ChannelWeapon? Hand(int i)
+                {
+                    var h = row.GetProperty("hands")[i];
+                    return h[0].GetByte() == 0 ? null : new(h[0].GetByte(), h[1].GetSingle(), h[2].GetSingle());
+                }
+                var p = Read("process");
+                var time = Read("time");
+                ActorChannelInput input = new(new(new(p), p[6], new(p[3], p[4], p[5])), p[7], time[0],
+                    time[2]/time[1], row.GetProperty("block").GetInt32() != 0, Flag("head"), Hand(0), Hand(1),
+                    Flag("frozen"), Flag("inhibit"));
+                var f = channels.Sample(input, row.GetProperty("blocked").EnumerateArray().Select(Name).ToHashSet());
+                void Match(string group, JsonElement expected, IEnumerable<int> values)
+                {
+                    var actual = values.ToArray();
+                    if (!actual.SequenceEqual(expected.Deserialize<int[]>()!))
+                        throw new InvalidDataException($"{index} {group}: [{string.Join(", ", actual)}] vs {expected}.");
+                    for (int j = 0; j < actual.Length; j++) check(group, actual[j], expected[j].GetInt32(), 0);
+                }
+                Match("BC0743 channel words", row.GetProperty("values"), f.Channels.Select(c => c.Word));
+                Match("6F3110 channel actions", row.GetProperty("actions"), f.Actions);
+                var history = Read("history");
+                if (f.History != new ChannelHistory(history[0], history[1], history[2]))
+                    throw new InvalidDataException($"Channel history {index}: {f.History}.");
+                void Snapshot(string field)
+                {
+                    for (int i = 0; i < words.Length; i++)
+                        Match("BCF570 " + field, row.GetProperty(field)[i], Enumerable.Range(0, 13).Select(words[i].Word));
+                }
+                int callbacks = 0;
+                var result = manager.StepWithChannels(0, f.Channels, () =>
+                {
+                    callbacks++;
+                    Snapshot("before");
+                    if (Flag("override")) words[1].Space.Set(words[1].NameOf(0), -33);
+                }, new(new(.03125f, new Vector3(900, 0, 0), 80)), new(new(.03125f, Vector3.Zero, 80)));
+                if (callbacks != 1 || !result.Publications.Where(p => p.Update.HasValue)
+                    .Select(p => p.Update!.Value).SequenceEqual(Read("updates")))
+                    throw new InvalidDataException($"Channel scheduling {index}.");
+                Snapshot("after");
+                index++;
+            }
+        }
     }
 
     private static GraphInput ManagerInput(JsonElement row, int i)
@@ -5939,6 +6004,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("published"), Check);
         SyncedCases(data.GetProperty("managedActors"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
+        ChannelCases(data.GetProperty("channels"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
@@ -6315,7 +6381,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 626 : 604) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 630 : 608) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

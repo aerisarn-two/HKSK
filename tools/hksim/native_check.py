@@ -66,6 +66,7 @@ class Native:
                                             ("Actor", 0x191bec0, 2, 0x6b60b0),
                                             ("Actor", 0x191bec0, 16, 0x6b6280),
                                             ("Actor", 0x191bec0, 18, 0x6b61c0),
+                                            ("Actor", 0x191c018, 6, 0x6b5500),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
@@ -95,6 +96,12 @@ class Native:
                                             ("bhkBipedOrientationController", 0x1a8ab30, 7, 0x10a09b0),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
             if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
+                raise ValueError(tag)
+        from native_channels import CHANNELS
+        for i, (_, kind, function) in enumerate(CHANNELS):
+            tag = f"?$BSTAnimationGraphDataChannel@VActor@@{kind}Channel@@"
+            table = base+0x191c240+32*i
+            if table not in pe.rtti_vftables(tag) or pe.qword(table+8) != base+function:
                 raise ValueError(tag)
         for table, tag, generate, sync in (
             (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
@@ -436,6 +443,13 @@ class Native:
                            (0xbcb5ac, 0xacd1d0), (0xbcb5db, 0xbcc7e0),
                            (0xbccf2f, 0xaf0470), (0xbccf52, 0xacd4b0),
                            (0xbc0797, 0xbcf570), (0xbc0805, 0xbcedb0), (0xbc088f, 0xbcf360),
+                           (0xbc0732, 0xbc21e0), (0xbcf5ef, 0xce25f0), (0x6c08b3, 0x7c6a10),
+                           (0x6c0903, 0x7c6b50), (0x6c07c3, 0x7c6b70), (0x6c0863, 0x7c6ba0),
+                           (0x6c0723, 0x7c6d60), (0x6c09a3, 0x7c6be0), (0x6c0813, 0x7c6d20),
+                           (0x6c09f3, 0x7c6f30), (0x6c0773, 0x7c6f80), (0x6c06e3, 0x7c6fd0),
+                           (0x6c0a43, 0x7c6ff0), (0x6c0953, 0x7c7010), (0x7c7038, 0x8083d0),
+                           (0x7c6acc, 0x6f3110), (0x7c6caf, 0x6f3110), (0x7c6e96, 0x6f3110),
+                           (0x7c6ebb, 0x6f3110), (0x7c6f59, 0x41ef20), (0x7c6fa9, 0x41ef20),
                            (0xbc0999, 0xbcf480), (0xbccf40, 0xafdba0), (0xbcf3dc, 0x2fa4b0),
                            (0xbcb53a, 0xc41730), (0xbcb566, 0xbf9330), (0xbcb582, 0xad1920),
                            (0xbcb612, 0xbdfa20), (0xbcf541, 0xbdfa20),
@@ -490,7 +504,12 @@ class Native:
                        (0x7ae000, 0x7af000), (0x78c000, 0x78e000), (0x20b6000, 0x20b7000),
                        (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
                        (0x17e000, 0x17f000),
-                       (0x721000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x720000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0xbc2000, 0xbc3000), (0x7c6000, 0x7c8000), (0x6af000, 0x6b0000),
+                       (0x6b5000, 0x6b6000), (0x6f3000, 0x6f4000), (0x6ca000, 0x6cb000),
+                       (0x41e000, 0x41f000), (0x808000, 0x809000), (0x1937000, 0x1938000),
+                       (0x1824000, 0x1825000), (0x182d000, 0x182e000), (0x20cc000, 0x20cd000),
+                       (0x20a7000, 0x20a8000),
                        (0x6b6000, 0x6b7000), (0xbd2000, 0xbd4000),
                        (0x689000, 0x68a000), (0x553000, 0x554000), (0x555000, 0x556000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
@@ -823,6 +842,8 @@ def collect(native, args, output):
     result["managers"] = list(managers(native))
     result["managedActors"] = list(synced(native, managed=True))
     result["selection"] = list(synced(native, selection=True))
+    from native_channels import channels
+    result["channels"] = list(channels(native))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))
