@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -556,26 +557,24 @@ def vectors(native):
                 movement=native.movement.vectors(), **track_vectors(native))
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("exe", type=Path)
-    parser.add_argument("dll", type=Path)
-    parser.add_argument("--bank", type=Path, help="Also compare every key and an interior sample per interval")
-    parser.add_argument("--legs", type=Path, help="Leg probe definitions for additional --bank IK comparisons")
-    parser.add_argument("--stock", type=Path, help="Check embedded vs cached motion in Skyrim - Animations.bsa")
-    args = parser.parse_args()
-    if args.legs and not args.bank:
-        parser.error("--legs requires --bank")
-    if not __debug__:
-        raise RuntimeError("Run without -O: fixture invariants must be checked")
-    native = Native(args.exe)
+def write_groups(stream, result, keep=()):
+    """Release completed groups; only keep lists that later probes extend."""
+    for key in list(result):
+        if key in keep:
+            continue
+        stream.write(b"," if stream.tell() else b"{")
+        stream.write(json.dumps(key).encode() + b":")
+        stream.write(json.dumps(result.pop(key), allow_nan=False, separators=(",", ":")).encode())
+
+
+def collect(native, args, output):
     result = vectors(native)
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:
         from native_stock import stock
         import native_spline
-        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+        with tempfile.TemporaryFile(dir=args.scratch) as stream:
             # Keep temporary matcher allocations and Win64 TLS isolated from the cache packer.
             from native_machine import allocator
             from native_expression import guards
@@ -610,11 +609,12 @@ if __name__ == "__main__":
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)
-        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+        with tempfile.TemporaryFile(dir=args.scratch) as stream:
             for case in native_foot.targets(native, cases):
                 stream.write(json.dumps(case, allow_nan=False).encode()+b"\n")
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-foot-bank"], check=True, stdin=stream)
+    write_groups(output, result, ("clocks", "reentries", "clips"))
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions
@@ -639,6 +639,7 @@ if __name__ == "__main__":
     result["sparsePoses"].extend(native_sparse.differences(native))
     result["overlayEffects"] = list(native_sparse.temporal(native))
     result["clips"].extend(native_sparse.interleaved(native))
+    write_groups(output, result, ("graphs",))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
@@ -653,6 +654,7 @@ if __name__ == "__main__":
     result["machineSignals"] = list(signals(native, args.stock))
     from native_edges import vectors as edges
     result["machineEdges"] = list(edges(native, args.stock))
+    write_groups(output, result, ("graphs", "machineTrees"))
     from native_speed import vectors as speeds
     result["speed"] = speeds(native, args.stock)
     from native_damping import vectors as damping, vector_graphs
@@ -669,6 +671,7 @@ if __name__ == "__main__":
     result["mappings"].extend(sparse_candidates(native))
     from native_recovery import vectors as recoveries
     result["recoveries"] = list(recoveries(native))
+    write_groups(output, result, ("graphs", "machineTrees"))
     from native_ragdoll import vectors as drives, transitions as drive_transitions, blenders as drive_blenders
     result["drives"] = list(drives(native, args.stock))
     result["driveTransitions"] = list(drive_transitions(native))
@@ -686,6 +689,7 @@ if __name__ == "__main__":
     from native_nested import vectors as nested
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
+    write_groups(output, result, ("graphs", "machineTrees"))
     from native_blender import vectors as blenders, overlay_vectors
     result["blenders"] = list(blenders(native))
     result["blenders"].extend(overlay_vectors(native))
@@ -707,10 +711,33 @@ if __name__ == "__main__":
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))
     result["selectorTrees"] = list(native_selectors.trees(native))
     result["selectorMachines"] = list(native_selectors.machines(native))
-    subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True,
-                   input=json.dumps(result, allow_nan=False), text=True)
+    write_groups(output, result)
+    output.write(b"}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("dll", type=Path)
+    parser.add_argument("--bank", type=Path, help="Also compare every key and an interior sample per interval")
+    parser.add_argument("--legs", type=Path, help="Leg probe definitions for additional --bank IK comparisons")
+    parser.add_argument("--stock", type=Path, help="Check embedded vs cached motion in Skyrim - Animations.bsa")
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    parser.add_argument("--scratch", type=Path, default=cache / "hksim",
+                        help="Directory for auto-removed comparison streams (default: %(default)s)")
+    args = parser.parse_args()
+    if args.legs and not args.bank:
+        parser.error("--legs requires --bank")
+    if not __debug__:
+        raise RuntimeError("Run without -O: fixture invariants must be checked")
+    args.scratch.mkdir(parents=True, exist_ok=True)
+    native = Native(args.exe)
+    with tempfile.TemporaryFile(dir=args.scratch) as stream:
+        collect(native, args, stream)
+        stream.seek(0)
+        subprocess.run(["dotnet", str(args.dll), "--verify-native"], check=True, stdin=stream)
     if args.bank:
-        with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
+        with tempfile.TemporaryFile(dir=args.scratch) as stream:
             bank_samples(native, args.bank, stream)
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-bank", str(args.bank)], check=True, stdin=stream)

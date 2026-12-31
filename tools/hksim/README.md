@@ -1116,6 +1116,12 @@ selected x64 instructions in an emulator with synthetic inputs. It supplies
 scratch storage, TLS, memory helpers and host math imports. Archive checks
 also require Python `lz4`. No game code is shipped.
 
+The verifier writes completed groups to a temporary stream and releases
+them before running later probes. Streams are removed on close. They use
+`$XDG_CACHE_HOME/hksim` (normally `~/.cache/hksim`); pass `--scratch
+/path/on/disk` to choose another location. Use a disk-backed directory
+when `/tmp` is a RAM filesystem.
+
 | AE ID / RVA | Evidence |
 |---|---|
 | 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
