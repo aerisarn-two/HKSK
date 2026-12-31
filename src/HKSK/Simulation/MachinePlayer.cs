@@ -304,7 +304,7 @@ public sealed class MachinePlayer
 
     private void EnqueueNotifications()
     {
-        while (Runtime.TryDequeue(out int id)) events.Enqueue(id);
+        while (Runtime.TryDequeue(out int id)) queue.Enqueue(id);
     }
 
     private void Apply(hkbStateMachineTransitionInfo? edge)

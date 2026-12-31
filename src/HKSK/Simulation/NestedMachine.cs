@@ -84,7 +84,7 @@ internal sealed class NestedMachine
     private void Drain(bool suppressed)
     {
         while (Runtime.TryDequeue(out int id))
-            if (!suppressed) Events.Enqueue(id);
+            if (!suppressed) Events.Queue.Enqueue(id);
     }
 
     public ChildDispatch Dispatch(int id)
@@ -159,7 +159,7 @@ internal sealed class NestedMachine
     {
         Player.DeactivateAll();
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
-        Runtime.Exit(Events.Enqueue);
+        Runtime.Exit(Events.Queue);
         Runtime.Publish(ModifierPass.Deactivate);
         lifetimes.Add(new(machine.m_name, false, null));
     }

@@ -327,8 +327,10 @@ are replay IDs, not an assertion about the game's symbol allocation order.
 `AE7110` enumerates the linked graph, `ACC490` its root. `AF11EA` changes
 the owning graph, stored at active record `+60` by `AF15BA`. `ACFD34` reads
 its event map (`+B8`), looking up `globalId + 1` at `ACFD55`. A miss skips
-only that record. During a fade, cascading exit notifications use the
-initiating graph's map; on a cut the retiring child uses its own. For
+only that record. A cascading exit during a fade and retirement on a cut
+both use the exiting machine's map (`AF41C9`). The `ACE720` fixture must
+identify `hkbBehaviorGraph` as well as `hkbStateMachine`: otherwise the
+child descriptor incorrectly inherits the parent's graph. For
 REAL input copies `AFF525` reads both variable maps (`+C8`): `B1ECD2`
 maps local to shared, then `B1ED14` maps the symbol to the root word.
 Reference and graph nodes each add an aliased clock traversal before

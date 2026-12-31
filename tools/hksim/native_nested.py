@@ -42,6 +42,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
     assert count == 2 + (deep or siblings) and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
+    if ptr(graph + 0xb8):
+        # A missing hkbBehaviorGraph class lookup silently assigns the
+        # parent's event map to the child during cascading exits.
+        assert ptr(descriptors + 48 + 8) == 0x941010
     by_state = ptr(ptr(descriptors + 0x20))
     assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 2 if siblings else -1, -1)
     if deep or siblings:
@@ -402,8 +406,8 @@ def linked_entries(native):
 
 
 def linked_vectors(native):
-    """Nonidentity, partial and colliding event namespaces. 63 on a cascading
-    exit belongs to the initiating graph; on ordinary retirement it maps to 43."""
+    """Nonidentity, partial and colliding event namespaces. Child exit 63
+    maps to 43 on both cascading exit and ordinary retirement."""
     native.u.mem_map(0x940000, 0xb000)
     try:
         yield from linked_entries(native)
