@@ -209,7 +209,8 @@ public class SyntheticProjectTests
         var exchange = new AnimationExchange();
         string fbx = Path.Combine(fixture.Folder, "run.fbx");
 
-        Assert.True(exchange.Export(project, run, fbx).Succeeded);
+        var export = exchange.Export(project, run, fbx);
+        Assert.True(export.Succeeded, export.Problem);
         Assert.True(exchange.Import(project, fbx, new ImportOptions { StoredName = run.StoredName }).Succeeded);
 
         // Still at the origin, and the cache still records the travel once.
@@ -239,7 +240,8 @@ public class SyntheticProjectTests
 
         var exchange = new AnimationExchange();
         string fbx = Path.Combine(fixture.Folder, "run.fbx");
-        Assert.True(exchange.Export(project, run, fbx).Succeeded);
+        var export = exchange.Export(project, run, fbx);
+        Assert.True(export.Succeeded, export.Problem);
 
         LeanMeshIO.FbxDocument document;
         using (FileStream stream = File.OpenRead(fbx)) document = LeanMeshIO.FbxDocument.Load(stream);
