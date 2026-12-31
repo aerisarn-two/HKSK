@@ -25,7 +25,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
     put(tls+0x58, "Q", tls+0x100)
     put(tls+0x100, "Q", tls+0x200)
     u.mem_write(stub, b"\xc3")
-    tracks = Tracks(native, [IDENTITY])
+    bones = manager.get("bones", 1) if manager else 1
+    assert 1 <= bones <= 4
+    tracks = Tracks(native, [IDENTITY]*bones)
     passes, steps, events, discarded, updates = [], [], [], [], []
 
     def get(at, fmt):
@@ -46,7 +48,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
             discarded.extend(get(QUEUE+64+24*((head+i) % 128), "i")[0] for i in range(count))
         else:
             if r == 0xbd72c0:
-                tracks.output(temp, [IDENTITY]*3)
+                tracks.output(temp, [IDENTITY]*(2+bones))
                 put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, 0)
             elif r == 0xbda400:
                 events.append(get(u.reg_read(x.UC_X86_REG_RDX), "12f"))
@@ -69,10 +71,12 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
         put(setup+0x20, "Q", skeleton)
         put(setup+0x40, "Q", arena+0xb00)
         put(arena+0xba8, "f", 1)
-        put(skeleton+0x30, "I", 1)
+        put(skeleton+0x30, "I", bones)
         put(skeleton+0x38, "Q", CHARACTER+0x200)
+        for j in range(bones):
+            put(CHARACTER+0x200+48*j, "12f", *IDENTITY)
         put(wrapper+0x148, "QQ", world, pose)
-        put(wrapper+0x160, "Q8xI", arena+0x8000, 1)
+        put(wrapper+0x160, "Q8xI", arena+0x8000, bones)
         put(wrapper+0x218, "Q", node)
         put(wrapper+0x220, "QQ", first, second)
         put(node+0x78, "f", 1)
@@ -83,13 +87,15 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None):
         put(world, "12f", *IDENTITY)
         put(wrapper+0x208, "Q", graph)
         for i in range(4):
-            data = arena+0x4000+0x100*i
-            put(0x13e100+128*i+0x20, "QII", data+128, 1, 1)
-            put(0x13e500+128*i+0x38, "QII", data, 2, 2)
-            for j in range(2):
-                put(data+48*j, "12f", *transform(i+j, 0))
+            data = arena+0x3600+0x200*i
+            put(0x13e100+128*i+0x20, "QII", data+384, bones, bones)
+            put(data+384, f"{bones}h", *range(bones))
+            put(0x13e500+128*i+0x18, "I", bones)
+            put(0x13e500+128*i+0x38, "QII", data, 2*bones, 2*bones)
+            for j in range(2*bones):
+                put(data+48*j, "12f", *transform(i+j//bones+5*(j % bones), 0))
         for out in (first, second):
-            tracks.output(out, [IDENTITY]*3)
+            tracks.output(out, [IDENTITY]*(2+bones))
         native.call(0xbcd150, wrapper)
         if manager:
             from native_manager import run

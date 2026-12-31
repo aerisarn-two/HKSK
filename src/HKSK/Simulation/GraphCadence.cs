@@ -24,6 +24,9 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     /// <summary>Current buffer tracks before interpolation. Reused frames
     /// keep these even when their published world and motion change.</summary>
     public (BoneTransform World, BoneTransform Extracted) BufferedRoot { get; init; }
+    /// <summary>Track 2 before interpolation. Its length is the request on
+    /// the last generation, not necessarily this publication's request.</summary>
+    public ReadOnlyMemory<BoneTransform> BufferedLocals { get; init; }
 }
 
 /// <summary>BCEDB0 followed by BCF480 with synchronous generation, dense
@@ -111,7 +114,8 @@ public sealed class GraphCadence
         offsets = times;
         weights = result.Weights;
         character = result.World.Character;
-        return new(update, count, buffer, times, result) { BufferedRoot = (next.World, next.Extracted) };
+        return new(update, count, buffer, times, result)
+            { BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local };
     }
 
     // BCC2C0 uses XY only. Each matching threshold takes the larger

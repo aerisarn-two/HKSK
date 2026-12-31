@@ -955,6 +955,7 @@ def collect(native, args, output):
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
     result["zeroManager"] = list(embedded(native, zero=True))
+    result["partialManager"] = list(embedded(native, partial=True))
     from native_movt import movement_types
     result["movementTypes"] = list(movement_types(native))
     result["taggedTypes"] = list(movement_types(native, tagged=True))

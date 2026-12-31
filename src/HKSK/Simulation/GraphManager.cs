@@ -7,6 +7,8 @@ public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> Ev
 {
     /// <summary>Project +E8 table indexed by the live iState word.</summary>
     public IReadOnlyList<string?> MovementNames { get; init; } = [];
+    /// <summary>Wrapper +190 distance levels, in native table order.</summary>
+    public IReadOnlyList<BoneLod> BoneLevels { get; init; } = [];
 }
 
 /// <summary>Character overrides the absolute frame before update and publication.
@@ -32,7 +34,7 @@ public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
 /// <summary>2FDEB0 consumes the one-shot actor flag even on a skipped graph call.</summary>
 public readonly record struct NpcGraphUpdate(ActorUpdate Prepared, ActorGraphFrame? Frame);
 
-/// <summary>BC0680 with independent direct-clip machines, full or root-track-only outputs,
+/// <summary>BC0680 with independent direct-clip machines, dense local prefixes,
 /// and synchronous completion of all generation work.</summary>
 public sealed class GraphManager
 {
@@ -45,7 +47,7 @@ public sealed class GraphManager
         if (graphs.Length == 0 || graphs.Select(g => g.Player).Distinct().Count() != graphs.Length)
             throw new ArgumentException("Expected independent active graph players.");
         this.graphs = graphs.ToArray();
-        cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount)).ToArray();
+        cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
     }
 
     /// <summary>BC0B20, fresh registry. Offer the twelve standard channels
@@ -161,8 +163,6 @@ public sealed class GraphManager
         {
             var player = graphs[i].Player;
             plans[i] = cadence[i].Schedule(inputs[i].Frame, player.DirectHorizon.Deadline());
-            if (plans[i].Count != 0 && plans[i].Count != player.BoneCount)
-                throw new NotSupportedException("Partial positive manager bone counts are not verified.");
         }
         List<MovementTypeVisit> visits = [];
         for (int i = 0; i < graphs.Length; i++)
@@ -192,8 +192,10 @@ public sealed class GraphManager
                 // frame. ACDE1C normalizes track 0 only, not track 1.
                 var delta = update.Pose.Extracted ?? throw new InvalidDataException("Missing clip delta.");
                 var world = GeneratorBlend.Compose(character, delta);
+                // Only the requested dense prefix enters the prediction
+                // buffer. Do not truncate the machine's diagnostic pose.
                 generated = new(world with { Rotation = MotionClip.Unit(world.Rotation) }, delta,
-                    plans[i].Count == 0 ? [] : update.Pose.Local);
+                    update.Pose.Local[..plans[i].Count]);
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character);
         }

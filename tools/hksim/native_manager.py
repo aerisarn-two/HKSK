@@ -64,6 +64,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
         put(jobs+320+24, "QQ", stub, stub)
     put(frame+0x2d, "B", config["jobs"])
     for i, w in enumerate(wrappers):
+        if "bones" in config:
+            put(w+0x190, "Q8xI", w+0x4900, 2)
+            put(w+0x4900, "fHBxfHBx", 300**2, 3, 1, 675**2, 2, 0)
         if "references" in config:
             for j, samples in enumerate(config["references"][i]):
                 ref = w+0x4400+256*j
@@ -176,6 +179,15 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 extra["distance"] = (step+config["mask"]) % 7 in (3, 4, 5)
                 put(frame+40, "H", 0)
                 put(frame+44, "B", extra["distance"])
+            if "bones" in config:
+                extra["limit"] = (step+config["mask"]) % 5
+                extra["distance"] = step % 9 in (3, 4, 5)
+                extra["force"] = step in (11, 23, 36) and config["carry"]
+                extra["eye"] = (900, 675, 300, 450, 675.125)[step//3 % 5]
+                put(wrappers[0]+0x6a0, "f", extra["eye"])
+                put(frame+40, "H", extra["limit"])
+                put(frame+42, "B", extra["force"])
+                put(frame+44, "B", extra["distance"])
             if notify:
                 # Direct ACC300 dispatch also intersects the AF2940 hook.
                 passes.append([])
@@ -216,7 +228,13 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                 continue
             if "references" in config:
                 extra["roots"] = [[get(get(w+0x220)[0]+80+48*j, "12f") for j in range(2)] for w in wrappers]
-            if config.get("zero") or config.get("prepared"):
+            if "bones" in config:
+                extra["requested"] = requested.copy()
+                extra["locals"] = [[get(w+0xa00+48*j, "12f") for j in range(config["bones"])] for w in wrappers]
+                extra["bufferCounts"] = [get(get(w+0x220)[0]+0x42, "H")[0] for w in wrappers]
+                extra["bufferLocals"] = [[get(get(w+0x220)[0]+176+48*j, "12f") for j in range(count)]
+                                         for w, count in zip(wrappers, extra["bufferCounts"])]
+            if config.get("zero") or config.get("prepared") or "bones" in config:
                 extra["counts"] = [get(w+0x240, "H")[0] for w in wrappers]
             yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
@@ -259,13 +277,15 @@ def references(k):
     return [[samples(i, j) for j in range(4)] for i in range(2)]
 
 
-def embedded(native, zero=False):
+def embedded(native, zero=False, partial=False):
     for k in range(16):
         config = dict(payloads=None, first=k % 3, mask=k % 4, limits=[100, 100],
                       shared=False, mute=False, loop=bool(k & 1), carry=bool(k & 2),
                       references=references(k))
         if zero:
             config["zero"] = True
+        if partial:
+            config["bones"] = 4
         rows = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=False)))
         assert rows == list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
         yield dict(**config, rows=rows)
