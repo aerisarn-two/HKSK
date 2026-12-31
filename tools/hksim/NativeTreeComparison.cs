@@ -50,6 +50,7 @@ internal static class NativeTreeComparison
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
+            var masters = test.TryGetProperty("masters", out var masterIds) ? masterIds.Deserialize<short[]>() : null;
             var world = test.GetProperty("world").Deserialize<float[][]>()!;
             bool overlays = test.TryGetProperty("assets", out var assets) && assets.GetArrayLength() > 0;
             var skeleton = overlays ? NativeComparison.OverlayRig() : rig;
@@ -110,7 +111,7 @@ internal static class NativeTreeComparison
                     };
                 return new hkbBlenderGenerator
                 {
-                    m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = -1,
+                    m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = masters?[i] ?? -1,
                     m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
                     m_variableBindingSet = Bind(i, "blendParameter"),
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild

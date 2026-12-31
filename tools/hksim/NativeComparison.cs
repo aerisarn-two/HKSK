@@ -1614,6 +1614,65 @@ internal static class NativeComparison
         return new(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
     }
 
+    private static int Staff(JsonElement data)
+    {
+        var files = data[1].EnumerateArray().Select(raw =>
+            HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
+        var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == 99));
+        var graph = files[1].First<hkbBehaviorGraph>()!;
+        var tags = files[1].First<hkbBehaviorGraphStringData>()!.m_eventNames;
+        var root = files[1].All<hkbBlenderGenerator>().Single(b => b.m_name == "MagicAndStaffLeftHandChangeForceEquip");
+        var variables = Variables.Of(graph);
+        string[] names = ["Stf_Equip", "MRh_and_Stf_ForceEquipClip", "MRh_Idle"];
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            var binding = files[2 + Array.IndexOf(names, g.m_name)].All<hkaAnimationBinding>().Single();
+            var animation = binding.m_animation!;
+            var annotations = animation.m_annotationTracks.SelectMany(t => t.m_annotations)
+                .Select(a => (a.m_time, tags.IndexOf(a.m_text)));
+            List<SyncPoint> markers = [];
+            List<Cue> cues = [];
+            foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, animation.m_duration, annotations))
+            {
+                uint flags = graph.m_data!.m_eventInfos[t.EventId].m_flags;
+                if ((flags & 2) != 0) markers.Add(new(tags[t.EventId], syncTime));
+                if ((flags & 1) == 0) cues.Add(new(t.EventId.ToString(), t.Time, t.Acyclic));
+            }
+            return MotionClip.FromSpline(g.m_name, rig, binding, g.m_mode == 1, g.m_startTime, g.m_playbackSpeed,
+                markers, cues, enforcedDuration: g.m_enforcedDuration);
+        }
+        BlenderPlayer? player = null;
+        int step = 0, clocks = 0, events = 0;
+        foreach (var row in data[2].EnumerateArray())
+        {
+            variables.Set("fMagicForceEquipBlendValue", row[0].GetSingle());
+            player ??= BlenderPlayer.FromGenerator(root, variables, Resolve);
+            var frame = step == 0 ? player.Current : player.Step(1f/30);
+            if (frame.Frequency != row[2][0].GetSingle() || frame.SyncTime != row[2][1].GetSingle() ||
+                frame.Pose.Clocks.Length != row[1].GetArrayLength() ||
+                !frame.Pose.Crossings.Select(c => int.Parse(c.Event)).SequenceEqual(row[3].Deserialize<int[]>()!))
+                throw new InvalidDataException($"Staff membership, master clock or events at step {step}.");
+            for (int j = 0; j < frame.Pose.Clocks.Length; j++)
+            {
+                var c = frame.Pose.Clocks[j];
+                var expected = row[1][j];
+                if (c.Clip != names[expected[0].GetInt32()] || c.Local != expected[1].GetSingle() ||
+                    frame.Elapsed[j] != expected[2].GetSingle())
+                    throw new InvalidDataException($"Staff clock {step}/{j}: {c} vs {expected}");
+                clocks++;
+            }
+            events += frame.Pose.Crossings.Count;
+            var local = frame.Pose.Publish(rig).Local;
+            var raw = row[4].GetBytesFromBase64();
+            for (int i = 0; i < rig.Count; i++)
+                if (local[i] != Local(raw, i))
+                    throw new InvalidDataException($"Staff {step}/{i}: {local[i]} vs {Local(raw, i)}");
+            step++;
+        }
+        if ((step, clocks, events) != (91, 218, 12)) throw new InvalidDataException("Incomplete staff schedule.");
+        return step * rig.Count;
+    }
+
     private static int SparseClips(JsonElement data)
     {
         var files = data[1].EnumerateArray().Select(raw =>
@@ -1906,11 +1965,16 @@ internal static class NativeComparison
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
         int wolf = 0, rejected = 0, filled = 0, published = 0;
-        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0;
+        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0, staff = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "staff")
+            {
+                staff += Staff(row);
+                continue;
+            }
             if (row[0].GetString() == "sparse")
             {
                 sparse += SparseClips(row);
@@ -1997,7 +2061,8 @@ internal static class NativeComparison
         Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
         Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
-        return (mirrors, bindings, reflected, sparse) == (50, 240, 56425, 6708) &&
+        Console.WriteLine($"ACDD80 staff master: {staff} exact published local transforms.");
+        return (mirrors, bindings, reflected, sparse, staff) == (50, 240, 56425, 6708, 9009) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }

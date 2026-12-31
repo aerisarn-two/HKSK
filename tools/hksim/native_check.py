@@ -177,7 +177,7 @@ class Native:
                            (0xb0194a, 0xb027f0), (0xb02822, 0xb028e0), (0xb02997, 0xb02d20),
                            (0xb02867, 0xb236f0), (0xb1b90f, 0xb002f0),
                            (0xb01a8a, 0xb027f0), (0xb0209f, 0xb236f0), (0xb021d0, 0xadc520),
-                           (0xb021e5, 0xadc8d0), (0xb02206, 0xacdfe0),
+                           (0xb021e5, 0xadc8d0), (0xb02206, 0xacdfe0), (0xb02371, 0xaa5f70),
                            (0xace12f, 0xadc520), (0xace143, 0xadc8d0),
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
@@ -661,9 +661,10 @@ if __name__ == "__main__":
     from native_blender import vectors as blenders, overlay_vectors
     result["blenders"] = list(blenders(native))
     result["blenders"].extend(overlay_vectors(native))
-    from native_tree import vectors as trees, overlay_vectors as tree_overlays
+    from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors
     result["trees"] = list(trees(native))
     result["trees"].extend(tree_overlays(native))
+    result["trees"].extend(master_vectors(native))
     import native_selectors
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))

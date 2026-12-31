@@ -1,0 +1,128 @@
+"""Saved 0_master staff equip subtree: explicit master above an independent group."""
+import base64
+import json
+import struct
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_annotations import annotations, array, event_ids, install
+from native_blender import bind_reals
+from native_machine import STUB, graph_nodes
+from native_spline import reference, relocate
+from native_tracks import Tracks, CHARACTER, CONTEXT
+from native_tree import blender_node
+from reference_audit import inspect
+
+
+def samples(native, assets, stream):
+    rig, behavior = assets["skeleton"], assets["0_master"]
+    start, objects, links = inspect(behavior)
+    ids = event_ids(behavior, start, objects, links)
+    def entries(field, stride):
+        return array(behavior, start, links, field, stride)
+    def read(field, fmt):
+        return struct.unpack_from("<"+fmt, behavior, start+field)
+    def text(field):
+        return behavior[start+links[field]:].split(b"\0", 1)[0].decode()
+    saved, = (i for i,t in objects.items() if t == "hkbBlenderGenerator" and
+              text(i+56) == "MagicAndStaffLeftHandChangeForceEquip")
+    data, = (i for i,t in objects.items() if t == "hkbBehaviorGraphData")
+    f = Tracks(native, reference(rig, 99))
+    u, put = native.u, f.put
+    graph, root, group, queue = 0x131000, 0x138000, 0x138410, 0x137000
+    clips = [0x13c010+i*0x210 for i in range(3)]
+    f.graph([root])
+    put(STUB+32, "Q", native.machine_scratch)
+    put(STUB+48, "B", 0)
+    put(CHARACTER+0x80, "Q", queue)
+    put(queue, "QI", queue+64, 64)
+    put(CHARACTER+0x22, "h", -1)
+    put(CHARACTER+0x140, "Q", 0x139c00)
+    put(0x139ca8, "f", 1)
+    graph_nodes(native, graph, [root], clips, [0]*3, True, [(1,1,[])]*3, [], True)
+    flags = [read(i,"I")[0] for i in entries(data+64, 4)]
+    put(graph+0x640, "QII", 0x1060000, len(flags), len(flags))
+    put(0x1060000, f"{len(flags)}I", *flags)
+    files = [rig, behavior]
+    def blend(node, source, children):
+        descriptors = [links[p] for p in entries(source+96, 8)]
+        assert len(children) == len(descriptors) == 2
+        blender_node(native, node, children, read(source+90, "H")[0], [1,1])
+        u.mem_write(node+72, behavior[start+source+72:start+source+93])
+        for i, desc in enumerate(descriptors):
+            target = node+384+128*i
+            put(target+64,"ff", *read(desc+64, "ff"))
+            if desc+56 in links:
+                weights = [read(p,"f")[0] for p in entries(links[desc+56]+48, 4)]
+                mask = 0x1062000+i*1024
+                put(target+56, "Q", mask)
+                put(mask+48, "QII", mask+80, len(weights), len(weights))
+                put(mask+80, f"{len(weights)}f", *weights)
+        return [links[d+48] for d in descriptors]
+    staff, nested = blend(root, saved, [clips[0], group])
+    sources = [staff, *blend(group, nested, clips[1:])]
+    words, _ = bind_reals(put, graph, [group], [[0x4c]])
+    for i, (clip, source) in enumerate(zip(clips, sources)):
+        raw = assets[text(source+72).split("\\")[-1][:-4].lower()]
+        files.append(raw)
+        binding = relocate(native, raw, 0x1010000+0x10000*i)
+        put(0x13e100-384+64*i+16, "Q", binding)
+        install(put, i, annotations(raw, ids))
+        put(clip+88, "6f", *read(source+88, "6f"))
+        put(clip+114, "BB", *read(source+114, "BB"))
+        if source+80 in links:
+            cues = entries(links[source+80]+16, 32)
+            array_at = 0x13e800+256*i
+            put(array_at+24, "I", len(cues))
+            for j, cue in enumerate(cues):
+                assert cue+16 not in links
+                u.mem_write(array_at+64+32*j, behavior[start+cue:start+cue+32])
+
+    events, rows = [], []
+    def dispatch(u, address, size, data):
+        events.append(struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))[0])
+    hook = u.hook_add(UC_HOOK_CODE, dispatch, begin=native.base+0xacfc70, end=native.base+0xacfc70)
+    try:
+        for step in range(91):
+            value = (0,-.375,-1,-.8,0)[min(step//18,4)]
+            put(words, "f", value)
+            if not step:
+                put(CONTEXT+8, "Q", graph)
+                native.call(0xadba30, root, CONTEXT)
+                native.call(0xb018b0, root, CONTEXT)
+                native.call(0xb29f40, graph, CONTEXT)
+                put(CONTEXT+8, "Q", 0)
+            else:
+                native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=1/30, limit=200000)
+            array_at, = struct.unpack("<Q", u.mem_read(graph+0x98, 8))
+            records, count = struct.unpack("<QI", u.mem_read(array_at, 12))
+            assert 4 <= count <= 5
+            inputs, job = 0x13a000, 0x13a100
+            outputs, clocks = {}, []
+            u.mem_write(0x1040000, bytes(0xa000))
+            native.offset(0)
+            for j in range(count):
+                record = records+144*j
+                node, = struct.unpack("<Q", u.mem_read(record+0x58, 8))
+                output = 0x1040000+0x2000*j
+                f.output(output)
+                if node in clips:
+                    clocks.append([clips.index(node), *struct.unpack("<ff", u.mem_read(node+240, 8))])
+                    native.call(0xae87d0, node, CONTEXT, 0, output, limit=400000)
+                else:
+                    assert node in (root,group)
+                    children = [clips[0], group] if node == root else clips[1:]
+                    pointers = [outputs[c] for c in children if c in outputs]
+                    put(inputs, f"{len(pointers)}Q", *pointers)
+                    native.call(0xb01df0, node, CONTEXT, inputs, output, limit=400000)
+                outputs[node] = output
+            assert node == root and len(clocks) in (2,3)
+            clock = struct.unpack("<ff", u.mem_read(record+64, 8))
+            put(job+72, "QQ", CONTEXT, output)
+            native.call(0xacdd80, 0, job)
+            local = base64.b64encode(u.mem_read(output+176, 48*99)).decode()
+            rows.append([value, clocks, clock, events.copy(), local])
+            events.clear()
+    finally:
+        u.hook_del(hook)
+    stream.write(json.dumps(["staff", [base64.b64encode(raw).decode() for raw in files], rows],
+                            allow_nan=False).encode()+b"\n")

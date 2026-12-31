@@ -200,10 +200,8 @@ public sealed class BlenderPlayer
 
         public void Validate(bool needsSync)
         {
-            if (needsSync && Selector == null && !Synchronized)
-                throw new NotSupportedException($"Expected a synchronized child group: {Name}.");
-            if (Children.OfType<Branch>().Any(c => master >= 0 || c.Master >= 0))
-                throw new NotSupportedException("Nested masters are not supported.");
+            if ((needsSync || master >= 0 || Synchronized) && Matching != null)
+                throw new NotSupportedException($"Expected an independent pose matcher: {Name}.");
             if (needsSync || Synchronized || master >= 0)
                 foreach (var leaf in Children.OfType<Leaf>())
                     if (!leaf.Clip.Loop || Math.Abs(leaf.Clip.Rate) < .001)
@@ -515,7 +513,7 @@ public sealed class BlenderPlayer
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
             foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent = independent;
             var list = b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
-                Validate(group, needsSync || b.Synchronized, independent) : [(Leaf)c]).ToArray();
+                Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)c]).ToArray();
             if (b.Synchronized)
                 for (int i = 0; i < list.Length; i++)
                     for (int j = 0; j < i; j++)
@@ -702,7 +700,9 @@ public sealed class BlenderPlayer
         for (int j = b.Slots.Length - 1; j >= 0; j--)
         {
             var child = b.Children[b.Slots[j]];
-            Seek(child, b.Sync.MapTo(child.Sync), order);
+            // ACE14A copies sync seconds if either side lacks a frequency.
+            Seek(child, b.Sync.Frequency == 0 || child.Sync.Frequency == 0
+                ? b.Sync.Local : b.Sync.MapTo(child.Sync), order);
             // ACE0D4 and ACE10A resolve to the same storage for a selector.
             // Its child's phase round trip overwrites the original seek.
             if (b.Selector != null) b.Sync = child.Published;

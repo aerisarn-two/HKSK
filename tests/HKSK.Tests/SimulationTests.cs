@@ -755,6 +755,36 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void ZeroFrequencySiblingDoesNotOverrideTheMasterOrSeekItsIndependentClips()
+    {
+        var words = HKSK.Engine.Variables.Of(("weight", 0));
+        var independent = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "left" }, m_weight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "right" }, m_weight = 1 }
+            ]
+        };
+        var root = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = 0,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "master" }, m_weight = 1 },
+                new() { m_generator = independent, m_variableBindingSet = Bind("weight", 0) }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name, g.m_name == "master" ? 2 : 1));
+        player.Step(.25f);
+        words.Set("weight", 1);
+        var entry = player.Step(.25f);
+        Assert.Equal(.5f, entry.Frequency);
+        Assert.Empty(entry.Seeks);
+        Assert.Equal([.5, 0, 0], entry.Pose.Clocks.Select(c => c.Local));
+        Assert.Equal([.75, .25, .25], player.Step(.25f).Pose.Clocks.Select(c => c.Local));
+    }
+
+    [Fact]
     public void LiveDifferenceFollowsMembershipAndOnlyNormalArmsSetTheParentPeriod()
     {
         var words = HKSK.Engine.Variables.Of(("weight", 0));

@@ -36,7 +36,8 @@ def selector_binding(put, arena, index, kind):
     put(arena + 1024 + index*256 + 64 + 34, "B", 3)
 
 
-def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False):
+def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False,
+               masters=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
@@ -63,6 +64,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             continue
         world.append([.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [nodes[child] for child in children], flags[i], world[i])
+        if masters:
+            put(node+0x58, "h", masters[i])
         if subtract and i == 1:
             put(node+0x5c, "B", 1)
     fields = [[0x4c if k is None else 0x58] for k in kinds]
@@ -175,7 +178,30 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         for hook in hooks:
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
-                world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract)
+                world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract,
+                masters=masters)
+
+
+def master_vectors(native):
+    """B01C79 selects delta edges by descriptor, B02371 copies an independent master's clock."""
+    for (groups, positions), flags, marked, dt in itertools.product((
+            ([[0,-2], [1,2]], (0,1)),
+            ([[-2,2], [0,1]], (0,0)),
+            ([[-2,-3], [0,1], [2,3]], (1,0,1)),
+            ([[-2,3], [0,-3], [1,2]], (0,1,0))),
+            ((16,16), (16,17), (17,16), (17,17), (25,17)), (False,True), (1/30,.125)):
+        n = len(groups)+1
+        specs = [(duration, 1, [(0, .05*(i+1)), (1, .6+.1*i)] if marked else [])
+                 for i,duration in enumerate((1, 1.25, 1.5, 1.375)[:n])]
+        controls = []
+        for i, params in enumerate(((0,.3,1), (1,0,.4), (.5,1,0), (.7,.7,.5), (0,.4,.7), (.6,0,1), (1,1,1))):
+            rates = [.7,1.3,.9,1.2]
+            k = i % 4
+            controls.append((params[:len(groups)], (rates[k:]+rates[:k])[:n], [.1,.2,.3,0][:n]))
+        for mode in (1,2,3):
+            masters = [p if mode & (1 if not i else 2) else -1 for i,p in enumerate(positions)]
+            yield tree_steps(native, specs, groups, [flags[0]]+[flags[1]]*(len(groups)-1), controls[0],
+                             [(v, dt) for v in controls*2], masters=masters)
 
 
 def overlay_vectors(native):

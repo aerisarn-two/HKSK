@@ -612,8 +612,14 @@ sum to one. The last parent sets cue suppression. Sharing a live
 synchronized leaf between distinct blenders is unsupported. Two independent
 parents can instead share a whole blender, including its synchronized
 children, modifiers and gated timers. Only one parent updates the group.
-Nested trees require distinct clip leaves, no master indices and synchronized
-groups below any synchronized parent. In [nested-backstep.json](cases/nested-backstep.json)
+Nested blender trees support explicit masters and independent groups
+below synchronized parents. Use distinct clip leaves. In
+[staff-master.json](cases/staff-master.json), run against
+`meshes/actors/character/defaultmale.hkx`, `Stf_Equip` sets the period
+even though its world weight is zero. Its sibling has no frequency.
+`fMagicForceEquipBlendValue` moves the sibling between two clips; the
+retimed equip clip leaves on row 36 and starts again at zero on row 54.
+In [nested-backstep.json](cases/nested-backstep.json)
 the historical `BackStep` enters `BackArc` at row 6. The two walking clips
 are first sought to zero in slot order, then to 0.3 s in reverse order.
 With a 0.125 s start both draw at 0.425 s. Neither has elapsed playback yet.
@@ -966,6 +972,8 @@ also require Python `lz4`. No game code is shipped.
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
 | `B02094`, `B0242C`–`B024A3`, `B22815` | 136 additional nested sequences with additive groups and live subtraction. 2,856 exact snapshots, 12,390 active records, 24,530 REAL copies, 11,754 update deltas, 686 seeks, 1,178 events and 7,248 playing entries. 2,286 hint/subtraction pairs, 11,424 validity decisions and 8,816 local transforms exact. |
+| `B01C79`, `B02371`, `ACE14A` | 240 nested master schedules: 3,600 exact snapshots, 17,128 active records, 37,048 REAL copies, 16,184 update deltas, 1,808 seeks, 3,242 events and 7,416 playing entries. |
+| `B01E50`, `B01DF0`, `ACDD80` | [Stock staff subtree](native_staff.py): 91 master snapshots, 218 clip clocks, 12 ordered deliveries and 9,009 published local transforms exact. Native fixture uses the saved descriptors, masks, trigger tables and three spline bindings with a resolved REAL input. Managed replay loads the original behavior. |
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
@@ -1522,6 +1530,12 @@ seek (`B021B7`). With two or more shared marker segments and no timing
 weight, `B26B4F` produces a nonfinite clock. Replay rejects this case.
 No saved blender in the 1,922-node stock actor sample sets subtraction;
 these cases use synthetic graphs run through the executable.
+
+An independent group with a master copies that child's clock (`B02371`)
+and maps only its step (`B01C79`). Without a master it publishes zero
+frequency. Entry seeks skip zero-frequency children, but a seek already
+descending through a subtree copies the parent's sync seconds unchanged
+when either frequency is zero (`ACE14A`).
 
 `AD0EA0` maps the step with the **previous** clocks. Each active clip
 then copies its own speed just before update (`ACBFBC`). The default
