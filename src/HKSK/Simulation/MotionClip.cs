@@ -20,7 +20,7 @@ public sealed class MotionClip
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
         float CropStart = 0, float CropEnd = 0, bool FillMissing = false,
         ExtractionMode Extraction = ExtractionMode.Normal, float EnforcedDuration = 0,
-        PingPongMode PingPong = PingPongMode.Off);
+        PingPongMode PingPong = PingPongMode.Off, BoneMirror? Mirror = null);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -48,6 +48,8 @@ public sealed class MotionClip
     public AnimatedReference? Reference { get; }
     public ExtractionMode Extraction => asset.Extraction;
     public PingPongMode PingPong => asset.PingPong;
+    public bool Mirrored => asset.Mirror != null;
+    internal BoneTransform OrientMotion(BoneTransform delta) => Mirrored ? BoneMirror.Motion(delta) : delta;
     public bool Loop { get; }
     public double Start { get; }
     public double Rate { get; }
@@ -97,6 +99,15 @@ public sealed class MotionClip
         return new(Name, Rig, asset with { PingPong = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
     }
 
+    public MotionClip WithMirror(BoneMirror mirror)
+    {
+        if (mirror.Rig != Rig)
+            throw new ArgumentException($"Mirror rig mismatch on {Name}.");
+        return new(Name, Rig, asset with { Mirror = mirror }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+    }
+
+    private int Destination(int bone) => asset.Mirror?.Partner(bone) ?? bone;
+
     /// <summary>Start is relative to the
     /// trimmed interval, as are regular cues. Samples and control clocks stay in asset seconds.</summary>
     public MotionClip WithCrop(float head, float tail, double? start = null) =>
@@ -117,8 +128,9 @@ public sealed class MotionClip
         if (Cropped && !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0 && AssetDuration - CropEnd > CropStart))
             throw new NotSupportedException($"Expected a positive crop interval: {name}.");
         // AE8FB4 counts both coincident SyncRight entries on Riekling MT WalkR.
-        // A two-clip PhaseMap still requires unambiguous marker identities.
-        Points = PhaseMap.Validate(PlayDuration, points ?? [], allowCoincidentCopies: true);
+        // Sabrecat TurnLoopingRight publishes its last marker at duration.
+        // A two-clip PhaseMap still requires unambiguous interior markers.
+        Points = PhaseMap.Validate(PlayDuration, points ?? [], leaf: true);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
         double bound = Math.Max(Duration, EnforcedDuration);
@@ -139,7 +151,7 @@ public sealed class MotionClip
             if (spline.TrackCount < rig.Count)
             {
                 valid = new bool[rig.Count];
-                for (int i = 0; i < spline.TrackCount; i++) valid[map.Length == 0 ? i : map[i]] = true;
+                for (int i = 0; i < spline.TrackCount; i++) valid[Destination(map.Length == 0 ? i : map[i])] = true;
             }
             return;
         }
@@ -169,11 +181,12 @@ public sealed class MotionClip
             // AEACD4 -> B1D750 scatters the raw samples without normalizing.
             for (int i = 0; i < tracks.Length; i++)
             {
-                int bone = mapping.Length == 0 ? i : mapping[i];
+                int bone = Destination(mapping.Length == 0 ? i : mapping[i]);
                 var value = tracks[i];
                 if (!float.IsFinite(value.Translation.LengthSquared() + value.Scale.LengthSquared()) ||
                     !(value.Rotation.LengthSquared() > 0 && float.IsFinite(value.Rotation.LengthSquared())))
                     throw new InvalidDataException($"Invalid spline transform in {Name} at {local}, track {i}.");
+                if (asset.Mirror != null) value = asset.Mirror.Reflect(bone, value, Additive);
                 pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
             }
             if (asset.FillMissing) Fill(pose, weight);
@@ -184,11 +197,12 @@ public sealed class MotionClip
         float fraction = key - a;
         for (int i = 0; i < pose.Length; i++)
         {
-            int bone = Animation.BoneForTrack(i);
+            int bone = Destination(Animation.BoneForTrack(i));
             var first = Animation[a, i];
             var last = Animation[b, i];
             // C4A20D copies the final key verbatim, even its quaternion.
             var value = local >= Animation.Duration ? last : Interpolate(first, last, fraction);
+            if (asset.Mirror != null) value = asset.Mirror.Reflect(bone, value);
             pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
         }
     }
@@ -292,6 +306,6 @@ public sealed class MotionClip
                 if ((wraps & 1) != 0) m *= cycle;
         }
         m *= inv;
-        return new(m.Translation, Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(m)), Vector3.One);
+        return OrientMotion(new(m.Translation, Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(m)), Vector3.One));
     }
 }

@@ -43,13 +43,13 @@ def install(put, index, annotations, *, single=False):
 
 
 def stock_timing(native, archive):
-    """All actor controls with enforced duration or nonpositive speed. Replay saved triggers,
-    graph flags and resolved slot annotations; scrub the two mode-2 controls."""
+    """Actor controls with enforced duration, nonpositive speed or reflection.
+    Replay saved scalar fields (before bindings), triggers, graph flags and slot annotations."""
     from reference_audit import inspect, members, payload
     with archive.open("rb") as source:
         files = dict(members(source))
         for path, entry in files.items():
-            if not path.startswith("meshes/actors/") or "/behaviors/" not in path or not path.endswith(".hkx"):
+            if not path.startswith("meshes/actors/") or "/behaviors" not in path or not path.endswith(".hkx"):
                 continue
             data = payload(source, *entry)
             if b"hkbClipGenerator" not in data:
@@ -59,13 +59,13 @@ def stock_timing(native, archive):
                 if t != "hkbClipGenerator":
                     continue
                 head, tail, start, rate, enforced, fraction, _, mode, flags = struct.unpack_from("<6fhBB", data, base+i+88)
-                if not enforced and rate > 0:
+                if not enforced and rate > 0 and not flags & 4:
                     continue
-                assert i+16 not in links and mode in (0, 1, 2) and flags in (0, 16)
+                assert (flags & 4 or i+16 not in links) and mode in (0, 1, 2) and flags in (0, 4, 16)
                 def text(field):
                     return data[base+links[i+field]:].split(b"\0", 1)[0].decode()
                 name = text(56)
-                asset = posixpath.normpath(path.split("/behaviors/")[0]+"/"+text(72).lower().replace("\\", "/"))
+                asset = posixpath.normpath(path.split("/behaviors")[0]+"/"+text(72).lower().replace("\\", "/"))
                 raw = payload(source, *files[asset])
                 origin, animations, offsets = inspect(raw)
                 anim, = (j for j, kind in animations.items() if kind == "hkaSplineCompressedAnimation")
@@ -116,7 +116,7 @@ def stock_timing(native, archive):
                     size, = struct.unpack("<I", native.u.mem_read(queue+20, 4))
                     events = [struct.unpack("<i", native.u.mem_read(queue+64+j*24, 4))[0] for j in range(size)]
                     assert f.visit(node, 0, 0x133000) == 1
-                    visitor = struct.unpack("<f8xf", native.u.mem_read(OUTPUT+264, 16))
+                    visitor = struct.unpack("<f8xfB", native.u.mem_read(OUTPUT+264, 17))
                     rows.append([*clock, events, *visitor])
                 yield dict(name=name, path=path, duration=duration, head=head, tail=tail, start=start,
                            rate=rate, enforced=enforced, fraction=fraction, mode=mode, flags=flags,

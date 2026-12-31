@@ -52,7 +52,7 @@ public sealed class PhaseMap
         target[^1] = target[0] + otherPeriod;
     }
 
-    internal static SyncPoint[] Validate(double duration, IEnumerable<SyncPoint> markers, bool allowCoincidentCopies = false)
+    internal static SyncPoint[] Validate(double duration, IEnumerable<SyncPoint> markers, bool leaf = false)
     {
         if (!double.IsFinite(duration) || duration <= 0)
             throw new ArgumentOutOfRangeException(nameof(duration));
@@ -62,11 +62,11 @@ public sealed class PhaseMap
         SyncPoint? previous = null;
         foreach (var p in points)
         {
-            if (allowCoincidentCopies && p == previous) continue;
+            if (leaf && p == previous) continue;
             if (string.IsNullOrWhiteSpace(p.Name) || !names.Add(p.Name))
                 throw new InvalidDataException("Missing or repeated sync name: " + p.Name);
-            if (!(p.Time >= 0 && p.Time < duration && p.Time > (previous?.Time ?? -1)))
-                throw new InvalidDataException("Expected increasing sync times in [0, duration).");
+            if (!(p.Time >= 0 && (p.Time < duration || leaf && p.Time == duration) && p.Time > (previous?.Time ?? -1)))
+                throw new InvalidDataException($"Invalid sync time {p.Time} for {p.Name} (duration {duration}).");
             previous = p;
         }
         return points;

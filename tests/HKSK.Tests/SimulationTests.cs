@@ -386,6 +386,45 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void MirrorExchangesDestinationBonesAfterTrackBindingAndKeepsTheEndMarker()
+    {
+        var skeleton = new Skeleton { Name = "bilateral", Bones = [
+            new("root", -1, BoneTransform.Identity), new("left", 0, BoneTransform.Identity),
+            new("right", 0, BoneTransform.Identity)] };
+        var left = new BoneTransform(new(1, 2, 3), new(0, 0, .6f, .8f), new(2, 1, 1));
+        var right = BoneTransform.Identity with { Translation = new(-4, 5, 6) };
+        var clip = new MotionClip("turn", skeleton, new() {
+            Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1, TrackToBone = [2, 0, 1],
+            Transforms = [right, BoneTransform.Identity, left, right, BoneTransform.Identity, left]
+        }, points: [new("SyncLeft", .375), new("SyncRight", 1)])
+            .WithMirror(new(skeleton, new() { m_mirrorAxis = Vector4.UnitX, m_bonePairMap = [0, 2, 1] }));
+        var pose = clip.Generate(1, BoneTransform.Identity, BoneTransform.Identity);
+        Assert.Equal(new Vector3(4, 5, 6), pose.Local[1].Translation);
+        Assert.Equal(new BoneTransform(new(-1, 2, 3), new(0, 0, -.6f, .8f), new(2, 1, 1)), pose.Local[2]);
+        Assert.Equal(1, clip.Points[^1].Time);
+    }
+
+    [Fact]
+    public void MirrorReflectsTrajectoryExtractedMotionAndAgentRequestOnceEach()
+    {
+        var source = Clip("source", motion: new() { Duration = 1,
+            Translations = [new(0, Vector3.Zero), new(1, new(8, 4, 0))] });
+        var cache = new CacheSampler(source.RootMotion, false, false);
+        var clip = new MotionClip("stride", rig, source.Animation, cache: cache,
+            reference: new(1, Vector3.UnitZ, [Vector4.Zero, new(12, 0, 0, 0)]))
+            .WithMirror(new(rig, new() { m_mirrorAxis = Vector4.UnitX, m_bonePairMap = [] }))
+            .WithPlayback(0, 1, []);
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        var pose = player.Step(.25);
+        Assert.Equal(new Vector3(-2, 1, 0), pose.World(0));
+        Assert.Equal(-3, pose.Extracted!.Value.Translation.X);
+        var entry = Assert.Single(player.Collect(c => c.Cache, 0)).Motion;
+        Assert.True(entry.Mirrored);
+        Assert.Equal(new Vector3(-2, 1, 0), AnimationMovement.Request([entry], .25f).Translation);
+        Assert.Equal(new Vector3(2, 1, 0), cache.Translation(.25f));
+    }
+
+    [Fact]
     public void PingPongReflectsMotionWithoutReversingThePublishedSpeed()
     {
         var source = Clip("stride", motion: new() { Duration = 1,

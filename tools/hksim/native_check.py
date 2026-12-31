@@ -254,6 +254,10 @@ class Native:
                            (0xaea5c9, 0xae9710), (0xaea235, 0xaea5c0), (0xae8de0, 0xaea5c0),
                            (0xaea6b4, 0xae9710),
                            (0xaeb50c, 0xae9710), (0xae9c63, 0xaea5c0), (0xae9c8d, 0xae9f10),
+                           (0xaeb1cb, 0xaffeb0), (0xafff13, 0xbfbdd0), (0xafff3d, 0xbfc6e0),
+                           (0xafff5c, 0xbfc170), (0xbfc37d, 0xbfc410), (0xbfc601, 0xbfcee0),
+                           (0xb1d7ff, 0xbfc700), (0xb1d82a, 0xbfbf80), (0xbfbfaf, 0xbfcec0),
+                           (0xaea554, 0xaffeb0), (0xaea55f, 0xbfbf60), (0xbfbf66, 0xbfbf80),
                            (0xae9cb1, 0xaea5c0), (0xaea316, 0xae9710),
                            (0xae7d76, 0xae7370), (0xae7e1c, 0xae9710), (0xae7fe3, 0xae9760),
                            (0xaeb59b, 0xaea660), (0xae8694, 0xbfd590),
@@ -347,7 +351,8 @@ class Native:
                        (0x1a08000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
                        (0xae6000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
-                       (0xbfb000, 0xbfc000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0d000),
+                       (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
+                       (0x1866000, 0x1867000),
                        (0x17f3000, 0x17f5000), (0xaa4000, 0xaa5000),
                        (0x1a49000, 0x1a4a000), (0xef8000, 0xef9000), (0xfde000, 0xfdf000),
                        (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
@@ -572,6 +577,7 @@ if __name__ == "__main__":
         result["timedActors"] = list(native_annotations.stock_timing(native, args.stock))
         assert sum(c["enforced"] > 0 for c in result["timedActors"]) == 10
         assert sum(c["rate"] <= 0 for c in result["timedActors"]) == 23
+        assert sum(bool(c["flags"] & 4) for c in result["timedActors"]) == 200
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
@@ -599,6 +605,8 @@ if __name__ == "__main__":
     result["graphs"].extend(native_ping_pong.graphs(native))
     result["clocks"].extend(native_ping_pong.clocks(native))
     result["reentries"].extend(native_ping_pong.reentries(native))
+    import native_mirror
+    result["clocks"].extend(native_mirror.clocks(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

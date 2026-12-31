@@ -22,7 +22,7 @@ class Tracks:
         self.native = native
         self.u = native.u
         self.count = len(reference)
-        assert 0 < self.count <= 86
+        assert 0 < self.count <= 127
         self.u.mem_write(NODE, bytes(0xb000))
         self.put(CONTEXT, "Q", CHARACTER)
         self.put(CHARACTER + 0x50, "Q", CHARACTER + 0x100)
@@ -119,7 +119,7 @@ class Tracks:
 
     def output(self, address, values=None, additive=False):
         n = self.count
-        assert n <= 50 or (n <= 86 and address == 0x13b000 and values is None)
+        assert n <= 50 or (n <= 127 and address == 0x13b000 and values is None)
         p = address + 16
         self.put(address, "QQ", p, 0)
         self.put(p, "II", 160 + n*48 + 16, 3)
@@ -153,9 +153,23 @@ class Tracks:
         assert sum(active) == int.from_bytes(self.u.mem_read(NODE + 0x94, 4), "little")
         return dict(keys=keys, at=at, flags=flags, master=master, values=values, active=active)
 
-    def clip(self, keys, mapping, time, world, delta, scale, duration=1, data=0x139000):
+    def mirror_x(self, pairs):
+        # Already initialized identity reference rig with i-1 as parent.
+        n = len(pairs)
+        mirror = 0x13d000
+        self.put(CHARACTER+0x148, "Q", mirror)
+        self.put(mirror+16, "QQQI4xQ", mirror+128, 0, mirror+512, n, mirror+1024)
+        self.put(mirror+128, f"{n}h", *pairs)
+        self.put(mirror+512, f"{n}h", *range(-1, n-1))
+        for i in range(n+1):
+            self.put(mirror+1024+16*i, "4f", 1, 0, 0, 0)
+
+    def clip(self, keys, mapping, time, world, delta, scale, duration=1, data=0x139000, pairs=None):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         n = len(mapping)
+        if pairs:
+            self.mirror_x(pairs)
+            self.put(clip+115, "B", 4)
         self.put(clip + 0x88, "Q", control)
         self.put(clip + 0xb0, "12f", *delta)
         self.put(clip + 0xf0, "f", time)
@@ -518,6 +532,8 @@ def track_vectors(native):
                 mapping.reverse()
             args = dict(keys=keys, mapping=mapping, time=i/8, world=transform(1, .34),
                         delta=transform(2, .54, 1), scale=(1, .7, 1.4)[i % 3])
+            clips.append(dict(**args, result=Tracks(native, [IDENTITY]*n).clip(**args)))
+            args["pairs"] = [0, *range(n-1, 0, -1)]
             clips.append(dict(**args, result=Tracks(native, [IDENTITY]*n).clip(**args)))
     for implicit in (False, True):
         for n, start in ((1, 1), (2, 1), (5, 1), (1, 0), (2, 0)):

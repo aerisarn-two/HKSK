@@ -28,7 +28,8 @@ AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
 This adapter accepts dense uncompressed or SE spline single-play, looping and ping-pong
 animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
-extraction), 2 (one-leg sync in mode 3), 8 (fill missing bones), 16 (ignore slot annotations) and 32
+extraction), 2 (one-leg sync in mode 3), 4 (mirror), 8 (fill missing bones),
+16 (ignore slot annotations) and 32
 (disable extraction). Native clocks support head and tail trims, including
 loops, seeks, re-entry and signed playback. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
@@ -952,7 +953,7 @@ also require Python `lz4`. No game code is shipped.
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
-| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 646 activation times and 11,640 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 682 activation times and 12,216 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
 | 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |
 | `AEA30D`, `AE843B`, `AE8E80`, `AE91CB` | [Mode 3](native_ping_pong.py): 108 controls, 2,376 exact direction bits and clocks, 32 re-entry schedules, 48 graph schedules, 3,072 steps, 4,152 clip updates, 1,008 effect updates and 72 seeks. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
@@ -1090,6 +1091,37 @@ in a fixed two-child matcher blender. `PoseFrame.Publish(rig)` normalizes
 the final world and local rotations (`ACDE1C`, `ACDEC2`) and rebuilds model
 transforms. `MachinePlayer` already publishes its result. Keep intermediate
 generator poses private until the last modifier and effect have run.
+
+`MotionClip.WithMirror(new BoneMirror(rig, info))` implements clip flag 4
+for Skyrim's X axis. `AFFEB0` initializes self pairs before copying the
+character's `hkbMirroredSkeletonInfo` map. An empty map retains self pairs
+(wolf); it does not infer a left/right exchange from bone names. `BFC410`
+derives the reflection frames from model-space reference rotations.
+`BFCF6F` accepts the **first** of 24 canonical quaternions whose absolute
+dot reaches .9, keeping the computed rotation if none qualifies.
+`B1D7FF` exchanges bone indices after binding. `BFBF80` reflects in the
+destination parent's frame, using the destination bone's frame on the
+other side for normal poses and the parent's on both sides for deltas.
+
+[Native comparison](native_mirror.py): 50 character files, 3,020 exact
+frames including the parent of each root. The 200 mirrored actor generators
+give 207 rig/clip combinations counting both character rigs, with 53,550
+exact local transforms. Applying the flag to all 21 additive assets as a
+controlled input gave another 2,875 exact transforms on 33 combinations.
+Dense controls cover 459 reflected locals, including reversed track bindings.
+`AEA55F` reflects embedded motion after scaling (576 exact synthetic steps);
+the `65237` visitor carries `mirrored` separately to the AnimationData agent.
+The projected path reflects its own delta once. Neither path edits the cache.
+
+At saved scalar values, 36,000 actor clock, queue and visitor comparisons
+match, including 1,287 event deliveries. The project adapter reproduced
+184 controls. The other 16 live in unlisted files: the cow LOD behavior
+and the boar's `bearbehavior.hkx` and `quadrupedbehavior.hkx`. Those were
+tested as isolated generators, not as reachable project states.
+Run [sabrecat-mirror.json](cases/sabrecat-mirror.json) with
+`meshes/actors/sabrecat/sabrecatproject.hkx`. `TurnLoopingRight[Mirrored]`
+publishes `SyncRight` at .8 s, not zero; row 24 delivers `FootBack` then
+`SyncRight`. The first AnimationData request has yaw .065076865 radians.
 
 `MotionClip.FromSpline(..., fillMissing: true)` implements clip flag 8.
 `AE8BFC` → `AECE40` → `AECD20` fills absent normal bones from the rig and

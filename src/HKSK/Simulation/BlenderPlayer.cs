@@ -602,7 +602,7 @@ public sealed class BlenderPlayer
                 {
                     var c = (Leaf)b.Children[i];
                     if (c.Alias != null || c.SharedOverlay && !(visited ??= []).Add(c)) continue;
-                    var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion),
+                    var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
                 }

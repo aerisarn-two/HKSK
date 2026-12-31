@@ -244,6 +244,8 @@ def samples(native, archive, stream):
         fill(native, assets, stream)
         dragon(native, assets, stream)
         wolf(native, assets, stream)
+        import native_mirror
+        native_mirror.samples(native, archive, stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         u.mem_unmap(base + 0x369a000, 4096)

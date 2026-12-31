@@ -260,5 +260,5 @@ public sealed class ClipClock
     // AEA490 skips even the completed-control path for flag 32.
     private BoneTransform Extract(float from, float to, int wraps, float scale) =>
         clip.Extraction == ExtractionMode.Ignore || clip.Reference == null ? BoneTransform.Identity :
-            clip.Reference.Delta(from, to, wraps, scale, clip.CropStart, clip.CropEnd);
+            clip.OrientMotion(clip.Reference.Delta(from, to, wraps, scale, clip.CropStart, clip.CropEnd));
 }

@@ -16,6 +16,7 @@ internal sealed class SkyrimProject
     private readonly string folder;
     private readonly GraphEditor graph;
     private readonly IHavokObject[] nodes;
+    private BoneMirror? mirror;
     public Skeleton Rig { get; }
     public List<string> Bindings { get; } = [];
     public HashSet<string> Additive { get; } = [];
@@ -34,8 +35,11 @@ internal sealed class SkyrimProject
         project = ActorProject.Open(data, projectHkx: path);
         var character = project.Character ?? throw new InvalidDataException("Missing character.");
         Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
-        graph = new GraphEditor(project.Behaviors.Single(b => behavior == null ||
-            Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase)).File);
+        var selected = project.Behaviors.SingleOrDefault(b => behavior == null ||
+            Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase)) ??
+            throw new InvalidDataException($"Behavior {behavior} is not loaded by {stem}. Loaded files: " +
+                string.Join(", ", project.Behaviors.Select(b => Path.GetFileName(b.File.Path))));
+        graph = new GraphEditor(selected.File);
         nodes = graph.Reachable().ToArray();
     }
 
@@ -237,7 +241,7 @@ internal sealed class SkyrimProject
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
         bool supportedMode = g.m_mode is 0 or 1 or 3 || liveInputs && g.m_mode == 2;
         bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
-        if (!supportedMode || (g.m_flags & ~(1 | 8 | 16 | 32 | (g.m_mode == 3 ? 2 : 0))) != 0)
+        if (!supportedMode || (g.m_flags & ~(1 | 4 | 8 | 16 | 32 | (g.m_mode == 3 ? 2 : 0))) != 0)
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
         else if (!liveInputs) foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
@@ -266,12 +270,11 @@ internal sealed class SkyrimProject
         var annotations = animation != null ? animation.Annotations.SelectMany(a => a.Events) :
             spline!.m_animation!.m_annotationTracks.SelectMany(a => a.m_annotations)
                 .Select(a => new AnimationEvent(a.m_time, a.m_text ?? ""));
-        float play = duration - (g.m_cropStartAmountLocalTime + g.m_cropEndAmountLocalTime);
         foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, duration, annotations.Select(a => (a.Time, graph.EventIndex(a.Text)))))
         {
             string tag = EventName(t.EventId);
             uint flags = graph.Data.m_eventInfos[t.EventId].m_flags;
-            if ((flags & 2) != 0) points.Add(new(tag, syncTime == play ? 0 : syncTime));
+            if ((flags & 2) != 0) points.Add(new(tag, syncTime));
             if ((flags & 1) == 0) cues.Add(new(tag, t.Time, t.Acyclic));
         }
         var cache = movement == null ? null : CacheSampler.FromBlock(movement);
@@ -283,6 +286,9 @@ internal sealed class SkyrimProject
                 cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0, enforcedDuration: g.m_enforcedDuration)
             : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
                 cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration);
+        if ((g.m_flags & 4) != 0)
+            clip = clip.WithMirror(mirror ??= new(Rig, project.Character!.Data.m_mirroredSkeletonInfo ??
+                throw new InvalidDataException($"Missing mirror settings on {name}.")));
         if (g.m_mode == 3) clip = clip.WithPingPong((g.m_flags & 2) != 0 ? PingPongMode.OneLeg : PingPongMode.RoundTrip);
         if ((g.m_flags & 33) != 0)
             clip = clip.WithExtraction((g.m_flags & 32) != 0 ? ExtractionMode.Ignore : ExtractionMode.ContinueAtEnd);

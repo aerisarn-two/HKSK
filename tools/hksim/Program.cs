@@ -477,7 +477,7 @@ try
                     xyz = new[] { r.Translation.X, r.Translation.Y, r.Translation.Z },
                     angles = new[] { r.Angles.X, r.Angles.Y, r.Angles.Z },
                     entries = entries.Select((e, i) => new { clip = stack?[i].Clip, poseWeight = stack?[i].PoseWeight,
-                        e.LocalTime, e.Rate, e.Weight, resolved = e.Cache != null })
+                        e.LocalTime, e.Rate, e.Weight, e.Mirrored, resolved = e.Cache != null })
                 };
             }
             pose = ragdoll != null && blender != null ?
@@ -515,7 +515,7 @@ try
             "HKSK machine kinematics v1; pre-IK, no controller", coverage,
         source = args[0], bankDigest = bank?.Digest, capacity, plan, changes, bindingsNotEvaluated = project?.Bindings,
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
-        clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.PingPong, c.Points,
+        clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.PingPong, c.Mirrored, c.Points,
             c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null, c.Extraction,
             spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd, c.EnforcedDuration,
             cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,

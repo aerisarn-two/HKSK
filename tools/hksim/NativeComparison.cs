@@ -1793,14 +1793,62 @@ internal static class NativeComparison
             $"{events} events, {i*rig.Count} local transforms, peak rotation error {error:G6}.");
     }
 
+    private static (int Clips, int Local) MirroredClips(JsonElement data)
+    {
+        HavokFile File(int index) => HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(data[index].GetBytesFromBase64()));
+        int n = data[4].GetInt32(), count = 0;
+        var rig = AnimationRig(File(2).All<hkaSkeleton>().Single(s => s.m_bones.Count == n));
+        var mirror = new BoneMirror(rig, File(3).All<hkbMirroredSkeletonInfo>().Single());
+        for (int i = -1; i < n; i++)
+        {
+            var a = data[5][i+1].Deserialize<float[]>()!;
+            var expected = new Quaternion(a[0], a[1], a[2], a[3]);
+            if (mirror.Frame(i) != expected)
+                throw new InvalidDataException($"{data[1]} frame {i}: {mirror.Frame(i)} vs {expected}");
+        }
+        foreach (var row in data[6].EnumerateArray())
+        {
+            var file = HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(row[1].GetBytesFromBase64()));
+            var clip = MotionClip.FromSpline(row[0].GetString()!, rig, file.All<hkaAnimationBinding>().Single())
+                .WithMirror(mirror);
+            foreach (var sample in row[2].EnumerateArray())
+            {
+                var pose = clip.Generate(sample[0].GetSingle(), BoneTransform.Identity, BoneTransform.Identity);
+                var raw = sample[2].GetBytesFromBase64();
+                var mask = UInt128.Parse(sample[1].GetString()![2..], System.Globalization.NumberStyles.HexNumber);
+                for (int i = 0; i < n; i++)
+                {
+                    if (pose.Additive != (row[3].GetInt32() != 0) || pose.Has(i) != ((mask >> i & 1) != 0))
+                        throw new InvalidDataException($"Mirrored track validity on {clip.Name} bone {i}");
+                    if (!pose.Has(i)) continue;
+                    float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
+                    var want = new BoneTransform(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
+                    if (pose.Local[i] != want)
+                        throw new InvalidDataException($"{clip.Name}@{sample[0]} bone {i}: {pose.Local[i]} vs {want}");
+                    count++;
+                }
+            }
+        }
+        return (data[6].GetArrayLength(), count);
+    }
+
     public static int Splines()
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
         int wolf = 0, rejected = 0, filled = 0, published = 0;
+        int mirrors = 0, bindings = 0, reflected = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "mirror")
+            {
+                var result = MirroredClips(row);
+                mirrors++;
+                bindings += result.Clips;
+                reflected += result.Local;
+                continue;
+            }
             if (row[0].GetString() == "publish")
             {
                 published += FilledClip(row);
@@ -1872,7 +1920,9 @@ internal static class NativeComparison
             $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files, {rejected} rejected poses.");
         Console.WriteLine($"59257 flag 8: {filled} exact local transforms.");
         Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
-        return (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
+        Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
+        return (mirrors, bindings, reflected) == (50, 240, 56425) &&
+            (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }
 
@@ -2805,6 +2855,9 @@ internal static class NativeComparison
                 Duration = 1, TrackCount = mapping.Length, FrameCount = 5, TrackToBone = mapping,
                 FrameDuration = .25f, Transforms = row.GetProperty("keys").EnumerateArray().Select(Read).ToArray()
             }, loop: false);
+            if (row.TryGetProperty("pairs", out var pairs))
+                clip = clip.WithMirror(new(skeleton, new() { m_mirrorAxis = Vector4.UnitX,
+                    m_bonePairMap = pairs.Deserialize<short[]>()! }));
             Compare("59257", clip.Generate(row.GetProperty("time").GetSingle(), Read(row.GetProperty("world")),
                 Read(row.GetProperty("delta")), row.GetProperty("scale").GetSingle()), row.GetProperty("result"));
         }
@@ -2864,6 +2917,7 @@ internal static class NativeComparison
                     step[2].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
             }
         }
+        var mirror = new BoneMirror(rig, new() { m_mirrorAxis = Vector4.UnitX, m_bonePairMap = [] });
         foreach (var row in data.GetProperty("clocks").EnumerateArray())
         {
             var cues = row.GetProperty("cues").EnumerateArray().Select((c, i) =>
@@ -2877,6 +2931,7 @@ internal static class NativeComparison
                     new AnimatedReference(duration, Vector3.UnitZ, samples.Select(v => new Vector4(v[0], v[1], v[2], v[3]))),
                 enforcedDuration: row.TryGetProperty("enforced", out var enforced) ? enforced.GetSingle() : 0);
             int flags = row.TryGetProperty("flags", out var flag) ? flag.GetInt32() : 0;
+            if ((flags & 4) != 0) clip = clip.WithMirror(mirror);
             if (row.TryGetProperty("crop", out var trim)) clip = clip.WithCrop(trim[0].GetSingle(), trim[1].GetSingle(), start);
             if ((flags & 33) != 0) clip = clip.WithExtraction((flags & 32) != 0 ? ExtractionMode.Ignore : ExtractionMode.ContinueAtEnd);
             if (row.GetProperty("loop").GetInt32() == 3)
@@ -2904,6 +2959,7 @@ internal static class NativeComparison
                 Check("59253 queued", events.Select(e => e.Event).SequenceEqual(
                     native[3].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
                 var delta = Read(native[4]);
+                if (clip.Mirrored) Check("59274 reflected motion", delta == clock.Extracted ? 1 : 0, 1);
                 Check("59274 extracted XYZ", Vector3.Distance(delta.Translation, clock.Extracted.Translation), 0);
                 Check("59274 extracted quaternion", (delta.Rotation - clock.Extracted.Rotation).Length(), 0);
                 if ((flags & 33) != 0)
@@ -3067,7 +3123,8 @@ internal static class NativeComparison
                     cues: merged.Select(c => c.Trigger).Where(c => (flags[c.EventId] & 1) == 0)
                         .Select(c => new Cue(c.EventId.ToString(), c.Time, c.Acyclic)))
                     .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
-                string kind = rate <= 0 ? "reverse" : "enforced";
+                if ((g.m_flags & 4) != 0) clip = clip.WithMirror(mirror);
+                string kind = clip.Mirrored ? "mirrored" : rate <= 0 ? "reverse" : "enforced";
                 var player = g.m_mode == 2 ? null : new MotionPlayer(clip, nativeClocks: true);
                 var clock = new ClipClock(clip, g.m_mode == 2
                     ? clip.CropStart + clip.PlayDuration * actor.GetProperty("fraction").GetSingle() : null);
@@ -3086,7 +3143,8 @@ internal static class NativeComparison
                         clock.Finished == (row[2].GetInt32() != 0) ? 1 : 0, 1);
                     Check($"59270 {kind} actor queue", events.Select(e => e.Event).SequenceEqual(
                         row[3].EnumerateArray().Select(e => e.ToString())) ? 1 : 0, 1);
-                    Check($"65237 {kind} actor", playing.Rate == row[4].GetSingle() && playing.LocalTime == row[5].GetSingle() ? 1 : 0, 1);
+                    Check($"65237 {kind} actor", playing.Rate == row[4].GetSingle() && playing.LocalTime == row[5].GetSingle() &&
+                        playing.Mirrored == (row[6].GetInt32() != 0) ? 1 : 0, 1);
                 }
             }
         }
@@ -3265,7 +3323,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 347 : 328) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 351 : 329) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

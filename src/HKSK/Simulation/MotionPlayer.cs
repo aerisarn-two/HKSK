@@ -430,7 +430,7 @@ public sealed class MotionPlayer
     {
         if (layers.Count != 1 || layers[0].Clock is not { } clock)
             throw new InvalidOperationException("Expected one native clip clock.");
-        return new(cache, clock.Local + offset, (float)layers[0].Rate, weight, mirrored);
+        return new(cache, clock.Local + offset, (float)layers[0].Rate, weight, mirrored || layers[0].Clip.Mirrored);
     }
 
     /// <summary>AE 65237, active transition stack. Visit destinations newest first.</summary>
@@ -450,7 +450,7 @@ public sealed class MotionPlayer
             if (l.Nested != null) result.AddRange(l.Nested.Player.Collect(cache, offset, pose * w, motion * m));
             else if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
             else result.Add(new(l.Clip.Name, pose * w,
-                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m)));
+                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m, l.Clip.Mirrored)));
             pose *= 1 - w;
             motion *= 1 - m;
         }
