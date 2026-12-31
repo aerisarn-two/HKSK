@@ -413,9 +413,10 @@ def modifiers(native, archive=None):
         partial = itertools.product((1, 2, 3, 4), (False, True), (.35,), (1/30,), (.45,), (True,), (False, True), (None,))
         overflow = itertools.product((1, 2, 3, 4), (False, True), (.35,), (1/30,), (.45,), (False, True),
                                      (True,), (None,))
-        for config, sparse, over in itertools.chain(((c, False, False) for c in itertools.chain(plane, narrow)),
-                                                    ((c, True, False) for c in partial),
-                                                    ((c, False, True) for c in overflow)):
+        for config, sparse, over, additive in itertools.chain(
+                ((c, False, False, False) for c in itertools.chain(plane, narrow)),
+                ((c, True, False, a) for c in partial for a in (False, True)),
+                ((c, False, True, False) for c in overflow)):
             count, lock, gain, dt, feedback, rotated, tracked, line = config
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
@@ -473,7 +474,7 @@ def modifiers(native, archive=None):
                         if count == 4 and i >= 12:
                             local[1+j*3][8:11] = (1.13, .86, 1.01)
                             local[3+j*3][8:11] = (.63, .73, 1.27)
-                t.output(OUTPUT, [world, IDENTITY, *local])
+                t.output(OUTPUT, [world, IDENTITY, *local], additive)
                 if sparse:
                     mask = sum(1 << j for j in range(i%3, size, 3))
                     put(OUTPUT+176+48*size, "I", mask)
@@ -511,6 +512,7 @@ def modifiers(native, archive=None):
                 for j, limit in enumerate(limits):
                     put(legs+140+j*160, "f", limit)
                 native.call(0xb0b670, node, CONTEXT, OUTPUT)
+                assert bool(read(p+60, "B")[0] & 1) == additive
                 if sparse:
                     assert read(p+read(p+52, "h")[0]+48*size, "I")[0] == 0xffffffff
                 rows.append([world, [list(b) for b in local], offset, hits.copy(), calls.copy(),

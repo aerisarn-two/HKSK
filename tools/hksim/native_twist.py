@@ -14,7 +14,7 @@ def skeleton(put, parents, data=CHILDREN):
     put(data, f"{len(parents)}h", *parents)
 
 
-def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additive, mask=None):
+def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additive, mask=None, delta=False):
     n = len(parents)
     assert 0 < n <= 256 and len(pose) == n
     t = Tracks(native, [IDENTITY])
@@ -31,6 +31,7 @@ def sample(native, parents, pose, axis, degrees, start, end, ramp, local, additi
     chain, ancestors = indices(112), indices(128)
     # Poison the missing keys with authored values distinct from the reference.
     t.output(OUTPUT, [transform(.2, .5), transform(.3, -.25), IDENTITY])
+    put(OUTPUT+76, "B", delta)
     put(OUTPUT+16, "I", 160+n*48+48)
     put(OUTPUT+64, "hh", n, n)
     base = OUTPUT+176
@@ -111,7 +112,8 @@ def vectors(native, archive):
         parents = [-1]+[(i-1)//2 for i in range(1,n)]
         pose = [transform(.1*i, .4+i*.33, i % 3) for i in range(n)]
         mask = sum(1 << i for i in range(local, n, 2))
-        yield sample(native, parents, pose, (.36, -.48, .8), angle, start, n-1, 0, local, additive, mask)
+        for delta in (False, True):
+            yield sample(native, parents, pose, (.36, -.48, .8), angle, start, n-1, 0, local, additive, mask, delta)
     if archive:
         cases = list(stock(archive))
         assert len(cases) == 49
@@ -129,10 +131,19 @@ class TwistProbe(DampingProbe):
 
     def __init__(self, native, graph, states, spec, clips):
         super().__init__(native, graph, states, spec, clips)
+        self.deltas = spec.get("deltaClips", [])
         skeleton(native.movement.put, [-1], JOB+3904)
         self.angles = []
         at = native.base + 0xb196f0
         self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.observe_angle, begin=at, end=at))
+
+    def leaf_pose(self, u, address, size, data):
+        super().leaf_pose(u, address, size, data)
+        if self.deltas:
+            output = u.reg_read(x.UC_X86_REG_R9)
+            p, = struct.unpack("<Q", u.mem_read(output, 8))
+            index = self.clips.index(u.reg_read(x.UC_X86_REG_RCX))
+            self.native.movement.put(p+60, "B", index in self.deltas)
 
     def observe_angle(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RCX)
@@ -160,6 +171,27 @@ def arm_jobs(native):
         frames = [(events.get(i, []), .0625, [v, .2, int(i not in (2, 10)), -1 if i == 6 else 0])
                   for i, v in enumerate(values)]
         yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, 0], seconds=fade, tree=tree, modifiers=spec)
+
+
+def delta_jobs(native):
+    """Twist and damping on additive leaves and on a nested delta output."""
+    for reverse, gated, clone, stack, mode in itertools.product((False, True), (False, True),
+                                                               (False, True), (False, True), range(4)):
+        groups = [[1, 2], [3, 4]] if mode == 0 else [[-3, 2], [3, 4], [1, 5]]
+        # A feedback write can overshoot the parameter keys. Keep the
+        # absolute base active on both machine roots, even at weight zero.
+        tree = dict(groups=groups, states=[0, -1, -2, 0], blendFlags=24, initial=[.25]*len(groups))
+        if mode == 3:
+            tree["subtract"] = 2
+        assets = ([1, 4], [1, 3], [1, 5, 4], [3])[mode]
+        spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
+                    reverse=reverse, twist=True, stack=stack, arms=[[0, 0], [0, 1], [1, 0], [1, 1]], deltaClips=assets)
+        if gated:
+            spec["gate"] = [7, 8, True]
+        events = {1: [1], 4: [8], 5: [7], 10: [1], 11: [8], 13: [7]}
+        frames = [(events.get(i, []), .0625, [v, .2, int(i not in (2, 10)), -1 if i == 6 else 0])
+                  for i, v in enumerate([.25, .6, .3, .1, .2, .9, .8, .2, .75, .9, .5, .15, .55, .2, .35, .5])]
+        yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, 0], seconds=.25, tree=tree, modifiers=spec)
 
 
 def shared_jobs(native):
@@ -195,6 +227,7 @@ def machines(native):
     native.u.mem_map(JOB, 4096)
     Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
     yield from arm_jobs(native)
+    yield from delta_jobs(native)
     yield from shared_jobs(native)
     for fade, reverse, gated, clone, predict, stack in itertools.product(
             (0, .25), (True, False), (True, False), (True, False), (True, False), (False, True)):

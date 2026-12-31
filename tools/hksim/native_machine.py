@@ -225,6 +225,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             else:
                 flags_for_node = tree.get("groupFlags", {}).get(str(index), tree["blendFlags"])
                 blender_node(native, node, children, flags_for_node, [.7, 1])
+                if tree.get("subtract") == index:
+                    put(node+0x5c, "B", 1)
         states = [clips[i] if i >= 0 else nodes[-1-i] for i in tree["states"]]
         bound = clips if tree.get("rates") else []
         fields = [[0x58 if s else 0x4c] for s in selectors] + [[0x64]]*len(bound)
@@ -303,6 +305,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
                 [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
+    for index in (modifiers or {}).get("deltaClips", []):
+        put(0x13e100+index*128+64, "B", 1)
     if trims:
         for node, trim in zip(clips, trims, strict=True):
             put(node+0x58, "ff", *trim)

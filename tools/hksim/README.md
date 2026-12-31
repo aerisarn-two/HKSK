@@ -258,9 +258,10 @@ before blending. A zero bone mask does not disable a foot probe or
 remove that arm's control tracks. Selectors forward the selected output.
 Normal blenders use the ordinary child weights for drives, keyframe
 masks and foot gains, independently of bone masks and world weights.
-An additive or subtraction clip arm may carry a control writer or a list of writers.
-Its contributions follow normal-track normalization. Fractions can exceed
-one, and a zero additive gain can leave a previously absent lane unset.
+Additive clip and group outputs can carry damping, twist, look-at, foot
+placement, get-up and control writers. Additive controls follow normal-track
+normalization. Fractions can exceed one, and a zero additive gain can
+leave a previously absent lane unset.
 See [control tracks through blenders](../../docs/behavior-engine.md#control-tracks-through-blenders).
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
@@ -1056,6 +1057,7 @@ also require Python `lz4`. No game code is shipped.
 | `C41730` | 16 additional returning-tree jobs: 384 translations exact, rotations within 1.20e−7, 928 damping evaluations, 1,048 feedback writes and 928 twist angles. Together the two sets match 16,064 elapsed times and 1,548 echo records exactly; peak visitor weight error 1.20e−7. |
 | `AD0EA0`, `ACBF23`, `B09B60`, `B18FA0` | 180 schedules with gated timers on individual blender arms, 36 with outer BOOL writers. 4,500 exact steps, 3,675 timers, 6,153 gate deliveries, 2,025 BOOL writes, 8,640 clip deltas, 1,980 effect deltas, 2,310 seeks and 8,100 playing entries. |
 | `C41730`, `ACF9EF`, `B196F0` | 64 schedules with damping and twist inside blender arms. 1,024 steps including 64 skipped jobs, 960 generated translations exact and rotations within 5.97e−8. 1,600 damping evaluations, 2,472 feedback writes and 1,344 angle copies match. |
+| `C41730`, `B196F0`, `B22815` | [64 additional schedules](native_twist.py) on additive clips and nested mixed, all-additive and difference outputs: 1,024 steps, 960 generated translations and rotations, 1,936 damping evaluations, 2,608 feedback writes and 1,552 angle copies exact. Includes lists, stacked wrappers, gates and skipped jobs. |
 | `B0B670` | Replayed private inputs and synthetic ray responses from the seven historical movement runs above through the saved six `Scan*IK` and two `PadLevel` modifiers. 2,918 world tracks, 5,836 leg records, 9,896 rays and 134,228 local transforms exact. This checks the individual operations, not the scene or the whole graph. |
 | Nested blenders and selectors | 352 of the schedules use two live trees inside the child. 5,680 exact steps, 11,631 clip deltas and 2,068 seeks. Parameters change on entry, interruption and retirement. |
 | Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
@@ -1169,17 +1171,19 @@ gets the skeleton reference at publication. The 49 nonempty mask pairs
 on three animation bones, at three ragdoll capacities, matched all 1,323
 published transforms across initial replacement, capture and reuse.
 
-On sparse normal inputs, a nonempty twist chain (`B2982F`), a valid
+On sparse normal and additive inputs, a nonempty twist chain (`B2982F`), a valid
 Bethesda look-at with body bones (`BBF4E6`) and foot placement (`B0D2EA`)
 write a dense private output. Even zero twist makes previously missing
 bones contribute to the parent. `GeneratorPose.FillMissing` uses the
 rig reference without normalizing rotations. Get-up (`B101DF` → `AD85E9`)
 reads a completed copy for alignment and preserves track 2, including
 the mask. Empty twist chains and invalid look-at rigs also preserve it.
-Native sparse controls cover 48 twist cases (1,440 locals, maximum
-rotation error 6.06e−8), 36 look-at schedules (12,384 exact locals),
-16 foot schedules (2,176 exact locals), and 24 get-up schedules
-(36 exact initial alignments). The fixtures also check native mask writes.
+Native sparse controls cover 96 twist cases (2,880 locals, maximum
+rotation error 6.06e−8), 72 look-at schedules (24,768 exact locals),
+32 foot schedules (4,352 exact locals), and 48 get-up schedules
+(72 exact initial alignments). The fixtures check mask writes and
+preservation of the input hint. Solver completion uses the rig reference
+even for a delta, unlike clip flag 8.
 
 Interleaved clips use `TrackCount` as their frame stride, independently
 of rig size. With an empty binding, track *i* drives bone *i*. `B1D7FF`

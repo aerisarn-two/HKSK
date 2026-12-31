@@ -1669,9 +1669,11 @@ public sealed class MachineRuntimeTests
     }
 
     [Theory]
-    [InlineData(true, 7f)]
-    [InlineData(false, 12f)]
-    public void OnlyAnActiveTwistMakesMissingBonesContributeToTheParent(bool active, float expected)
+    [InlineData(true, false, 7f)]
+    [InlineData(false, false, 12f)]
+    [InlineData(true, true, 14f)]
+    [InlineData(false, true, 12f)]
+    public void OnlyAnActiveTwistMakesMissingBonesContributeToTheParent(bool active, bool additive, float expected)
     {
         var rest = BoneTransform.Identity with { Translation = new(0, 2, 0) };
         var rig = new Skeleton { Name = "test", Bones = [
@@ -1698,7 +1700,7 @@ public sealed class MachineRuntimeTests
             Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
             TrackToBone = [(short)(g.m_name == "head" ? 1 : 0)],
             Transforms = [rest with { Translation = new(0, 12, 0) }]
-        }), int.Parse);
+        }, additive: additive && g.m_name == "spine"), int.Parse);
         Assert.Equal(expected, player.Step(1f / 30, []).Pose.Local[1].Translation.Y);
         Assert.Equal(expected, player.Snapshot().Local[1].Translation.Y);
         Assert.Equal(12, player.Step(1f / 30, [], generateModifiers: false).Pose.Local[1].Translation.Y);

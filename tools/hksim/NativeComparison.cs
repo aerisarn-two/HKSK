@@ -416,6 +416,7 @@ internal static class NativeComparison
                 {
                     m_name = $"group{j}", m_flags = tree.TryGetProperty("groupFlags", out var overrides) &&
                         overrides.TryGetProperty(j.ToString(), out var custom) ? custom.GetInt16() : tree.GetProperty("blendFlags").GetInt16(),
+                    m_subtractLastChild = tree.TryGetProperty("subtract", out var diff) && diff.GetInt32() == j,
                     m_indexOfSyncMasterChild = -1,
                     m_variableBindingSet = new()
                     {
@@ -648,7 +649,9 @@ internal static class NativeComparison
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + (seconds == 0 ? 0 : index)).ToString(), c[0].GetSingle())),
                     enforcedDuration: enforced?[index] ?? 0,
-                    additive: driveArms && index == 4 && spec.TryGetProperty("additive", out _));
+                    additive: driveArms && index == 4 && spec.TryGetProperty("additive", out _) ||
+                        damping && spec.TryGetProperty("deltaClips", out var deltas) &&
+                        deltas.EnumerateArray().Any(v => v.GetInt32() == index));
                 if (ping) clip = clip.WithPingPong(node.m_flags == 2 ? PingPongMode.OneLeg : PingPongMode.RoundTrip);
                 return test.TryGetProperty("trims", out var trims) && trims.ValueKind == JsonValueKind.Array
                     ? clip.WithCrop(trims[index][0].GetSingle(), trims[index][1].GetSingle()) : clip;
@@ -1000,7 +1003,8 @@ internal static class NativeComparison
                         var q = observed[7];
                         var expectedPose = new Quaternion(q[0].GetSingle(), q[1].GetSingle(), q[2].GetSingle(), q[3].GetSingle());
                         if (frame[2][3].GetSingle() >= 0)
-                            check(armModifiers ? "65198 arm twist pose" : "65198 twist pose",
+                            check(spec.TryGetProperty("deltaClips", out _) ? "65198 delta twist pose" :
+                                armModifiers ? "65198 arm twist pose" : "65198 twist pose",
                                 (result.Pose.Local[0].Rotation - expectedPose).Length(), 0, 0);
                     }
                     else check("65198 damping graph", samples.Length, observed[0].GetArrayLength(), 0);
@@ -3705,7 +3709,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 398 : 376) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 399 : 377) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

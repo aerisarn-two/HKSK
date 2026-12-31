@@ -45,6 +45,22 @@ public sealed class BlenderPlayer
         public GraphClock[]? Sought;
         public GraphClock Published => Sought?[0] ?? Sync;
         public abstract void Copy(List<BlenderOperation> order);
+
+        public void ValidateDeltaModifiers()
+        {
+            static bool Supported(hkbModifier? node) => node switch
+            {
+                hkbTwistModifier or hkbDampingModifier or BSLookAtModifier or hkbGetUpModifier or
+                hkbFootIkModifier or hkbFootIkControlsModifier or
+                hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbKeyframeBonesModifier => true,
+                hkbModifierList list => list.m_modifiers.All(Supported),
+                hkbEventDrivenModifier gate => Supported(gate.m_modifier),
+                _ => false
+            };
+            for (var w = Wrapper; w != null; w = w.m_generator as hkbModifierGenerator)
+                if (!Supported(w.m_modifier))
+                    throw new NotSupportedException($"Unsupported modifier on difference or additive input {Name}.");
+        }
     }
 
     private sealed class Leaf(int index, MotionClip clip, BlenderBindings? bindings, int slot) : Node(index, clip.Name)
@@ -258,8 +274,7 @@ public sealed class BlenderPlayer
             int normals = Slots.Count(i => !Children[i].Additive);
             Subtracting = SubtractLast && normals > 1 && Slots[^1] == Children.Length - 1 && !Children[^1].Additive;
             DeltaOutput = Subtracting || normals == 0;
-            if (DeltaOutput && Wrapper != null)
-                throw new NotSupportedException($"Additive modifier output on {Name}.");
+            if (DeltaOutput && Wrapper != null) ValidateDeltaModifiers();
         }
 
         public void UpdateMatch(bool entering)
@@ -512,14 +527,7 @@ public sealed class BlenderPlayer
                     throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
             }
             foreach (var leaf in b.Children.OfType<Leaf>())
-            {
-                if (leaf.Wrapper == null || !(b.SubtractLast || leaf.Clip.Additive)) continue;
-                static bool Writer(hkbModifier? node) => node is hkbFootIkControlsModifier or
-                    hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbKeyframeBonesModifier ||
-                    node is hkbModifierList list && list.m_modifiers.All(Writer);
-                if (leaf.Wrapper.m_generator is not hkbClipGenerator || !Writer(leaf.Wrapper.m_modifier))
-                    throw new NotSupportedException($"Expected only control writers on difference or additive input {leaf.Name}.");
-            }
+                if (b.SubtractLast || leaf.Clip.Additive) leaf.ValidateDeltaModifiers();
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;

@@ -4,7 +4,7 @@ from unicorn import UC_HOOK_CODE
 from native_tracks import CHARACTER, CONTEXT, IDENTITY, NODE, transform
 
 
-def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 0, 1), mask=None):
+def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 0, 1), mask=None, additive=False):
     from native_mapper import sample
     pose, count = mapper[1], len(mapper[2])
     bones = settings[6:]
@@ -33,7 +33,7 @@ def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 
         put(out, "Q", data)
         put(data, "II", 512+48*len(pose), 3)
         put(data+16, "4hfBB", 1, 1, 128, 48, 1, 0, 1)
-        put(data+48, "4hfBB", len(pose), len(pose), 256, 48, 1, 0, 1)
+        put(data+48, "4hfBB", len(pose), len(pose), 256, 48, 1, additive, 1)
         for j, local in enumerate(pose):
             put(data+256+j*48, "12f", *local)
         put(data+256+48*len(pose), "4I", *([0xffffffff]*4))
@@ -58,6 +58,7 @@ def replay(native, mapper, settings, points, frames, up=(0, 0, 1), world_up=(0, 
                 initial.clear()
                 if generate:
                     native.call(0xb10090, NODE, CONTEXT, out, limit=500000)
+                    assert bool(read(data+60, "B")[0] & 1) == additive
                     assert u.mem_read(data+256, len(original)) == original
                 rows.append([*read(NODE+112, "ffB"), initial[0] if initial else None, read(data+128, "12f")])
         finally:
@@ -100,4 +101,5 @@ def cases(native, mapper, settings, synthetic=False):
         else:
             yield replay(native, mapper, params, points, frames)
         if synthetic:
-            yield replay(native, mapper, params, points, frames, mask=(0, 21, 42, 63)[k])
+            for additive in (False, True):
+                yield replay(native, mapper, params, points, frames, mask=(0, 21, 42, 63)[k], additive=additive)

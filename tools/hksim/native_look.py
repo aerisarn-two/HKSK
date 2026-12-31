@@ -9,7 +9,8 @@ from native_tracks import CHARACTER, CHILDREN, CONTEXT, IDENTITY, NODE, OUTPUT, 
 from native_twist import skeleton
 
 
-def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=False, event=-1, sparse=False):
+def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=False, event=-1, sparse=False,
+           additive=False):
     n = len(parents)
     assert 0 < n <= 256 and len(pose) == n
     t = Tracks(native, [IDENTITY])
@@ -47,7 +48,7 @@ def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=F
         put(NODE+144, "4f", *(target if not camera else (0, 0, 0)), 0)
         put(NODE+184, "?3x3f", camera, *target)
         put(0x134010, "ii", 0, 0)
-        t.output(OUTPUT, [world, IDENTITY, IDENTITY])
+        t.output(OUTPUT, [world, IDENTITY, IDENTITY], additive)
         put(OUTPUT+16, "I", 160+n*48+48)
         put(OUTPUT+64, "hh", n, n)
         data = OUTPUT+176
@@ -57,6 +58,7 @@ def sample(native, parents, pose, settings, bones, eyes, rotated=False, camera=F
         native.u.mem_write(data+48*n, mask.to_bytes(48, "little") if sparse else b"\xff"*48)
         native.call(0xbba0b0, NODE, CONTEXT, xmm2=delta)
         native.call(0xbba0c0, NODE, CONTEXT, OUTPUT, limit=500000)
+        assert bool(read(OUTPUT+76, "B")[0] & 1) == additive
         if sparse:
             length = (n//32+1)*4
             expected = b"\xff"*length if valid and bones else mask.to_bytes(length, "little")
@@ -123,7 +125,9 @@ def vectors(native, archive):
             pose = [transform(.4*i, .07*i if rotate else 0, i % 3) for i in range(n)]
             bones = [(j, 0, 1, 0, 0, 20, .5, .25, True) for j in range(1, length+1)]
             eyes = [(n if length == 4 else n-1, 0, 1, 0, 0, 25, .75, .3, True)]
-            yield sample(native, parents, pose, (50, 20, True, .2, .4, False), bones, eyes, rotate, camera, 31, True)
+            for additive in (False, True):
+                yield sample(native, parents, pose, (50, 20, True, .2, .4, False), bones, eyes, rotate, camera, 31,
+                             True, additive)
         if archive:
             cases = list(stock(archive))
             assert len(cases) == 128
