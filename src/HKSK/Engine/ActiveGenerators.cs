@@ -80,6 +80,10 @@ public static class ActiveGenerators
         (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
         pair.m_children.All(c => c.m_weight == 1);
 
+    internal static bool IndependentPair(hkbGenerator? node) =>
+        node is hkbBlenderGenerator { m_flags: 0 } pair && FixedPair(pair) &&
+        pair.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] });
+
     internal static bool ParallelMachines(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: hkbStateMachine layer }] } && !ReferenceEquals(basis, layer) ||

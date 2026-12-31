@@ -391,6 +391,22 @@ enters `DefaultBehavior` state 1 (`MeleeCombatBlend`) and sets
 `IsAttackReady` and `bMLh_Ready`; the first two wrappers retire on rows
 59 and 136. These are graph outputs, not game-side attack decisions.
 
+Two sibling machines can also carry a **shared second clip** between
+distinct independent, fixed-weight pairs. The new blender owns the
+update, delta and movement entry. Both paths use that pose with their
+own weights and masks. The old path still determines cue suppression
+through its last update. A cut carries the control without restarting
+it. Changing either owning state mid-fade, synchronized pairs and
+nonzero entry fractions are outside this comparison.
+
+On the same spider project, [spider-attacks.json](cases/spider-attacks.json)
+plays Spin, RightStab, LeftStab, ComboHigh and ComboLow from `Root`.
+`Idle HeadParts_Combat` activates once on row 4. Every row through 475
+then has one active control, one update and one movement entry for it,
+including the returns on rows 38, 124, 219, 318 and 409. `clocks` can
+show both weighted pose paths; `machine.controls` counts live controls.
+The eight `HitFrame` deliveries are animation events.
+
 A state can also use a bone switch with two machine arms. Both receive
 independent time steps even if the mask selects no bones. The override
 is the nested target, while the default supplies world and movement
@@ -1574,6 +1590,7 @@ when `/tmp` is a RAM filesystem.
 | `ACE720`, `58510`, `65198` | [Clip overlay on a machine](native_nested.py): 224 schedules, 5,936 steps, 11,976 clocks, 12,608 updates, 11,668 deliveries, 22,232 ordered writes and 112 forced entries exact. Fixed switches and selector paths that share the same default machine, including repeated slots and mask zero. Generated translation error at most 4.77e−7. |
 | `AE843B`, `AE9230`, `65237` | [Returning direct clips](native_machine.py): 192 schedules, 4,992 steps, 10,300 updates, 10,032 controls and 2,196 pose echoes exact. Two- and three-state cycles, capacities two and three, all four re-entry modes and three event masks. Peak visitor weight error 1.20e−7. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
+| `AF1732`, `AF175D`, `C41730` | [Shared second clip under sibling machines](native_nested.py): 168 schedules, 6,552 steps, 14,208 clocks and visitor entries, 14,712 clip updates, 14,278 deliveries. One native generation per live control. All 792 two-parent records name the destination blender as delta parent; the source suppresses 264. Peak pose X error 4.77e−7. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |

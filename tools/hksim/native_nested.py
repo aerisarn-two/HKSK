@@ -12,7 +12,7 @@ COMMON = 0x962010
 
 
 def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False):
+                third=False, extra_arm=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -43,6 +43,12 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if extra_arm:
+        order = [SM, CHILD, COMMON, GRAND] if extra_arm == 1 else [SM, CHILD, GRAND, COMMON]
+        assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == order
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, order.index(GRAND), -1)
+        assert struct.unpack("<ii", u.mem_read(descriptors+48*order.index(COMMON)+40, 8)) == (extra_arm, 0)
+        return
     if third:
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, GRAND, COMMON]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, 2, 3)
@@ -153,6 +159,46 @@ class Probe:
             self.modifier.close()
         for hook in self.hooks:
             self.native.u.hook_del(hook)
+
+
+class SharedOverlayJob(IndexedPoseJob):
+    """Two sibling machines reach the same clip from different fixed blenders."""
+    def __init__(self, native, graph, tracks, blends, config):
+        super().__init__(native, graph, tracks)
+        self.blends, self.graph = blends, graph
+        self.shared = 0x13c010+5*0x210
+        put = native.movement.put
+        for i, blend in enumerate(blends):
+            put(blend+16, "Q", 0)
+            for j, weight in enumerate(config["masks"][i]):
+                mask = self.job+512+128*(2*i+j)
+                put(blend+384+128*j+56, "Qff", mask, 1, config["world"][i][j])
+                put(mask+48, "QIIf", mask+64, 1, 1, weight)
+
+    def begin(self):
+        self.calls = 0
+
+    def leaf(self, u, address, size, data):
+        if u.reg_read(x.UC_X86_REG_RCX) == self.shared:
+            self.calls += 1
+        super().leaf(u, address, size, data)
+
+    def snapshot(self):
+        self.generate()
+        read = self.native.u.mem_read
+        array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+        start, count = struct.unpack("<QI", read(array, 12))
+        nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+        parents = [i for i, node in enumerate(self.blends) if node in nodes]
+        assert nodes.count(self.shared) == self.calls == bool(parents)
+        if parents:
+            record = start+144*nodes.index(self.shared)
+            refs, parent, suppression = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+            assert refs == len(parents)
+            assert 0 <= parent < count and nodes[parent] == self.blends[parents[-1]]
+        else:
+            suppression = -1
+        return [struct.unpack("<f", read(self.output+176, 4))[0], len(parents), suppression]
 
 
 class MachineWords:
@@ -318,11 +364,21 @@ def install(native, graph, states, spec, tracks):
     modifier, child, destination = None, CHILD, states[3]
     clones = None
     sibling = spec.get("sibling")
+    overlay = spec.get("sharedOverlay")
+    extra_arm = overlay and overlay["machine"]
     parallel = "parallel" in spec
     mixed = spec.get("parallel", {}).get("mixed", False)
     if sibling:
         machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
         destination = GRAND
+        if overlay:
+            modifier = SharedOverlayJob(native, graph, tracks, [states[1], states[3]], overlay)
+            put(0x138558+384, "Q", 0x13c010+3*0x210)
+            if extra_arm:
+                slot = states[2*extra_arm-1]+384+0x30
+                base, = struct.unpack("<Q", native.u.mem_read(slot, 8))
+                machine(native, COMMON, [base, states[4]], 96, 18, 80, False)
+                put(slot, "Q", COMMON)
         if "arm" in spec:
             destination = states[3]
             descriptor, = struct.unpack("<Q", native.u.mem_read(destination+256, 8))
@@ -514,7 +570,7 @@ def install(native, graph, states, spec, tracks):
             targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
-                deep and spec["grand"].get("reverse", False), third)
+                deep and spec["grand"].get("reverse", False), third, extra_arm)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
@@ -535,7 +591,7 @@ def install(native, graph, states, spec, tracks):
             probe.decisions.append(bool(u.reg_read(x.UC_X86_REG_AL)))
         at = native.base+0xacffb3
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
-    if common or third:
+    if common or third or extra_arm:
         probe.nodes.append(COMMON)
     probe.linked = "link" in spec
     return probe
@@ -1286,6 +1342,39 @@ def common_child(native):
             frames = [(events.get(i, []), dt, []) for i in range(25)]
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
+def shared_overlays(native):
+    """Carry one masked control from an attack through the return to locomotion."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for seconds, mode, dt, machine_arm, masked, cue, loop in itertools.product(
+                (0, .25), (1, 2, 3), (.0625, 1/30), (0, 1, 2), (False, True), (False, True), (False, True)):
+            if not seconds and (mode != 1 or cue):
+                continue
+            overlay = dict(machine=machine_arm, masks=[[1, 0], [0, 1]] if masked else [[.25, .75], [.75, .25]],
+                           world=[[1, 0], [1, 1]] if masked else [[1, .5], [1, .25]])
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                        sibling=dict(event=16, guard=-1, target=-1, fade=False), wrapper=None, timers=None,
+                        sharedOverlay=overlay)
+            tree = dict(groups=[[1, 5], [3, 5]], states=[0, -1, 2, -2, 4, 5], blendFlags=0, initial=[0, 0])
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (.625, .9))]
+            events = {1: [1], 29: [3]}
+            if not cue:
+                events[12] = [4]
+            if machine_arm == 2:
+                events[14 if dt < .05 else 9 if cue else 13] = [18]
+            frames = [(events.get(i, []), dt, [0, 0]) for i in range(39)]
+            cues = [(.425, 3 if cue else 14), (.5, 40), (.575, 50)]
+            sample = graph_steps(native, cues, frames, [0, .125, .2, .25, .3, .05],
+                                 loop=[True, False, True, True, True, loop], seconds=seconds, mode=mode,
+                                 flags=[0]*4, sync=shapes, nested=spec, tree=tree, trace_modes=True)
+            shared = [r[14][5][2] for r in sample["rows"] if r[14][5][1] == 2]
+            assert bool(shared) == bool(seconds) and all(value == (mode == 2) for value in shared)
+            yield sample
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
 

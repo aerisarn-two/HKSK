@@ -349,6 +349,26 @@ public sealed partial class BlenderPlayer
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
 
+    // Independent fixed pairs can keep the second control across a change
+    // of owning machine. Leave masks and movement weights on each descriptor.
+    private Leaf? FixedOverlay => ActiveGenerators.IndependentPair(SavedRoot) &&
+        SavedRoot is hkbBlenderGenerator { m_children: [_, { m_generator: hkbClipGenerator
+            { m_variableBindingSet: null, m_mode: 0 or 1 } }] } &&
+        root.Children is [Leaf or MachineArm, Leaf { Active: true, Additive: false, Alias: null } leaf] ? leaf : null;
+
+    internal bool InheritOverlay(BlenderPlayer source, MotionClip clip)
+    {
+        if (FixedOverlay is not { } target || source.FixedOverlay is not { } old ||
+            old.Clip != clip || target.Clip != clip || ReferenceEquals(SavedRoot, source.SavedRoot)) return false;
+        target.Inherit(old);
+        old.Alias = target;
+        // A cue can enter the new tree after the update. Its first pose
+        // already uses the carried time, even before the next MapSteps.
+        RefreshSync();
+        Current = Publish(0, [.. Current.Order], [], advance: false);
+        return true;
+    }
+
     public BlenderPlayer(BlenderChild[] children, int flags = 0, float parameter = 0,
         int master = -1, float minimum = -1, float maximum = 1, float threshold = 0)
         : this(Direct(children, flags, parameter, master, minimum, maximum, threshold)) { }
@@ -765,9 +785,10 @@ public sealed partial class BlenderPlayer
     }
 
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
-    internal void MapSteps(float dt, bool suppressed)
+    internal void MapSteps(float dt, bool suppressed, bool? overlaySuppressed = null)
     {
         SetSuppression(suppressed);
+        if (overlaySuppressed.HasValue) ((Leaf)root.Children[1]).CueSuppressed = overlaySuppressed.Value;
         root.Step = dt;
         for (int j = active.Count - 1; j >= 0; j--)
         {

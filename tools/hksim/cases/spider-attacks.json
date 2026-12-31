@@ -1,0 +1,21 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "speedCache": "meshes/speeddatasinglefile.txt",
+  "behavior": "dwarvenspiderbehavior.hkx",
+  "machine": "Root",
+  "initial": "RootModifierGenerator",
+  "variables": { "iSyncIdleLocomotion": 0, "iSyncTurnState": 1 },
+  "randomState": 37,
+  "events": {
+    "3": ["AttackStart_Spin"],
+    "98": ["AttackStart_RightStab"],
+    "193": ["AttackStart_LeftStab"],
+    "288": ["attackStart_ComboHigh"],
+    "383": ["attackStart_ComboLow"]
+  },
+  "frames": 475,
+  "hz": 30,
+  "agent": {},
+  "trace": true,
+  "changes": []
+}

@@ -746,7 +746,7 @@ def collect(native, args, output):
     from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
+    from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals, shared_overlays
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
                                wrapped_globals, parent_effects, eventless_globals, interrupt_globals, linked_effects,
@@ -771,6 +771,7 @@ def collect(native, args, output):
     result["switchOverlays"] = list(parallel_arms(native, switch=True, mixed=True))
     result["blendOverlays"] = list(parallel_arms(native, mixed=True))
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))
+    result["sharedOverlays"] = list(shared_overlays(native))
     result["switchOverlays"].extend(selected_machines(native, mixed=True, overlay=True))
     result["commonChildren"] = list(common_child(native))
     result["nestedMachines"].extend(selected_machines(native))

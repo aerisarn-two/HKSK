@@ -435,6 +435,7 @@ internal static class NativeComparison
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
+            bool sharedOverlay = nested && hierarchy.TryGetProperty("sharedOverlay", out _);
             bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             JsonElement childPayloads = default;
@@ -792,7 +793,7 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
+                var pose = parallel || sharedOverlay ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
                 var clip = new MotionClip(index.ToString(), rig, new()
@@ -1125,7 +1126,28 @@ internal static class NativeComparison
                                 { m_expression = pair.GetProperty("texts")[1].GetString()! } : null
                         }] };
                     }
-                    if (trees)
+                    if (sharedOverlay)
+                    {
+                        var config = hierarchy.GetProperty("sharedOverlay");
+                        for (int j = 0; j < 2; j++)
+                        {
+                            var blend = (hkbBlenderGenerator)states[1+2*j];
+                            blend.m_variableBindingSet = null;
+                            for (int k = 0; k < 2; k++)
+                            {
+                                var slot = blend.m_children[k];
+                                slot.m_weight = 1;
+                                slot.m_worldFromModelWeight = config.GetProperty("world")[j][k].GetSingle();
+                                slot.m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j][k].GetSingle()] };
+                            }
+                            if (j+1 == config.GetProperty("machine").GetInt32())
+                                blend.m_children[0].m_generator = Inner("common", 96, 80, 18, false, nodes[1+2*j], nodes[4]);
+                        }
+                        other.m_states[0].m_generator = states[3];
+                        graph.m_states[2].m_generator = other;
+                        graph.m_states[3].m_generator = nodes[3];
+                    }
+                    else if (trees)
                     {
                         ((hkbBlenderGenerator)states[3]).m_children[0].m_generator = other;
                         graph.m_states[2].m_generator = states[3];
@@ -1416,6 +1438,14 @@ internal static class NativeComparison
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
                     var second = siblings ? (child?.Machine == "sibling" ? child : null) :
                         parallel && !defaultTurn ? child?.Sibling : child?.Child;
+                    if (sharedOverlay)
+                    {
+                        check("65198 shared overlay pose", result.Pose.Local[0].Translation.X, observed[5][0].GetSingle(), 0);
+                        var parent = hierarchy.GetProperty("sharedOverlay").GetProperty("machine").GetInt32() == 1
+                            ? (second == null ? child : second.Sibling) : second;
+                        if (observed[0].GetArrayLength() > 2 && !Matches(parent?.Child, observed[0][2]))
+                            throw new InvalidDataException($"Overlay arm step {i}: native {observed}, managed {parent?.Child}.");
+                    }
                     bool MatchSiblings()
                     {
                         var live = child;
@@ -1453,7 +1483,7 @@ internal static class NativeComparison
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
-                        siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
+                        sharedOverlay ? "58510 shared overlay" : siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
                         hierarchy.TryGetProperty("depth", out _) ? "58510 wrapped machine arm" :
                         hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
                         observed[0].GetArrayLength() > 1 ? "58510 three levels" :
@@ -3662,6 +3692,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
+        Graphs(data.GetProperty("sharedOverlays"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
@@ -4609,7 +4640,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 488 : 466) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 490 : 468) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -39,6 +39,7 @@ internal sealed class NestedMachine
     private ForcedEntry? pendingBelow;
     private bool sharesDirectChild;
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
+    internal bool ChangingState => pending != null;
     internal hkbStateMachine Saved => machine;
     public MachineRuntime Runtime { get; }
     public MotionPlayer Player { get; }
@@ -159,7 +160,7 @@ internal sealed class NestedMachine
         if (generator is hkbStateMachine nested)
         {
             var child = create(nested, entry, below: pendingBelow);
-            if (child.Player.ActiveLeaves.Any(root.IsActive))
+            if (child.Player.ActiveLeaves.Any(c => root.IsActive(c) && !Player.IsActive(c)))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
             Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));
         }
@@ -180,14 +181,15 @@ internal sealed class NestedMachine
     }
 
     public PoseFrame Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue, bool deferRetirement)
+        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.
         Player.CueRaised = cue;
         float[] steps = new float[Runtime.ActiveCount];
         var pose = Player.Step(dt, true, steps, clips, suppressAll: suppressed,
-            retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement, updateMachine: () =>
+            retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
+            overlaySuppressed: overlaySuppressed, updateMachine: () =>
             {
                 // AF7CE0 starts the waiting edge during the machine update.
                 // The old leaf already advanced. Leave activation to the

@@ -225,6 +225,7 @@ public sealed class MotionPlayer
         public SyncPair? Sync;
         public StateModifiers? Modifiers;
         public Layer? RepeatedBy;
+        public MotionClip? CarriedOverlay;
         public StateModifiers? OwnModifiers => RepeatedBy == null ? Modifiers : null;
         public ModifierTracks Controls;
         public BoneTransform[]? SourcePose, SavedPose;
@@ -771,17 +772,30 @@ public sealed class MotionPlayer
     {
         if (fade != null && !(fade.StartFraction >= 0 && fade.StartFraction <= 1))
             throw new NotSupportedException("Invalid nested destination start fraction.");
-        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) ||
+        if (nested.Player.Rig != Rig ||
             IsActive(nested.Saved) ||
             (nested.Player.DestinationModifiers is { } inner &&
                 (SharesModifiers(inner) || modifiers?.ExclusiveNodes.Overlaps(inner.ExclusiveNodes) == true)))
             throw new NotSupportedException("Expected disjoint nested machines on the same rig.");
+        MotionClip? overlay = null;
+        if (nested.Player.ActiveLeaves.FirstOrDefault(IsActive) is { } overlap)
+        {
+            if (deferRebuild || layers.Count != 1 || layers[0].Nested is not { } source ||
+                source.ChangingState || source.Player.ActiveTransitions != 0 ||
+                source.Player.DestinationTree is not { } from || nested.Player.DestinationTree is not { } to ||
+                fade is { Timing: not Timing.Independent } or { StartFraction: not 0 } ||
+                nested.Player.ActiveLeaves.Any(c => c != overlap && IsActive(c)) ||
+                !to.InheritOverlay(from, overlap))
+                throw new NotSupportedException($"Unsupported shared descendant clip: {overlap.Name}.");
+            overlay = overlap;
+        }
         if (fade == null)
         {
             Deactivate(layers.Count);
             layers.Clear();
         }
         var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
+            CarriedOverlay = overlay,
             SeekOnEntry = fade?.Timing == Timing.Independent };
         if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
         if (deferRebuild) layers.Add(next);
@@ -867,6 +881,7 @@ public sealed class MotionPlayer
         RefreshDescendants();
         layers.Add(next);
         if (notify) NotifyInitial(next, shared);
+        if (next.Fade == null) next.CarriedOverlay = null;
         if (shared != null)
         {
             for (int i = layers.Count - 1; i >= 0; i--) layers[i].Tree?.Join(shared);
@@ -879,6 +894,7 @@ public sealed class MotionPlayer
 
     private void NotifyInitial(Layer initial, BlenderPlayer.SharedLeaves? shared = null)
     {
+        var retained = initial.CarriedOverlay;
         while (initial.Nested is { } machine)
         {
             if (initial.Borrowed) return;
@@ -889,7 +905,8 @@ public sealed class MotionPlayer
             foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
             foreach (var (clip, seconds) in tree.InitialMachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null)
-                foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
+                foreach (int i in tree.Current.Active)
+                    if (tree.ClipAt(i) != retained) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(initial.Clip, true);
@@ -952,6 +969,7 @@ public sealed class MotionPlayer
         layers[0].Sync = null;
         layers[0].Link = null;
         layers[0].Fade = null;
+        layers[0].CarriedOverlay = null;
         layers[0].SavedPose = layers[0].SourcePose = null;
         layers[0].CapturePose = false;
         layers[0].FixedWeight = null;
@@ -1035,6 +1053,10 @@ public sealed class MotionPlayer
         // AF10B0 visits the destination first. Only machines surviving the
         // parent edge can rebuild. Publish their common parent once.
         if (!PendingChildren) return;
+        for (int i = 1; i < layers.Count; i++)
+            if (layers[i].CarriedOverlay != null &&
+                (layers[i].Nested!.ChangingState || layers[i-1].Nested!.ChangingState))
+                throw new NotSupportedException("Changing a parent of a shared overlay during its fade.");
         for (int i = layers.Count - 1; i >= 0; i--)
             foreach (var child in layers[i].Machines)
                 if (child.PendingRebuild) child.Rebuild(this, root);
@@ -1156,7 +1178,8 @@ public sealed class MotionPlayer
 
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
-        bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false)
+        bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false,
+        bool? overlaySuppressed = null)
     {
         if (!(dt > 0 && double.IsFinite(dt))) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -1215,7 +1238,7 @@ public sealed class MotionPlayer
             }
             layer.SeekClocks = null;
             clipSteps[i] = step;
-            if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i]);
+            if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed);
         }
         // 59950 enumerates the destination before the source. 58329
         // consumes that active list in order, even on the retirement step.
@@ -1235,8 +1258,11 @@ public sealed class MotionPlayer
                 var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
                 float childStep = layer.Tree?.MachineStep(j) ?? step;
+                // AF1732: the old blender is the last parent even though
+                // the new one owns the single update record and its delta.
                 var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire,
-                    updates, CueRaised, deferRetirement: layer.Tree != null);
+                    updates, CueRaised, deferRetirement: layer.Tree != null,
+                    overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1]);
                 events.AddRange(pose.Crossings);
             }
             if (layer.Nested != null)
