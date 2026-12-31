@@ -1,0 +1,154 @@
+using System.Numerics;
+using static HKSK.Simulation.RagdollMapper;
+
+namespace HKSK.Simulation;
+
+/// <summary>One layer-1/2 surface in phantom collector order. A start
+/// separation and a swept fraction can both be present on the same body.</summary>
+public readonly record struct ProxyCastHit(int SurfaceId, Vector3 Position, Vector3 Normal, ProxyBody Body,
+    ProxyHits Hits, int Layer = 1);
+
+/// <summary>Persistent contact, in world space. Identity is retained for
+/// callbacks; the proxy matches contacts by geometry and velocity.</summary>
+public readonly record struct ProxyContact(int SurfaceId, ProxyPoint Point);
+
+internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContact>? previous)
+{
+    private readonly List<ProxyContact> manifold = previous == null ? [] : [.. previous];
+    private readonly List<ProxyContact> near = [];
+    private readonly List<(float Fraction, ProxyContact Contact)> swept = [];
+
+    // BA18F0 and BA06A0. Use the original body velocity, not penetration recovery.
+    private float Score(ProxyPoint a, ProxyPoint b)
+    {
+        var dv = a.Body.Linear - b.Body.Linear;
+        float d = a.Distance - b.Distance;
+        return Dot(dv, dv) * .1f + (sensitivity * sensitivity) * (1 - Dot(a.Normal, b.Normal)) * 10 + d*d;
+    }
+
+    private int Match(List<ProxyContact> candidates, ProxyContact contact, float limit)
+    {
+        int winner = -1;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            float score = Score(contact.Point, candidates[i].Point);
+            if (score >= limit) continue;
+            limit = score;
+            winner = i;
+        }
+        return winner;
+    }
+
+    private static void Remove(List<ProxyContact> list, int index)
+    {
+        list[index] = list[^1];
+        list.RemoveAt(list.Count - 1);
+    }
+
+    // 7E9810 partitions around the middle element. A stable sort would
+    // choose the wrong first hit for simultaneous wall and floor impacts.
+    private void Sort(int left, int right)
+    {
+        if (left >= right) return;
+        int i = left, j = right;
+        float pivot = swept[(left + right) / 2].Fraction;
+        while (i <= j)
+        {
+            while (swept[i].Fraction < pivot) i++;
+            while (swept[j].Fraction > pivot) j--;
+            if (i > j) break;
+            (swept[i], swept[j]) = (swept[j], swept[i]);
+            i++;
+            j--;
+        }
+        Sort(left, j);
+        Sort(i, right);
+    }
+
+    private void Collect(IEnumerable<ProxyCastHit> hits, Vector3 displacement, bool start)
+    {
+        near.Clear();
+        swept.Clear();
+        foreach (var hit in hits)
+        {
+            var point = new ProxyPoint(hit.Position, hit.Normal, 0, hit.Body, hit.Layer);
+            Validate(point);
+            if (hit.Hits.Separation is float gap)
+            {
+                if (!start || !float.IsFinite(gap)) throw new InvalidDataException("Invalid start separation.");
+                near.Add(new(hit.SurfaceId, point with { Distance = gap }));
+            }
+            if (hit.Hits.Fraction is float f)
+            {
+                float closing = -Dot(hit.Normal, displacement);
+                if (!(f is >= 0 and <= 1) || !(closing > 0))
+                    throw new InvalidDataException("Expected a forward hit on the supplied surface.");
+                swept.Add((f, new(hit.SurfaceId, point with { Distance = closing * f })));
+            }
+        }
+        if (near.Count > 4 || swept.Count > 4)
+            throw new NotSupportedException("At most four points per phantom collector are verified.");
+        Sort(0, swept.Count - 1);
+    }
+
+    public static void Validate(ProxyPoint point)
+    {
+        if (point.Body.MotionType is not (4 or 5) || point.Body.Angular != default || point.Layer is not (1 or 2))
+            throw new NotSupportedException("Expected a fixed or translating layer-1/2 proxy surface.");
+        if (!float.IsFinite(point.Position.LengthSquared()) || !float.IsFinite(point.Body.Linear.LengthSquared()) ||
+            !(MathF.Abs(Dot(point.Normal, point.Normal)-1) <= .001f) || !float.IsFinite(point.Distance))
+            throw new InvalidDataException("Invalid proxy contact.");
+    }
+
+    public ProxyContact[] Refresh(IEnumerable<ProxyCastHit> hits, Vector3 displacement)
+    {
+        Collect(hits, displacement, true);
+        // B9F720 takes the minimum before consuming matches in reverse
+        // manifold order. Removing a candidate moves the last into its slot.
+        float minimum = near.Count == 0 ? float.MaxValue : near.Min(p => p.Point.Distance);
+        for (int i = manifold.Count - 1; i >= 0; i--)
+        {
+            int j = Match(near, manifold[i], 1.1f);
+            if (j < 0) Remove(manifold, i);
+            else
+            {
+                manifold[i] = near[j];
+                Remove(near, j);
+            }
+        }
+        foreach (var contact in near)
+        {
+            if (contact.Point.Distance != minimum) continue;
+            int j = Match(manifold, contact, .1f);
+            if (j < 0) manifold.Add(contact);
+            else manifold[j] = contact;
+        }
+        if (swept.Count != 0 && Match(manifold, swept[0].Contact, .1f) < 0)
+            manifold.Add(swept[0].Contact);
+        for (int i = manifold.Count - 1; i > 0; i--)
+        {
+            for (int j = i-1; j >= 0; j--)
+            {
+                if (Score(manifold[i].Point, manifold[j].Point) < .1f)
+                {
+                    Remove(manifold, i);
+                    break;
+                }
+            }
+        }
+        return [.. manifold];
+    }
+
+    public (float Fraction, ProxyContact Contact)? Recast(IEnumerable<ProxyCastHit> hits, Vector3 displacement)
+    {
+        Collect(hits, displacement, false);
+        // B9F240 drops already represented hits, preserving swept order.
+        foreach (var hit in swept)
+        {
+            if (Match(manifold, hit.Contact, .1f) >= 0) continue;
+            manifold.Add(hit.Contact);
+            return hit;
+        }
+        return null;
+    }
+}

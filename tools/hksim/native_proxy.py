@@ -341,8 +341,36 @@ def tilt(native):
         u.mem_unmap(arena, 0x3000)
 
 
-def integration(native):
-    """1098C90 through phantom position publication. Supply single-plane scene queries."""
+def corners(native):
+    yield from integration(native, multiple=True)
+
+
+def corner_scenes():
+    """Three successive frames per scene, preserving native manifold and displacement."""
+    rng = random.Random(62647)
+    wall, side = (-1, 0, 0), (0, -1, 0)
+    layouts = ((UP, wall), (wall, UP), (UP, side, wall), (wall, side, UP, (0, 0, -1)),
+               (UP, (-.96, 0, .28), wall), ((.6, 0, .8), side, wall), (UP, (0, .1, math.sqrt(.99)), side),
+               (UP, (-.8, 0, .6), wall, side))
+    for i in range(512):
+        fixed = i < 96
+        layout = layouts[i % len(layouts)]
+        surfaces = []
+        for j, n in enumerate(layout):
+            distance = (.05, .125, .025)[i//8 % 3] if fixed else rng.choice((.05, .125, rng.uniform(-.015, .35)))
+            speed = ZERO if fixed else rng.choice((ZERO, ZERO, (.25, -.5, .125), (0, 0, -.5)))
+            layer = 1 if fixed else rng.choice((1, 2))
+            surfaces.append((n, distance, speed, layer, not fixed and rng.randrange(3) == 0))
+        old = (.25, .25, -.25) if i % 2 else ZERO
+        sensitivity = (.25, 1, 2, .5)[i//24 % 4]
+        for frame in range(3):
+            v = ((2, 2, -2), (1, -2, -1), (-1, 0, .5))[frame] if fixed else tuple(rng.uniform(-4, 4) for _ in range(3))
+            yield frame, surfaces, v, old, (.125 if fixed else rng.choice((.03, .05, .125))), \
+                i % 7 == 0, sensitivity, i % 5 != 0
+
+
+def integration(native, multiple=False):
+    """1098C90 through phantom position publication. Supply plane scene queries."""
     from native_jump import movement_settings
     from native_machine import STUB
     movement_settings(native)
@@ -381,47 +409,64 @@ def integration(native):
         put(phantom, "Q", table)
         put(phantom+0x40, "b7xB", -32, 2)
         put(phantom+0xf0, "12f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
-        put(body+0x40, "b7xB3xI", -32, 1, 1)
-        put(body+0x2b8, "Q", body+0x300)
         put(controller+0x300, "fI", .6, 1)
         native.call(0x10dd3d0, controller+0x350)
         def read(at, fmt):
             return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def surface(at):
+            i, residue = divmod(read(at+0x30, "Q")[0]-body-0x20, 0x400)
+            assert residue == 0 and 0 <= i < len(surfaces)
+            return i
+        def contacts():
+            ptr, count = read(proxy+0x20, "Qi")
+            assert 0 <= count <= 8
+            return [(surface(ptr+64*j), read(ptr+64*j, "3f"), read(ptr+64*j+28, "f")[0]) for j in range(count)]
         def observe(u, address, size, _):
             arg = u.reg_read(x.UC_X86_REG_RCX)
             if address == stub+16:
                 start = read(u.reg_read(x.UC_X86_REG_RDX), "3f")
                 end = read(u.reg_read(x.UC_X86_REG_R8), "3f")
                 near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
-                gap = distance + sum((a-b)*c for a,b,c in zip(start, position, normal))
-                approach = sum((a-b)*c for a,b,c in zip(start, end, normal))
-                separation = gap if near and gap <= .075 else None
-                fraction = gap/approach if 0 < gap <= approach else None
-                for collector, value in ((near, separation), (u.reg_read(x.UC_X86_REG_R9), fraction)):
-                    if value is not None:
-                        ptr, count = read(collector+16, "Qi")
-                        assert count == 0
-                        put(ptr, "8fQi4xQi", *start, 0, *normal, value, phantom+0x20, -1, body+0x20, -1)
-                        put(collector+24, "I", 1)
-                casts.append((bool(near), start, end, separation, fraction))
+                hits = []
+                for j, (normal, distance, _, _, _) in enumerate(surfaces):
+                    gap = distance + sum((a-b)*c for a,b,c in zip(start, origin, normal))
+                    approach = sum((a-b)*c for a,b,c in zip(start, end, normal))
+                    separation = gap if near and gap <= .075 else None
+                    fraction = gap/approach if 0 < gap <= approach else None
+                    for collector, value in ((near, separation), (u.reg_read(x.UC_X86_REG_R9), fraction)):
+                        if value is not None:
+                            ptr, count = read(collector+16, "Qi")
+                            assert 0 <= count < 8
+                            put(ptr+count*64, "8fQi4xQi", *start, 0, *normal, value, phantom+0x20, -1,
+                                body+j*0x400+0x20, -1)
+                            put(collector+24, "I", count+1)
+                    # Record the actual collector floats. Serializing a double
+                    # halfway between floats can change the tie on JSON read.
+                    hits.append(tuple(None if v is None else struct.unpack("<f", struct.pack("<f", v))[0]
+                                      for v in (separation, fraction)) if multiple else (separation, fraction))
+                casts.append((bool(near), start, end, hits) if multiple else (bool(near), start, end, *hits[0]))
             elif address == base+0x1067e90:
-                u.reg_write(x.UC_X86_REG_RAX, int(allow))
+                j = surface(u.reg_read(x.UC_X86_REG_RDX))
+                probes.append(j)
+                u.reg_write(x.UC_X86_REG_RAX, int(surfaces[j][4]))
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
             elif address == base+0xc2cf30:
                 ptr, count = read(arg+72, "Qi")
                 constraints = [read(ptr+64*j, "7f4x4fi") for j in range(count)]
                 inputs.append((read(arg, "3f4x3f36x2f"), constraints))
+                if multiple:
+                    refreshed.append(contacts())
             elif address == base+0xb9f488:
                 bp = u.reg_read(x.UC_X86_REG_RBP)
                 remaining = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM7) & 0xffffffff))[0]
-                count, = read(proxy+0x28, "i")
-                assert count <= 1
-                advances.append((read(bp+0x20, "3f"), remaining, read(proxy+0x21c, "f")[0] if count else None))
+                points = contacts()
+                assert multiple or len(points) <= 1
+                advances.append((read(bp+0x20, "3f"), remaining, points if multiple else points[0][2] if points else None))
             else:
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
-        position = (.25, -.5, 1.25)
+        origin = (.25, -.5, 1.25)
         primary = itertools.product(
                 (UP, (-1, 0, 0), (.6, 0, .8)), ((1, 0, -2), ZERO, (3, -1, -3)),
                 (1, .05, .02, .125), (ZERO, (.125, 0, -.25)), (.125, .03), (False, True))
@@ -434,25 +479,44 @@ def integration(native):
                 speed = rng.choice((ZERO, (.5, .25, -.25), (-.125, 0, .5)))
                 yield normal, v, rng.uniform(-.015, .225), old, rng.choice((.016, .05, .125)), \
                     i % 3 == 0, speed, i % 4 < 2, i % 7 != 0
-        for normal, velocity, distance, old, dt, quick, speed, allow, moving in itertools.chain(
-                ((*r, ZERO, False, True) for r in primary), extra()):
-            casts, inputs, outputs, advances = [], [], [], []
-            nx, ny, nz, distance = struct.unpack("<4f", struct.pack("<4f", *normal, distance))
-            normal = (nx, ny, nz)
+        def singles():
+            for n, v, d, old, dt, quick, speed, allow, moving in itertools.chain(
+                    ((*r, ZERO, False, True) for r in primary), extra()):
+                yield 0, [(n, d, speed, 1, allow)], v, old, dt, quick, 0, moving
+        for frame, rows, velocity, old, dt, quick, sensitivity, moving in (corner_scenes() if multiple else singles()):
+            casts, inputs, outputs, advances, probes, refreshed = [], [], [], [], [], []
+            surfaces = []
             put(STUB+32, "Q", native.machine_scratch)
             put(controller+0x80, "8f", 0, dt, dt, 1/dt, *velocity, 0)
             put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
-            put(proxy+0x20, "QiiQiiQii", proxy+0x200, 0, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
-            put(proxy+0x70, "4f", *old, 0)
-            put(phantom+0x120, "4f", *position, 0)
-            put(body+0x310, "QHH", body+0x340, 0, 8)
-            put(body+0x160, "B", 5 if speed == ZERO else 4)
-            put(body+0x230, "4f", *speed, 0)
+            if not frame:
+                put(proxy+0x20, "QiiQiiQii", proxy+0x200, 0, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
+                put(proxy+0x70, "4f", *old, 0)
+                put(phantom+0x120, "4f", *origin, 0)
+                put(proxy+0xb0, "f", sensitivity)
+                for j, (n, d, speed, layer, allow) in enumerate(rows):
+                    ptr = body+0x400*j
+                    put(ptr+0x40, "b7xB3xI", -32, 1, layer)
+                    put(ptr+0x2b8, "Q", ptr+0x300)
+                    put(ptr+0x310, "QHH", ptr+0x340, 0, 8)
+                    put(ptr+0x160, "B", 5 if speed == ZERO else 4)
+                    put(ptr+0x230, "4f", *speed, 0)
+            for n, d, speed, layer, allow in rows:
+                nx, ny, nz, distance = struct.unpack("<4f", struct.pack("<4f", *n, d))
+                surfaces.append(((nx, ny, nz), distance, speed, layer, allow))
+            position = read(phantom+0x120, "3f")
+            if frame:
+                old = read(proxy+0x70, "3f")
             native.call(0x1098c90, controller, limit=500000)
             assert u.reg_read(x.UC_X86_REG_RAX) & 255 and read(proxy+0xe0, "i")[0] == 10
             assert len(inputs) == len(outputs) == len(advances)
-            yield dict(position=position, normal=normal, velocity=velocity, old=old, dt=dt, quick=quick,
-                       speed=speed, allow=allow, moving=moving, advances=advances, distance=distance,
+            if multiple:
+                scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
+            else:
+                normal, distance, speed, _, allow = surfaces[0]
+                scene = dict(normal=normal, speed=speed, allow=allow, distance=distance)
+            yield dict(position=position, velocity=velocity, old=old, dt=dt, quick=quick,
+                       **scene, moving=moving, advances=advances,
                        casts=casts, inputs=inputs, outputs=outputs, result=read(phantom+0x120, "3f"),
                        final=read(proxy+0x60, "3f4x3f"), fast=bool(read(controller+0x598, "B")[0]))
     finally:

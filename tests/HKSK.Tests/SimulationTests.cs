@@ -116,6 +116,32 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SimultaneousFloorAndWallImpactRetainsTheWallAcrossFrames()
+    {
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var start = new Vector3(.25f, -.5f, 1.25f);
+        var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .125f);
+        var wall = new ProxyHalfSpace(start, -Vector3.UnitX, .125f);
+        var body = new ProxyBody(default, default, default, 5);
+        IEnumerable<ProxyCastHit> Cast(ProxySweep q) =>
+        [
+            new(0, q.Start, floor.Normal, body, floor.Cast(q, .075f)),
+            new(1, q.Start, wall.Normal, body, wall.Cast(q, .075f))
+        ];
+        var impact = ProxyIntegration.Step(model, start, new(2, 2, -2), default, .125f, .25f,
+            Cast, true, canStep: _ => false);
+        Assert.Equal(1, Assert.Single(impact.Advances[0].Manifold).SurfaceId);
+        var previous = impact.Advances[^1].Manifold;
+        Assert.Equal(new[] { 1, 0 }, previous.Select(c => c.SurfaceId));
+        Assert.True(previous[0].Point.Distance > previous[1].Point.Distance);
+        var slide = ProxyIntegration.Step(model, impact.Position, new(1, -2, -1), impact.PreviousDisplacement,
+            .125f, .25f, Cast, true, canStep: _ => false, previous: previous);
+        Assert.Equal(new[] { 1, 0 }, slide.Advances[0].Refreshed.Select(c => c.SurfaceId));
+        Assert.Equal(impact.Position.X, slide.Position.X);
+        Assert.True(slide.Position.Y < impact.Position.Y);
+    }
+
+    [Fact]
     public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

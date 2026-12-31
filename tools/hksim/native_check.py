@@ -228,6 +228,9 @@ class Native:
                            (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
                            (0x1098db9, 0xb9d280), (0xb9d296, 0xb9e4e0), (0xb9f66a, 0xb65eb0),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
+                           (0xb9eb14, 0xb3a110), (0xb9f1da, 0xb3a110), (0x7e9969, 0x7e9810),
+                           (0xb9fac9, 0xba18f0), (0xb9fc64, 0xba06a0), (0xb9fd5d, 0xba06a0),
+                           (0xb9fe20, 0xba18f0), (0xb9f24e, 0xba06a0),
                            (0x1098973, 0xaa7180), (0x10989e5, 0xb9dd80), (0x1098e79, 0x6c0470),
                            (0x6b21f2, 0x7dd840), (0x7dd869, 0x675310), (0x7dd894, 0x54abe0),
                            (0x7dd8b3, 0x2f0ef0), (0x6b2248, 0x1064a70), (0x6b225b, 0x6bd530),
@@ -424,6 +427,7 @@ class Native:
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb65000, 0xb66000), (0xb3a000, 0xb3b000), (0x19f5000, 0x19f6000),
+                       (0x7e9000, 0x7ea000),
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
                        (0x199000, 0x19b000), (0x6c0000, 0x6c1000), (0x6b2000, 0x6b3000),
                        (0x191b000, 0x191d000), (0x1929000, 0x192b000), (0x747000, 0x748000),
@@ -721,6 +725,7 @@ def collect(native, args, output):
     result["steps"] = list(native_proxy.steps(native))
     result["tilt"] = list(native_proxy.tilt(native))
     result["integration"] = list(native_proxy.integration(native))
+    result["corners"] = list(native_proxy.corners(native))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

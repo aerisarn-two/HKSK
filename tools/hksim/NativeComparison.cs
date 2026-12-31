@@ -3880,30 +3880,90 @@ internal static class NativeComparison
                 remaining, normal, new(default, speed, default, speed == default ? 5 : 4), Cast,
                 test.GetProperty("moving").GetBoolean(), test.GetProperty("quick").GetBoolean(),
                 _ => test.GetProperty("allow").GetBoolean());
-            var final = test.GetProperty("final");
-            if (calls != casts.GetArrayLength() || result.Advances.Length != test.GetProperty("advances").GetArrayLength() ||
-                result.Position != V(test.GetProperty("result")) || result.Velocity != V(final) ||
-                result.PreviousDisplacement != V(final, 3) || result.Fast != test.GetProperty("fast").GetBoolean())
-                throw new InvalidDataException($"Proxy publication: {test}, managed {result}");
-            check("1098C90 proxy integration", result.Position.Z, V(test.GetProperty("result")).Z, 0);
-            for (int i = 0; i < result.Advances.Length; i++)
+            if (calls != casts.GetArrayLength()) throw new InvalidDataException($"Missing phantom cast: {test}");
+            CompareIntegration(test, result, false, check);
+        }
+    }
+
+    private static void CornerCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        static float? Optional(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null : v.GetSingle();
+        var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        ProxyResult previous = default;
+        Vector3 origin = default;
+        foreach (var test in cases.EnumerateArray())
+        {
+            bool first = test.GetProperty("frame").GetInt32() == 0;
+            if (first) origin = V(test.GetProperty("position"));
+            var surfaces = test.GetProperty("surfaces");
+            var casts = test.GetProperty("casts");
+            List<int> probes = [];
+            int calls = 0;
+            IEnumerable<ProxyCastHit> Cast(ProxySweep query)
             {
-                var step = result.Advances[i];
-                var input = test.GetProperty("inputs")[i];
-                var output = test.GetProperty("outputs")[i];
-                var advance = test.GetProperty("advances")[i];
-                var planes = input[1].EnumerateArray().Select(p => new ProxyPlane(V(p), p[3].GetSingle(),
-                    V(p, 4), p[7].GetSingle(), p[8].GetSingle(), p[9].GetSingle(), p[10].GetSingle(), p[11].GetInt32()));
-                if (V(input[0]) != default || V(input[0], 3) != V(test.GetProperty("velocity")) ||
-                    input[0][6].GetSingle() != remaining || input[0][7].GetSingle() != step.MinimumTime ||
-                    !step.Constraints.SequenceEqual(planes) || step.Solve.Position != V(output) ||
-                    step.Solve.Velocity != V(output, 3) || step.Solve.Elapsed != output[6].GetSingle() ||
-                    step.Position != V(advance[0]) || step.Remaining != advance[1].GetSingle() ||
-                    step.ContactDistance != Optional(advance[2]))
-                    throw new InvalidDataException($"Proxy advance {i}: {test}, managed {step}, {string.Join("; ", step.Constraints)}");
-                check("B9E4E0 proxy advances", step.Remaining, advance[1].GetSingle(), 0);
-                remaining = step.Remaining;
+                if (calls >= casts.GetArrayLength()) throw new InvalidDataException($"Unexpected cast {query}: {test}");
+                var expected = casts[calls++];
+                if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
+                    throw new InvalidDataException($"Corner cast {calls}: {test}, managed {query}");
+                check("7E9810 multi-surface casts", query.End.Z, V(expected[2]).Z, 0);
+                for (int j = 0; j < surfaces.GetArrayLength(); j++)
+                {
+                    var row = surfaces[j];
+                    var speed = V(row[2]);
+                    var plane = new ProxyHalfSpace(origin, V(row[0]), row[1].GetSingle());
+                    var hits = plane.Cast(query, .075f);
+                    var h = expected[3][j];
+                    if (hits != new ProxyHits(Optional(h[0]), Optional(h[1])))
+                        throw new InvalidDataException($"Corner scene {j}: {test}, managed {hits}");
+                    yield return new(j, query.Start, plane.Normal, new(default, speed, default, speed == default ? 5 : 4),
+                        hits, row[3].GetInt32());
+                }
             }
+            var result = ProxyIntegration.Step(model, first ? origin : previous.Position, V(test.GetProperty("velocity")),
+                first ? V(test.GetProperty("old")) : previous.PreviousDisplacement, test.GetProperty("dt").GetSingle(),
+                test.GetProperty("sensitivity").GetSingle(), Cast, test.GetProperty("moving").GetBoolean(),
+                test.GetProperty("quick").GetBoolean(), c => { probes.Add(c.SurfaceId); return surfaces[c.SurfaceId][4].GetBoolean(); },
+                first ? null : previous.Advances[^1].Manifold);
+            if (calls != casts.GetArrayLength() || !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(p => p.GetInt32())))
+                throw new InvalidDataException($"Corner probes: {test}, managed {string.Join(", ", probes)}");
+            CompareIntegration(test, result, true, check);
+            previous = result;
+        }
+    }
+
+    private static void CompareIntegration(JsonElement test, ProxyResult result, bool multiple,
+        Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        static bool Same(ProxyContact[] contacts, JsonElement rows) =>
+            contacts.Select(c => (c.SurfaceId, c.Point.Position, c.Point.Distance))
+                .SequenceEqual(rows.EnumerateArray().Select(r => (r[0].GetInt32(), V(r[1]), r[2].GetSingle())));
+        float remaining = test.GetProperty("dt").GetSingle();
+        var final = test.GetProperty("final");
+        if (result.Advances.Length != test.GetProperty("advances").GetArrayLength() ||
+            result.Position != V(test.GetProperty("result")) || result.Velocity != V(final) ||
+            result.PreviousDisplacement != V(final, 3) || result.Fast != test.GetProperty("fast").GetBoolean())
+            throw new InvalidDataException($"Proxy publication: {test}, managed {result}");
+        check(multiple ? "1098C90 corner integration" : "1098C90 proxy integration", result.Position.Z, V(test.GetProperty("result")).Z, 0);
+        for (int i = 0; i < result.Advances.Length; i++)
+        {
+            var step = result.Advances[i];
+            var input = test.GetProperty("inputs")[i];
+            var output = test.GetProperty("outputs")[i];
+            var advance = test.GetProperty("advances")[i];
+            var planes = input[1].EnumerateArray().Select(p => new ProxyPlane(V(p), p[3].GetSingle(),
+                V(p, 4), p[7].GetSingle(), p[8].GetSingle(), p[9].GetSingle(), p[10].GetSingle(), p[11].GetInt32()));
+            if (V(input[0]) != default || V(input[0], 3) != V(test.GetProperty("velocity")) ||
+                input[0][6].GetSingle() != remaining || input[0][7].GetSingle() != step.MinimumTime ||
+                !step.Constraints.SequenceEqual(planes) || step.Solve.Position != V(output) ||
+                step.Solve.Velocity != V(output, 3) || step.Solve.Elapsed != output[6].GetSingle() ||
+                step.Position != V(advance[0]) || step.Remaining != advance[1].GetSingle() ||
+                (multiple ? !Same(step.Refreshed, test.GetProperty("refreshed")[i]) || !Same(step.Manifold, advance[2]) :
+                    step.ContactDistance != (advance[2].ValueKind == JsonValueKind.Null ? null : advance[2].GetSingle())))
+                throw new InvalidDataException($"Proxy advance {i}: {test}, managed {step}, {string.Join("; ", step.Constraints)}");
+            check(multiple ? "B9F720 manifold refresh" : "B9E4E0 proxy advances", step.Remaining, advance[1].GetSingle(), 0);
+            remaining = step.Remaining;
         }
     }
 
@@ -4206,6 +4266,7 @@ internal static class NativeComparison
         StepCases(data.GetProperty("steps"), Check);
         TiltCases(data.GetProperty("tilt"), Check);
         IntegrationCases(data.GetProperty("integration"), Check);
+        CornerCases(data.GetProperty("corners"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5272,7 +5333,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 560 : 538) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 563 : 541) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
