@@ -216,7 +216,7 @@ def modifiers(native):
     with scene(native) as (_, _, caster, read, calls, hits):
         cursor = read(STUB+32, "Q")[0]
         for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
-                (1, 2), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
+                (1, 2, 4), (False, True), (1, .35), (1/60, 1/30, .1), (0, .45), (False, True), (False, True)):
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
             if rotated:
@@ -235,7 +235,7 @@ def modifiers(native):
             node, rig = 0x13b000, CHARACTER+0x140
             legs = node+512
             put(rig+24, "Qii", node+1536, size, size)
-            put(node+1536, f"{size}h", *[-1, 0, 1, 2, 0, 4, 5][:size])
+            put(node+1536, f"{size}h", -1, *(p for j in range(count) for p in (0, 3*j+1, 3*j+2)))
             put(rig+48, "i", size)
             put(CHARACTER+0x60, "Q", node+2048)
             put(node+2064, "4f", 0, 0, 1, 0)
@@ -243,8 +243,9 @@ def modifiers(native):
             put(CHARACTER+0x140, "Q", node+2304)
             put(node+2304+48, "4f", 0, 0, 1, 0)
             put(node, "Q", native.base+0x19e0558)
-            gains = [gain, .75, .3, 1, .5, .15, feedback, .25, 0, 0, 12, gain]
-            control = [.4, .25, .6, .9, .8, .35, .15, .65, 0, 0, 30, .62]
+            hip = gain if count == 4 else 0
+            gains = [gain, .75, .3, 1, .5, .15, feedback, .25, 0, hip, 12, gain]
+            control = [.4, .25, .6, .9, .8, .35, .15, .65, 0, hip*.7, 30, .62]
             put(node+0x50, "12fQii3f", *gains, legs, count, count, 16, 12, 0)
             put(node+0xc4, "I", 34)
             put(node+0xd0, "fBBB", 1, tracked, lock, not lock)
@@ -276,7 +277,7 @@ def modifiers(native):
                         put(p+20+j*16, "h", 208+j*48)
                     put(p+192, "hhhhfBB", 1, 1, 208+length, 48, fraction, 0, 0)
                     put(p+208+length, "12f", *control)
-                hits[:] = [None if (i+j) % 4 == 2 else (.25+j*.4, (0, .6, .8)) for j in range(count)]
+                hits[:] = [None if (i+j) % 4 == 2 else (.25+(j%2)*.4, (0, .6, .8)) for j in range(count)]
                 hits[:] = [h for hit in hits for h in (hit, None)]
                 calls.clear()
                 step = dt if i < 12 else (0, .04, .0167, .001)[i-12]

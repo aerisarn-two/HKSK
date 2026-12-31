@@ -136,7 +136,7 @@ public sealed class FootPlant(FootSetup setup)
     }
 
     // 25781 with its near-opposition branch and 57105 perpendicular fallback.
-    private static Quaternion Align(Vector3 from, Vector3 to)
+    internal static Quaternion Align(Vector3 from, Vector3 to)
     {
         float dot = Dot(from, to);
         if (dot > .99999f) return Quaternion.Identity;

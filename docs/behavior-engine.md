@@ -540,9 +540,15 @@ weight. `AF0820` clamps `gain * delta * 30` to [0,1], except that the
 caller preserves exact unit gains even at zero delta. Unlike direct
 57005 calls, `B0C063`–`B0C101` leave the knee change cap at the solver
 input default. The ankle limit is relative to the reference local pose,
-after interpolation from the previous result. This path requires one or
-two independent direct legs, unit scale, Z-up character and scene axes,
-no original ankle override, and zero hip and world alignment gains.
+after interpolation from the previous result.
+
+`B0D600` saves the authored ankle transforms before compensating the
+hips for a difference between the rotated character up and the requested
+up. It converts the correction axis to each hip's local space and scales
+the angle by the time-adjusted hip gain. The probes follow the corrected
+ankles, but planted state and ankle tilt still use the authored pose.
+The path requires independent direct legs, unit scale, Z-up character
+and scene axes, no original ankle override and zero world alignment gain.
 
 #### Ragdoll control tracks
 

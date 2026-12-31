@@ -26,10 +26,9 @@ public sealed class FootIk
         this.rig = rig;
         this.node = node;
         int n = node.m_legs.Count;
-        if (n is < 1 or > 2 || node.m_gains.m_hipOrientationGain != 0 ||
-            node.m_gains.m_alignWorldFromModelGain != 0 || rig.Bones.Where((b, i) =>
+        if (n < 1 || node.m_gains.m_alignWorldFromModelGain != 0 || rig.Bones.Where((b, i) =>
                 b.ParentIndex >= i || b.ParentIndex < -1).Any())
-            throw new NotSupportedException($"Expected one or two direct legs and fixed upright gains on {node.m_name}.");
+            throw new NotSupportedException($"Expected direct legs without world alignment on {node.m_name}.");
         var used = new HashSet<int>();
         plants = new FootPlant[n];
         previous = new Quaternion[n];
@@ -73,14 +72,15 @@ public sealed class FootIk
         if (node.m_useTrackData && track is { Fraction: > 0 })
         {
             var v = track.Gains;
-            if (v.Length != 12 || v[8] != 0 || v[9] != 0)
-                throw new NotSupportedException("Expected twelve gains without world alignment or hip orientation.");
+            if (v.Length != 12 || v[8] != 0)
+                throw new NotSupportedException("Expected twelve gains without world alignment.");
             fraction = track.Fraction;
             g = new()
             {
                 m_onOffGain = v[0], m_groundAscendingGain = v[1], m_groundDescendingGain = v[2],
                 m_footPlantedGain = v[3], m_footRaisedGain = v[4], m_footUnlockGain = v[5],
-                m_worldFromModelFeedbackGain = v[6], m_errorUpDownBias = v[7], m_ankleOrientationGain = v[11]
+                m_worldFromModelFeedbackGain = v[6], m_errorUpDownBias = v[7],
+                m_hipOrientationGain = v[9], m_ankleOrientationGain = v[11]
             };
         }
         bool enabled = fraction == 1 || fraction > lastFraction;
@@ -94,28 +94,39 @@ public sealed class FootIk
         world = world with { Translation = world.Translation + up * (error * Gain(g.m_worldFromModelFeedbackGain)) };
         local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
         var model = new BoneTransform[local.Length];
-        for (int i = 0; i < model.Length; i++)
+        BoneTransform Compose(int i, BoneTransform b)
         {
             int parent = rig.Bones[i].ParentIndex;
-            var b = local[i];
             if (b.Scale != Vector3.One) throw new NotSupportedException("Expected a unit-scale skeleton.");
-            model[i] = parent < 0 ? b : new(model[parent].Translation + Rotate(b.Translation, model[parent].Rotation),
+            return parent < 0 ? b : new(model[parent].Translation + Rotate(b.Translation, model[parent].Rotation),
                 Multiply(model[parent].Rotation, b.Rotation), Vector3.One);
         }
+        for (int i = 0; i < model.Length; i++) model[i] = Compose(i, local[i]);
+        var correction = HipCorrection(world.Rotation, up, Gain(g.m_hipOrientationGain));
         for (int i = 0; i < plants.Length; i++)
         {
             var l = node.m_legs[i];
             int h = l.m_hipIndex, k = l.m_kneeIndex, a = l.m_ankleIndex;
+            var animated = model[a];
+            if (correction is { } tilt)
+            {
+                var axis = Rotate(tilt.Axis, Quaternion.Conjugate(Multiply(world.Rotation, model[h].Rotation)));
+                var rotation = new Quaternion(axis * (float)Math.Sin(tilt.Half), (float)Math.Cos(tilt.Half));
+                local[h] = local[h] with { Rotation = Multiply(local[h].Rotation, rotation) };
+                model[h] = Compose(h, local[h]);
+                model[k] = Compose(k, local[k]);
+                model[a] = Compose(a, local[a]);
+            }
             var leg = new FootLeg(model[h], model[k], model[a]);
             plants[i].Offset(offset);
             FootTarget target;
             try
             {
-                target = plants[i].Step(world, model[a], model[a], gains, enabled, node.m_collisionFilterInfo, cast, up);
+                target = plants[i].Step(world, animated, model[a], gains, enabled, node.m_collisionFilterInfo, cast, up);
             }
             finally { plants[i].Offset(-offset); }
             last[i] = new(target.Hit ? target.VerticalError + offset : 0, target.Hit,
-                model[a].Translation.Z < l.m_footPlantedAnkleHeightMS);
+                animated.Translation.Z < l.m_footPlantedAnkleHeightMS);
             if (target.Position.HasValue)
             {
                 var solved = leg.Solve(target, local[a].Translation, Xyz(l.m_kneeAxisLS),
@@ -132,6 +143,23 @@ public sealed class FootIk
         }
         initialized = true;
         return new(world, error, last.ToArray());
+    }
+
+    // B0D600 runs after saving the authored ankles and before the first probe.
+    private static (Vector3 Axis, float Half)? HipCorrection(Quaternion world, Vector3 up, float gain)
+    {
+        if (gain <= 0) return null;
+        var from = Rotate(Vector3.UnitZ, world);
+        from *= ReciprocalRoot(Dot(from, from));
+        var diff = Vector3.Abs(from - up);
+        if (diff.X <= .001f && diff.Y <= .001f && diff.Z <= .001f) return null;
+        var rotation = FootPlant.Align(from, up);
+        var axis = new Vector3(rotation.X, rotation.Y, rotation.Z);
+        float length = Dot(axis, axis);
+        if (MathF.Sqrt(length) <= 1.1920929e-7f) return null;
+        axis *= ReciprocalRoot(length);
+        float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(rotation.W), 1));
+        return (rotation.W < 0 ? -axis : axis, angle * gain * .5f);
     }
 
     private static BoneTransform Relative(BoneTransform parent, BoneTransform child)

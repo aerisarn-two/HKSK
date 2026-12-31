@@ -2386,7 +2386,7 @@ internal static class NativeComparison
                     m_onOffGain = g[0], m_groundAscendingGain = g[1], m_groundDescendingGain = g[2],
                     m_footPlantedGain = g[3], m_footRaisedGain = g[4], m_footUnlockGain = g[5],
                     m_worldFromModelFeedbackGain = g[6], m_errorUpDownBias = g[7], m_maxKneeAngleDifference = g[10],
-                    m_ankleOrientationGain = g[11]
+                    m_hipOrientationGain = g[9], m_ankleOrientationGain = g[11]
                 }
             };
             for (int j = 0; j < count; j++)
@@ -2398,8 +2398,8 @@ internal static class NativeComparison
                     m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
                     m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179
                 });
-            int[] parents = [-1, 0, 1, 2, 0, 4, 5];
-            var rig = new Skeleton { Name = "foot", Bones = [.. parents.Take(count*3+1)
+            var parents = Enumerable.Range(0, count*3+1).Select(i => i % 3 == 1 ? 0 : i-1);
+            var rig = new Skeleton { Name = "foot", Bones = [.. parents
                 .Select((p, i) => new Bone(i.ToString(), p, Read(spec[3][i])))] };
             var ik = new FootIk(rig, node);
             foreach (var row in spec[4].EnumerateArray())
