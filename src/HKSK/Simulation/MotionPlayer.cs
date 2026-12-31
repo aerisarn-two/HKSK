@@ -371,7 +371,7 @@ public sealed class MotionPlayer
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
 
-    internal bool DispatchModifiers(int id, List<ModifierEvent> trace, out ChildDispatch? received)
+    internal bool DispatchModifiers(int global, int id, List<ModifierEvent> trace, out ChildDispatch? received)
     {
         received = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
@@ -383,10 +383,13 @@ public sealed class MotionPlayer
         {
             if (!suppressed[i] && layers[i].Machine is { } child)
             {
-                changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
-                var delivery = child.Dispatch(id) with { Child = descendant };
-                received = received is { } prior ? AppendSibling(prior, delivery) : delivery;
+                int local = child.Events.Local(global);
+                changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant);
+                ChildDispatch? delivery = local < 0 ? descendant : child.Dispatch(local) with { Child = descendant };
+                if (delivery is { } item)
+                    received = received is { } prior ? AppendSibling(prior, item) : item;
             }
+            if (id < 0) continue;
             if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
             if (!suppressed[i] && layers[i].OwnModifiers is { } group) changed |= group.Receive(id, trace);
         }
@@ -920,10 +923,12 @@ public sealed class MotionPlayer
     // At ACE0D4 the machine and its child use the same record. Mapping
     // the phase back into that record can change its low bits. Preserve
     // the result until AD0EA0 has mapped the first update.
-    private GraphClock SeekMachine(float seconds, Action<MotionClip, float>? seeked)
+    private GraphClock SeekMachine(float seconds, Action<MotionClip, float>? seeked, bool referenced)
     {
         var clock = PublishedClock with { Local = seconds };
-        clock = clock with { Local = clock.MapTo(clock) };
+        // The reference, graph and machine each traverse the aliased record.
+        for (int i = 0; i < (referenced ? 3 : 1); i++)
+            clock = clock with { Local = clock.MapTo(clock) };
         return Seek(layers.Count - 1, clock);
 
         GraphClock Seek(int index, GraphClock target)
@@ -938,7 +943,7 @@ public sealed class MotionPlayer
             }
             var child = layer.SeekThroughWrappers(target);
             if (layer.Nested is { } nested)
-                layer.SeekClocks![^1] = nested.Player.SeekMachine(child.Local, seeked);
+                layer.SeekClocks![^1] = nested.Player.SeekMachine(child.Local, seeked, nested.Referenced);
             else if (layer.Tree is { } tree)
             {
                 tree.SeekFromEffect(child.Local, seeked);
@@ -963,7 +968,7 @@ public sealed class MotionPlayer
             seek = layer.SeekThroughWrappers(destination with { Local = seek }).Local;
         GraphClock published;
         if (layer.Nested is { } nested)
-            published = nested.Player.SeekMachine(seek, Seeked);
+            published = nested.Player.SeekMachine(seek, Seeked, nested.Referenced);
         else if (layer.Tree is { } tree)
         {
             tree.SeekFromEffect(seek, Seeked);
@@ -1072,6 +1077,11 @@ public sealed class MotionPlayer
             }
             if (layer.OwnModifiers is { } group)
                 step = group.MapStep(step, layer.Published(null), layer.SeekClocks);
+            if (layer.Nested is { Referenced: true } nested)
+            {
+                var info = nested.Player.PublishedClock;
+                step = info.ChildStep(info, info.ChildStep(info, step));
+            }
             layer.SeekClocks = null;
             clipSteps[i] = step;
             if (layer.RepeatedBy == null) layer.Tree?.MapSteps(step, suppressed[i]);

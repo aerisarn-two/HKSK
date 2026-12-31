@@ -23,7 +23,9 @@ internal sealed class NestedMachine
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
         MotionPlayer? owner = null);
     private readonly TreeFactory tree;
-    private readonly Queue<int> queue;
+    private readonly BehaviorLinks? links;
+    internal GraphEvents Events { get; }
+    internal bool Referenced { get; }
     private readonly List<NestedLifetime> lifetimes;
     private readonly List<NestedUpdate> updates;
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
@@ -42,27 +44,30 @@ internal sealed class NestedMachine
         TreeFactory tree, TransitionEvents mode, Queue<int> queue,
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
-        hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges)
+        hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
+        this.links = links;
+        var scope = links?.Of(machine);
+        Events = new(queue, scope);
+        Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
         create = (child, start) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges);
+            activation, activate, [.. ancestors, machine], pendingChanges, links);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
         this.tree = tree;
-        this.queue = queue;
         this.lifetimes = lifetimes;
         this.updates = updates;
         this.activate = activate;
-        Runtime = new(machine, words, graphClocks: true, entryId: entry, allowNested: true);
+        Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true);
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
         Drain(false);
-        var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);
+        var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);
         Player = generator is hkbStateMachine nested
             ? new(create(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : generator is hkbBlenderGenerator or hkbManualSelectorGenerator
@@ -77,7 +82,7 @@ internal sealed class NestedMachine
     private void Drain(bool suppressed)
     {
         while (Runtime.TryDequeue(out int id))
-            if (!suppressed) queue.Enqueue(id);
+            if (!suppressed) Events.Enqueue(id);
     }
 
     public ChildDispatch Dispatch(int id)
@@ -85,7 +90,7 @@ internal sealed class NestedMachine
         pending = Runtime.Dispatch(id);
         if (pending != null) Runtime.Nested = null;
         Drain(false);
-        return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name);
+        return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };
     }
 
     public void Rebuild(MotionPlayer parent, MotionPlayer root)
@@ -103,7 +108,7 @@ internal sealed class NestedMachine
         var fade = Runtime.StartedFade;
         if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
-        var generator = ActiveGenerators.Unwrap(Runtime.Current.m_generator);
+        var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);
         int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
             pending.m_toNestedStateId : null;
         if (generator is hkbStateMachine nested)
@@ -152,7 +157,7 @@ internal sealed class NestedMachine
     {
         Player.DeactivateAll();
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
-        Runtime.Exit(queue);
+        Runtime.Exit(Events.Enqueue);
         lifetimes.Add(new(machine.m_name, false, null));
     }
 }

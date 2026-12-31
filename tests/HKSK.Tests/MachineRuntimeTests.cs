@@ -28,6 +28,48 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void LinkedChildAcceptsPrivateEventsAndSharesTheParentsRateByName()
+    {
+        var root = Machine();
+        var child = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        root.m_states[0].m_generator = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
+        var destination = (hkbClipGenerator)child.m_states[1].m_generator!;
+        destination.m_variableBindingSet = new()
+        {
+            m_indexOfBindingToEnable = -1,
+            m_bindings = [new() { m_memberPath = "playbackSpeed", m_variableIndex = 1, m_bitIndex = -1 }]
+        };
+        static hkbBehaviorGraph File(hkbStateMachine machine, string[] variables, string second) => new()
+        {
+            m_rootGenerator = machine, m_data = new()
+            {
+                m_stringData = new()
+                {
+                    m_eventNames = Enumerable.Range(0, 91).Select(i => i == 1 ? second : $"event{i}").ToArray(),
+                    m_variableNames = variables
+                },
+                m_variableInfos = [new() { m_type = 4 }, new() { m_type = 4 }]
+            }
+        };
+        var links = new BehaviorLinks(File(root, ["speed", "unused"], "parentOnly"),
+            path => path == "child.hkx" ? File(child, ["unused", "speed"], "childOnly") : null);
+        links.Words.Set(0, .5f);
+        links.Words.Set(1, 2f);
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, links.Words, g => new(ReferenceEquals(g, destination) ? "b" : "a", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }), links.EventId, links: links);
+        var first = player.Step(.125f, [links.EventId("parentOnly")]);
+        Assert.Null(first.Before.Last().Child);
+        Assert.Equal(0, player.Nested!.Id);
+        var entry = player.Step(.125f, [links.EventId("childOnly")]).Before.Last();
+        Assert.True(entry.SkippedRoot);
+        Assert.Equal(1, entry.Child!.Value.LocalEventId);
+        Assert.Equal(1, player.Nested!.Id);
+        Assert.Equal(("b", .0625f), Assert.Single(player.ActiveClocks));
+    }
+
+    [Fact]
     public void RandomEntryAndDispatchShareTheGraphDrawAndKeepFileOrder()
     {
         var graph = Machine();

@@ -1,0 +1,16 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "quadrupedbehavior.hkx",
+  "machine": "StandingIdleBehavior",
+  "initial": "NonCombatIdle_BFR",
+  "events": {
+    "2": ["idleGoatCallStart"],
+    "40": ["IdleStop"],
+    "60": ["idleGoatShakeStart"],
+    "90": ["IdleStop"]
+  },
+  "frames": 110,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}

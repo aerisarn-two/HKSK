@@ -16,6 +16,7 @@ internal sealed class SkyrimProject
     private readonly string folder;
     private readonly GraphEditor graph;
     private readonly IHavokObject[] nodes;
+    private BehaviorLinks? links;
     private BoneMirror? mirror;
     public Skeleton Rig { get; }
     public List<string> Bindings { get; } = [];
@@ -51,11 +52,11 @@ internal sealed class SkyrimProject
 
     public int EventId(string name)
     {
-        int id = graph.EventIndex(name);
+        int id = links?.EventId(name) ?? graph.EventIndex(name);
         return id >= 0 ? id : throw new InvalidDataException($"Unknown graph event: {name}");
     }
 
-    public string EventName(int id) => (uint)id < graph.Strings.m_eventNames.Count ?
+    public string EventName(int id) => links != null ? links.EventName(id) : (uint)id < graph.Strings.m_eventNames.Count ?
         graph.Strings.m_eventNames[id] : throw new InvalidDataException($"Invalid event ID: {id}");
 
     public RagdollInput Ragdoll(RagdollSample initial)
@@ -98,7 +99,7 @@ internal sealed class SkyrimProject
         RequirePaths(g, liveInputs ? ["playbackSpeed", "startTime", "userControlledTimeFraction"] : []);
         if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
             throw new NotSupportedException($"Clip event payload on {g.m_name}.");
-        var clip = Read(g.m_name, liveInputs);
+        var clip = Read(g, liveInputs);
         if (Additive.Contains(g.m_name) && !(liveInputs && clip.Additive))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
         clips.Add(clip.Name, clip);
@@ -110,7 +111,13 @@ internal sealed class SkyrimProject
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
-        var variables = InitialWords(initial);
+        if (HavokVisitor.Visit(machine).Any(s => s.Node is hkbBehaviorReferenceGenerator))
+        {
+            var files = project.Graph;
+            links = new(graph.Graph, path => files.Resolve(path)?.File.First<hkbBehaviorGraph>());
+        }
+        var variables = links?.Words ?? Variables.Of(graph.Graph);
+        foreach (var (key, value) in initial) SetInput(variables, key, value);
         variables.Space.RandomState = randomState;
         SpeedProjectBlock? speeds = speedCache != null ? SpeedDataFile.Load(speedCache).Block(stem) ?? new()
             : passThroughSpeed ? new() : null;
@@ -144,7 +151,7 @@ internal sealed class SkyrimProject
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
-            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data)), variables);
+            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links), variables);
     }
 
     public Fade Effect(string name)
@@ -236,9 +243,14 @@ internal sealed class SkyrimProject
         if (unused.Length != 0) throw new InvalidDataException($"Unused variables: {string.Join(", ", unused)}");
     }
 
-    public MotionClip Read(string name, bool liveInputs = false)
+    public MotionClip Read(string name, bool liveInputs = false) =>
+        Read(nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name), liveInputs);
+
+    private MotionClip Read(hkbClipGenerator g, bool liveInputs)
     {
-        var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
+        string name = g.m_name;
+        var data = links?.Owner(g).m_data ?? graph.Data;
+        var events = data.m_stringData!.m_eventNames;
         bool supportedMode = g.m_mode is 0 or 1 or 3 || liveInputs && g.m_mode == 2;
         bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
         if (!supportedMode || (g.m_flags & ~(1 | 4 | 8 | 16 | 32 | (g.m_mode == 3 ? 2 : 0))) != 0)
@@ -270,10 +282,10 @@ internal sealed class SkyrimProject
         var annotations = animation != null ? animation.Annotations.SelectMany(a => a.Events) :
             spline!.m_animation!.m_annotationTracks.SelectMany(a => a.m_annotations)
                 .Select(a => new AnimationEvent(a.m_time, a.m_text ?? ""));
-        foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, duration, annotations.Select(a => (a.Time, graph.EventIndex(a.Text)))))
+        foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, duration, annotations.Select(a => (a.Time, events.IndexOf(a.Text)))))
         {
-            string tag = EventName(t.EventId);
-            uint flags = graph.Data.m_eventInfos[t.EventId].m_flags;
+            string tag = events[t.EventId];
+            uint flags = data.m_eventInfos[t.EventId].m_flags;
             if ((flags & 2) != 0) points.Add(new(tag, syncTime));
             if ((flags & 1) == 0) cues.Add(new(tag, t.Time, t.Acyclic));
         }

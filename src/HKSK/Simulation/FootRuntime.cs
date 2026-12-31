@@ -55,7 +55,7 @@ internal sealed class FootRuntime
 
     public void Deactivate() => operation = new(rig, node, axes);
 
-    public void Update(float step, bool suppressed, Queue<int> events)
+    public void Update(float step, bool suppressed, GraphEvents events)
     {
         delta = step;
         if (suppressed) return;

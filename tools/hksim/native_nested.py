@@ -215,6 +215,8 @@ def install(native, graph, states, spec):
             modifier = timers
         for i, node in enumerate(nodes):
             put(CHILD + 0x258 + i*0x200, "Q", node)
+    if "link" in spec:
+        child = reference(native, graph, child, spec["link"], spec.get("rates"))
     put(0x138558 + 128, "Q", child)
     put(0x138558 + 256, "Q", destination)
     for i, (event, target, source, dest) in enumerate((
@@ -227,15 +229,58 @@ def install(native, graph, states, spec):
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
     build_table(native, graph, deep, bool(sibling))
-    return Probe(native, modifier, deep or bool(sibling))
+    probe = Probe(native, modifier, deep or bool(sibling))
+    probe.linked = "link" in spec
+    return probe
+
+
+def id_table(native, table, names):
+    u, put = native.u, native.movement.put
+    put(table+16, "QIIQII", table+256, len(names), len(names), table+1024, len(names), 255)
+    u.mem_write(table+1024, b"\xff"*4096)
+    used = set()
+    for i, key in enumerate(names):
+        put(table+256+4*i, "i", key)
+        j = (((key+1) >> 4)*0x9e3779b1) & 255
+        while j in used:
+            j = (j+1) & 255
+        used.add(j)
+        put(table+1024+16*j, "QQ", key+1, i)
+
+
+def reference(native, graph, child, ids, rates):
+    """AE7110 -> ACC490. Supply the two already-linked event tables."""
+    u, put = native.u, native.movement.put
+    ref, sub = 0x940010, 0x941010
+    u.mem_write(0x940000, bytes(0x8000))
+    put(ref, "Q", native.base+0x19ddfc0)
+    put(ref+40, "B", 1)
+    put(ref+80, "Q", sub)
+    put(sub, "Q", native.base+0x19c09f0)
+    put(sub+40, "B", 1)
+    put(sub+128, "QQ", child, graph+0x600)
+    u.mem_write(sub+0xd8, bytes(u.mem_read(graph+0xd8, 8)))
+    for owner, table, names in ((graph, 0x943000, range(100)), (sub, 0x945000, ids)):
+        put(owner+0xb8, "Q", table)
+        id_table(native, table, names)
+    if rates:
+        # B1ECD2: owning file -> shared symbol -> character word.
+        symbols = [27, 4, 17, 3]
+        put(graph+0xc8, "Q", 0x947000)
+        put(sub+0xc8, "Q", 0x949000)
+        id_table(native, 0x947000, symbols)
+        id_table(native, 0x949000, [symbols[j] for j in rates])
+    return ref
 
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None, fraction=0):
+             grand=None, sibling=None, fraction=0, link=None, rates=None):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
+    if link is not None:
+        spec["link"] = link
     shapes = [(d, r, [(0, .125), (1, d*.675)][:markers])
               for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
     flags = [2*outer_sync, 2*outer_sync, 0, 2*inner_sync]
@@ -244,8 +289,16 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         spec["grand" if grand else "sibling"] = grand or sibling
         shapes.append((1.7, .85, [(0, .125), (1, 1.15)][:markers]))
         starts.append(.3)
-    return graph_steps(native, cues or [(0, 5), (.175, 10)], [(events, dt) for events in sequence],
-                       starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec, fraction=fraction)
+    frames = [(events, dt) for events in sequence]
+    direct = None
+    if rates:
+        spec["rates"] = rates
+        direct = dict(initial=[1, .75, 1.3, 1], start=False)
+        frames = [(events, dt, [1+i%3*.125, .5+i%2*.25, 1.5-i%4*.125, .875+i%5*.0625])
+                  for i, events in enumerate(sequence)]
+    return graph_steps(native, cues or [(0, 5), (.175, 10)], frames,
+                       starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec,
+                       fraction=fraction, direct=direct)
 
 
 def fraction_vectors(native):
@@ -259,7 +312,32 @@ def fraction_vectors(native):
                        wrapper=wrapper, markers=markers, outer_sync=outer, inner_sync=inner, fraction=.625)
 
 
+def linked_vectors(native):
+    """Nonidentity, partial and colliding event namespaces. 63 on a cascading
+    exit belongs to the initiating graph; on ordinary retirement it maps to 43."""
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for dt, layout, mode, route, markers in itertools.product(
+                (1/30, .1), range(2), (0, 1, 2, 3), range(3), (0, 2)):
+            named = {2: 23, 23: 2, 5: 28, 10: 65, 60: 40, 61: 41, 62: 42, 63: 43, 98: 88}
+            if layout:
+                del named[61], named[98]
+                named.update({70: 70, 71: 71})
+            free = itertools.count(100)
+            ids = [named[i] if i in named else next(free) for i in range(100)]
+            seconds = .1875 if mode else 0
+            wait = [[]]*(int(seconds/dt)+2)
+            sequence = [[], [1], [], [2, 57, 23], [], [4], *wait, [3], *wait, [1, 23], *wait]
+            for rates in (None, [2, 0, 3, 1]):
+                yield scenario(native, -1, -1, 4, seconds, mode or 1, dt, sequence, mode != 0,
+                               markers=markers, outer_sync=route == 2, inner_sync=route != 0,
+                               fraction=.375 if route == 1 else 0, link=ids, rates=rates)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
+
+
 def vectors(native):
+    yield from linked_vectors(native)
     yield from fraction_vectors(native)
     yield from sibling_machines(native)
     yield from sibling_arms(native)

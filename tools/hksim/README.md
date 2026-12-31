@@ -152,6 +152,20 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 ### Nested machines
 
+A state may also reference another file whose root is a state machine.
+Use the calling file as `behavior`. Events in the plan are names, including
+names private to the child. `eventId` uses the replay table (calling file
+first), `skippedRoot` marks a missing root name, and `child.localEventId`
+is the ID received by the child. REAL bindings use the owning file's index
+into the common variable space. External inputs use the calling file's names.
+This does not cover cross-file VECTOR4 storage, global wildcard routing or
+references in arbitrary blender arms.
+
+For `meshes/actors/goat/goatproject.hkx`, [goat-linked-idle.json](cases/goat-linked-idle.json)
+starts `StandingIdleBehavior` in `quadrupedbehavior.hkx`. Its `NonCombatIdle_BFR`
+enters `NonCombatIdleBehavior_Goat` in `noncombatidle.hkx`. `idleGoatCallStart`
+maps 95 → 11 on row 3. The bleat on row 12 maps back from 41 to 211.
+
 A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with
@@ -1420,8 +1434,14 @@ uses either one shared clip or four distinct generators with separate
 animation bindings. It executes native control construction, triggering, cuts,
 active-list rebuild (`B29F40` → `AEF940` → `AF10B0`), binding passes with
 empty sets, update and sync. It selects the initialized rebuild branch,
-uses an identity event map and has no world listeners. It does not exercise
-cross-file mapping or the separate game-side drain at `BCCF26` (up to five passes).
+uses an identity event map and has no world listeners. The separate
+game-side drain at `BCCF26` (up to five passes) is outside the fixture.
+
+`native_nested.linked_vectors` installs two prelinked graphs with separate
+event maps. Half also use permuted variable maps and changing playback
+rates. Across 192 schedules, 3,984 steps, 10,396 ordered deliveries,
+6,276 active clocks, 7,068 clip deltas, 3,084 effect deltas and 608 seeks
+match exactly. The fixture tests both shared and unrelated marker names.
 
 The nested fixture runs `ACE720` → `AD03A0` to build the machine table
 at `graph+0xB0` from the saved topology. The external class registry is

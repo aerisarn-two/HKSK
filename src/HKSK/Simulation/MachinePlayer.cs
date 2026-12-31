@@ -5,13 +5,15 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
-/// <summary>One graph-local FIFO pass, including ignored and repeated events.</summary>
+/// <summary>One FIFO delivery, including ignored and repeated events.</summary>
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect)
 {
     public ChildDispatch? Child { get; init; }
+    public bool SkippedRoot { get; init; }
 }
 public readonly record struct ChildDispatch(string Machine, int? TargetState, string? Effect)
 {
+    public int LocalEventId { get; init; }
     // Keep the single-child value type allocation-free. Only deeper
     // deliveries need indirection to represent the recursive trace.
     private sealed record Link(ChildDispatch Delivery);
@@ -65,8 +67,8 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
 
 /// <summary>
 /// Machine with direct clips, blender trees or a chain of child machines. AE 58510 consumes two snapshots of
-/// the same FIFO, one on each side of the child-first graph update. No event
-/// remapping across files, world listeners or additional game-side pumps.
+/// the same FIFO, one on each side of the child-first graph update. Supply
+/// BehaviorLinks for state-owned references to other machine roots.
 /// </summary>
 public sealed class MachinePlayer
 {
@@ -81,6 +83,8 @@ public sealed class MachinePlayer
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private readonly Queue<int> queue = [];
+    private readonly BehaviorLinks? links;
+    private readonly GraphEvents events;
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
     private readonly List<ClipSeek> seeks = [];
@@ -116,8 +120,13 @@ public sealed class MachinePlayer
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
         RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
-        Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null)
+        Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null,
+        BehaviorLinks? links = null)
     {
+        this.links = links;
+        events = new(queue, links?.Of(machine));
+        if (links != null && (links.Words != variables || events.Scope!.Words != variables))
+            throw new ArgumentException("Use the root machine and word table of the linked replay.");
         this.resolve = resolve;
         root = machine;
         this.resolveLeaf = resolveLeaf ?? resolve;
@@ -136,7 +145,7 @@ public sealed class MachinePlayer
         EnqueueNotifications();
         var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
-        var generator = ActiveGenerators.Unwrap(first);
+        var generator = BehaviorLinks.Generator(first, links);
         player = generator is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             generator is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
@@ -148,7 +157,7 @@ public sealed class MachinePlayer
         player.Seeked = (clip, seconds) => seeks.Add(new(clip.Name, seconds));
         player.CueRaised = cue =>
         {
-            int id = eventIndex(cue.Event);
+            int id = links?.EventId(cue.Event) ?? eventIndex(cue.Event);
             if (id < 0) throw new InvalidDataException($"Missing clip event: {cue.Event}");
             queue.Enqueue(id);
         };
@@ -180,7 +189,7 @@ public sealed class MachinePlayer
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry) =>
         new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges);
+            [root], pendingChanges, links);
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
@@ -220,8 +229,10 @@ public sealed class MachinePlayer
         var chain = new Stack<hkbModifierGenerator>();
         ActiveGenerators.Unwrap(wrapper, chain);
         StateModifiers? group = null;
+        var scope = links?.Of(wrapper);
         do
-            group = new(chain.Pop(), variables, queue, timers, writes, expressions, enables, modifierContext, rig, group);
+            group = new(chain.Pop(), scope?.Words ?? variables, new(queue, scope), timers, writes, expressions,
+                enables, modifierContext, rig, group);
         while (chain.Count != 0);
         return group;
     }
@@ -230,13 +241,14 @@ public sealed class MachinePlayer
     {
         if (ActiveGenerators.Unwrap(state.m_generator) is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
-        BlenderBindings? inputs = clip.m_mode == 2 || clip.m_variableBindingSet?.m_bindings.Count > 0 ? new(clip, variables) : null;
+        BlenderBindings? inputs = clip.m_mode == 2 || clip.m_variableBindingSet?.m_bindings.Count > 0 ?
+            new(clip, links?.Of(clip).Words ?? variables) : null;
         return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
     }
 
     private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry,
         MotionPlayer? owner = null) =>
-        BlenderPlayer.FromState(group, variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
+        BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
                 var modifiers = CreateModifiers(wrapper, rig);
@@ -257,7 +269,7 @@ public sealed class MachinePlayer
 
     private void EnqueueNotifications()
     {
-        while (Runtime.TryDequeue(out int id)) queue.Enqueue(id);
+        while (Runtime.TryDequeue(out int id)) events.Enqueue(id);
     }
 
     private void Apply(hkbStateMachineTransitionInfo? edge)
@@ -268,7 +280,7 @@ public sealed class MachinePlayer
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
-        var generator = ActiveGenerators.Unwrap(state.m_generator);
+        var generator = BehaviorLinks.Generator(state.m_generator, links);
         if ((player.HasMachines || generator is hkbStateMachine) &&
             (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
             throw new NotSupportedException("Nested machines require immediate state changes.");
@@ -330,9 +342,10 @@ public sealed class MachinePlayer
         for (int i = 0; i < batch.Length; i++)
         {
             int id = queue.Dequeue();
-            bool rebuild = player.DispatchModifiers(id, modifierEvents, out var received);
-            var edge = Runtime.Dispatch(id);
-            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received };
+            int local = events.Local(id);
+            bool rebuild = player.DispatchModifiers(id, local, modifierEvents, out var received);
+            var edge = local < 0 ? null : Runtime.Dispatch(local);
+            batch[i] = new(id, edge?.m_toStateId, edge?.m_transition?.m_name) { Child = received, SkippedRoot = local < 0 };
             Apply(edge);
             CommitChildren();
             if (rebuild) player.RebuildModifiers(edge != null || received?.Transitioned == true);

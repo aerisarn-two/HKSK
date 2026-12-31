@@ -243,7 +243,7 @@ try
         excluded = new[] { savedBlender != null ? "parent graph, external variable producers and event consumers" :
             live != null ? "parent graph, variable binding and event consumers" :
             machine == null ? "graph scheduling and event acceptance" :
-            "other machines, other modifiers, external event pumps and cross-file routing", "controller and collisions",
+            "other machines, other modifiers, external event pumps and global wildcards", "controller and collisions",
             "scene IK and terrain", "AI and packages" },
         assumptions = new List<string>()
     };
@@ -356,7 +356,7 @@ try
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
-            name = project!.EventName(e.EventId), e.EventId, e.TargetState, e.Effect, e.Child
+            name = project!.EventName(e.EventId), e.EventId, e.SkippedRoot, e.TargetState, e.Effect, e.Child
         }).ToArray();
         var measure = new Continuity(pose, plan.ContactZ);
         var track = material == null ? null : new MaterialTrack(material);

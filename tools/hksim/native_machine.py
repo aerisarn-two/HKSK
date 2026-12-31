@@ -455,11 +455,12 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     passes = []
     activated, deactivated, updates = [], [], []
     clip_steps, effect_steps, seeks = [], [], []
+    linked = getattr(probe, "linked", False)
     def observe(u, address, size, data):
         if address == native.base + 0xacd4b0:
             passes.append([])
-        elif address == native.base + 0xaf2940:
-            if u.reg_read(x.UC_X86_REG_RCX) == SM:
+        elif address in (native.base + 0xaf2940, native.base + 0xacfc70):
+            if linked or u.reg_read(x.UC_X86_REG_RCX) == SM:
                 passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
         elif address == native.base + 0xae90a0:
             target, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
@@ -475,7 +476,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             log = activated if address == native.base + 0xae7b20 else deactivated
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacd4b0, 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
+             for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
     for events, dt, *inputs in frames:
         if probe:
             probe.begin(*inputs)

@@ -30,7 +30,7 @@ internal sealed class RagdollContacts
         public bool Hit;
     }
 
-    public ModifierAction Bind(BSRagdollContactListenerModifier node, Queue<int> events)
+    public ModifierAction Bind(BSRagdollContactListenerModifier node, GraphEvents events)
     {
         var signal = node.m_contactEvent;
         if (map == null || signal.m_id < -1 || signal.m_payload != null ||

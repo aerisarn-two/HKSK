@@ -50,7 +50,7 @@ internal sealed class StateModifiers
     public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
 
-    public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
+    public StateModifiers(hkbModifierGenerator wrapper, Variables words, GraphEvents events,
         List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
         List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null,
         StateModifiers? inner = null)

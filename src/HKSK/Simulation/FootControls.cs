@@ -115,7 +115,7 @@ internal sealed class FootControlRuntime
         if (driver != null || generate) FootControls.CopyFeedback(legs, driver);
     }
 
-    public void Raise(Queue<int> events)
+    public void Raise(GraphEvents events)
     {
         for (int i = 0; i < legs.Length; i++)
             if (signals[i] >= 0 && legs[i] is { Planted: true, Hit: false }) events.Enqueue(signals[i]);

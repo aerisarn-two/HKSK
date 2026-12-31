@@ -317,6 +317,23 @@ the machine. Both return the transition **started** by that call or null.
 Drain `TryDequeue(out id)` after construction and after each call. The caller
 chooses when to deliver those notifications to the graph.
 
+For a machine with `hkbBehaviorReferenceGenerator` states, construct
+`BehaviorLinks(rootGraph, resolveFile)` and pass `links.Words`, `links.EventId`
+and `links: links` to `MachinePlayer`. Use event **names** for `MotionClip`
+cues and sync points. Resolve annotations and flags in `links.Owner(clip)`.
+The replay keeps root IDs and appends names from referenced graphs. These
+are replay IDs, not an assertion about the game's symbol allocation order.
+
+`AE7110` enumerates the linked graph, `ACC490` its root. `AF11EA` changes
+the owning graph, stored at active record `+60` by `AF15BA`. `ACFD34` reads
+its event map (`+B8`), looking up `globalId + 1` at `ACFD55`. A miss skips
+only that record. During a fade, cascading exit notifications use the
+initiating graph's map; on a cut the retiring child uses its own. For
+REAL input copies `AFF525` reads both variable maps (`+C8`): `B1ECD2`
+maps local to shared, then `B1ED14` maps the symbol to the root word.
+Reference and graph nodes each add an aliased clock traversal before
+the child machine. They can change the low bits of mapped seconds.
+
 The distinction matters on Skyrim SE 1.7.104:
 
 * Event gates change **before** selection, even while interruption is
