@@ -74,6 +74,7 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
 class Probe:
     collect = True
     competing = False
+    track_pending = False
 
     def __init__(self, native, modifier, deep):
         self.native = native
@@ -141,6 +142,10 @@ class Probe:
                   self.modifier.snapshot() if self.modifier else getattr(self, "decisions", None)]
         if self.competing:
             result.append(self.global_entries)
+        if self.track_pending:
+            read = self.native.u.mem_read
+            data, count = struct.unpack("<QI", read(CHILD+0xe0, 12))
+            result.append([struct.unpack("<i", read(data+24*i+12, 4))[0] for i in range(count)])
         return result
 
     def close(self):
@@ -461,6 +466,8 @@ def install(native, graph, states, spec, tracks):
                 at = table+32+72*k
                 native.u.mem_write(at, bytes(72))
                 put(at+48, "4i2h", event, target, -1, wild["nestedTarget"] if flags & 0x2000 else -1, priority, flags)
+                if flags & 2:
+                    put(at+16, "ii", *wild["initiate"])
                 if j and "guards" in wild:
                     put(at+40, "Q", native.conditions[wild["guards"][1 if j == 2 else k]])
                 if j and wild["otherFade" if j == 2 else "fade"]:
@@ -513,6 +520,7 @@ def install(native, graph, states, spec, tracks):
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
     probe.competing = "other" in spec.get("wild", {})
+    probe.track_pending = "initiate" in spec.get("wild", {})
     if "guards" in spec.get("wild", {}):
         probe.guard_word = graph+0x500
         def decision(u, address, size, data):
@@ -843,6 +851,41 @@ def linked_effects(native):
             yield result
     finally:
         u.mem_unmap(0x940000, 0xb000)
+
+
+def stock_global_flags(native):
+    """Remaining global flag combinations observed in stock behavior files."""
+    from native_expression import GUARDS
+    ids = list(range(100))
+    ids[48], ids[49] = 49, 48
+    ids[44], ids[46] = 46, 44
+    wait = [[]]*4
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for flags, linked, style, priority, variant in itertools.product(
+                (0x2500, 0x2d04, 0x2f00, 0x504, 0x700, 0xc20, 0xd02, 0xd06, 0xf06),
+                (False, True), range(4), (-1, 0, 1), range(2)):
+            event, gate = (49, 46) if linked else (48, 44)
+            grand = None
+            wild = dict(edges=[(48, 22, 0, flags)], parent=priority, fade=style >= 2)
+            # Deliver the same event while dormant and after a local change.
+            sequence = [[], [event], *wait, [2], *wait, [event], *wait]
+            if flags & 0x2000:
+                grand = dict(event=16, guard=-1, target=-1, fade=False, reverse=bool(variant))
+                wild["nestedTarget"] = 32 if variant else 22
+            elif flags & 2:
+                wild["initiate"] = [44, 45]
+                sequence = [[], [event], *wait, [2], *wait, [gate], [45] if variant else [],
+                            [event], [], [gate], *wait]
+            elif flags == 0xc20:
+                wild.update(guards=[3], texts=[GUARDS[3]], words=[variant]*len(sequence))
+            else:
+                wild["edges"] = [(48, 32 if variant else 22, 0, flags)]
+            yield scenario(native, -1, -1, 4, .1875 if style else 0, 1, .0625, sequence,
+                           markers=2, outer_sync=style == 3, inner_sync=style == 2,
+                           wild=wild, grand=grand, link=ids if linked else None)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
 
 
 def nested_targets(native):

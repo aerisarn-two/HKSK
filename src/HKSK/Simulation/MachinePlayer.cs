@@ -605,6 +605,10 @@ public sealed class MachinePlayer
         });
         updating.Clear();
         sharedClock = null;
+        bool childInitiated = player.PendingChildren;
+        if (childInitiated && (initiated != null || effectSteps.Length != 0 ||
+            player.DestinationMachine?.Player.PendingChildren != false))
+            throw new NotSupportedException("Delayed child initiation requires a stable parent.");
         Apply(initiated);
         CommitChildren();
         var after = DispatchBatch();
@@ -614,7 +618,7 @@ public sealed class MachinePlayer
         int vectorsBeforeGenerate = modifierContext.VectorDampingWrites.Count;
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.Turns.Count != 0 || modifierContext.GetUps.Count != 0 ||
-            modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null ||
+            modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null || childInitiated ||
             after.Any(e => e.Global != null || e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);

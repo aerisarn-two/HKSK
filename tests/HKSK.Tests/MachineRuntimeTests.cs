@@ -174,6 +174,34 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void DormantEntryBypassesInitiationButLocalReturnWaitsForTheChildUpdate()
+    {
+        var root = Machine();
+        var child = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });
+        root.m_states[1].m_generator = child;
+        child.m_wildcardTransitions = new() { m_transitions = [new()
+        {
+            m_eventId = 7, m_toStateId = 0, m_flags = 0xd02,
+            m_initiateInterval = new() { m_enterEventId = 8, m_exitEventId = 9 }
+        }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Of(), g => new(g == child.m_states[0].m_generator ? "a" : "b", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        player.Step(.0625f, [7]);
+        Assert.Equal(0, player.Nested!.Id);
+        player.Step(.0625f, [2, 7]);
+        Assert.Equal(1, player.Nested!.Id);
+        Assert.Equal([0], player.Nested.Pending);
+        var result = player.Step(.0625f, [8]);
+        Assert.Equal("b", Assert.Single(result.ClipUpdates).Clip);
+        Assert.Equal(("a", 0f), Assert.Single(player.ActiveClocks));
+        Assert.Empty(player.Nested!.Pending);
+        Assert.Equal(0, player.Nested.TimeInState);
+        Assert.Equal([31, 20, 90], result.After.Select(e => e.EventId));
+    }
+
+    [Fact]
     public void DormantSiblingCanInterruptProtectedFadeAndKeepItsOwnProtection()
     {
         var blend = new hkbBlendingTransitionEffect { m_duration = .25f, m_eventMode = 1 };

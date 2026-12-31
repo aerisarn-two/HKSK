@@ -227,7 +227,7 @@ class Native:
                            (0xb0e130, 0xb0f310), (0xb0e2b6, 0x3fa250), (0xb0e714, 0x3fa250),
                            (0xb0e5c9, 0xad7f70), (0xb0ddd6, 0xaa46d0), (0xb0ddf4, 0xaa2410),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730), (0xaf2974, 0xaf7730),
-                           (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
+                           (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00), (0xaf7ce0, 0xaf71c0),
                            (0xaf8e4b, 0xaf9070), (0xaf5b56, 0xaf5610), (0xaf5c77, 0xaf9070),
                            (0xaf568e, 0xaf5390), (0xaf56bd, 0xaf5390),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
@@ -748,7 +748,8 @@ def collect(native, args, output):
     from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
-                               wrapped_globals, parent_effects, eventless_globals, interrupt_globals, linked_effects)
+                               wrapped_globals, parent_effects, eventless_globals, interrupt_globals, linked_effects,
+                               stock_global_flags)
     result["guardedGlobals"] = list(guarded_globals(native))
     result["competingGlobals"] = list(competing_globals(native))
     result["boundGlobals"] = list(bound_globals(native))
@@ -758,6 +759,7 @@ def collect(native, args, output):
     result["eventlessGlobals"] = list(eventless_globals(native))
     result["interruptGlobals"] = list(interrupt_globals(native))
     result["linkedEffects"] = list(linked_effects(native))
+    result["stockGlobalFlags"] = list(stock_global_flags(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))

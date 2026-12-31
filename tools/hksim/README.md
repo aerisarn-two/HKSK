@@ -239,8 +239,7 @@ path at `ACFFA1` tests a non-null condition even if flag `0x100`
 disables the condition for local dispatch.
 
 Native comparisons cover one and two dormant levels along direct machine
-chains, including a reference, one dormant owner, flags `0x400`, `0x500`,
-`0xc00`, `0xd00`, `0xf00`, `0x2c00` or `0x2d00`, no pending ancestor transition and a cut or
+chains, including a reference, one dormant owner, no pending ancestor transition and a cut or
 blend. A blend can bind `duration` and `toGeneratorStartTimeFraction`
 to REAL words. Across a reference the effect uses the **playing machine's**
 variable table (`AF15BA`), even if the template came from the other file.
@@ -249,6 +248,22 @@ and `slow` on the child when the same wildcard fires locally.
 The live ancestor substitutes its own effect only at a
 strictly higher priority. An already active owner needs the local wildcard bit. Routes
 through arbitrary selector and blender arms remain outside this lookup.
+
+The dormant route bypasses `0x20` (disabled) and `0x2` (initiate
+interval), but still tests the guard. On an active child the same
+wildcard follows local rules. For a waiting edge between direct clips
+under a stable parent, `machine.nested.pending` lists the target IDs.
+The old clip updates on the opening step. `AF7CE0` then starts the
+edge, so the second FIFO pass sees the new state at time zero.
+
+[jump-force-equip.json](cases/jump-force-equip.json) supplies an
+interruption to `RootBehaviorGraph` on `defaultmale.hkx`. At row 91
+the dormant `Default_Behavior` takes `MagicWeap_ForceEquip` (`0x2f00`).
+The root returns to state 14 with both fades active. The owner enters
+state 10 and the referenced `WeapEquipRoot` consumes index 0 for state
+**4**, activating `1HM_BoundSwordEquip`. `MT_Jump` retires at row 94,
+`MT_JumpFall` and `CrossBow_IdleHeld` at row 96. This tests routing
+with a supplied event, not the game's permission to equip in midair.
 
 The ancestor's lookup at `AF4A70` searches by destination, ignoring
 event IDs. It checks the trigger interval and the ancestor's own condition
@@ -1490,6 +1505,7 @@ when `/tmp` is a RAM filesystem.
 | `AF4AE8`, `AF4B2C`, `AF58D3` | [Parent effect selection](native_nested.py): 240 schedules, 8,640 exact steps and 23,268 deliveries. Of 720 entries, 296 cut, 260 synchronized and 164 used an independent fade. Includes differing local and wildcard guards, unrelated event IDs, trigger windows, disabled conditions and linked owners. |
 | `AD0A70`, `AD0BA8`, `AD0020` | [Eventless globals](native_nested.py): 108 schedules, 3,348 steps, 5,508 deliveries and 3,780 clocks. The fixture checks registration order, including ties, and traps unexpected guard calls. No guard ran on the 1,224 active or 2,124 dormant snapshots, even with an always-true condition. |
 | `AD0362`, `AF4A70`, `AD0EA0` | [Global interruptions](native_nested.py): 576 schedules, 8,640 exact steps, 37,820 deliveries, 13,408 clocks, 14,780 clip updates, 6,228 effect updates and 468 seeks. All 576 globals interrupted the incumbent. Of 432 new blends, 336 blocked a subsequent local return. The probe checks the returning clip's delta parent on 88 shared updates. |
+| `AD0362`, `AF7C60`, `AF7CE0` | [Additional stock global flags](native_nested.py): synthetic graphs with `0x2500`, `0x2d04`, `0x2f00`, `0x504`, `0x700`, `0xc20`, `0xd02`, `0xd06` and `0xf06`. 432 schedules, 7,488 steps, 8,240 clocks, 17,554 deliveries and 648 consumed indices. Includes 2,880 child queue snapshots with 144 pending targets. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

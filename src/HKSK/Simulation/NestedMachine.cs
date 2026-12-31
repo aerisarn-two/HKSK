@@ -10,6 +10,7 @@ public sealed record NestedState(string Machine, int Id, string State, int Previ
 {
     public NestedState? Child { get; init; }
     public NestedState? Sibling { get; init; }
+    public int[] Pending { get; init; } = [];
 }
 public readonly record struct NestedUpdate(string Machine, float Delta, float[] EffectSteps);
 public readonly record struct NestedLifetime(string Machine, bool Entering, int? EntryIndex);
@@ -43,7 +44,7 @@ internal sealed class NestedMachine
     public MotionPlayer Player { get; }
     public NestedState State(NestedState? sibling) => new(machine.m_name, Runtime.Current.m_stateId, Runtime.Current.m_name,
         Runtime.PreviousId, Runtime.TimeInState, Runtime.ActiveTargets.ToArray(), Runtime.ActiveAges.ToArray())
-        { Child = Player.NestedState, Sibling = sibling };
+        { Child = Player.NestedState, Sibling = sibling, Pending = Runtime.PendingTargets.ToArray() };
 
     public NestedMachine(hkbStateMachine machine, int? entry, Variables words, Func<State, StateClip> clip,
         TreeFactory tree, TransitionEvents mode, Queue<GraphEvent> queue,
@@ -188,8 +189,16 @@ internal sealed class NestedMachine
         var pose = Player.Step(dt, true, steps, clips, suppressAll: suppressed,
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement, updateMachine: () =>
             {
-                if (Runtime.Update(dt, steps) != null)
-                    throw new NotSupportedException("Delayed nested initiation requires a joint graph rebuild.");
+                // AF7CE0 starts the waiting edge during the machine update.
+                // The old leaf already advanced. Leave activation to the
+                // common rebuild before the second queue pass.
+                if (Runtime.Update(dt, steps) is { } started)
+                {
+                    if (deferRetirement || retiringBranch || Player.Destination == null || steps.Length != 0 ||
+                        Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
+                        throw new NotSupportedException("Delayed child initiation requires two direct clips.");
+                    pending = started;
+                }
                 updates.Add(new(machine.m_name, dt, steps));
                 Drain(suppressed);
             });

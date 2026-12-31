@@ -889,6 +889,8 @@ internal static class NativeComparison
                         {
                             m_eventId = e[0].GetInt32(), m_toStateId = e[1].GetInt32(), m_priority = e[2].GetInt16(),
                             m_toNestedStateId = nestedTarget ? wild.GetProperty("nestedTarget").GetInt32() : -1,
+                            m_initiateInterval = wild.TryGetProperty("initiate", out var gate) ?
+                                new() { m_enterEventId = gate[0].GetInt32(), m_exitEventId = gate[1].GetInt32() } : new(),
                             m_condition = guardedGlobal ? new hkbExpressionCondition
                                 { m_expression = wild.GetProperty("texts")[k].GetString()! } : null,
                             m_flags = e[3].GetInt16(), m_transition = wild.GetProperty("fade").GetBoolean() ? Effect(3) : null
@@ -995,7 +997,7 @@ internal static class NativeComparison
                     if (into.m_toNestedStateId >= 0) into.m_flags = 8192;
                     away.m_fromNestedStateId = grand.GetProperty("guard").GetInt32();
                     if (away.m_fromNestedStateId >= 0) away.m_flags = 4096;
-                    if (grand.TryGetProperty("reverse", out _))
+                    if (grand.TryGetProperty("reverse", out var reverse) && reverse.GetBoolean())
                     {
                         child.m_states = child.m_states.Reverse().ToArray();
                         inner.m_states = inner.m_states.Reverse().ToArray();
@@ -1357,6 +1359,9 @@ internal static class NativeComparison
                         }
                     }
                     var child = player.Nested;
+                    if (hierarchy.TryGetProperty("wild", out var route) && route.TryGetProperty("initiate", out _) &&
+                        !(child?.Pending ?? []).SequenceEqual(observed[6].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Child pending targets step {i}: native {observed[6]}, managed {JsonSerializer.Serialize(child)}.");
                     bool siblings = selectedMachine || hierarchy.TryGetProperty("sibling", out _);
                     static int Level(string name) => name switch { "child" => 1, "grand" or "sibling" => 2, "common" or "source" => 3, _ => throw new InvalidDataException(name) };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
@@ -1403,7 +1408,8 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
-                        linked != null && durationInput ? "AF15BA linked effect scope" :
+                        hierarchy.TryGetProperty("wild", out var lookup) && lookup.TryGetProperty("initiate", out _) ?
+                            "AF7CE0 nested initiation" : linked != null && durationInput ? "AF15BA linked effect scope" :
                         interruptGlobal ? "AD0362 global interruption" : eventless ? "AD0A70 eventless registration" :
                         parentEffects ? "AF56F0 parent effect" :
                         nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
@@ -3679,6 +3685,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("eventlessGlobals"), rig, Check);
         Graphs(data.GetProperty("interruptGlobals"), rig, Check);
         Graphs(data.GetProperty("linkedEffects"), rig, Check);
+        Graphs(data.GetProperty("stockGlobalFlags"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4555,7 +4562,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 483 : 461) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 484 : 462) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

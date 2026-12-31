@@ -390,9 +390,12 @@ public sealed class MachineRuntime
     {
         // AD0362 calls AF4A70 directly. Neither the priority nor the
         // uninterruptible bit of the incumbent blocks this route.
+        // The dormant owner's disabled bit and initiate interval are
+        // local dispatch filters, not gates on this entry path.
         if (active.Count > 1 || active.Count == 1 && Has(active[0].Edge, FLAG_DELAY_STATE_CHANGE) ||
             pending.Count != 0 || !states[target].m_enable ||
-            global.m_flags is not (0x400 or 0x500 or 0xc00 or 0xc04 or 0xd00 or 0xd04 or 0xf00 or 0x2c00 or 0x2d00))
+            global.m_flags is not (0x400 or 0x500 or 0x504 or 0x700 or 0xc00 or 0xc04 or 0xc20 or
+                0xd00 or 0xd02 or 0xd04 or 0xd06 or 0xf00 or 0xf06 or 0x2500 or 0x2c00 or 0x2d00 or 0x2d04 or 0x2f00))
             throw new NotSupportedException($"Unsupported global entry into {machine.m_name}/{target}.");
         Candidate? Best(Candidate[] list, bool wildcard)
         {
