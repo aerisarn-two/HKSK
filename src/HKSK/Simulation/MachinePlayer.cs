@@ -230,7 +230,7 @@ public sealed class MachinePlayer
     /// <summary>One snapshot per live control. Pose echoes are not additional playing clips.</summary>
     public IEnumerable<ControlSample> ActiveControls => player.ActiveControls.Select(c =>
         new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray())
-            { Finished = c.Clock.Finished, Returning = c.Clock.Returning });
+            { Finished = c.Clock.Finished, Returning = c.Clock.Returning, WrapParity = c.Clock.WrapParity });
 
     /// <summary>Inspect the currently published entries outside the two event passes.</summary>
     public PlayingClip[] Collect(float offset) => player.Collect(c => c.Cache, offset);
@@ -357,7 +357,7 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
         if (same && (saved is hkbModifierGenerator || player.DestinationModifiers != null))
             throw new NotSupportedException("Cannot share a live wrapped clip.");
-        if ((!same || player.ActiveTransitions > 0) && player.IsActive(target))
+        if ((!same || player.ActiveTransitions > 0) && player.IsActive(target) && !player.ReturningClip(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
         // AF133C publishes new outputs before B2A240 clears retiring branches.
         var modifiers = Activate(saved);

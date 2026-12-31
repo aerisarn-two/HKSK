@@ -1,0 +1,18 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "Magic_Equip_Behavior",
+  "initial": "MLh_Equip_BoneSwitch",
+  "variables": {
+    "iRightHandType": 0,
+    "iSyncIdleLocomotion": 0,
+    "iIsInSneak": 1,
+    "TurnDelta": 45
+  },
+  "events": {},
+  "frames": 60,
+  "hz": 30,
+  "trace": true,
+  "agent": {},
+  "changes": []
+}

@@ -645,7 +645,8 @@ def collect(native, args, output):
     write_groups(output, result, ("clocks", "reentries", "clips"))
     result["graphs"] = list(graph_vectors(native))
     result["graphs"].extend(bound_vectors(native))
-    from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions
+    from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns
+    result["clipReturns"] = list(clip_returns(native))
     result["graphs"].extend(duration_vectors(native))
     result["graphs"].extend(deadline_vectors(native))
     result["graphs"].extend(fraction_vectors(native))
@@ -723,6 +724,7 @@ def collect(native, args, output):
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
+    result["switchTurns"] = list(parallel_arms(native, switch=True, default_turn=True))
     result["commonChildren"] = list(common_child(native))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))

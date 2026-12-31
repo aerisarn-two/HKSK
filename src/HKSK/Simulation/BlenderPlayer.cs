@@ -175,6 +175,16 @@ public sealed partial class BlenderPlayer
         NestedMachine.Factory create, int? entry) : Node(index, saved.m_name)
     {
         public NestedMachine? Live { get; private set; }
+        public bool Borrowed { get; private set; }
+        public void BorrowTurnTarget(NestedMachine owner)
+        {
+            if (owner.Player.DestinationMachine is not { } target || !ReferenceEquals(saved, target.Saved)) return;
+            if (entry != null || MachineRuntime.Playback(owner.Runtime.Current) is not hkbModifierGenerator
+                { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
+                throw new NotSupportedException($"Expected an unforced turn around bone switch target {Name}.");
+            Live = target;
+            Borrowed = true;
+        }
         public void Enter(NestedMachine? sibling = null)
         {
             Live ??= create(saved, entry, sibling);
@@ -182,7 +192,7 @@ public sealed partial class BlenderPlayer
         }
         public void Leave()
         {
-            Live!.Deactivate();
+            if (!Borrowed) Live!.Deactivate();
             Live = null;
         }
         public override void Copy(List<BlenderOperation> order) { }
@@ -614,6 +624,9 @@ public sealed partial class BlenderPlayer
                 root.Resolve();
             }
             FirstLiveArm.Enter();
+            // The default path may already have activated the override below
+            // its turn wrapper. Keep that path's position in the active list.
+            if (root.Switch) arms[1].BorrowTurnTarget(FirstLiveArm.Live!);
             rig = FirstLiveArm.Live!.Player.Rig;
         }
         else rig = leaves[0].Clip.Rig;
@@ -708,6 +721,7 @@ public sealed partial class BlenderPlayer
                 float weight = b.Matcher == null && b.Cyclic == null ? b.Weights[i] : 1;
                 float world = b.Matcher == null ? b.Inputs.WorldWeights[i] : 1;
                 if (weight == 0 && !b.KeepActive) continue;
+                if (b.Children[i] is MachineArm { Borrowed: true }) continue;
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
                 else if (b.Children[i] is MachineArm machine)
                     playing.AddRange(machine.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
@@ -781,7 +795,7 @@ public sealed partial class BlenderPlayer
         }
         // AF175D keeps the first synchronized parent. The wrapper still
         // receives its own step, but only drives an independent first arm.
-        if (Parallel && Machines[1].Player.Borrowed && Machines[1].Player.DestinationMachine == Machines[0])
+        if (Parallel && Machines.Length == 2 && Machines[1].Player.Borrowed && Machines[1].Player.DestinationMachine == Machines[0])
         {
             float wrapped = Machines[1].Player.MapBorrowedStep(arms[1].Step);
             if (!root.Synchronized) arms[0].Step = wrapped;
@@ -909,8 +923,10 @@ public sealed partial class BlenderPlayer
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
         {
-            live.Live!.Player.RetainArm();
-            if (PublishesMachineClock) live.Sync = live.Live.Player.PublishedClock;
+            if (live.Borrowed && arms[0].Live!.Player.DestinationMachine != live.Live)
+                throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
+            if (!live.Borrowed) live.Live!.Player.RetainArm();
+            if (PublishesMachineClock) live.Sync = live.Live!.Player.PublishedClock;
         }
         else if (node is Branch b)
         {
@@ -1031,7 +1047,8 @@ public sealed partial class BlenderPlayer
             if (player.Rig != rig || player.ActiveLeaves.Intersect(leaves.Select(l => l.Clip)).Any())
                 throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
             var frame = player.Snapshot();
-            clocks.AddRange(frame.Clocks.Select(sample => sample with { Weight = weight * sample.Weight }));
+            if (!machine.Borrowed)
+                clocks.AddRange(frame.Clocks.Select(sample => sample with { Weight = weight * sample.Weight }));
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
@@ -1244,10 +1261,11 @@ public sealed partial class BlenderPlayer
         active = next;
         if (arms.Length > 0)
         {
-            if (Parallel && Machines.Length == 0) Machines = [arms[0].Live!, arms[1].Live!];
+            if (Parallel && Machines.Length == 0)
+                Machines = arms[1].Borrowed ? [arms[0].Live!] : [arms[0].Live!, arms[1].Live!];
             else if (!Parallel && FirstLiveArm.Live != Machines.FirstOrDefault())
                 Machines = FirstLiveArm.Live is { } live ? [live] : [];
-            if (Parallel && Machines[0].Player.ActiveLeaves.Intersect(Machines[1].Player.ActiveLeaves).Any())
+            if (Machines.Length == 2 && Machines[0].Player.ActiveLeaves.Intersect(Machines[1].Player.ActiveLeaves).Any())
                 throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
         }
         shared?.Include(this);
@@ -1275,7 +1293,7 @@ public sealed partial class BlenderPlayer
             return default;
         if (generateModifiers)
             foreach (var arm in arms)
-                arm.Controls = arm.Live?.Player.GenerateModifiers(characterPose) ?? default;
+                if (!arm.Borrowed) arm.Controls = arm.Live?.Player.GenerateModifiers(characterPose) ?? default;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);

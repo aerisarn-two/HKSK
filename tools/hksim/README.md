@@ -231,6 +231,16 @@ is the nested target, while the default supplies world and movement
 tracks. A turn in the override can drive the shared child's clock without
 rotating the switch output.
 
+The default arm can instead contain a turn around the override machine.
+In this orientation, the turn rotates the switch output and supplies the
+shared machine's update delta. The override reads its pose without a second
+update or movement entry. [magic-equip-switch.json](cases/magic-equip-switch.json)
+exercises this in `0_master.hkx`: `MLh_EquipLowerBody` wraps
+`MLh_Equip_StandingBehavior` with `Default_RotateModifier`. Its sneak
+branch contains a second switch. At 30 Hz, `Magic_Equip_Out` arrives on
+rows 14, 34 and 54; only `SneakMTIdle` contributes movement. The default
+must retain the shared machine for the lifetime of this switch.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
@@ -1293,6 +1303,8 @@ when `/tmp` is a RAM filesystem.
 | `ACE720`, `58510`, `65198` | [Two simultaneous machine arms](native_nested.py): 112 schedules, 2,800 steps, 6,278 clocks, 9,080 deliveries, 14,784 ordered output writes, 56 forced entries and 56 seeks exact. 2,800 masked translations within 4.77e−7. |
 | `ACE720`, `58510`, `63118`, `65198` | [Bone switches with two machines](native_nested.py): 224 schedules, 5,600 steps, 10,742 clocks, 16,394 deliveries, 29,856 ordered machine writes, 56 forced entries and 1,528 shared turn angles exact. Zero and positive masks, cuts, fades, simultaneous transitions and retiring wrappers. Generated translations within 4.77e−7. |
 | `ACE720`, `58510`, `65237` | [Common child](native_nested.py): 112 schedules, 2,800 steps, 3,944 clocks, 8,946 deliveries, 15,072 ordered writes, 672 lifecycle calls and 28 seeks exact. Both parent lookup tables resolve to descriptor 2; descriptor 2 points back to the first parent. Includes bone switches, independent and master-0 blenders with a zero-motion first path. |
+| `AF175D`, `58510`, `65198` | [Default turn around the override machine](native_nested.py): 148 schedules, 3,700 steps, 5,824 clocks, 9,752 deliveries, 20,328 ordered writes, 2,804 turn angles and 3,700 world rotations exact. Includes 56 pose echoes during interrupted transitions. |
+| `AE843B`, `AE9230`, `65237` | [Returning direct clips](native_machine.py): 192 schedules, 4,992 steps, 10,300 updates, 10,032 controls and 2,196 pose echoes exact. Two- and three-state cycles, capacities two and three, all four re-entry modes and three event masks. Peak visitor weight error 1.20e−7. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
@@ -1972,6 +1984,15 @@ the child computed its sync time, so the first delta still uses the old
 phase. Inspect `machine.destinationElapsed` and `destinationEchoes` for the
 post-dispatch control. The pose echoes do not add movement entries.
 
+When an independent fade returns to a **direct clip still fading out**,
+the newest destination owns the one live control. Earlier effects consume
+the same sampled pose. The movement visitor keeps only the first entry,
+so its weights need not sum to one. `Reset` deactivates and reactivates
+the control; `Blend` rewinds it with pose echoes. This covers unbound
+direct clips, fixed independent effects and a zero return fraction.
+`AE843B` toggles `+106` on an odd wrap even for ordinary loops. Inspect
+`WrapParity` for the raw bit and `Returning` for mode 3 reversal.
+
 Returning to a blender that is still fading out also uses one control
 per clip. Under independent effects, `Default` tests the **root's**
 cyclic bit. An independent blender without a master can restart cyclic
@@ -1981,6 +2002,6 @@ the subtree with current inputs and seeks the new synchronized membership.
 Inspect `machine.controls`, including for nested machines.
 
 Full graph scheduling, general global event routing, interrupting a shared effect
-before its first update, returning to a direct clip in a live multi-generator chain,
+before its first update, synchronized returns to an active clip,
 sparse tracks, controller response, scene IK and collision still
 require separate verification.

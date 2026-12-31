@@ -335,6 +335,7 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var starts = test.GetProperty("starts").Deserialize<float[]>();
+            int cycle = test.TryGetProperty("cycle", out var period) ? period.GetInt32() : 4;
             var enforced = test.TryGetProperty("enforced", out var lengths) ? lengths.Deserialize<float[]>() : null;
             bool ping = test.TryGetProperty("pingPong", out var pingFlags) && pingFlags.ValueKind == JsonValueKind.Number;
             float seconds = test.GetProperty("seconds").GetSingle();
@@ -393,6 +394,7 @@ internal static class NativeComparison
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
             bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
+            bool defaultTurn = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("defaultTurn", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -756,7 +758,7 @@ internal static class NativeComparison
                 {
                     m_stateId = i, m_enable = true, m_generator = states[starts == null ? 0 : i],
                     m_transitions = new() { m_transitions = new List<hkbStateMachineTransitionInfo>
-                        { new() { m_toStateId = (i + 1) % 4, m_eventId = 1, m_transition = Effect(i) } } },
+                        { new() { m_toStateId = (i + 1) % cycle, m_eventId = 1, m_transition = Effect(i) } } },
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             };
@@ -833,9 +835,9 @@ internal static class NativeComparison
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
                         if (sharedMachine)
-                            other.m_states[0].m_generator = new hkbModifierGenerator
+                            (defaultTurn ? child : other).m_states[0].m_generator = new hkbModifierGenerator
                             {
-                                m_generator = child, m_modifier = new hkbRotateCharacterModifier
+                                m_generator = defaultTurn ? other : child, m_modifier = new hkbRotateCharacterModifier
                                 {
                                     m_enable = true, m_axisOfRotation = Vector4.UnitZ,
                                     m_degreesPerSecond = 90, m_speedMultiplier = 1
@@ -1104,10 +1106,13 @@ internal static class NativeComparison
                     {
                         var c = samples[j];
                         var v = expected[j];
-                        if (c.Elapsed != v[0].GetSingle() || c.Finished != v[2].GetBoolean() ||
-                            c.Returning != v[3].GetBoolean() || c.Clip != row[2][j][0].ToString())
+                        var echoes = v[1].EnumerateArray().Select(e =>
+                            new PoseEcho(e[0].GetSingle(), e[1].GetSingle(), e[2].GetSingle()));
+                        if (!c.Echoes.SequenceEqual(echoes) || c.Elapsed != v[0].GetSingle() || c.Finished != v[2].GetBoolean() ||
+                            c.WrapParity != v[3].GetBoolean() || c.Returning != (ping && c.WrapParity) ||
+                            c.Clip != row[2][j][0].ToString())
                             throw new InvalidDataException($"Mode graph step {i}, sync {sync}: {c} vs {v}.");
-                        check("59253 synchronized modes", c.Elapsed, v[0].GetSingle(), 0);
+                        check(cycle < 4 || defaultTurn ? "59253 returning clip" : "59253 synchronized modes", c.Elapsed, v[0].GetSingle(), 0);
                     }
                 }
                 var seeks = seekRow.EnumerateArray().Select(v => new ClipSeek(v[0].ToString(), v[1].GetSingle()));
@@ -1155,7 +1160,8 @@ internal static class NativeComparison
                         r.ValueKind == JsonValueKind.Array && c.Id == r[0].GetInt32() &&
                         c.TimeInState == r[1].GetSingle() && c.PreviousId == r[2].GetInt32() &&
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
-                    var second = siblings ? (child?.Machine == "sibling" ? child : null) : parallel ? child?.Sibling : child?.Child;
+                    var second = siblings ? (child?.Machine == "sibling" ? child : null) :
+                        parallel && !defaultTurn ? child?.Sibling : child?.Child;
                     if (!Matches(siblings && second != null ? second.Sibling : child, observed[0][0]) ||
                         (observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
@@ -1168,7 +1174,7 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
+                    check(defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out _) ? "AD01B0 global entries" :
@@ -1578,7 +1584,7 @@ internal static class NativeComparison
                     if (!trees && !nested) continue;
                 }
                 else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
-                if (trees || nested || bound)
+                if (trees || nested || bound || cycle < 4)
                 {
                     bool returning = trees && tree.TryGetProperty("returning", out _);
                     if (returning)
@@ -1597,7 +1603,7 @@ internal static class NativeComparison
                                 check("59278 returning echoes", sample.Echoes[j].Weight, observed[1][j][1].GetSingle(), 0);
                         }
                     }
-                    string label = returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
+                    string label = cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
                         durationInput ? "bound effect" : controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
@@ -3323,6 +3329,8 @@ internal static class NativeComparison
         NativeTreeComparison.Run(data.GetProperty("switchTrees"), rig, Check);
         Graphs(data.GetProperty("switchMachines"), rig, Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
+        Graphs(data.GetProperty("switchTurns"), rig, Check);
+        Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
@@ -4254,7 +4262,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 449 : 427) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 454 : 432) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

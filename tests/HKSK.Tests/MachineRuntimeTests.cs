@@ -2529,6 +2529,38 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ReturningToAFadingClipKeepsOneControlButBothPosePaths()
+    {
+        var fade = new hkbBlendingTransitionEffect { m_duration = .5f };
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_transition = fade });
+        graph.m_states[1].m_transitions = new() { m_transitions = [
+            new() { m_eventId = 2, m_toStateId = 0, m_transition = fade }] };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Resolve(hkbClipGenerator node)
+        {
+            bool a = node == graph.m_states[0].m_generator;
+            var pose = BoneTransform.Identity with { Translation = new Vector3(a ? 0 : 1, 0, 0) };
+            return new(a ? "A" : "B", rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1, Transforms = [pose, pose]
+            }, loop: true);
+        }
+        var player = new MachinePlayer(graph, Variables.Empty, Resolve, int.Parse);
+        player.Step(.125f, []);
+        player.Step(.125f, [1]);
+        var step = player.Step(.125f, [2], predictionOffset: .125f);
+        Assert.Empty(step.Activated);
+        Assert.Empty(step.Deactivated);
+        Assert.Equal(["A", "B"], step.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal([.375, .25], player.ActiveClocks.Select(c => (double)c.Local));
+        // A -> B has reached 1/2, then (A -> B) -> A has reached 5/32.
+        Assert.Equal(27f / 64, step.Pose.Local[0].Translation.X);
+        Assert.Equal([5f / 32, 27f / 64], step.Entries.Select(e => e.Motion.Weight));
+        Assert.Empty(player.Step(.25f, []).Deactivated);
+        Assert.Equal(["B"], player.Step(.125f, []).Deactivated);
+    }
+
+    [Fact]
     public void MissingVariablesAndTimedGatesCannotSilentlyPass()
     {
         var edge = new Edge { m_eventId = 1, m_toStateId = 1,

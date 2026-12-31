@@ -219,9 +219,9 @@ def resolved_effects(native):
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
-                trace_modes=False):
+                trace_modes=False, cycle=4):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
-    edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
+    edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
@@ -393,14 +393,14 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     put(CONTEXT + 8, "Q", 0)
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                             probe if modifiers or nested or overlays else None,
-                            trace_modes or tree and tree.get("returning"), bound_effect)
+                            trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4)
     if bound_effect:
         u.hook_del(hook)
     return result | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
         tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
-        pingPong=ping_pong, assets=probe.assets if overlays else None, traceModes=trace_modes)
+        pingPong=ping_pong, assets=probe.assets if overlays else None, traceModes=trace_modes, cycle=cycle)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):
@@ -455,7 +455,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
 
 
 def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False,
-                   bound_effect=False):
+                   bound_effect=False, collect=False):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -528,7 +528,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                     durations.append(struct.unpack("<f44xf", u.mem_read(effect + 0x50, 52)))
         row = [word(SM+0x80), time, clocks, queue, *passes, activated.copy(), deactivated.copy(),
                updates.copy(), targets, ages, clip_steps.copy(), effect_steps.copy()]
-        if words or getattr(probe, "collect", False):
+        if words or collect or getattr(probe, "collect", False):
             # The visitor's output aliases the state notification arrays.
             saved = bytes(u.mem_read(OUTPUT, 512))
             put(CONTEXT + 8, "Q", graph)
@@ -566,6 +566,18 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     if probe:
         probe.close()
     return dict(rows=rows)
+
+
+def clip_returns(native):
+    """Revisit a live direct generator through one or two intervening states."""
+    for cycle, mode, reentry, loop, dt, capacity in itertools.product(
+            (2, 3), (1, 2, 3), range(4), (False, True), (1/30, .0625), (2, 3)):
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((.875, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        events = (1, 4, 6, 8, 10)
+        frames = [([1] if i in events else [], dt) for i in range(26)]
+        yield graph_steps(native, [(0, 5), (.25, 10), (.35, 13), (.44, 12)], frames, [.125, 0, .2, .3],
+                          seconds=.4375, mode=mode, reentry=reentry, loop=loop, sync=shapes, flags=[0]*4,
+                          capacity=capacity, trace_modes=True, cycle=cycle)
 
 
 def duration_vectors(native):

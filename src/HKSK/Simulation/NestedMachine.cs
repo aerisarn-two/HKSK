@@ -155,7 +155,7 @@ internal sealed class NestedMachine
         else
         {
             var (target, inputs) = clip(Runtime.Current);
-            if (root.IsActive(target))
+            if (root.IsActive(target) && !Player.ReturningClip(target))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
             Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
         }

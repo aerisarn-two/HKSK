@@ -178,6 +178,7 @@ class ParallelJob(MachineWords):
         from native_tracks import CONTEXT, IDENTITY
         super().__init__(native, graph, spec, True)
         self.graph, self.blend, self.master = graph, blend, config["master"]
+        self.shared = GRAND if config.get("defaultTurn") else CHILD
         put = native.movement.put
         if config.get("selector"):
             # Slot 6 is an input. Keep it outside the six output hooks.
@@ -231,7 +232,7 @@ class ParallelJob(MachineWords):
                 return struct.unpack("<Q", read(at, 8))[0]
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
-            upper, = (r for r in records if ptr(r+0x58) == CHILD)
+            upper, = (r for r in records if ptr(r+0x58) == self.shared)
             assert struct.unpack("<i", read(upper+0x6c, 4))[0] == 2
             parent, = struct.unpack("<i", read(upper+0x78, 4))
             assert 0 <= parent < count
@@ -352,13 +353,13 @@ def install(native, graph, states, spec, tracks):
                     put(parent+0x250, "Q", 0)
             destination = states[5]
             if config.get("shared"):
-                # The lower state reaches the upper machine through its own
-                # modifier. The descriptor table still has just three entries.
+                # Either arm can reach the other through a turn modifier.
+                owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
                 wrap = 0x13b800
-                put(GRAND+0x258, "Q", wrap)
+                put(owner+0x258, "Q", wrap)
                 put(wrap, "Q", native.base+0x19de798)
                 put(wrap+40, "B", 1)
-                put(wrap+72, "QQ", wrap+128, CHILD)
+                put(wrap+72, "QQ", wrap+128, target)
                 put(wrap+128, "Q", native.base+0x19e1aa8)
                 put(wrap+168, "B", 1)
                 put(wrap+200, "B", 1)
@@ -768,7 +769,7 @@ def selected_machines(native, mixed=False):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def parallel_arms(native, shared=False, switch=False):
+def parallel_arms(native, shared=False, switch=False, default_turn=False):
     """Two active machines below the same fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -786,15 +787,25 @@ def parallel_arms(native, shared=False, switch=False):
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2], 5: [16], 14: [4], 15: [2], 16: [16]}
-        if shared:
+        if default_turn:
+            assert switch and not shared
+            spec.update(target=-1, guard=-1, childFade=False)
+            spec["parallel"].update(shared=True, defaultTurn=True, event=16)
+            events = {1: [1], 5: [16], 15: [4]}
+            if simultaneous:
+                events[10] = [16]
+        elif shared:
             spec.update(target=-1, guard=-1)
             spec["parallel"].update(shared=True, event=16, fade=False)
             events = {1: [1], 5: [2], 15: [4]}
             if simultaneous:
                 events[10] = [16]
         frames = [(events.get(i, []), dt, []) for i in range(25)]
-        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
-                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+        # At 30 Hz the second event precedes retirement of the first fade.
+        for reentry in range(4) if default_turn and simultaneous and fade and dt < .05 else (0,):
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
+                              reentry=reentry, trace_modes=default_turn)
 
 
 def common_child(native):

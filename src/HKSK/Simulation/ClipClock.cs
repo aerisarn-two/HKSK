@@ -7,6 +7,7 @@ public readonly record struct ControlSample(string Clip, float Local, float Elap
 {
     public bool Finished { get; init; }
     public bool Returning { get; init; }
+    public bool WrapParity { get; init; }
 }
 
 /// <summary>Signed single, loop and ping-pong playback. AE 59253 with default animation control.</summary>
@@ -20,7 +21,9 @@ public sealed class ClipClock
     public long Cycles { get; private set; }
     public bool Finished { get; private set; }
     /// <summary>Mode 3 inversion bit, relative to the signed playback speed.</summary>
-    public bool Returning { get; private set; }
+    public bool Returning => clip.PingPong != PingPongMode.Off && WrapParity;
+    /// <summary>Native +106. Odd wraps toggle this even when playback does not reverse.</summary>
+    public bool WrapParity { get; private set; }
     public BoneTransform Extracted { get; private set; } = BoneTransform.Identity;
 
     public ClipClock(MotionClip clip, double? start = null)
@@ -64,7 +67,7 @@ public sealed class ClipClock
         Elapsed = 0;
         Cycles = 0;
         Finished = false;
-        Returning = false;
+        WrapParity = false;
         Extracted = BoneTransform.Identity;
         if (mode == Reentry.Reset || seconds == 0)
         {
@@ -123,7 +126,7 @@ public sealed class ClipClock
     internal void Seek(float seconds, float? rate = null, float? start = null)
     {
         beforeSeek ??= Local;
-        (Local, Returning) = GraphClock.SeekSeconds(clip, seconds, rate, start);
+        (Local, WrapParity) = GraphClock.SeekSeconds(clip, seconds, rate, start);
     }
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
@@ -257,8 +260,9 @@ public sealed class ClipClock
         // pass after completion, even if a matcher has sought backwards.
         if (!Finished) Local = end;
         Elapsed = elapsed;
-        if (ping) Returning ^= (wraps & 1) != 0;
-        else Cycles += wraps;
+        // AE8420–AE843B tests the wrap count, excluding controlled playback.
+        WrapParity ^= (wraps & 1) != 0;
+        if (!ping) Cycles += wraps;
         Finished |= done;
         for (int i = echoes.Count - 1; i >= 0; i--)
         {
