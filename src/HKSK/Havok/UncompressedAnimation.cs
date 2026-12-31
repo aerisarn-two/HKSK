@@ -27,8 +27,9 @@ public enum AnimationCompression
 /// </summary>
 /// <remarks>
 /// <para>
-/// A spline-compressed animation needs Havok's codec both ways, and the codec is a 32-bit
-/// Windows binary. An interleaved uncompressed one is the samples themselves -- frame-major,
+/// The FBX exchange path uses Havok's 32-bit Windows codec for spline compression.
+/// Offline simulation can sample stock splines directly. An interleaved uncompressed
+/// animation is the samples themselves -- frame-major,
 /// one <c>hkQsTransform</c> per track per frame, the layout
 /// <see cref="HkFbx.SampledAnimation"/> already has -- so it is written and read here with
 /// nothing but the packfile serialiser. It is larger, and it is exact: what was imported is
@@ -164,19 +165,32 @@ public static class UncompressedAnimation
     }
 
     /// <summary>
-    /// The samples of an uncompressed animation, or null when the file's animation is
-    /// compressed -- which is for Havok's codec to read.
+    /// The samples of an uncompressed animation, or null for a compressed animation.
     /// </summary>
     public static HkFbx.SampledAnimation? Read(string path) => Read(path, out _, out _);
 
     /// <summary>Also expose the binding's blend hint and the embedded motion, separate from the sampled keys.</summary>
     public static HkFbx.SampledAnimation? Read(string path, out sbyte blendHint, out hkaAnimatedReferenceFrame? reference)
+        => Read(path, out blendHint, out reference, out _);
+
+    /// <summary>For compressed playback return the original spline binding instead
+    /// of converting the curve into interpolated frame samples.</summary>
+    public static HkFbx.SampledAnimation? Read(string path, out sbyte blendHint,
+        out hkaAnimatedReferenceFrame? reference, out hkaAnimationBinding? spline)
     {
         blendHint = 0;
         reference = null;
+        spline = null;
         var root = (hkRootLevelContainer)Util.ReadHKX(path);
         hkaAnimationContainer container = ContainerOf(root, path);
-        if (container.m_animations.FirstOrDefault() is not hkaInterleavedUncompressedAnimation animation) return null;
+        var source = container.m_animations.FirstOrDefault();
+        if (source is hkaSplineCompressedAnimation)
+        {
+            spline = container.m_bindings.FirstOrDefault(b => ReferenceEquals(b.m_animation, source));
+            blendHint = spline?.m_blendHint ?? 0;
+            reference = source.m_extractedMotion;
+        }
+        if (source is not hkaInterleavedUncompressedAnimation animation) return null;
         reference = animation.m_extractedMotion;
         blendHint = (container.m_bindings.FirstOrDefault(b => ReferenceEquals(b.m_animation, animation))
             ?? container.m_bindings.FirstOrDefault())?.m_blendHint ?? 0;
@@ -227,7 +241,7 @@ public static class UncompressedAnimation
         return (animation.m_duration, Annotations(animation));
     }
 
-    private static IReadOnlyList<HkFbx.AnnotationTrack> Annotations(hkaAnimation animation) =>
+    internal static HkFbx.AnnotationTrack[] Annotations(hkaAnimation animation) =>
         [.. animation.m_annotationTracks.Select(t => new HkFbx.AnnotationTrack
         {
             Name = t.m_trackName ?? "",

@@ -20,11 +20,17 @@ public sealed class ClipClock
     public ClipClock(MotionClip clip, double? start = null)
     {
         this.clip = clip;
-        double time = start ?? clip.Start;
+        double time = start ?? FreshStart(clip, (float)clip.Start);
         if (!(time >= 0 && time <= clip.Duration)) throw new ArgumentOutOfRangeException(nameof(start));
-        // AEB524: fresh positive-rate activation folds the exact end to
-        // the start. An explicitly supplied live control may be at the end.
-        Local = start == null && (float)time == clip.Animation.Duration ? 0 : (float)time;
+        Local = (float)time;
+    }
+
+    // AEB4D5 adds the head before AEB508 subtracts it. AEB524 folds
+    // the exact endpoint only for fresh activation.
+    internal static float FreshStart(MotionClip clip, float start)
+    {
+        float local = (Math.Min(start, clip.PlayDuration) + clip.CropStart) - clip.CropStart;
+        return (local == clip.PlayDuration ? 0 : local) + clip.CropStart;
     }
 
     // AE 59490 -> ACE230 -> AE9230. One generator, one event clock.
@@ -33,10 +39,11 @@ public sealed class ClipClock
 
     internal void Reenter(Reentry mode, float seconds, float start)
     {
+        if (clip.Cropped) throw new NotSupportedException("Cropped control re-entry is not verified.");
         if (!Enum.IsDefined(mode) || !(seconds >= 0 && float.IsFinite(seconds)))
             throw new ArgumentOutOfRangeException();
         if (mode == Reentry.Continue || (mode == Reentry.Default && clip.Loop)) return;
-        float duration = clip.Animation.Duration;
+        float duration = clip.AssetDuration;
         float offset = Local - start;
         if (offset < 0) offset += duration;
         Local = start == duration ? 0 : start;
@@ -80,7 +87,7 @@ public sealed class ClipClock
             bool current = i == echoes.Count;
             float w = current ? 1 - total : echoes[i].Weight;
             float time = current ? Local : Local + echoes[i].Offset;
-            float duration = clip.Animation.Duration;
+            float duration = clip.AssetDuration;
             if (time > duration) time = clip.Loop ? time - (int)(time / duration) * duration : duration;
             clip.Sample(time, sample, 1, resolved: true);
             for (int j = 0; j < pose.Length; j++) sums[j].Add(sample[j], w);
@@ -95,15 +102,15 @@ public sealed class ClipClock
 
     // AE91FA seeks local time; AE920C sets +105, leaving both the
     // completion latch (+104) and acyclic clock (+F4) intact.
-    internal void SeekMatchStart() => Local = (float)clip.Start;
+    internal void SeekMatchStart() => Local = Math.Min((float)clip.Start, clip.PlayDuration) + clip.CropStart;
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
     // on update only. Don't extrapolate a pose for invalid activation data.
     internal static float ControlledStart(MotionClip clip, float fraction)
     {
-        if (clip.Loop || !(fraction >= 0 && fraction <= 1))
+        if (clip.Cropped || clip.Loop || !(fraction >= 0 && fraction <= 1))
             throw new NotSupportedException($"Expected a non-cyclic clip and an initial fraction in [0,1] on {clip.Name}.");
-        return clip.Animation.Duration * fraction;
+        return clip.AssetDuration * fraction;
     }
 
     /// <summary>Mode 2: sample an externally supplied fraction without advancing the acyclic clock.</summary>
@@ -127,9 +134,12 @@ public sealed class ClipClock
         if (!(dt > 0 && rate > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
         float delta = dt * Math.Max(.001f, rate);
-        float end = Local + delta, duration = clip.Animation.Duration;
+        float end = Local + delta, duration = clip.AssetDuration;
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + end)) throw new ArgumentOutOfRangeException(nameof(dt));
+        // AE8325 -> AEB5FB: a positive-rate control sought to the head
+        // can play again. An interior seek keeps the completion latch.
+        if (Finished && Local <= clip.CropStart) Finished = false;
         // AE7CF3 passes maxCycles=2 to BF5CA0. BF6257 clamps a prediction
         // spanning two or more periods to one wrap and the far endpoint.
         // This is a per-update limit; the elapsed clock still gets the full delta.
@@ -137,6 +147,14 @@ public sealed class ClipClock
         if (wraps != 0) end = end / duration >= 2 ? duration : end - duration;
         if (!clip.Loop && end >= duration) end = duration;
         bool done = !clip.Loop && end == duration;
+        if (clip.Cropped)
+        {
+            // BF6232 advances relative to the head; AEA2CC tests the
+            // absolute sum against AE9710's independently rounded duration.
+            float limit = clip.CropStart + clip.PlayDuration;
+            done = Local + delta >= limit;
+            end = done ? limit : (Local - clip.CropStart + delta) + clip.CropStart;
+        }
         if (clip.Cues.Count > 0)
         {
             // 59270/59272: native trigger-array order per segment. Include
@@ -144,10 +162,14 @@ public sealed class ClipClock
             if (!Finished)
                 for (int i = 0; i <= wraps; i++)
                 {
-                    float a = i == 0 ? Local : 0, b = i == wraps ? end : duration;
+                    float a = i == 0 ? Local - clip.CropStart : 0;
+                    float b = i == wraps ? end - clip.CropStart : duration;
                     foreach (var cue in clip.Cues)
                     {
                         float t = (float)cue.Time;
+                        // AE9F6E subtracts the head from both endpoints.
+                        // AEA067 rounds the clamped cue through asset time.
+                        if (clip.Cropped) t = (clip.CropStart + Math.Min(t, clip.PlayDuration)) - clip.CropStart;
                         if (!cue.Once && a <= t && (t < b || (t == b && (i < wraps || done))))
                             events.Add(new(clip.Name, cue.Name, cue.Time));
                     }

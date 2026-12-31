@@ -26,8 +26,9 @@ are workspace regression inputs using a frozen Skyrim project or a motion bank.
 For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
-This adapter accepts dense uncompressed single-play/looping animations with
-no flags, trimming or enforced duration. Check `bindingsNotEvaluated`:
+This adapter accepts dense uncompressed or SE spline single-play/looping
+animations without flags or enforced duration. Trimming is supported for
+fixed single-play matcher controls (see below). Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
 
 <a id="single-machine-event-replay"></a>
@@ -619,11 +620,11 @@ Selector re-entry creates fresh matching state, even for an arm that was
 playing when it last deactivated. A cut replacing only the wrapper does
 not deactivate the selector. The matcher keeps the event it just received.
 
-`native_recovery.py` exercises AE 58510 with 60 selector schedules and
-the same 60 under a single-state machine, using actual matcher clones,
+`native_recovery.py` exercises AE 58510 with 72 selector schedules and
+the same 72 under a single-state machine, using actual matcher clones,
 temporary candidate graphs and synthetic rigid bodies. The comparison
-covers 6,240 snapshots, 9,192 active clocks, 9,042 updates, 564 seeks and
-1,962 event deliveries. An additional historical check used 81aw's six
+covers 7,488 snapshots, 11,860 active clocks, 11,660 updates, 748 seeks and
+2,402 event deliveries. An additional historical check used 81aw's six
 first poses, forward mapper, duration, trigger times and IDs. At 30 Hz
 with `GetUpStart` on step 10, each clip sent its first two events on row
 34 and `GetUpEnd` on row 72. In the selector case the step-15 event goes
@@ -686,16 +687,16 @@ The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
 and forwards the incoming visitor weights to **each active leaf**, ignoring
 both its matching weight and `worldFromModelWeight`. An ordinary blender
-under a matcher still applies its own child weights. The 9,192 playing
+under a matcher still applies its own child weights. The 11,860 playing
 entries agree exactly, including 56 four-leaf snapshots and zero world
 weight controls. In the example, row 19 draws a 0.2667/0.7333 pose. Both
 pre-step entries in row 20 have weight 1. Neither clip has a movement block.
 
 Use `MachinePlayer.Collect(offset, poseWeight, motionWeight)` or
 `BlenderPlayer.Collect(cache, offset, poseWeight, motionWeight)` to replay
-an incoming parent contribution. Across all 144 schedules, the second
+an incoming parent contribution. Across all 168 schedules, the second
 native visit of each row used one of `(0,0)`, `(0,1)`, `(1,0)`, `(.1,.8)`
-or `(.75,.125)`. All 10,632 entries matched, including 2,142 with both inputs
+or `(.75,.125)`. All 13,300 entries matched, including 2,700 with both inputs
 zero. The visitor still emits them; the movement request ignores entries
 with zero movement weight.
 
@@ -721,9 +722,19 @@ active clips to sync time zero in reverse record order and preserves elapsed
 time. `AE912E` adds the
 stored start. An exact end start folds to the first key on activation
 (`AEB524`) but stays at the last key on this seek (`AE916A`).
-`AE920C` sets `+105` without clearing completion at `+104`. After a
-completed single-play control is sought back to its start, `AE835A`
+`AE920C` sets `+105` without clearing completion at `+104`. On the next
+positive-rate update, `AE8325` → `AEB5C0` clears completion at the crop
+head but preserves it at an interior start. In the latter case `AE835A`
 leaves local time there even when playback resumes. Elapsed still advances.
+
+`MotionClip.WithCrop(head, tail)` keeps `Duration` in asset seconds.
+`PlayDuration` is `Duration − (head + tail)` (`AE9710`). Regular triggers
+and `startTime` are relative to that interval; sampling, control clocks and
+the movement visitor use absolute asset seconds. `AE9F6E` subtracts the
+head from both trigger endpoints. The 24 cropped schedules include nonzero
+starts and tails, 1,248 snapshots, 184 seeks and 440 event deliveries.
+Use unbound single-play clips without sync markers, embedded motion or
+graph-visible animation annotations for this path.
 
 `native_matching.py` runs the 1.7.104 code with a prepared candidate
 utility and synthetic rigid bodies. The 96 stock cases reuse saved settings
@@ -769,8 +780,16 @@ bone translations match exactly. In 172 rows two active groups consume
 the same overlay. It advances once, keeps elapsed across a selector cut
 and contributes only its first visitor entry. Seek order follows the
 reverse active records, which can differ from reverse descriptor order.
-The corpus test uses both saved wolf matchers, the 50-bone rig, forward
-mapper and mask with synthetic dense keys.
+The corpus tests use both saved wolf matchers, the 50-bone rig, forward
+mapper and mask with synthetic dense controls and original spline bindings.
+
+Run [wolf-recovery.json](cases/wolf-recovery.json) from the directory
+containing the extracted `meshes/` tree, passing `meshes/actors/canine/wolfproject.hkx`
+as the project. `Wolf face offset` has **crop start** 0.1666667 s and
+**start time** zero. Its 15 additive tracks affect bones 31–33 and 38–49.
+The selector switches on rows 34 and 66. The face reaches its endpoint
+on row 9, seeks back on row 23, keeps elapsed through the switch, then
+advances again on row 49. Ragdoll anchors are external test inputs.
 
 `native_mapper.py` compares all 96 mappers in `Skyrim - Animations.bsa`,
 including both directions for dragon and vampire brute, and 98 synthetic
@@ -957,7 +976,27 @@ Win64 TLS scale. Both endpoints, one interior time per block and three
 times around each seam give 19,894 samples across 6,126 files: 1,550,171
 transforms and 34,787 float samples agree component by component. This
 includes matching NaN positions in 311 transforms across 59 character
-and shared-killmove files. Those are not usable physical poses.
+and shared-killmove files. Physical playback rejects all 296 affected samples.
+
+`MotionClip.FromSpline` samples the original curves even after `WithPlayback`
+edits. `Animation` lazily materializes an inspection grid only. `AE87D0`
+→ `B1D750` scatters raw track samples by binding without normalizing
+rotations. `GeneratorPose.Has` distinguishes absent bones from identity
+deltas. Supply a complete normal base before the sparse additive overlay
+in a fixed two-child matcher blender. `PoseFrame.Publish(rig)` normalizes
+the final world and local rotations (`ACDE1C`, `ACDEC2`) and rebuilds model
+transforms. `MachinePlayer` already publishes its result. Keep intermediate
+generator poses private until the last modifier and effect have run.
+
+The stock differential runs both wolf get-ups and the shared face clip:
+9,750 bound transforms exact, 7,500 masked/unmasked blender results with
+peak quaternion distance 1.25e−7, and 3,200 single/loop re-entry transforms
+exact with one or two pose echoes. The 100-row selector replay uses a
+fixture graph with the stock settings, trigger arrays, compressed bindings,
+mask and skeleton mapper against the saved managed subtree. All 132 mapped
+candidate transforms, 204 clocks, seven event deliveries, matcher decisions
+and 5,000 local translations and scales agree exactly. Peak final quaternion
+distance is 9.43e−8.
 
 `--bank` checks all keys and one interior sample per interval. On PineCat
 `fe6d4b07…`: 125 clips, 641,194 local transforms (zero XYZ, scale and

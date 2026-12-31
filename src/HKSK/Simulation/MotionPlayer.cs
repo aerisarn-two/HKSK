@@ -92,6 +92,21 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     /// <summary>Generator tracks for a step with an identity input world. Null for analytical clocks.</summary>
     public BoneTransform? WorldFromIdentity { get; init; }
     public BoneTransform? Extracted { get; init; }
+
+    /// <summary>Finish an isolated generator as a graph output. ACDE1C
+    /// and ACDEC2 normalize the world and local rotations after modifiers.</summary>
+    public PoseFrame Publish(Skeleton rig)
+    {
+        if (rig.Count != Local.Length) throw new ArgumentException("Pose and rig sizes differ.");
+        var local = new BoneTransform[Local.Length];
+        for (int i = 0; i < local.Length; i++)
+            local[i] = Local[i] with { Rotation = MotionClip.Unit(Local[i].Rotation) };
+        return MotionPlayer.Frame(rig, Time, local, Root, Clocks, Crossings) with
+        {
+            WorldFromIdentity = WorldFromIdentity is { } w ? w with { Rotation = MotionClip.Unit(w.Rotation) } : null,
+            Extracted = Extracted
+        };
+    }
 }
 
 /// <summary>
@@ -121,7 +136,7 @@ public sealed class MotionPlayer
         {
             if (Inputs == null) return;
             float rate = (float)Rate;
-            Fraction = Inputs.CopyClip(0, ref rate, ref Start, Clip.Animation.Duration, null);
+            Fraction = Inputs.CopyClip(0, ref rate, ref Start, Clip.AssetDuration, null);
             Rate = rate;
         }
 
@@ -391,6 +406,8 @@ public sealed class MotionPlayer
 
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
+        if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
+        if (clip.Cropped) throw new NotSupportedException($"Cropped controls require fixed matcher candidates: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
@@ -398,7 +415,7 @@ public sealed class MotionPlayer
             {
                 layer.CopyInputs();
                 start ??= layer.Fraction is float fraction ? ClipClock.ControlledStart(clip, fraction)
-                    : layer.Start == clip.Animation.Duration ? 0 : layer.Start;
+                    : layer.Start == clip.AssetDuration ? 0 : layer.Start;
             }
             layer.Clock = new(clip, start);
             layer.Time = layer.Clock.Local;

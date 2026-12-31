@@ -86,6 +86,61 @@ public sealed class PoseMatchingTests
         }
     }
 
+    [CorpusFact]
+    public void WolfFaceUsesSparseDeltasAndResumesAtTheCroppedHeadAfterCompletion()
+    {
+        var path = Corpus.Path_("actors", "canine", "character assets wolf", "skeleton.hkx");
+        var rig = HkxAnimationFile.ReadSkeleton(path);
+        var mapper = new RagdollMapper(HavokFile.Load(path).All<hkaSkeletonMapper>()
+            .Single(m => m.m_mapping.m_skeletonA!.m_bones.Count == rig.Count).m_mapping);
+        var file = HavokFile.Load(Corpus.Path_("actors", "canine", "behaviors wolf", "wolfbehavior.hkx"));
+        var properties = Properties.Of(HavokFile.Load(Corpus.Path_("actors", "canine", "characters wolf", "wolf.hkx"))
+            .First<hkbCharacterData>());
+        var words = Variables.Of(file.First<hkbBehaviorGraph>());
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            var name = clip.m_animationName.Split('\\').Last().ToLowerInvariant();
+            var dense = UncompressedAnimation.Read(Corpus.Path_("actors", "canine", "animations", name),
+                out _, out _, out var binding);
+            Assert.Null(dense);
+            return MotionClip.FromSpline(clip.m_name, rig, binding!, false, clip.m_startTime)
+                .WithCrop(clip.m_cropStartAmountLocalTime, clip.m_cropEndAmountLocalTime);
+        }
+        var face = Resolve(file.All<hkbClipGenerator>().Single(c => c.m_name == "Wolf face offset"));
+        Assert.True(face.Additive);
+        Assert.Equal(0, face.Start);
+        Assert.Equal(.1666667f, face.CropStart);
+        var overlay = face.Generate(face.CropStart, BoneTransform.Identity, BoneTransform.Identity);
+        Assert.Equal([31, 32, 33, .. Enumerable.Range(38, 12)], Enumerable.Range(0, rig.Count).Where(overlay.Has));
+        Assert.Throws<NotSupportedException>(() => new MotionPlayer(face));
+        Assert.Throws<NotSupportedException>(() => mapper.Candidate(face));
+        var clip = Resolve(file.All<hkbClipGenerator>().Single(c => c.m_name == "GetUpLeft"));
+        var edited = clip.WithPlayback(.1713f, .75, []);
+        Assert.Same(clip.Spline, edited.Spline);
+        var raw = edited.Generate(edited.Start, BoneTransform.Identity, BoneTransform.Identity);
+        var frame = new MotionPlayer(edited, nativeClocks: true).Snapshot();
+        Assert.Equal(raw.Local, frame.Local);
+        Assert.Contains(frame.Local, t => Math.Abs(t.Rotation.LengthSquared()-1) > .00001f);
+        Assert.All(frame.Publish(rig).Local, t => Assert.InRange(t.Rotation.LengthSquared(), .999999f, 1.000001f));
+        var bodies = new RagdollInput(mapper, Vector3.UnitZ, new(
+            new Dictionary<int, Vector3> { [0] = new(.2f, -19, 11), [11] = new(28, -37, 11), [10] = new(29, -30, 3) },
+            new Dictionary<int, Vector3> { [0] = new(.25f, 0, 0) }));
+        foreach (var matcher in file.All<hkbPoseMatchingGenerator>())
+        {
+            var player = BlenderPlayer.FromGenerator(matcher, words, Resolve, bodies, properties);
+            double FaceTime() => player.Current.Pose.Clocks.Single(c => c.Clip == face.Name).Local;
+            Assert.Equal(face.CropStart, FaceTime());
+            player.StepEvents(1f/30, [66], int.Parse);
+            for (int i = 0; i < 10; i++) player.StepEvents(1f/30, [], int.Parse);
+            Assert.Equal(face.Duration, FaceTime());
+            player.StepEvents(1f/30, [64], int.Parse);
+            Assert.Equal(face.CropStart, FaceTime());
+            player.StepEvents(1f/30, [66], int.Parse);
+            player.StepEvents(1f/30, [], int.Parse);
+            Assert.Equal(.20000003278255463, FaceTime());
+        }
+    }
+
     private static RagdollMapper IdentityMapper()
     {
         var identity = new Matrix4x4(0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0);

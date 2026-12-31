@@ -247,6 +247,8 @@ class Native:
                            (0xb1b788, 0xb00310), (0xb0038a, 0xacaf10), (0xacc1c2, 0xb29f40),
                            (0xb1bfa6, 0xacdfe0), (0xae9118, 0xaea5c0), (0xae912e, 0xaea620),
                            (0xae7d00, 0xbf5ca0), (0xae818e, 0xaeb420), (0xaeb4d0, 0xaea620),
+                           (0xae9f49, 0xae9710), (0xaea629, 0xae9710), (0xaea2be, 0xae9710),
+                           (0xae8325, 0xaeb5c0), (0xaeb5d2, 0xaea5c0),
                            (0xaeb59b, 0xaea660), (0xae8694, 0xbfd590),
                            (0xaf2943, 0xaf7a40), (0xaf7a5b, 0xaf8850), (0xaf7a7b, 0xaf7a90),
                            (0xaf7b1b, 0xaf51f0), (0xaf7b81, 0xaf5a90), (0xaf7ba4, 0xaf6700),
@@ -541,7 +543,13 @@ if __name__ == "__main__":
         from native_stock import stock
         import native_spline
         with tempfile.TemporaryFile(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as stream:
-            native_spline.samples(native, args.stock, stream)
+            # Keep temporary matcher allocations and Win64 TLS isolated from the cache packer.
+            from native_machine import allocator
+            from native_expression import guards
+            spline = Native(args.exe)
+            allocator(spline)
+            spline.machine_scratch = guards(spline)
+            native_spline.samples(spline, args.stock, stream)
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)
         result["stock"] = stock(native, args.stock)

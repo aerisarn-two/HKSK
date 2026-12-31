@@ -95,7 +95,7 @@ internal sealed class SkyrimProject
         if (g.m_triggers?.m_triggers.Any(t => t.m_event.m_payload != null) == true)
             throw new NotSupportedException($"Clip event payload on {g.m_name}.");
         var clip = Read(g.m_name, liveInputs);
-        if (Additive.Contains(g.m_name))
+        if (Additive.Contains(g.m_name) && !(liveInputs && clip.Additive))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
         clips.Add(clip.Name, clip);
         return clip;
@@ -236,14 +236,18 @@ internal sealed class SkyrimProject
     {
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
         bool supportedMode = g.m_mode is 0 or 1 || liveInputs && g.m_mode == 2;
-        if (!supportedMode || g.m_flags != 0 || g.m_cropStartAmountLocalTime != 0 ||
-            g.m_cropEndAmountLocalTime != 0 || g.m_enforcedDuration != 0)
+        bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
+        if (!supportedMode || g.m_flags != 0 || g.m_enforcedDuration != 0 ||
+            cropped && (!liveInputs || g.m_mode != 0 || g.m_variableBindingSet?.m_bindings.Count > 0))
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
         else if (!liveInputs) foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
             Bindings.Add($"{name}.{b.m_memberPath}");
-        var animation = UncompressedAnimation.Read(Resolve(g.m_animationName), out var hint, out var embedded) ??
-            throw new NotSupportedException($"Expected an uncompressed animation: {name}.");
+        var animation = UncompressedAnimation.Read(Resolve(g.m_animationName), out var hint, out var embedded, out var spline);
+        float duration = animation?.Duration ?? spline?.m_animation?.m_duration ??
+            throw new NotSupportedException($"Expected a dense or bound spline animation: {name}.");
+        if (cropped) duration -= g.m_cropStartAmountLocalTime + g.m_cropEndAmountLocalTime;
+        if (!(duration > 0)) throw new InvalidDataException($"Empty clip: {name}.");
         AnimatedReference? reference = embedded switch
         {
             null => null,
@@ -259,28 +263,38 @@ internal sealed class SkyrimProject
         var binding = AnimationMovement.Resolve(project.Data, entry);
         Movements.Add(name, binding);
         var movement = binding.Movement;
-        animation = animation with { RootMotion = movement.ToFbx() };
         List<SyncPoint> points = [];
         List<Cue> cues = [];
         void Trigger(int id, double time, bool once)
         {
             string tag = graph.Strings.m_eventNames[id];
             uint flags = graph.Data.m_eventInfos[id].m_flags;
-            if ((flags & 2) != 0) points.Add(new(tag, time == animation.Duration ? 0 : time));
+            if ((flags & 2) != 0) points.Add(new(tag, time == duration ? 0 : time));
             if ((flags & 1) == 0) cues.Add(new(tag, time, once));
         }
         foreach (var t in g.m_triggers?.m_triggers ?? [])
             if (!t.m_isAnnotation)
                 Trigger(t.m_event.m_id, t.m_acyclic ? t.m_localTime : Math.Clamp(
-                    t.m_localTime + (t.m_relativeToEndOfClip ? animation.Duration : 0), 0, animation.Duration), t.m_acyclic);
-        foreach (var annotation in animation.Annotations.SelectMany(a => a.Events))
+                    t.m_localTime + (t.m_relativeToEndOfClip ? duration : 0), 0, duration), t.m_acyclic);
+        var annotations = animation != null ? animation.Annotations.SelectMany(a => a.Events) :
+            spline!.m_animation!.m_annotationTracks.SelectMany(a => a.m_annotations)
+                .Select(a => new AnimationEvent(a.m_time, a.m_text ?? ""));
+        foreach (var annotation in annotations)
         {
             int id = graph.EventIndex(annotation.Text);
+            if (cropped && id >= 0)
+                throw new NotSupportedException($"Cropped animation annotations are not verified: {name}.");
             if (id >= 0) Trigger(id, annotation.Time, false);
         }
-        return new(name, Rig, animation, g.m_mode == 1, Value(g, "startTime", g.m_startTime),
-            Value(g, "playbackSpeed", g.m_playbackSpeed),
-            points.OrderBy(p => p.Time), cues, movement == null ? null : CacheSampler.FromBlock(movement),
-            reference);
+        var cache = movement == null ? null : CacheSampler.FromBlock(movement);
+        var start = Value(g, "startTime", g.m_startTime);
+        var speed = Value(g, "playbackSpeed", g.m_playbackSpeed);
+        var markers = points.OrderBy(p => p.Time);
+        var clip = spline != null
+            ? MotionClip.FromSpline(name, Rig, spline, g.m_mode == 1, start, speed, markers, cues,
+                cache, reference, movement.ToFbx())
+            : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
+                start, speed, markers, cues, cache, reference);
+        return cropped ? clip.WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime) : clip;
     }
 }

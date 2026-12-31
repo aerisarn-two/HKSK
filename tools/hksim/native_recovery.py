@@ -72,7 +72,9 @@ def face_groups(native, arena, graph, clips, groups, weights):
         u.mem_write(obj+80, b"\x48\x89\xc8\xc3")
     registry(0x3270910, reg, 0x325bf70)
     registry(0x3260f70, reg+128, 0x325cd10)
-    put(mask+48, "QII3f", mask+64, 3, 3, *weights)
+    n = len(weights)
+    assert 0 < n <= 50
+    put(mask+48, f"QII{n}f", mask+64, n, n, *weights)
     # Local slot 0 -> character word 15 -> variant 1, with unrelated slot 0.
     put(arena+512+128, "Q", a)
     put(a+16, "QII", a+64, 16, 16)
@@ -94,7 +96,7 @@ def face_groups(native, arena, graph, clips, groups, weights):
 
 
 def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=False, controls=None, alarm=None,
-           starts=None, groups=None, face=None):
+           starts=None, groups=None, face=None, crop=None, bindings=None):
     assert len(poses) == len(clip_cues) == 6 and len(bones) == 3 and bones[0] == 0
     def run(tracks, graph, root, rag, bones, clips, arena):
         u, put = native.u, native.movement.put
@@ -118,7 +120,7 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             put(job+16, "Q", job+128)
             put(job+192, "QQQ", graph, CONTEXT, job+256)
             put(native.stack+40, "3Q", 0, 21, 0)
-            native.call(0xad8310, job+256, 3, 3, 0)
+            native.call(0xad8310, job+256, len(mapper[0]), len(mapper[2]), 0)
             data, = read(job+256, "Q")
             fresh = bytes(u.mem_read(data, read(data, "I")[0]))
         elif groups:
@@ -129,11 +131,18 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             put(matcher+40, "B", 1)
             put(matcher+96, "QII", arena+8192+16*i, count, count)
             put(matcher+176, "fff", 8 if i else 1, .2, .06 if i else .2)
+            if bindings:
+                # Both saved wolf matchers use the same timing and event IDs.
+                put(matcher+176, "4fii", 1, .2, .2, 0, 66, 64)
             for j in range(count):
                 desc, = read(arena+8192+16*i+8*j, "Q")
                 put(desc, "Q", native.base+0x19de0e8)  # B01269 hkbBlenderGeneratorChild
                 put(desc+40, "B", 1)
         for j in range(len(clips)):
+            if bindings and j < len(bindings):
+                put(0x13e100-384+64*j+16, "Q", bindings[j])
+            if j == 1 and crop:
+                put(clips[j]+88, "ff", *crop)
             if controls:
                 rate, world = controls[j]
                 put(clips[j]+100, "f", rate)
@@ -143,8 +152,10 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             triggers = clip_cues[j]
             assert len(triggers) <= 6
             put(array+24, "II", len(triggers), len(triggers))
-            for k, (t, event) in enumerate(triggers):
+            for k, (t, event, *relative) in enumerate(triggers):
                 put(array+64+32*k, "f4xI", t, event)
+                if relative:
+                    put(array+64+32*k+24, "B", relative[0])
         queue = arena+12288
         if owner:
             # One active state, no notifications. Let AF10B0 activate the
@@ -185,6 +196,10 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
 
         events, seeks, updates, rows = [], [], [], []
         def observe(u, addr, size, data):
+            if data == "candidate":
+                p = u.reg_read(x.UC_X86_REG_RDX)
+                mapped.append([read(p+j*48, "12f") for j in range(len(mapper[2]))])
+                return
             if data == "mask":
                 node = u.reg_read(x.UC_X86_REG_RCX)
                 if read(node, "Q")[0] == native.base+0x19de110:
@@ -201,6 +216,10 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
             (seeks if data == "seek" else updates).append((clip, value & 0xffffffff))
 
         hooks = []
+        mapped = []
+        if bindings:
+            at = native.base+0xb0473b
+            hooks.append(u.hook_add(UC_HOOK_CODE, observe, "candidate", begin=at, end=at))
         if face:
             at = native.base+0xb018b0
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, "mask", begin=at, end=at))
@@ -221,14 +240,14 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
                 else:
                     native.call(0xadba30, root, CONTEXT)
                     native.call(0xb034e0, root, CONTEXT)
-                native.call(0xb29f40, graph, CONTEXT, limit=500000)
+                native.call(0xb29f40, graph, CONTEXT, limit=1500000 if bindings else 500000)
                 put(CONTEXT+8, "Q", 0)
             else:
                 for event in inputs:
                     tail, count = read(queue+16, "II")
                     put(queue+64+24*(tail%128), "i20x", event)
                     put(queue+16, "II", tail%128+1, count+1)
-                native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=500000)
+                native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=1500000 if bindings else 500000)
             records, count = read(read(graph+152, "Q")[0], "QI")
             if owner:
                 count -= 1
@@ -261,7 +280,7 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
                 u.mem_write(data, fresh)
                 native.call(0xc41730, rdx=job, limit=500000)
                 pose = data+read(data+52, "h")[0]
-                rows[-1].append([read(pose+48*j, "3f") for j in range(3)])
+                rows[-1].append([read(pose+48*j, "12f" if bindings else "3f") for j in range(len(mapper[0]))])
             if alarm is not None and i:
                 # The output is caller-owned. Never carry a stale track into
                 # the next generation job after its writer has retired.
@@ -284,7 +303,7 @@ def replay(native, poses, frames, mapper, bones, clip_cues, duration=1, owner=Fa
         if face:
             for p, value in zip(registers, saved):
                 put(p, "Q", value)
-        return rows
+        return (mapped, rows) if bindings else rows
     return sample(native, *mapper, activation=(True, poses, bones), schedule=run, starts=starts)["activation"]
 
 
@@ -327,6 +346,13 @@ def vectors(native):
                               starts=starts, groups=groups, face=face)
                 yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
                            starts=starts, groups=groups, face=face)
+                # The actual wolf offset is cropStart (+58), not startTime (+60).
+                crop = ([.16666670143604279, 0], [.0625, .15], [.2, .4])[k%3]
+                starts = [0, (0, .125, .0625)[k%3], *starts[2:]]
+                rows = replay(native, poses, frames, mapper, [0, 1, 2], triggers, owner=owner, controls=controls,
+                              starts=starts, groups=groups, face=face, crop=crop)
+                yield dict(frames=frames, rows=rows, candidates=candidates, cues=cues, owner=owner, controls=controls,
+                           starts=starts, groups=groups, face=face, crop=crop)
         # A cold replacement matcher loses the playing event on the cut.
         # Both event passes, changes of slot, moving targets and varied rates.
         alarm = (.5, .125, 0)[k%3]

@@ -67,7 +67,7 @@ public sealed class BlenderPlayer
         }
 
         public override void Copy(List<BlenderOperation> order) =>
-            Fraction = bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
+            Fraction = bindings?.CopyClip(slot, ref Rate, ref Start, Clip.AssetDuration, order);
     }
 
     // AF14A9 reuses an existing record, AF151C counts another parent.
@@ -483,6 +483,12 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
+            if (!b.CandidateGroup && b.Matching == null && b.Children.OfType<Leaf>().Any(l => l.Clip.Cropped))
+                throw new NotSupportedException($"Cropped controls require fixed matcher candidates: {b.Name}.");
+            if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive) &&
+                !(b.CandidateGroup && b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
+                  b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
+                throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
@@ -755,7 +761,7 @@ public sealed class BlenderPlayer
             {
                 var leaf = (Leaf)node;
                 leaf.Clock = new(leaf.Clip, leaf.Fraction is float fraction ? ClipClock.ControlledStart(leaf.Clip, fraction)
-                    : leaf.Start == leaf.Clip.Animation.Duration ? 0 : leaf.Start);
+                    : ClipClock.FreshStart(leaf.Clip, leaf.Start));
                 leaf.Delta = BoneTransform.Identity;
                 leaf.Speed = 0;
             }
@@ -848,7 +854,8 @@ public sealed class BlenderPlayer
             clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             var local = new BoneTransform[rig.Count];
             c.Clock.Sample(local, 1);
-            return (new(GeneratorBlend.Compose(BoneTransform.Identity, c.Clock.Extracted), c.Clock.Extracted, local), c.Delta);
+            return (c.Clip.Output(GeneratorBlend.Compose(BoneTransform.Identity, c.Clock.Extracted),
+                c.Clock.Extracted, local), c.Delta);
         }
         if (node is MachineArm machine)
         {

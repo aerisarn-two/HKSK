@@ -92,6 +92,7 @@ public sealed class Continuity(PoseFrame first, float? contactZ = null)
         for (int j = 0; j < samples; j++)
         {
             var pose = j == 0 ? player.Snapshot() : player.Step(step / clip.Rate);
+            if (clip.Spline != null) pose = pose.Publish(clip.Rig);
             for (int i = 0; i < supports.Count; i++)
             {
                 heights[j, i] = height(pose, i);

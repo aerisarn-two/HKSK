@@ -22,7 +22,7 @@ class Tracks:
         self.native = native
         self.u = native.u
         self.count = len(reference)
-        assert 0 < self.count <= 48
+        assert 0 < self.count <= 50
         self.u.mem_write(NODE, bytes(0xb000))
         self.put(CONTEXT, "Q", CHARACTER)
         self.put(CHARACTER + 0x50, "Q", CHARACTER + 0x100)
@@ -245,9 +245,22 @@ class Tracks:
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
                     reference=reference, scale=scale, fractions=fractions)
 
-    def reentry(self, loop, start, rate, at, modes, dt, keys):
+    def bound_clip(self, binding, time):
+        self.put(0x138088, "Q", 0x138200)
+        self.put(0x1380b0, "12f", *IDENTITY)
+        self.put(0x1380f0, "f", time)
+        self.put(0x138238, "Q", binding)
+        self.put(CHARACTER+0x22, "h", -1)
+        self.put(CHARACTER+0x140, "Q", 0x138800)
+        self.put(0x1388a8, "f", 1)
+        self.output(OUTPUT)
+
+    def reentry(self, loop, start, rate, at, modes, dt, keys=None, binding=None):
         clip, control, effect = 0x138000, 0x138200, NODE + 16
-        self.clip(keys, list(range(self.count)), at, IDENTITY, IDENTITY, 1)
+        if binding:
+            self.bound_clip(binding, at)
+        else:
+            self.clip(keys, list(range(self.count)), at, IDENTITY, IDENTITY, 1)
         self.graph([clip, effect])
         self.native.info(0x132000, 1, [], at)
         self.put(0x13204d, "B", loop)
@@ -273,7 +286,7 @@ class Tracks:
                 assert self.u.mem_read(effect + 0x88, 1)[0] == 0
             self.native.call(0xae8210, clip, CONTEXT, xmm2=dt)
             self.native.offset(0)
-            self.native.call(0xae87d0, clip, CONTEXT, 0, OUTPUT)
+            self.native.call(0xae87d0, clip, CONTEXT, 0, OUTPUT, limit=500000 if binding else 50000)
             count, = struct.unpack("<I", self.u.mem_read(clip + 0xe8, 4))
             echoes = [struct.unpack("<fff", self.u.mem_read(0x13b000 + j*16, 12)) for j in range(count)]
             local, elapsed = struct.unpack("<ff", self.u.mem_read(clip + 0xf0, 8))
@@ -360,6 +373,8 @@ class Tracks:
             self.put(STATES + i*2, "BB", 1, 0)
             self.put(INPUTS + i*8, "Q", data)
             self.output(data, child["tracks"], child.get("additive", False))
+            if "valid" in child:
+                self.put(data + 176 + self.count*48, "Q", child["valid"])
             self.put(desc + 0x40, "ff", child["weight"], child.get("world", 1))
             mask = child.get("mask", [])
             if mask:

@@ -183,7 +183,7 @@ try
         if (edit is { Detect: not null, Points: not null } ||
             (edit?.DetectSkin == true && (edit.Detect != null || edit.Points != null)))
             throw new InvalidDataException("Specify only one of detect, detectSkin or points.");
-        int samples = Math.Max(240, clip.Animation.FrameCount);
+        int samples = Math.Max(240, clip.FrameCount);
         var points = edit?.Points ?? clip.Points;
         if (edit?.Detect is { } detect)
             points = Continuity.Touchdowns(clip, Indices(detect), plan.ContactZ ??
@@ -195,11 +195,10 @@ try
             points = Continuity.Touchdowns(clip, groups, (pose, i) =>
                 material.Groups[groups[i]].Min(v => v.Position(pose.Model, pose.Root).Z), material.Contact, samples);
         }
-        clips.Add(name, new(name, rig, clip.Animation, clip.Loop, edit?.Start ?? clip.Start,
-            edit?.Rate ?? clip.Rate, points, clip.Cues, clip.Cache, clip.Reference));
+        clips.Add(name, edit == null ? clip : clip.WithPlayback(edit.Start ?? clip.Start, edit.Rate ?? clip.Rate, points));
     }
     project?.CheckVariables();
-    if ((plan.Mix == null || live != null) && project?.Additive.Count > 0)
+    if (machine == null && savedBlender == null && (plan.Mix == null || live != null) && project?.Additive.Count > 0)
         throw new NotSupportedException("An additive clip requires a normal base in a mixer.");
     if (plan.Inputs.Keys.Concat(plan.Controls.Values.SelectMany(c => c.Rates.Keys)).Except(clips.Keys).Any())
         throw new InvalidDataException("Unused clip override.");
@@ -255,7 +254,7 @@ try
         if (project.Bindings.Count != 0) coverage.assumptions.Add("clip bindings require caller resolution");
     }
     if (ragdoll != null)
-        coverage.assumptions.Add("External ragdoll samples held until replaced; mapped first poses from direct clips; no physics integration");
+        coverage.assumptions.Add("External ragdoll samples held until replaced; mapped activation poses; no physics integration");
     if (plan.Agent != null)
     {
         coverage.assumptions.Add("Agent requests use pre-step control time plus dt minus lag; not applied to the material trajectory");
@@ -335,6 +334,8 @@ try
             players.ToDictionary(p => p.Value, p => caches![clips[p.Key]]);
         object? request = null;
         var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
+        bool publish = machine == null && clips.Values.Any(c => c.Spline != null);
+        if (publish) pose = pose.Publish(rig);
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
         {
@@ -481,6 +482,7 @@ try
                 blender.StepEvents(1f / plan.Hz, events.GetValueOrDefault(frame) ?? [], project!.EventId).Pose :
                 step?.Pose ?? blender?.Step(1f / plan.Hz, control?.Parameter, control?.Weights).Pose ??
                 mixer?.Step(1d / plan.Hz) ?? player!.Step(1d / plan.Hz);
+            if (publish) pose = pose.Publish(rig);
             measure.Add(pose);
         }
         object Worst(Func<JointPeaks, Peak> metric, IEnumerable<int> indices)
@@ -512,7 +514,8 @@ try
         source = args[0], bankDigest = bank?.Digest, capacity, plan, changes, bindingsNotEvaluated = project?.Bindings,
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
         clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.Points,
-            c.Animation.FrameCount, c.Animation.RootMotion.HasMovement, embeddedReference = c.Reference != null,
+            c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null,
+            spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd,
             cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,
             additive = project?.Additive.Contains(c.Name) == true }),
         simulationMs = watch.Elapsed.TotalMilliseconds, runs, trace

@@ -67,6 +67,20 @@ public sealed class SplineSampler
         }
     }
 
+    internal SampledAnimation Grid(short[] mapping, AnnotationTrack[] annotations, RootMotion root)
+    {
+        var values = new BoneTransform[checked(TrackCount*FrameCount)];
+        var floats = new float[checked(FloatCount*FrameCount)];
+        for (int i = 0; i < FrameCount; i++)
+            Sample(i == FrameCount-1 ? Duration : Math.Min(i*FrameDuration, Duration),
+                values.AsSpan(i*TrackCount, TrackCount), floats.AsSpan(i*FloatCount, FloatCount));
+        return new()
+        {
+            TrackCount = TrackCount, FrameCount = FrameCount, FrameDuration = FrameDuration, Duration = Duration,
+            Transforms = values, Floats = floats, TrackToBone = mapping.ToArray(), Annotations = annotations, RootMotion = root
+        };
+    }
+
     public void Sample(float time, Span<BoneTransform> transforms, Span<float> floats = default)
     {
         if (!(time >= 0 && time <= Duration) || transforms.Length != TrackCount ||

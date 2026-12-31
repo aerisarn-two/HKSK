@@ -4,6 +4,7 @@ using HKFBX.Model;
 using SpeedDataFile = HKSK.Cache.SpeedDataFile;
 using SpeedProjectBlock = HKSK.Cache.SpeedProjectBlock;
 using HKSK.Engine;
+using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
 
@@ -1570,13 +1571,192 @@ internal static class NativeComparison
         }
     }
 
+    private static void Wolf(JsonElement data)
+    {
+        var files = data[1].EnumerateArray().Select(raw =>
+            HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
+        var mapping = files[3].All<hkaSkeletonMapper>().Single(m => m.m_mapping.m_skeletonA!.m_bones.Count == 50).m_mapping;
+        var source = mapping.m_skeletonA!;
+        var rig = new Skeleton { Name = source.m_name, Bones = source.m_referencePose.Select((t, i) =>
+            new Bone(source.m_bones[i].m_name, source.m_parentIndices[i], new BoneTransform(
+                new(t.M11, t.M12, t.M13), new(t.M21, t.M22, t.M23, t.M24), new(t.M31, t.M32, t.M33)))).ToArray() };
+        var clips = files.Take(3).Select((file, i) =>
+        {
+            var binding = file.All<hkaAnimationBinding>().Single();
+            return MotionClip.FromSpline(i.ToString(), rig, binding, loop: false);
+        }).ToArray();
+        int samples = 0, generated = 0, blended = 0;
+        float maxPosition = 0, maxRotation = 0, maxScale = 0;
+        void Compare(GeneratorPose pose, JsonElement result, bool blend)
+        {
+            ulong valid = result.GetProperty("valid").GetUInt64();
+            if (pose.Additive != result.GetProperty("additive").GetBoolean())
+                throw new InvalidDataException("Unexpected spline additive flag.");
+            for (int j = 0; j < pose.Local.Length; j++)
+            {
+                if (pose.Has(j) != ((valid & (1UL << j)) != 0))
+                    throw new InvalidDataException($"Invalid spline binding at {j}.");
+                if (!pose.Has(j)) continue;
+                var want = Read(result.GetProperty("tracks")[2+j]);
+                var got = pose.Local[j];
+                if (!blend)
+                {
+                    if (got != want) throw new InvalidDataException($"Spline {samples}/{j}: {got} vs {want}.");
+                    generated++;
+                    continue;
+                }
+                maxPosition = Math.Max(maxPosition, Vector3.Distance(want.Translation, got.Translation));
+                maxRotation = Math.Max(maxRotation, (want.Rotation - got.Rotation).Length());
+                maxScale = Math.Max(maxScale, Vector3.Distance(want.Scale, got.Scale));
+                blended++;
+            }
+        }
+        var rest = rig.Bones.Select(b => b.ReferencePose).ToArray();
+        foreach (var row in data[2].EnumerateArray())
+        {
+            var a = clips[row[0].GetInt32()].Generate(row[1].GetSingle(), BoneTransform.Identity, BoneTransform.Identity);
+            var b = clips[2].Generate(row[2].GetSingle(), BoneTransform.Identity, BoneTransform.Identity);
+            Compare(a, row[5], false);
+            Compare(b, row[6], false);
+            Compare(GeneratorBlend.Generate([new(a, 1), new(b, row[3].GetSingle(), 0, row[4].Deserialize<float[]>())],
+                rest), row[7], true);
+            samples++;
+        }
+        Console.WriteLine($"59257 wolf: {generated} exact transforms; 59528: {blended} blends, " +
+            $"peak XYZ {maxPosition:G6}, rotation {maxRotation:G6}, scale {maxScale:G6}.");
+        if (samples != 150 || generated != 9750 || blended != 7500 ||
+            !(maxPosition <= 2e-6 && maxRotation <= 2e-6 && maxScale <= 2e-6))
+            throw new InvalidDataException("Wolf recovery blend mismatch.");
+        WolfRecovery(data, files, rig, new RagdollMapper(mapping));
+        float error = 0;
+        int echoed = 0;
+        foreach (var run in data[6].EnumerateArray())
+        {
+            var clip = MotionClip.FromSpline("left", rig, files[0].All<hkaAnimationBinding>().Single(),
+                run.GetProperty("loop").GetInt32() != 0, run.GetProperty("start").GetSingle(), run.GetProperty("rate").GetSingle());
+            var player = new MotionPlayer(clip, run.GetProperty("at").GetSingle(), nativeClocks: true);
+            var modes = run.GetProperty("modes");
+            int i = 0;
+            foreach (var row in run.GetProperty("rows").EnumerateArray())
+            {
+                if (i < modes.GetArrayLength())
+                    player.Transition(clip, new Fade(modes[i][1].GetSingle(), Reentry: (Reentry)modes[i][0].GetInt32()));
+                var frame = player.Step(run.GetProperty("dt").GetSingle());
+                if (frame.Clocks.Single().Local != row.GetProperty("local").GetSingle())
+                    throw new InvalidDataException($"Wolf echo clock {i}");
+                var expected = row.GetProperty("pose").GetProperty("tracks");
+                for (int j = 0; j < rig.Count; j++)
+                {
+                    var got = frame.Local[j];
+                    var want = Read(expected[2+j]);
+                    error = Math.Max(error, (got.Rotation - want.Rotation).Length());
+                    if (got.Translation != want.Translation || got.Scale != want.Scale || !(error <= 2e-6))
+                        throw new InvalidDataException($"Wolf echo {i}/{j}: {got} vs {want}");
+                    echoed++;
+                }
+                i++;
+            }
+        }
+        if (echoed != 3200) throw new InvalidDataException("Missing wolf echo samples.");
+        Console.WriteLine($"Wolf re-entry: {echoed} local transforms, peak rotation error {error:G6}.");
+    }
+
+    private static void WolfRecovery(JsonElement data, HavokFile[] files, Skeleton rig, RagdollMapper mapper)
+    {
+        var properties = Properties.Of(files[4].First<hkbCharacterData>()!);
+        var variables = Variables.Of(files[5].First<hkbBehaviorGraph>()!);
+        var selector = files[5].All<hkbManualSelectorGenerator>().Single();
+        string[] names = ["ReanimateLeft", "Wolf face offset", "ReanimateRight", "GetUpLeft", "GetUpRight"];
+        MotionClip Resolve(hkbClipGenerator g)
+        {
+            int id = Array.IndexOf(names, g.m_name);
+            var binding = files[id switch { 0 or 3 => 0, 2 or 4 => 1, 1 => 2, _ => throw new InvalidDataException() }]
+                .All<hkaAnimationBinding>().Single();
+            var cues = g.m_triggers?.m_triggers.Select(t => new Cue(t.m_event.m_id.ToString(),
+                t.m_localTime + (t.m_relativeToEndOfClip ? binding.m_animation!.m_duration : 0), t.m_acyclic));
+            return MotionClip.FromSpline(g.m_name, rig, binding, false, g.m_startTime, g.m_playbackSpeed, cues: cues)
+                .WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime);
+        }
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        static RagdollSample Sample(JsonElement f) => new(new Dictionary<int, Vector3>
+            { [0] = V(f[3][0]), [11] = V(f[3][1]), [10] = V(f[3][2]) },
+            new Dictionary<int, Vector3> { [0] = V(f[4]) });
+        var bodies = new RagdollInput(mapper, Vector3.UnitZ, Sample(data[3][0]));
+        BlenderPlayer? player = null;
+        int i = 0, candidates = 0, controls = 0, events = 0, previous = -1;
+        float error = 0;
+        foreach (var f in data[3].EnumerateArray())
+        {
+            var row = data[5][i];
+            int arm = f[0].GetInt32();
+            variables.Set("iGetUpType", arm);
+            bodies.Sample = Sample(f);
+            if (previous != arm)
+            {
+                var matcher = (hkbPoseMatchingGenerator)selector.m_generators[arm];
+                foreach (var child in matcher.m_children)
+                {
+                    var b = (hkbBlenderGenerator)child.m_generator!;
+                    var mapped = mapper.Candidate(b.m_children.Select(c =>
+                        (Resolve((hkbClipGenerator)c.m_generator!), c.m_weight)).ToArray());
+                    var expected = data[4][candidates++];
+                    for (int j = 0; j < mapped.Length; j++)
+                        if (mapped[j] != Read(expected[j]))
+                            throw new InvalidDataException($"Wolf candidate {candidates}/{j}: {mapped[j]} vs {Read(expected[j])}");
+                }
+                previous = arm;
+            }
+            player ??= BlenderPlayer.FromGenerator(selector, variables, Resolve, bodies, properties);
+            int[] inputs = f[1].Deserialize<int[]>()!;
+            var frame = i == 0 ? player.Current : player.StepEvents(f[2].GetSingle(), inputs, int.Parse);
+            var m = player.Matches.Single();
+            if (arm != row[0].GetInt32() || m.Playing != (row[1].GetInt32() != 0) || m.Current != row[2].GetInt32() ||
+                m.Best != row[3].GetInt32() || m.TimeSinceBetter != row[4].GetSingle() || m.Error != row[5].GetSingle() ||
+                m.ResetPending != (row[6].GetInt32() != 0) || !m.Weights.SequenceEqual(row[7].Deserialize<float[]>()!))
+                throw new InvalidDataException($"Wolf matcher row {i}: {JsonSerializer.Serialize(m)}");
+            var clocks = frame.Pose.Clocks.DistinctBy(c => c.Clip).ToArray();
+            if (clocks.Length != row[8].GetArrayLength()) throw new InvalidDataException($"Wolf membership {i}");
+            for (int j = 0; j < clocks.Length; j++)
+            {
+                var c = row[8][j];
+                if (clocks[j].Clip != names[c[0].GetInt32()] || clocks[j].Local != c[1].GetSingle() ||
+                    frame.Elapsed[j] != c[2].GetSingle())
+                    throw new InvalidDataException($"Wolf clock {i}/{j}: {clocks[j]} vs {c}");
+                controls++;
+            }
+            if (!inputs.Concat(frame.Pose.Crossings.Select(c => int.Parse(c.Event))).SequenceEqual(row[11].Deserialize<int[]>()!))
+                throw new InvalidDataException($"Wolf events {i}: {row[11]}");
+            events += row[11].GetArrayLength();
+            var local = frame.Pose.Publish(rig).Local;
+            for (int j = 0; j < local.Length; j++)
+            {
+                var want = Read(row[13][j]);
+                var got = local[j];
+                error = Math.Max(error, (want.Rotation - got.Rotation).Length());
+                if (want.Translation != got.Translation || want.Scale != got.Scale || !(error <= 2e-6))
+                    throw new InvalidDataException($"Wolf pose {i}/{j}: {got} vs {want}");
+            }
+            i++;
+        }
+        if ((i, candidates, controls, events) != (100, 6, 204, 7)) throw new InvalidDataException("Incomplete wolf replay.");
+        Console.WriteLine($"Wolf selector: {candidates*mapper.TargetCount} exact mapped transforms, {controls} clocks, " +
+            $"{events} events, {i*rig.Count} local transforms, peak rotation error {error:G6}.");
+    }
+
     public static int Splines()
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
+        int wolf = 0, rejected = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "wolf")
+            {
+                Wolf(row);
+                wolf++;
+                continue;
+            }
             var root = (hkRootLevelContainer)Util.ReadHKX(row[1].GetBytesFromBase64());
             var clip = root.m_namedVariants.Select(v => v.m_variant).OfType<hkaAnimationContainer>()
                 .SelectMany(c => c.m_animations).OfType<hkaSplineCompressedAnimation>().Single();
@@ -1589,6 +1769,19 @@ internal static class NativeComparison
             {
                 float t = sample[0].GetSingle();
                 sampler.Sample(t, tracks, floats);
+                if (tracks.Any(a => !float.IsFinite(a.Translation.LengthSquared() + a.Scale.LengthSquared())))
+                {
+                    // Isolate invalid pose data from sparse/paired rig validation.
+                    var rig = new Skeleton { Name = "identity", Bones = Enumerable.Range(0, tracks.Length)
+                        .Select(j => new Bone(j.ToString(), -1, BoneTransform.Identity)).ToArray() };
+                    var motion = MotionClip.FromSpline("invalid", rig, new() { m_animation = clip });
+                    try
+                    {
+                        motion.Generate(t, BoneTransform.Identity, BoneTransform.Identity);
+                        throw new InvalidOperationException($"Accepted invalid pose {row[0]}@{t}.");
+                    }
+                    catch (InvalidDataException) { rejected++; }
+                }
                 var bytes = sample[1].GetBytesFromBase64();
                 if (bytes.Length != 48*tracks.Length + 4*floats.Length) throw new InvalidDataException();
                 void Check(int lane, float value)
@@ -1616,9 +1809,9 @@ internal static class NativeComparison
             if (before != nonfinite) affected++;
         }
         Console.WriteLine($"C4CA00 splines: {files} files, {samples} samples, {transforms} transforms, " +
-            $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files.");
-        return (files, samples, transforms, scalars, nonfinite, affected) ==
-            (6126, 19894, 1550171, 34787, 1866, 59) ? 0 : 1;
+            $"{scalars} float samples, {nonfinite} nonfinite components in {affected} files, {rejected} rejected poses.");
+        return (files, samples, transforms, scalars, nonfinite, affected, wolf) ==
+            (6126, 19894, 1550171, 34787, 1866, 59, 1) ? 0 : 1;
     }
 
     public static int Bank(string directory)
@@ -1867,12 +2060,14 @@ internal static class NativeComparison
                 int id = int.Parse(clip.m_name);
                 var pose = test.GetProperty("candidates")[id].EnumerateArray()
                     .Select(v => BoneTransform.Identity with { Translation = V(v) });
-                return new(clip.m_name, rig, new()
+                var motion = new MotionClip(clip.m_name, rig, new()
                 {
                     Duration = 1, TrackCount = 3, FrameCount = 2, FrameDuration = 1,
                     TrackToBone = [2, 1, 0], Transforms = [.. pose.Reverse(), .. Enumerable.Repeat(BoneTransform.Identity, 3)]
                 }, loop: false, start: starts?[id] ?? 0, rate: controls[id][0].GetSingle(), cues: test.GetProperty("cues").EnumerateArray()
                     .Select(c => new Cue((id + c[1].GetInt32()).ToString(), c[0].GetSingle())));
+                return id == 1 && test.TryGetProperty("crop", out var crop)
+                    ? motion.WithCrop(crop[0].GetSingle(), crop[1].GetSingle()) : motion;
             }
             var selector = new hkbManualSelectorGenerator
             {

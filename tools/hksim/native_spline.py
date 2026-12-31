@@ -6,7 +6,87 @@ import struct
 from unicorn import x86_const as x
 
 from native_movement import f32
+from native_tracks import Tracks, IDENTITY, CONTEXT, OUTPUT
 from reference_audit import inspect, members, payload
+
+
+def wolf(native, assets, stream):
+    """Two normal recovery clips and a shared, sparsely bound additive clip."""
+    data = 0x1010000
+    names = ("getupleft", "getupright", "wolf_face_offset")
+    files = [assets[name] for name in names]
+    def relocate(raw, data):
+        start, objects, links = inspect(raw)
+        anim, = (i for i, t in objects.items() if t == "hkaSplineCompressedAnimation")
+        binding, = (i for i, t in objects.items() if t == "hkaAnimationBinding")
+        body = bytearray(raw[start:])
+        struct.pack_into("<Q", body, anim, native.base + 0x1a0bb88)
+        for field in (88, 104, 152):
+            struct.pack_into("<Q", body, anim+field, data + links[anim+field])
+        struct.pack_into("<Q", body, binding+24, data+anim)
+        if binding+32 in links:
+            struct.pack_into("<Q", body, binding+32, data+links[binding+32])
+        assert len(body) < 0x10000
+        native.u.mem_write(data, bytes(body))
+        return data+binding
+    bindings = [relocate(raw, data+0x10000*i) for i, raw in enumerate(files)]
+    def generate(binding, time):
+        f = Tracks(native, [IDENTITY]*50)
+        f.bound_clip(binding, time)
+        native.offset(0)
+        native.call(0xae87d0, 0x138000, CONTEXT, 0, OUTPUT, limit=200000)
+        return f.result()
+    rows = []
+    for side in range(2):
+        for i in range(25):
+            t, u = f32(i * 1.7333333492279053 / 24), f32(min(.3999999761581421, .16666670143604279+i/60))
+            source = generate(bindings[side], t)
+            face = generate(bindings[2], u)
+            assert source["valid"] == (1 << 51)-1 and not source["additive"]
+            assert face["valid"].bit_count() == 15 and face["additive"]
+            for weight, mask in ((1, []), (.375, [j%4/4 for j in range(50)]), (1, [0]*50)):
+                children = [dict(source, weight=1), dict(face, weight=weight, world=0, mask=mask)]
+                result = Tracks(native, [IDENTITY]*50).blender(children)
+                rows.append([side, t, u, weight, mask, source, face, result])
+    from native_mapper import unpack
+    from native_recovery import replay
+    rig, character, behavior = (assets[key] for key in ("rig", "character", "behavior"))
+    mapper, = (m for m in unpack(rig) if len(m[0]) == 50)
+    start, objects, links = inspect(character)
+    mask, = (i for i, t in objects.items() if t == "hkbBoneWeightArray" and i+48 in links)
+    weights = struct.unpack_from("<50f", character, start+links[mask+48])
+    assert sum(weights) == 15
+    frames = []
+    events = {2: [66], 23: [64], 48: [66], 73: [64], 78: [66]}
+    for i in range(100):
+        # Rounded anchors from the two mapped activation poses.
+        points = ([[.2, -19, 11], [28, -37, 11], [29, -30, 3]] if i < 24 or i >= 72 else
+                  [[-.2, -19, 11], [-29, -30, 3], [-28, -37, 11]])
+        frames.append([int(34 <= i < 66), events.get(i, []), f32(1/30),
+                       points, [.25, 0, 0]])
+    left, right, offset = bindings
+    start, objects, links = inspect(behavior)
+    cues = {}
+    for i, t in objects.items():
+        if t != "hkbClipGenerator":
+            continue
+        name = behavior[start+links[i+56]:].split(b"\0", 1)[0].decode()
+        if i+80 not in links:
+            cues[name] = []
+            continue
+        array = links[i+80]+16
+        count, = struct.unpack_from("<I", behavior, start+array+8)
+        cues[name] = [struct.unpack_from("<f4xi12xB", behavior, start+links[array]+j*32) for j in range(count)]
+    names = ("ReanimateLeft", "Wolf face offset", "ReanimateRight", "GetUpLeft", "GetUpRight", "Death")
+    mapped, playback = replay(native, [mapper[1]]*6, frames, mapper, [0, 11, 10], [cues[n] for n in names],
+                              groups=[[1, 1]]*4, face=weights, crop=(.16666670143604279, 0),
+                              bindings=[left, offset, right, left, right])
+    assert len(mapped) == 6 and len(playback) == len(frames)
+    echoes = [Tracks(native, [IDENTITY]*50).reentry(loop, .125, 1, 1.57, modes, f32(1/30), binding=left)
+              for loop in (0, 1) for modes in ([(3, .4)], [(3, .4), (3, .25)])]
+    files.extend([rig, character, behavior])
+    stream.write(json.dumps(["wolf", [base64.b64encode(raw).decode() for raw in files], rows, frames, mapped, playback, echoes],
+                            allow_nan=False).encode()+b"\n")
 
 
 def samples(native, archive, stream):
@@ -21,12 +101,21 @@ def samples(native, archive, stream):
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
     count = 0
+    assets = {}
     try:
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
                 if not name.endswith(".hkx"):
                     continue
                 raw = payload(source, *entry)
+                if name.startswith("meshes/actors/canine/animations/"):
+                    assets[name.split("/")[-1][:-4]] = raw
+                if name == "meshes/actors/canine/character assets wolf/skeleton.hkx":
+                    assets["rig"] = raw
+                if name == "meshes/actors/canine/characters wolf/wolf.hkx":
+                    assets["character"] = raw
+                if name == "meshes/actors/canine/behaviors wolf/wolfbehavior.hkx":
+                    assets["behavior"] = raw
                 if b"hkaSplineCompressedAnimation" not in raw:
                     continue
                 start, objects, links = inspect(raw)
@@ -61,6 +150,7 @@ def samples(native, archive, stream):
                     stream.write(json.dumps([name, base64.b64encode(raw).decode(), rows]).encode()+b"\n")
                     count += 1
         assert count == 6126, count
+        wolf(native, assets, stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         u.mem_unmap(base + 0x369a000, 4096)

@@ -106,13 +106,7 @@ public sealed class MachinePlayer
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
     public string InitialGenerator { get; }
-    public PoseFrame Snapshot() => Publish(player.Snapshot());
-
-    // ACDD80 normalizes track 0 at ACDE1C, after the last modifier and
-    // effect. GetUpSample.World still records the private modifier output.
-    private static PoseFrame Publish(PoseFrame pose) => pose.WorldFromIdentity is { } world
-        ? pose with { WorldFromIdentity = world with { Rotation = MotionClip.Unit(world.Rotation) } }
-        : pose;
+    public PoseFrame Snapshot() => player.Snapshot().Publish(player.Rig);
 
     /// <summary>Use Skyrim's modifier clone semantics by default. Set <c>cloneModifiers</c>
     /// to false only to replay an in-place graph without clone maps. Supply the
@@ -429,7 +423,7 @@ public sealed class MachinePlayer
             after.Any(e => e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
-        return new(Publish(pose), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
+        return new(pose.Publish(player.Rig), entries, before, initiated?.m_toStateId, after, queue.ToArray(), peak)
         {
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),

@@ -1,0 +1,37 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "wolfbehavior.hkx",
+  "subtree": true,
+  "initial": "PoseMatching MSG",
+  "variables": { "iGetUpType": 0 },
+  "variableFrames": {
+    "33": { "iGetUpType": 1 },
+    "65": { "iGetUpType": 0 }
+  },
+  "events": {
+    "1": ["GetUpStart"],
+    "22": ["Ragdoll"],
+    "47": ["GetUpStart"],
+    "72": ["Ragdoll"],
+    "77": ["GetUpStart"]
+  },
+  "ragdoll": {
+    "0": {
+      "positions": { "0": [0.2, -19, 11], "11": [28, -37, 11], "10": [29, -30, 3] },
+      "velocities": { "0": [0.25, 0, 0] }
+    },
+    "24": {
+      "positions": { "0": [-0.2, -19, 11], "11": [-29, -30, 3], "10": [-28, -37, 11] },
+      "velocities": { "0": [0.25, 0, 0] }
+    },
+    "72": {
+      "positions": { "0": [0.2, -19, 11], "11": [28, -37, 11], "10": [29, -30, 3] },
+      "velocities": { "0": [0.25, 0, 0] }
+    }
+  },
+  "trace": true,
+  "agent": {},
+  "hz": 30,
+  "frames": 99,
+  "changes": []
+}

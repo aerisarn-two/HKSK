@@ -1,22 +1,39 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKSK.Havok;
+using HKX2;
 
 namespace HKSK.Simulation;
 
 public readonly record struct Cue(string Name, double Time, bool Once = false);
 
-/// <summary>A dense clip bound to one skeleton. Clock times are in asset seconds.</summary>
+/// <summary>A clip bound to one skeleton. Clock times are in asset seconds.</summary>
 public sealed class MotionClip
 {
+    private sealed record Asset(SampledAnimation? Dense, RootMotion Root, SplineSampler? Spline = null,
+        short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
+        float CropStart = 0, float CropEnd = 0);
+    private readonly Asset asset;
+    private readonly bool[]? valid;
     public string Name { get; }
     public Skeleton Rig { get; }
-    public SampledAnimation Animation { get; }
+    /// <summary>Frame grid for inspection. Spline playback always evaluates the original curves.</summary>
+    public SampledAnimation Animation => asset.Dense ?? asset.Grid!.Value;
+    public SplineSampler? Spline => asset.Spline;
+    public bool Additive => asset.Additive;
+    public float AssetDuration => asset.Dense?.Duration ?? Spline!.Duration;
+    public int FrameCount => asset.Dense?.FrameCount ?? Spline!.FrameCount;
+    public RootMotion RootMotion => asset.Root;
+    public float CropStart => asset.CropStart;
+    public float CropEnd => asset.CropEnd;
+    public float PlayDuration => AssetDuration - (CropStart + CropEnd);
+    internal bool Cropped => CropStart != 0 || CropEnd != 0;
     public CacheSampler? Cache { get; }
     public AnimatedReference? Reference { get; }
     public bool Loop { get; }
     public double Start { get; }
     public double Rate { get; }
-    public double Duration => Animation.Duration;
+    public double Duration => AssetDuration;
     public IReadOnlyList<SyncPoint> Points { get; }
     public IReadOnlyList<Cue> Cues { get; }
 
@@ -24,29 +41,77 @@ public sealed class MotionClip
         bool loop = true, double start = 0, double rate = 1,
         IEnumerable<SyncPoint>? points = null, IEnumerable<Cue>? cues = null, CacheSampler? cache = null,
         AnimatedReference? reference = null)
+        : this(name, rig, new Asset(animation, animation.RootMotion),
+            loop, start, rate, points, cues, cache, reference) { }
+
+    /// <summary>Sample a Skyrim spline binding directly. A sparse additive binding
+    /// needs a normal base in a blender before it can produce a complete pose.</summary>
+    public static MotionClip FromSpline(string name, Skeleton rig, hkaAnimationBinding binding,
+        bool loop = true, double start = 0, double rate = 1, IEnumerable<SyncPoint>? points = null,
+        IEnumerable<Cue>? cues = null, CacheSampler? cache = null, AnimatedReference? reference = null,
+        RootMotion? rootMotion = null)
+    {
+        if (binding.m_animation is not hkaSplineCompressedAnimation animation || binding.m_blendHint is not (0 or 1))
+            throw new NotSupportedException($"Expected a normal or additive spline binding on {name}.");
+        var sampler = new SplineSampler(animation);
+        var map = binding.m_transformTrackToBoneIndices.ToArray();
+        var root = rootMotion ?? RootMotion.None;
+        var annotations = UncompressedAnimation.Annotations(animation);
+        return new(name, rig, new Asset(null, root, sampler, map, binding.m_blendHint == 1,
+            new(() => sampler.Grid(map, annotations, root))), loop, start, rate, points, cues, cache, reference);
+    }
+
+    public MotionClip WithPlayback(double start, double rate, IEnumerable<SyncPoint> points) =>
+        new(Name, Rig, asset, Loop, start, rate, points, Cues, Cache, Reference);
+
+    /// <summary>Fixed single-play matcher controls. Start is relative to the
+    /// trimmed interval, as are regular cues. Samples and control clocks stay in asset seconds.</summary>
+    public MotionClip WithCrop(float head, float tail) =>
+        new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+
+    private MotionClip(string name, Skeleton rig, Asset source,
+        bool loop, double start, double rate, IEnumerable<SyncPoint>? points, IEnumerable<Cue>? cues,
+        CacheSampler? cache, AnimatedReference? reference)
     {
         Name = name;
         Rig = rig;
-        Animation = animation;
+        asset = source;
         Cache = cache;
         Reference = reference;
         Loop = loop;
         Start = start;
         Rate = rate;
         Points = PhaseMap.Validate(Duration, points ?? []);
+        if (Cropped && (loop || reference != null || Points.Count != 0 ||
+            !(CropStart >= 0 && CropEnd >= 0 && PlayDuration > 0)))
+            throw new NotSupportedException($"Expected a fixed single-play crop without markers or embedded motion: {name}.");
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
         Cues = (cues ?? []).OrderBy(c => (float)c.Time).ToArray();
         if (!(rate > 0 && double.IsFinite(rate) && start >= 0 && start <= Duration) ||
             Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : Duration))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");
-        if (rig.Count == 0 || animation.FrameCount < 1 || animation.TrackCount != rig.Count ||
+        for (int i = 0; i < rig.Count; i++)
+            if (rig.Bones[i].ParentIndex < -1 || rig.Bones[i].ParentIndex >= i)
+                throw new InvalidDataException($"Expected parents before children in {rig.Name}.");
+        if (Spline is { } spline)
+        {
+            var map = asset.Mapping!;
+            if (spline.TrackCount > rig.Count || (!Additive && spline.TrackCount != rig.Count) ||
+                (map.Length > 0 && map.Length != spline.TrackCount) ||
+                map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Length)
+                throw new InvalidDataException($"Invalid spline track binding in {name}.");
+            if (spline.TrackCount < rig.Count)
+            {
+                valid = new bool[rig.Count];
+                for (int i = 0; i < spline.TrackCount; i++) valid[map.Length == 0 ? i : map[i]] = true;
+            }
+            return;
+        }
+        if (asset.Dense is not { } animation || rig.Count == 0 || animation.FrameCount < 1 || animation.TrackCount != rig.Count ||
             animation.Transforms.Length != (long)animation.FrameCount * rig.Count ||
             (animation.TrackToBone.Count != 0 && animation.TrackToBone.Count != rig.Count) ||
             !Enumerable.Range(0, rig.Count).Select(animation.BoneForTrack).Order().SequenceEqual(Enumerable.Range(0, rig.Count)))
             throw new InvalidDataException($"Expected one transform track per bone in {name}.");
-        for (int i = 0; i < rig.Count; i++)
-            if (rig.Bones[i].ParentIndex < -1 || rig.Bones[i].ParentIndex >= i)
-                throw new InvalidDataException($"Expected parents before children in {rig.Name}.");
         foreach (var t in animation.Transforms)
             if (!float.IsFinite(t.Translation.LengthSquared() + t.Scale.LengthSquared()) ||
                 !(t.Rotation.LengthSquared() is > 0.9f and < 1.1f))
@@ -59,6 +124,24 @@ public sealed class MotionClip
     internal void Sample(double time, BoneTransform[] pose, float weight, bool resolved = false)
     {
         float local = (float)(resolved ? time : Local(time));
+        if (Spline != null)
+        {
+            Span<BoneTransform> tracks = Spline.TrackCount <= 256
+                ? stackalloc BoneTransform[Spline.TrackCount] : new BoneTransform[Spline.TrackCount];
+            Spline.Sample(local, tracks);
+            var mapping = asset.Mapping!;
+            // AEACD4 -> B1D750 scatters the raw samples without normalizing.
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                int bone = mapping.Length == 0 ? i : mapping[i];
+                var value = tracks[i];
+                if (!float.IsFinite(value.Translation.LengthSquared() + value.Scale.LengthSquared()) ||
+                    !(value.Rotation.LengthSquared() > 0 && float.IsFinite(value.Rotation.LengthSquared())))
+                    throw new InvalidDataException($"Invalid spline transform in {Name} at {local}, track {i}.");
+                pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
+            }
+            return;
+        }
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
         int b = Math.Min((int)key + 1, Animation.FrameCount - 1), a = Math.Max(0, b - 1);
         float fraction = key - a;
@@ -102,8 +185,11 @@ public sealed class MotionClip
             for (int i = 0; i < pose.Length; i++)
                 pose[i] = new(pose[i].Translation * scale, pose[i].Rotation,
                     i == 0 ? pose[i].Scale * scale : pose[i].Scale);
-        return new(GeneratorBlend.Compose(world, delta), delta, pose);
+        return Output(GeneratorBlend.Compose(world, delta), delta, pose);
     }
+
+    internal GeneratorPose Output(BoneTransform world, BoneTransform delta, BoneTransform[] local) =>
+        new(world, delta, local, Additive, valid?.ToArray());
 
     /// <summary>Dense pose path, AE 64112: hemisphere correction and normalized linear interpolation.</summary>
     public static BoneTransform Blend(BoneTransform a, BoneTransform b, float t) =>
@@ -117,7 +203,7 @@ public sealed class MotionClip
 
     private Matrix4x4 Root(double time)
     {
-        var root = Animation.RootMotion;
+        var root = RootMotion;
         return Matrix4x4.CreateFromQuaternion(Cache?.Rotation((float)time) ?? root.RotationAt((float)time)) *
             Matrix4x4.CreateTranslation(Cache?.Translation((float)time) ?? root.TranslationAt((float)time));
     }
@@ -126,7 +212,7 @@ public sealed class MotionClip
     // synchronized seek must never teleport the actor to the target origin.
     internal BoneTransform Delta(double from, double to)
     {
-        if (Animation.RootMotion.IsEmpty || from == to) return BoneTransform.Identity;
+        if (RootMotion.IsEmpty || from == to) return BoneTransform.Identity;
         Matrix4x4.Invert(Root(Local(from)), out var inv);
         var m = Root(Local(to));
         if (Loop)
