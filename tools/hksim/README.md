@@ -2937,6 +2937,7 @@ when `/tmp` is a RAM filesystem.
 | `AF175D`, `58510`, `65198` | [Direct default sharing the override machine](native_nested.py): 148 schedules, 3,700 steps, 5,824 clocks and visitor entries, 6,180 clip updates, 2,576 effect updates, 9,752 deliveries, 592 lifecycle calls and 20,328 ordered writes. Generated translations within 4.77e−7. |
 | `ACE720`, `58510`, `65198` | [Clip overlay on a machine](native_nested.py): 224 schedules, 5,936 steps, 11,976 clocks, 12,608 updates, 11,668 deliveries, 22,232 ordered writes and 112 forced entries exact. Fixed switches and selector paths that share the same default machine, including repeated slots and mask zero. Generated translation error at most 4.77e−7. |
 | `AE843B`, `AE9230`, `65237` | [Returning direct clips](native_machine.py): 192 schedules, 4,992 steps, 10,300 updates, 10,032 controls and 2,196 pose echoes exact. Two- and three-state cycles, capacities two and three, all four re-entry modes and three event masks. Peak visitor weight error 1.20e−7. |
+| `AD0EA0`, `AF175D`, `BE03D0` | [Interrupted returns through a child machine](native_nested.py): 144 schedules, 3,744 steps, 9,344 clocks, 9,968 clip updates, 7,280 effect updates and 216 seeks. The native probe checks the delta parent and event mask on 1,056 two-path updates. |
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `AF1732`, `AF175D`, `C41730` | [Shared second clip under sibling machines](native_nested.py): 168 schedules, 6,552 steps, 14,208 clocks and visitor entries, 14,712 clip updates, 14,278 deliveries. One native generation per live control. All 792 two-parent records name the destination blender as delta parent; the source suppresses 264. Peak pose X error 4.77e−7. |
 | `AF7FEA`, `AF8154`, `AF175D` | [Transferred machine arms](native_nested.py): 448 schedules, 18,816 steps, 41,696 clocks and visitor entries, 43,456 clip updates, 39,376 deliveries, 9,344 latch writes. Checked the delta parent on 1,920 two-parent records. Peak pose X error 2.39e−7. |
@@ -3362,6 +3363,15 @@ trigger dispatch, pose generation and interpolation with one bone, an
 identity world frame and no event export to a manager. It does not supply
 external events. The generated track for a moving character must still
 use an absolute world frame.
+
+In `A → child → B → A → child → B`, a looping direct clip can return
+while its first occurrence is still fading. The new destination owns the
+single update, trigger mask and visitor entry. The old path still consumes
+the pose. `AD0EA0` reads the parent at `+78`: in the tested three-effect
+stacks this was the oldest effect on 876 shared updates and the newest
+on 180. The latter is a synchronized return to B through a parent with
+zero frequency; it connects without seeking. These cases use default
+re-entry, unbound clips, zero start fractions and one common event mode.
 
 `native_nested.linked_vectors` installs two prelinked graphs with separate
 event maps. Half also use permuted variable maps and changing playback

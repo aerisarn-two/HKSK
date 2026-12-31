@@ -1190,7 +1190,8 @@ def collect(native, args, output):
     result["directionMachines"] = list(directional_machines(native))
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))
     result["sharedOverlays"] = list(shared_overlays(native))
-    from native_nested import machine_reentry, transferred_arms
+    from native_nested import machine_reentry, transferred_arms, interrupted_returns
+    result["interruptedReturns"] = list(interrupted_returns(native))
     result["transferredArms"] = list(transferred_arms(native))
     result["machineReentry"] = list(machine_reentry(native))
     result["switchOverlays"].extend(selected_machines(native, mixed=True, overlay=True))

@@ -1672,7 +1672,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
+                    check(hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
+                        hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
@@ -6365,6 +6366,7 @@ internal static class NativeComparison
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         Graphs(data.GetProperty("activeDeadlines"), rig, Check);
+        Graphs(data.GetProperty("interruptedReturns"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("syncPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("sharedLadders"), rig, Check, "shared ladders");
         NativeTreeComparison.Run(data.GetProperty("splitAttacks"), rig, Check, "split attacks");
@@ -7419,7 +7421,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 671 : 649) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 672 : 650) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

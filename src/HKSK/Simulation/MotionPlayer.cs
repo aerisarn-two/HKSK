@@ -748,15 +748,20 @@ public sealed class MotionPlayer
     private void ReturnClip(MotionClip clip, Fade fade, int? target, StateModifiers? modifiers,
         BlenderBindings? inputs, double? entry)
     {
-        bool machineReturn = layers.Count == 3 && limit >= 3 && layers[0].Leaf == clip &&
-            layers[1].Nested != null && layers[2].Nested != null && clip.Loop &&
-            fade is { Reentry: Reentry.Default, Events: TransitionEvents.Both } &&
-            layers.All(l => l.Modifiers == null && l.Inputs == null && l.Fade?.Live == null &&
-                l.Fade is null or { StartFraction: 0, Events: TransitionEvents.Both });
-        if (fade is not { Timing: Timing.Independent, StartFraction: 0, Live: null } ||
-            modifiers != null || inputs != null || entry != null ||
-            !machineReturn && layers.Any(l => l.Leaf == null || l.Modifiers != null || l.Inputs != null || l.Sync != null))
-            throw new NotSupportedException("Expected an independent return to an unbound clip in a verified stack.");
+        bool direct = fade.Timing == Timing.Independent && layers.All(l => l.Leaf != null && l.Sync == null);
+        bool nested = layers.Count == 3 && limit >= 3 && layers[0].Leaf == clip && clip.Loop &&
+            fade.Reentry == Reentry.Default && layers.All(l => !l.Borrowed && l.RepeatedBy == null &&
+                (l.Fade == null || l.Fade is { StartFraction: 0, Live: null } && l.Fade.Events == fade.Events)) &&
+            (layers[1].Nested != null && fade.Timing == Timing.Independent &&
+                (layers[2].Leaf != null && layers[1].Fade!.Timing == layers[2].Fade!.Timing ||
+                 layers[2].Nested != null && fade.Events == TransitionEvents.Both) ||
+             // B -> A -> child -> B: the first independent effect publishes
+             // an inactive source, so a sync connection starts without a seek.
+             layers[1].Leaf != null && layers[1].Sync == null && layers[2].Nested != null &&
+                fade.Timing == layers[2].Fade!.Timing);
+        if ((!direct && !nested) || fade is not { StartFraction: 0, Live: null } ||
+            modifiers != null || inputs != null || entry != null || layers.Any(l => l.Modifiers != null || l.Inputs != null))
+            throw new NotSupportedException("Expected a return to an unbound clip in a verified stack.");
         var old = layers.FindLast(l => l.Leaf == clip)!;
         // The new destination owns the active record. Older effects still
         // consume the same generated pose, even on their retirement step.
@@ -764,6 +769,7 @@ public sealed class MotionPlayer
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, false);
         clock.Reenter(fade.Reentry, (float)fade.Seconds, old.Start, (float)old.Rate);
         var next = new Layer(clip, clock.Local) { Clock = clock, Rate = old.Rate, Fade = fade, TargetState = target };
+        if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
         foreach (var layer in layers)
             if (layer.Leaf == clip)
             {
@@ -1316,8 +1322,9 @@ public sealed class MotionPlayer
             else clipSteps[i] = propagated;
         }
         clipSteps[0] = propagated;
-        // AD0EA0: the returning destination is visited first, but the
-        // original source's parent (+0x78) still supplies its mapped delta.
+        // AD0EA0: the returning destination is visited first. When the old
+        // source feeds a synchronized child fade it retains the delta parent
+        // (+78), even though the destination owns the event mask (+84).
         if (layers[0].RepeatedClip && layers[1].Nested != null)
             clipSteps[layers.IndexOf(layers[0].RepeatedBy!)] = propagated;
         Weights(effectSteps);

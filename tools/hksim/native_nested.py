@@ -1249,6 +1249,42 @@ def eventless_globals(native):
         native.u.mem_unmap(0x940000, 0xb000)
 
 
+def interrupted_returns(native):
+    """Revisit A and B in A -> child -> B -> A -> child -> B."""
+    for dt, markers, mode, outer, inner, when in itertools.product(
+            (.03125, 1/30), range(3), (1, 2, 3), (False, True), (False, True), (3, 6)):
+        sequence = [[], [1], [2]] + [[]]*(when-3) + [[3]] + [[]]*(9-when) + [[1, 2]] + [[]]*15
+        shared = []
+
+        def parent(u, address, size, data):
+            def ptr(p):
+                return struct.unpack("<Q", u.mem_read(p, 8))[0]
+            records, count = struct.unpack("<QI", u.mem_read(ptr(0x131098), 12))
+            for i in range(count):
+                record = records + 144*i
+                node = ptr(record+0x58)
+                if node not in (0x13c010, 0x13c640):
+                    continue
+                refs, delta, muted = struct.unpack("<i8xi8xB", u.mem_read(record+0x6c, 25))
+                if refs != 2:
+                    continue
+                owner = 2 if node == 0x13c640 and outer else 0
+                assert i == 0 and 0 <= delta < count and muted == (mode == 3)
+                assert ptr(records+144*delta+0x58) == ptr(0x13b000 + 40*owner)
+                shared.append(owner)
+
+        site = native.base + 0xad0ea0
+        hook = native.u.hook_add(UC_HOOK_CODE, parent, begin=site, end=site)
+        try:
+            result = scenario(native, -1, -1, 2, .25, mode, dt, sequence, True, markers=markers,
+                              outer_sync=outer, inner_sync=inner, horizons=True)
+        finally:
+            native.u.hook_del(hook)
+        assert shared
+        result["nested"]["returnParents"] = shared
+        yield result
+
+
 def interrupt_globals(native):
     """A dormant sibling interrupts the parent's fade; a local edge follows."""
     for locked, flags, priority, sync, fade, override, early in itertools.product(
