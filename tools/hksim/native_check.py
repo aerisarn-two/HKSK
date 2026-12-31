@@ -237,7 +237,8 @@ class Native:
                            (0xacc04e, 0xadba30), (0xacfe2e, 0xacfe90),
                            (0xace9ca, 0xaef720), (0xacea47, 0xaa6a60), (0xad09b6, 0xaa6a60),
                            (0xacff3b, 0xaa6960), (0xacffd2, 0xad01b0), (0xad0228, 0xaf4a30),
-                           (0xad0362, 0xaf4a70), (0xaf4d93, 0xaf71c0),
+                           (0xad014f, 0xad01b0), (0xad0ba8, 0xad1fc0), (0xad0362, 0xaf4a70),
+                           (0xaf4ae8, 0xaf56f0), (0xaf4b2c, 0xaf56f0), (0xaf4d93, 0xaf71c0),
                            (0xadba87, 0xaff450), (0xadbacc, 0xaff450), (0xaff654, 0xb1ecb0),
                            (0xb1edfb, 0xb1f120), (0xb1efa2, 0xb1f540),
                            (0xcd282, 0xab1660), (0xcd7d7, 0xab1660), (0xaffba5, 0xaeff80),
@@ -746,13 +747,15 @@ def collect(native, args, output):
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import vectors as nested, parallel_arms, selected_machines, common_child, deep_globals
     result["deepGlobals"] = list(deep_globals(native))
-    from native_nested import guarded_globals, competing_globals, bound_globals, nested_targets, wrapped_globals, parent_effects
+    from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
+                               wrapped_globals, parent_effects, eventless_globals)
     result["guardedGlobals"] = list(guarded_globals(native))
     result["competingGlobals"] = list(competing_globals(native))
     result["boundGlobals"] = list(bound_globals(native))
     result["nestedTargets"] = list(nested_targets(native))
     result["wrappedGlobals"] = list(wrapped_globals(native))
     result["parentEffects"] = list(parent_effects(native))
+    result["eventlessGlobals"] = list(eventless_globals(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))

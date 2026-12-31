@@ -219,7 +219,13 @@ public sealed class MachineRuntime
         static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
         return (array?.m_transitions ?? []).Select(edge =>
         {
-            if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 || edge.m_flags < 0 ||
+            // AD0A70 registers these separately. The ADAE70 update never
+            // calls AD0020; no polling of guards on active or dormant owners.
+            bool eventless = graphClocks && allowNested && array == machine.m_wildcardTransitions &&
+                edge.m_eventId == -1 && edge.m_flags is 0x400 or 0xc00 &&
+                edge.m_condition is hkbExpressionCondition && machine.m_randomTransitionEventId == -1 &&
+                machine.m_returnToPreviousStateEventId == -1;
+            if (!states.ContainsKey(edge.m_toStateId) || edge.m_eventId < 0 && !eventless || edge.m_flags < 0 ||
                 Has(edge, FLAG_ABUT_AT_END_OF_FROM_GENERATOR) ||
                 // AF548A requires the local bit. ACFF43 skips global
                 // delivery to an active machine, even on a fading branch.

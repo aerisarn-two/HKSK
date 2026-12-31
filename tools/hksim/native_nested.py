@@ -880,6 +880,45 @@ def parent_effects(native):
                 native.u.mem_unmap(0x940000, 0xb000)
 
 
+def eventless_globals(native):
+    """Distinguish registration at AD0A70 from execution during ADAE70."""
+    from native_expression import GUARDS
+    u = native.u
+    def unexpected(u, address, size, data):
+        raise AssertionError(f"Unexpected eventless dispatch at {address-native.base:X}")
+    hooks = [u.hook_add(UC_HOOK_CODE, unexpected, begin=native.base+at, end=native.base+at)
+             for at in (0xad0020, 0xad0125, 0xacffb0, 0xaf58d3)]
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        for flags, priority, style, linked, first in itertools.product(
+                (0x400, 0xc00), (-1, 0, 1), range(3), (False, True), (1, 2, 3)):
+            ids = None
+            if linked:
+                ids = list(range(100))
+                ids[2], ids[49] = 49, 2
+            wait = [[]]*4
+            sequence = [[], [48], *wait, [1], *wait, [49 if linked else 2], *wait,
+                        [4], *wait, [3], *wait, [48], *wait]
+            wild = dict(edges=[(-1, 32, 0, flags), (-1, 22, priority, flags)], parent=0,
+                        fade=bool(style), guards=[first, 1], texts=[GUARDS[first], "1"],
+                        words=[i % 3 for i in range(len(sequence))])
+            result = scenario(native, -1, -1, 4, .1875 if style else 0, 1, .0625, sequence,
+                              markers=2, outer_sync=style == 2, wild=wild, link=ids)
+            def ptr(address):
+                return struct.unpack("<Q", u.mem_read(address, 8))[0]
+            table = ptr(0x131000+0xb0)
+            assert struct.unpack("<i", u.mem_read(ptr(table+32), 4)) == (1,)
+            registered = ptr(ptr(table+16)+48+16)
+            assert struct.unpack("<i", u.mem_read(registered+8, 4)) == (2,)
+            order = struct.unpack("<2h", u.mem_read(ptr(registered), 4))
+            assert order == ((1, 0) if priority > 0 else (0, 1))
+            yield result
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        native.u.mem_unmap(0x940000, 0xb000)
+
+
 def global_vectors(native):
     """ACFE90 skips active owners. AD01B0 forces the dormant child's entry."""
     for dt, style, priority, pair, local in itertools.product(

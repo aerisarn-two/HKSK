@@ -258,6 +258,13 @@ original edge even when a parent effect wins. `AF7339` writes the
 one level **below** the state selected by `AD022D`; `AD0277` instead
 propagates entries **above** the owner.
 
+An event ID of `-1` is not a request to check a condition every frame.
+`AD0A70` builds a separate, priority-sorted list of eventless globals.
+The tested `ADAE70` path does not call `AD0020` to poll it. Machine
+replay accepts conditional `0x400` and `0xc00` eventless wildcards on
+machines without random or return events. This says nothing about a
+separate caller outside the tested scheduler.
+
 Two dormant direct siblings of the replay root can receive the same
 global event. `globalAttempts` records each guard and transition in
 descriptor order; `global` reports the last transition. Priority ranks
@@ -1472,6 +1479,7 @@ when `/tmp` is a RAM filesystem.
 | `AF7258`, `AF7339`, `AF8D6A` | [Global nested targets](native_nested.py): 192 schedules, 6,336 exact steps, 7,552 clocks, 23,928 ordered deliveries and 960 consumed indices. Includes 384 dormant entries, 192 local returns, reversed state arrays, linked event IDs, conditional edges and synchronized effects. |
 | `ACFFDC`, `AF133C`, `B2A240` | [Wrapped global siblings](native_nested.py): 432 schedules, 6,480 exact steps, 27,444 deliveries, 6,816 BOOL writes, 2,304 lifecycle calls and 7,560 clocks. Includes a third machine as source, shared and distinct latches, cloned and in-place modifiers, bound durations and all three explicit event masks. |
 | `AF4AE8`, `AF4B2C`, `AF58D3` | [Parent effect selection](native_nested.py): 240 schedules, 8,640 exact steps and 23,268 deliveries. Of 720 entries, 296 cut, 260 synchronized and 164 used an independent fade. Includes differing local and wildcard guards, unrelated event IDs, trigger windows, disabled conditions and linked owners. |
+| `AD0A70`, `AD0BA8`, `AD0020` | [Eventless globals](native_nested.py): 108 schedules, 3,348 steps, 5,508 deliveries and 3,780 clocks. The fixture checks registration order, including ties, and traps unexpected guard calls. No guard ran on the 1,224 active or 2,124 dormant snapshots, even with an always-true condition. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

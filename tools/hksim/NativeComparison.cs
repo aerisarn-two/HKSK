@@ -444,6 +444,7 @@ internal static class NativeComparison
                 globalTarget.TryGetProperty("nestedTarget", out _);
             bool wrappedGlobals = competing && hierarchy.GetProperty("wild").TryGetProperty("latches", out _);
             bool parentEffects = guardedGlobal && hierarchy.GetProperty("wild").TryGetProperty("overrides", out _);
+            bool eventless = guardedGlobal && hierarchy.GetProperty("wild").GetProperty("edges")[0][0].GetInt32() == -1;
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -1393,7 +1394,8 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
-                        parentEffects ? "AF56F0 parent effect" : nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
+                        eventless ? "AD0A70 eventless registration" : parentEffects ? "AF56F0 parent effect" :
+                        nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
@@ -3663,6 +3665,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("nestedTargets"), rig, Check);
         Graphs(data.GetProperty("wrappedGlobals"), rig, Check);
         Graphs(data.GetProperty("parentEffects"), rig, Check);
+        Graphs(data.GetProperty("eventlessGlobals"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4539,7 +4542,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 480 : 458) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 481 : 459) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
