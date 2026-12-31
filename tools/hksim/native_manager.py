@@ -120,8 +120,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
-    probe = feedback = notify = actions = None
+    probe = feedback = notify = actions = movt = None
     try:
+        if "movt" in config:
+            from native_movt import MovementTypes
+            movt = MovementTypes(native, scratch+0x38000, manager, wrappers, frame, config)
         if "feedback" in config:
             from native_feedback import Feedback
             feedback = Feedback(native, scratch+0x38000, manager, wrappers, frame, config)
@@ -162,6 +165,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
             if probe:
                 probe.prepare(step)
             extra = {}
+            if movt:
+                extra["movt"] = movt.prepare(step)
             if config.get("zero"):
                 extra["distance"] = (step+config["mask"]) % 7 in (3, 4, 5)
                 put(frame+40, "H", 0)
@@ -191,6 +196,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2 and len(steps) == len(updates)
             assert jobs_seen == ([0xc41730, 0xacd1d0] if config["jobs"] else [0xacd1d0])*len(updates)
+            if movt:
+                extra["movt"].update(movt.snapshot())
             if notify:
                 extra["pending"] = notify.pending()
             else:
@@ -207,6 +214,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates):
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
     finally:
+        if movt:
+            movt.close()
         if actions:
             actions.close()
         if feedback:

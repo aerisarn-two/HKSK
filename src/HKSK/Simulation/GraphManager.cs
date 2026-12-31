@@ -3,7 +3,11 @@ using HKFBX.Model;
 namespace HKSK.Simulation;
 
 /// <summary>One persistent wrapper and the project's event names in ID order.</summary>
-public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> EventNames);
+public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> EventNames)
+{
+    /// <summary>Project +E8 table indexed by the live iState word.</summary>
+    public IReadOnlyList<string?> MovementNames { get; init; } = [];
+}
 
 /// <summary>Character overrides the absolute frame before update and publication.
 /// A null value retains the previous publication (initially identity).</summary>
@@ -15,7 +19,10 @@ public readonly record struct GraphInput(GraphFrame Frame, BoneTransform? Charac
 public readonly record struct AnimationDelivery(int Recipient, string Name, string Payload);
 
 public sealed record ManagerFrame(MachineFrame?[] Updates, AnimationDelivery[] Deliveries,
-    GraphPublication[] Publications);
+    GraphPublication[] Publications)
+{
+    public MovementTypeVisit[] MovementVisits { get; init; } = [];
+}
 
 public sealed record ActorGraphFrame(ChannelFrame Channels, ManagerFrame Graphs)
 {
@@ -28,6 +35,7 @@ public sealed class GraphManager
 {
     private readonly GraphBinding[] graphs;
     private readonly GraphCadence[] cadence;
+    public MovementTypeRuntime? MovementTypes { get; init; }
 
     public GraphManager(params GraphBinding[] graphs)
     {
@@ -141,9 +149,11 @@ public sealed class GraphManager
             if (plans[i].Count != 0 && plans[i].Count != player.BoneCount)
                 throw new NotSupportedException("Partial positive manager bone counts are not verified.");
         }
+        List<MovementTypeVisit> visits = [];
         for (int i = 0; i < graphs.Length; i++)
             if (plans[i].Update is float dt)
-                updates[i] = graphs[i].Player.StepWrapper(dt, inputs[i].SuppressEvents);
+                updates[i] = graphs[i].Player.StepWrapper(dt, inputs[i].SuppressEvents, MovementTypes == null
+                    ? null : () => visits.Add(MovementTypes.Visit(i, selected, graphs)));
 
         List<AnimationDelivery> deliveries = [];
         if ((uint)selected < graphs.Length && updates[selected] is { } source)
@@ -172,6 +182,6 @@ public sealed class GraphManager
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character);
         }
-        return new(updates, deliveries.ToArray(), publications);
+        return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };
     }
 }

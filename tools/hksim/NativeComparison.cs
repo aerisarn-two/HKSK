@@ -4134,20 +4134,82 @@ internal static class NativeComparison
             throw new InvalidDataException($"Action pump {frame}.");
     }
 
+    private static MovementTypeRuntime MovementTypes(JsonElement test)
+    {
+        static MovementSpeeds Speeds(JsonElement v)
+        {
+            Vector2 Pair(int j) => new(v[j].GetSingle(), v[j+1].GetSingle());
+            return new(Pair(0), Pair(2), Pair(4), Pair(6), Pair(8), v[10].GetSingle());
+        }
+        var profiles = test.GetProperty("types").EnumerateArray().Select((v, i) =>
+            new MovementProfile(test.GetProperty("names")[i].GetString(), Speeds(v),
+                new(v[11].GetSingle(), v[12].GetSingle(), v[13].GetSingle()))).ToArray();
+        return new(profiles, default, test.GetProperty("overrides").EnumerateArray().Select(o =>
+            (profiles[o[0].GetInt32()], Speeds(o[1]))), new(null, default, default));
+    }
+
+    private static void CheckMovementTypes(JsonElement row, MovementProfile current, MovementTypeVisit[] visits,
+        Action<string, double, double, double> check)
+    {
+        void Match(MovementProfile profile, JsonElement expected)
+        {
+            if (profile.Name != expected[0].GetString())
+                throw new InvalidDataException($"Movement name {profile.Name} vs {expected}.");
+            var (l, r, f, b, rot, moving) = profile.Speeds;
+            var a = profile.Interpolation;
+            float[] fields = [l.X, l.Y, r.X, r.Y, f.X, f.Y, b.X, b.Y, rot.X, rot.Y, moving, a.X, a.Y, a.Z];
+            for (int j = 0; j < fields.Length; j++)
+                check("6B5240 movement profiles", fields[j], expected[1][j].GetSingle(), 0);
+        }
+        Match(current, row.GetProperty("current"));
+        var sent = row.GetProperty("sent");
+        var messages = visits.Where(v => v.Message.HasValue).ToArray();
+        if (!visits.Select(v => v.Source).SequenceEqual(row.GetProperty("calls").Deserialize<int[]>()!) ||
+            !visits.Where(v => v.Read.HasValue).Select(v => v.Read!.Value).SequenceEqual(row.GetProperty("reads").Deserialize<int[]>()!) ||
+            !visits.Where(v => v.Stored).Select(v => v.Source).SequenceEqual(row.GetProperty("stores").Deserialize<int[]>()!) ||
+            messages.Length != sent.GetArrayLength())
+            throw new InvalidDataException($"Movement callback order: {row}.");
+        for (int j = 0; j < messages.Length; j++)
+        {
+            var message = messages[j].Message!.Value;
+            if (messages[j].Source != sent[j][0].GetInt32()) throw new InvalidDataException($"Movement sender: {row}.");
+            Match(message.Previous, sent[j][1]);
+            Match(message.Next, sent[j][2]);
+        }
+    }
+
     private static void ManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
         foreach (var test in cases.EnumerateArray())
         {
             var words = test.TryGetProperty("actions", out var actions) ? ActionWords(actions) : null;
+            bool movement = test.TryGetProperty("movt", out _);
+            if (movement)
+                words = test.GetProperty("exposed").EnumerateArray().Select(e =>
+                    Variables.Of((e.GetBoolean() ? "iState" : "Other", 0f))).ToArray();
             var bindings = test.GetProperty("limits").EnumerateArray().Select((limit, i) =>
-                new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))).ToArray();
-            GraphManager manager = new(bindings);
+                new GraphBinding(WrapperPlayer(false, .35f, test, i, words?[i]), EventNames(test, i, limit.GetInt32()))
+                {
+                    MovementNames = movement ? test.GetProperty("order")[i].EnumerateArray().Select(k =>
+                        test.GetProperty("names")[k.GetInt32()].GetString()).ToArray() : []
+                }).ToArray();
+            GraphManager manager = new(bindings) { MovementTypes = movement ? MovementTypes(test) : null };
             var locals = new BoneTransform[bindings.Length];
             void Pending(JsonElement source) => CheckPending(bindings, source, index);
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
-                if (words != null) CheckActions(actions, row.GetProperty("action"), manager, words, Pending, check);
+                if (manager.MovementTypes is { } types)
+                {
+                    var m = row.GetProperty("movt");
+                    types.Input = new(m.GetProperty("scale").GetSingle() * .01f, m.GetProperty("speed").GetSingle(),
+                        m.GetProperty("load").GetSingle(), m.GetProperty("mode").GetInt32(), m.GetProperty("status").GetInt16(),
+                        m.GetProperty("blocked").GetBoolean(), m.GetProperty("listener").GetBoolean());
+                    for (int j = 0; j < bindings.Length; j++)
+                        words![j].Space.Set(test.GetProperty("exposed")[j].GetBoolean() ? "iState" : "Other",
+                            m.GetProperty("states")[j].GetInt32());
+                }
+                else if (words != null) CheckActions(actions, row.GetProperty("action"), manager, words, Pending, check);
                 if (row.TryGetProperty("calls", out var calls))
                     foreach (var call in calls.EnumerateArray())
                     {
@@ -4156,6 +4218,8 @@ internal static class NativeComparison
                         Pending(call);
                     }
                 var result = manager.Step(row.GetProperty("selected").GetInt32(), ManagerInput(row, 0), ManagerInput(row, 1));
+                if (manager.MovementTypes != null)
+                    CheckMovementTypes(row.GetProperty("movt"), manager.MovementTypes.Current, result.MovementVisits, check);
                 if (row.TryGetProperty("pending", out _)) Pending(row);
                 var batches = result.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
                 var expected = row.GetProperty("passes");
@@ -6359,6 +6423,7 @@ internal static class NativeComparison
         ManagerCases(data.GetProperty("managers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
+        ManagerCases(data.GetProperty("movementTypes"), Check);
         ManagerCases(data.GetProperty("notifications"), Check);
         ManagerCases(data.GetProperty("actionGraphs"), Check);
         AnimationTweener tweener = new();
@@ -6731,7 +6796,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 646 : 624) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 647 : 625) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

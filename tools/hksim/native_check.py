@@ -82,6 +82,8 @@ class Native:
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
                                             ("Actor", 0x191b548, 0xa4, 0x673820),
                                             ("MovementControllerNPC", 0x192f0e8, 7, 0x1213180),
+                                            ("MovementControllerNPC", 0x192f0e8, 3, 0x1213580),
+                                            ("MovementMessageMovementTypeChange", 0x19310a0, 1, 0x7a73e0),
                                             ("MovementTweenerArbiter", 0x1ac97f0, 7, 0x1230dd0),
                                             ("MovementTweenerArbiter", 0x1ac97f0, 8, 0x1230e20),
                                             ("MovementTweenerAgentAnimationDriven", 0x1932118, 2, 0x7aadc0),
@@ -471,6 +473,14 @@ class Native:
                            (0x6b6406, 0x687c20), (0x6b6484, 0x687c20), (0x6b64d2, 0x6b13d0),
                            (0x6b64f4, 0x5503f0), (0x550473, 0x54d4c0), (0x6b6500, 0x285a30),
                            (0x6b149c, 0xbd3350), (0x6b14bc, 0xbd3350), (0x6b14dc, 0xbd3350),
+                           (0xdddfb, 0xeb0f90), (0xf2942, 0xeb0f90), (0x6b2320, 0x6b5240),
+                           (0x6b52b1, 0x701250), (0x701272, 0x71cc20), (0x6b52e1, 0x6ae5c0),
+                           (0x6ae67c, 0x549320), (0x549334, 0xbd0560), (0xbd062c, 0xeb11e0),
+                           (0x6ae6f3, 0x3937d0), (0x6ae706, 0x6ae3e0), (0x6ae40f, 0x3e6280),
+                           (0x6ae431, 0x2e6f30), (0x6ae4d7, 0x674390), (0x6743a5, 0x6f6470),
+                           (0x6ae536, 0x6bdda0), (0x6ae53e, 0x4208a0), (0x6b5302, 0x702560),
+                           (0x702570, 0x71cc20), (0x6b5374, 0x7a7340), (0x7a7373, 0x7a74f0),
+                           (0x7a7380, 0x7a74f0), (0xbcf2b3, 0xbccea0),
                            (0x225aeb, 0xeb0f90), (0x225b03, 0xeb0f90), (0x225b1b, 0xeb0f90),
                            (0x3b90ff, 0x3b78d0), (0x3b7907, 0x4a6e70), (0x3b79de, 0x3b78d0),
                            (0x6dfce4, 0x6e2250), (0x6dfdae, 0x6e2250), (0x6e22ed, 0x10b9f0),
@@ -547,6 +557,11 @@ class Native:
                        (0x146000, 0x147000), (0x185e000, 0x185f000), (0x2ee000, 0x2ef000),
                        (0x671000, 0x672000), (0x726000, 0x727000), (0x3336000, 0x3337000),
                        (0x54d000, 0x54e000), (0x2fc000, 0x2fd000),
+                       (0x71c000, 0x71d000), (0x6f6000, 0x6f7000), (0x6ae000, 0x6af000),
+                       (0xbd0000, 0xbd1000), (0x393000, 0x394000), (0x3e6000, 0x3e7000),
+                       (0x420000, 0x421000), (0x7a7000, 0x7a8000), (0x1931000, 0x1932000),
+                       (0x209a000, 0x209b000), (0x3350000, 0x3351000), (0x20aa000, 0x20ab000),
+                       (0x21a4000, 0x21a5000), (0x1a06000, 0x1a07000), (0x1ac3000, 0x1ac4000),
                        (0x6df000, 0x6e3000), (0x66f000, 0x670000), (0x7d7000, 0x7d8000),
                        (0x54f000, 0x551000), (0x21a0000, 0x21a1000), (0x3243000, 0x3244000),
                        (0x10b000, 0x10c000), (0x700000, 0x701000), (0x191e000, 0x191f000),
@@ -888,6 +903,8 @@ def collect(native, args, output):
     result["managers"] = list(managers(native))
     result["embeddedManager"] = list(embedded(native))
     result["zeroManager"] = list(embedded(native, zero=True))
+    from native_movt import movement_types
+    result["movementTypes"] = list(movement_types(native))
     from native_notify import notifications
     result["notifications"] = list(notifications(native))
     from native_actions import action_graphs

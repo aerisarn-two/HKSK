@@ -617,16 +617,18 @@ public sealed class MachinePlayer
     /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
     /// current-pose generation. Direct clip states with cuts only. Byte
     /// +243 clears the queue instead of running the wrapper pump.</summary>
-    public MachineFrame StepWrapper(float dt, bool suppressEvents = false)
+    public MachineFrame StepWrapper(float dt, bool suppressEvents = false) => StepWrapper(dt, suppressEvents, null);
+
+    internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump)
     {
         CheckWrapper();
-        return StepCore(dt, [], null, true, null, default, null, true, suppressEvents);
+        return StepCore(dt, [], null, true, null, default, null, true, suppressEvents, beforePump);
     }
 
     private MachineFrame StepCore(float dt, IEnumerable<int> external, float? predictionOffset,
         bool generateModifiers, IReadOnlyList<RagdollContact>? contacts,
         ReadOnlySpan<BoneTransform> characterPose, IReadOnlyList<LegFeedback>? footDriver, bool wrapper,
-        bool suppressEvents = false)
+        bool suppressEvents = false, Action? beforePump = null)
     {
         if (!float.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
@@ -689,6 +691,7 @@ public sealed class MachinePlayer
         GraphEvent[] discarded = [];
         if (wrapper)
         {
+            if (!suppressEvents) beforePump?.Invoke();
             // BCCF26 tests the limit before each drain. Notifications
             // appended during pass five are cleared at BCCF69.
             List<DispatchResult[]> batches = [];

@@ -1818,6 +1818,39 @@ strictly below the saved threshold. The job and `+249` flags are
 reported separately from synchronous simulation. The viewer, keyword,
 handle, extra-data and locking services are supplied in the fixture.
 
+#### Movement type changes during graph update
+
+Set `GraphBinding.MovementNames` to each project's ordered runtime
+`+E8` table and `GraphManager.MovementTypes` to a persistent
+`MovementTypeRuntime`. Use canonical names and pass the same profile
+objects to the registry and race overrides. Supply `Input` each frame
+with actor scale, AV 30, resolved load, actor `+CC` bits 5–7, high
+process `+2D8`, process `+137` and message interface presence.
+
+* `BCF2A6` invokes `6B2320` after a wrapper update and **before** its
+  `BCCEA0` event pump. Reuse and byte `+243` skip it. Every invocation
+  queries the manager's selected graph, even on another wrapper's turn.
+  `ManagerFrame.MovementVisits` distinguishes the calling wrapper,
+  actual lookup, process store and optional message.
+* `BD0560` reads `iState` as a signed index. `3937D0` looks up that
+  entry by interned name. A missing selection, slot, valid index or
+  record yields an unnamed profile with zero speeds and three
+  `FLT_MAX` interpolation values. Process `+137` skips this entire path.
+* `3E6280` uses the first matching race override for all eleven speeds
+  and preserves the MOVT interpolation values. `6AE3E0` scales the
+  four walk/run pairs by actor scale, then absolute SpeedMult times
+  `.01` (zero becomes one). `+2D8 == 7` copies walk over run including
+  rotation. Otherwise `4208A0` reduces the four run speeds using load,
+  clamping each to at least walk. The simulator uses stock settings.
+* `6B52EB` compares names only. A changed scale or SpeedMult alone
+  leaves the stored speeds intact. On a name change `702560` stores
+  first, then `1213580` looks up `IMovementMessageInterface`.
+  `7A7340` copies both profiles to `MovementMessageMovementTypeChange`.
+  The fixture supplies the records, actor values, memory allocation
+  and receiving interface; downstream message processing is separate.
+
+#### Actor post-channel actions
+
 Use `GraphManager.StepNpc` for the Actor post-channel callback. The
 `6B63F0` fragment of Actor slot `+3C8` stores `Actor+E0` at frame `+20`.
 `BC07B1` invokes it after both projects have their new words and **before**
@@ -2740,6 +2773,7 @@ when `/tmp` is a RAM filesystem.
 | `6F31A0`, `78DB80`, `3B9040`, `3B78D0`, `6E2250` | 960 frames, 1,728 queued entries plus 144 appended during delivery, 384 direct air requests. 1,895 service calls, 1,512 condition visits, 438 successes, 199 delay insertions, 1,611 sync setters and 18,950 exact graph words. Includes 326 double completions. |
 | `6B63F0`, `BC07B1` → `6B62E0`, `BC0805` | 1,120 continuous NPC frames with the real post-channel callback. 836 drains, 1,138 entries, 808 service calls, 284 successes, 1,448 graph updates and 388 exported events. Compared with the isolated sampler, 277 frames changed update timing and 147 changed displacement. Exclusions and default forms are supplied per frame. |
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
+| `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

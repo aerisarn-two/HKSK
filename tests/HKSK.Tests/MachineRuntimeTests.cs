@@ -52,6 +52,34 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void MovementTypePersistsUntilTheSelectedNameChangesEvenWithoutAListener()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("iState", 0f));
+        MachinePlayer player = new(Machine(), words, _ => new("clip", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameDuration = 1, FrameCount = 2,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        MovementProfile walk = new("Walk", new(default, default, new(5, 20), default, new(1, 2), 3), default);
+        MovementTypeRuntime types = new([walk], new(2, 100, 0, 0, 0, HasMessageInterface: false));
+        GraphManager manager = new(new GraphBinding(player, []) { MovementNames = ["Walk", "Walk"] })
+            { MovementTypes = types };
+        MovementTypeVisit Step() => Assert.Single(manager.Step(0, new GraphInput(new(.03f, null, 0))).MovementVisits);
+        var start = Step();
+        Assert.True(start.Stored);
+        Assert.Null(start.Message);
+        types.Input = types.Input with { SpeedMult = 50, HasMessageInterface = true };
+        words.Space.Set("iState", 1);
+        Assert.False(Step().Stored);
+        words.Space.Set("iState", -1);
+        var change = Step().Message!.Value;
+        Assert.Equal(new Vector2(10, 40), change.Previous.Speeds.Forward);
+        Assert.Equal(walk.Speeds.Rotation, change.Previous.Speeds.Rotation);
+        Assert.Equal(MovementProfile.Empty, change.Next);
+    }
+
+    [Fact]
     public void ActorCallbackDrainsOldAndNewActionsAfterCopyBeforeTheFirstClipUpdate()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
