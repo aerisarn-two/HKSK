@@ -86,6 +86,9 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
     /// <summary>Optional shared state. Every foot ray rewrites layer 43
     /// and its reciprocal bits, even when no target is available.</summary>
     public SkyrimCollisionFilter? CollisionFilter { get; init; }
+    /// <summary>Observe each local query in Havok units before filtering,
+    /// including queries which reach no shape.</summary>
+    public Action<FootRay>? LocalQuery { get; init; }
 
     /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise
     /// supply Get3D, or null for a missing handle. This lookup runs per ray.</summary>
@@ -96,6 +99,45 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
         // world is missing. This route forces world queries regardless of race.
         var collision = get3D?.Invoke()?.FirstCollision();
         return new(1 << 17, collision?.Filter ?? 0, null, collision?.World);
+    }
+
+    /// <summary>10CA760 with controller bit 18. Both endpoints are in Havok
+    /// units. Use the complete controller word and current filter table,
+    /// without the foot-specific layer replacement or normal test.</summary>
+    public float? LocalTiltFraction(Vector3 from, Vector3 to) =>
+        CastLocal(new(from, to, ControllerFilter), CollisionFilter ??
+            throw new InvalidDataException("Missing tilt collision filter."))?.Fraction;
+
+    internal FootRayHit? CastLocal(FootRay ray, SkyrimCollisionFilter collision)
+    {
+        LocalQuery?.Invoke(ray);
+        FootRayHit? best = null;
+        if (Phantom != null)
+        {
+            // 1096BD0 iterates backwards, keeping the first tie.
+            for (int i = Phantom.Count - 1; i >= 0; i--)
+                Consider(Phantom[i]);
+        }
+        else if (Rigid != null)
+        {
+            // 1054410 visits the temporary agent list in forward order.
+            foreach (var contact in Rigid.Ordered)
+                if (contact.Shape != null) Consider(contact.Shape);
+        }
+        else throw new InvalidDataException("Missing local controller target.");
+        return best;
+
+        void Consider(FootRayShape shape)
+        {
+            if (!collision.Allows(ray.Filter!.Value, shape.Filter)) return;
+            var frame = shape.Transform;
+            ProxyStep.CheckFrame(frame);
+            var inverse = Matrix4x4.Transpose(frame);
+            Vector3 Local(Vector3 p) => MovementArbiter.Rotate(p - frame.Translation, inverse);
+            if (shape.Cast(new(Local(ray.From), Local(ray.To), ray.Filter)) is not { } hit ||
+                best is { } prior && hit.Fraction >= prior.Fraction) return;
+            best = new(hit.Fraction, MovementArbiter.Rotate(hit.Normal, frame));
+        }
     }
 }
 
@@ -124,37 +166,12 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         UsedPhantom = local && scene.Phantom != null;
         UsedRigid = local && !UsedPhantom && scene.Rigid != null;
         LastQuery = UsedPhantom || UsedRigid || scene.World != null ? segment : null;
-        FootRayHit? result = null;
-        if (UsedPhantom)
-        {
-            // 1096BD0 iterates backwards, keeping the first tie.
-            for (int i = scene.Phantom!.Count - 1; i >= 0; i--)
-                Consider(collision, segment, scene.Phantom[i], ref result);
-        }
-        else if (UsedRigid)
-        {
-            // 1054410 visits the temporary agent list in forward order.
-            foreach (var contact in scene.Rigid!.Ordered)
-                if (contact.Shape != null) Consider(collision, segment, contact.Shape, ref result);
-        }
-        else result = scene.World?.Invoke(segment);
+        var result = UsedPhantom || UsedRigid ? scene.CastLocal(segment, collision) : scene.World?.Invoke(segment);
         // 54B11E tests the closest hit, not each candidate. There is no
         // second pass for an upward-facing surface behind a rejected one.
         if (result is not { } hit || !(hit.Normal.Z > 0)) return null;
         AnyHit = true;
         float square = Dot(hit.Normal, hit.Normal);
         return new(hit.Fraction, square == 0 ? default : hit.Normal * ReciprocalRoot(square));
-    }
-
-    private static void Consider(SkyrimCollisionFilter collision, FootRay ray, FootRayShape shape, ref FootRayHit? best)
-    {
-        if (!collision.Allows(ray.Filter!.Value, shape.Filter)) return;
-        var frame = shape.Transform;
-        ProxyStep.CheckFrame(frame);
-        var inverse = Matrix4x4.Transpose(frame);
-        Vector3 Local(Vector3 p) => MovementArbiter.Rotate(p - frame.Translation, inverse);
-        if (shape.Cast(new(Local(ray.From), Local(ray.To), ray.Filter)) is not { } hit ||
-            best is { } prior && hit.Fraction >= prior.Fraction) return;
-        best = new(hit.Fraction, MovementArbiter.Rotate(hit.Normal, frame));
     }
 }

@@ -321,6 +321,8 @@ class Native:
                            (0x10988d0, 0xb9dda0), (0xb9ddb7, 0xb65eb0),
                            (0x689c78, 0x1064d20), (0x689cc6, 0x5535a0),
                            (0x689fef, 0x6740b0), (0x68a00c, 0x54abe0), (0x10ca8eb, 0x1096bd0),
+                           (0x10ca8ca, 0x10542d0),
+                           (0x689911, 0x66cea0), (0x6be94b, 0x66cea0), (0x66ceaf, 0x1047b20),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
                            (0x1a54bf, 0x30dd40), (0x1a54cb, 0x2bcbf0), (0x2b04df, 0x2aeef0),
                            (0x2b050b, 0x30de30), (0x2af0d8, 0x2ad1c0), (0x2af0f2, 0x2ad160),
@@ -670,6 +672,7 @@ class Native:
                        (0x31ec000, 0x31ed000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
                        (0x154000, 0x155000), (0x3275000, 0x3276000), (0x1804000, 0x1805000),
+                       (0x66c000, 0x66d000), (0x1047000, 0x1048000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1067000), (0x10c7000, 0x10c9000),
                        (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
@@ -1037,6 +1040,7 @@ def collect(native, args, output):
     result["physicalFeedback"] = list(physical(native))
     result["terrainFeedback"] = list(physical(native, exterior=True))
     result["footFeedback"] = list(physical(native, exterior=True, feet=True))
+    result["boxFeedback"] = list(physical(native, exterior=True, boxes=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
@@ -1070,6 +1074,7 @@ def collect(native, args, output):
     result["airActions"] = list(native_actor.actions(native))
     from native_distant import distant
     result["distant"] = list(distant(native))
+    result["distantFilters"] = list(distant(native, filters=True))
     from native_terrain import terrain
     result["terrain"] = list(terrain(native))
     result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))
@@ -1103,8 +1108,9 @@ def collect(native, args, output):
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
     from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry, box_rays
     result["boxRays"] = list(box_rays(native))
-    from native_foot_cast import collision_filters
+    from native_foot_cast import collision_filters, tilt_rays
     result["collisionFilters"] = list(collision_filters(native))
+    result["tiltRays"] = list(tilt_rays(native))
     result["footCast"] = list(casts(native))
     result["rigidFootCast"] = list(casts(native, rigid_scene))
     result["fallbackFootCast"] = list(casts(native, fallback_scene))

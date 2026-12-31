@@ -128,10 +128,12 @@ class LiveFeet:
         self.rows = [{}, {}]
         self.calls.clear()
         if self.count == 4:
-            from native_foot_cast import scene, box_scene
+            from native_foot_cast import scene, box_scene, tilt_scene
             k = step+40*seed
             self.spec = box_scene(k, seed%2 == 1) if self.boxes else scene(k)
-            if self.physical:
+            if self.physical and self.physical.boxes:
+                self.spec = tilt_scene(k, False)
+            elif self.physical:
                 # The worker's sorted list contains one shape at identity.
                 mask, _, hit = self.spec["shapes"][(step+seed) % 5]
                 self.spec.update(world=True, proxy=True, race=(self.spec["race"] or 0) & 0x20000,

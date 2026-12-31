@@ -4374,6 +4374,7 @@ internal static class NativeComparison
             driver = new(WrapperRig(bones, test), info, new FootAxes(Vector3.UnitY, Vector3.UnitX));
         }
         public SceneFootBinding Binding => new(driver, Cast);
+        public void SetControllerFilter(uint word) => scene = scene with { ControllerFilter = word };
         public static SkyrimFootRegistry<LiveFeet> Connect(LiveFeet[] live, int first)
         {
             SkyrimFootRegistry<LiveFeet> registry = new((character, _) => character.scene);
@@ -4385,13 +4386,14 @@ internal static class NativeComparison
         private JsonElement row;
         private int calls;
 
-        public void Prepare(JsonElement source)
+        public void Prepare(JsonElement source, SkyrimCollisionFilter? collision = null)
         {
             row = source;
             calls = 0;
             visits.Clear();
             if (caster != null)
-                scene = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment)));
+                scene = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment))) with
+                    { CollisionFilter = collision };
             Words.Set(Words.IndexOf("gain"), row.GetProperty("gain").GetSingle());
         }
 
@@ -5025,6 +5027,7 @@ internal static class NativeComparison
         NpcBody body = default;
         LiveFeet[]? live = null;
         SkyrimFootRegistry<LiveFeet>? registry = null;
+        SkyrimCollisionFilter? collision = null;
         BoneTransform[][] slots = [];
         List<int> heightReads = [];
         bool? FootHit()
@@ -5073,6 +5076,7 @@ internal static class NativeComparison
                 attached = words[first].Space;
                 live = feet ? words.Select(v => new LiveFeet(row, v)).ToArray() : null;
                 registry = live == null ? null : LiveFeet.Connect(live, first);
+                collision = feet && row.GetProperty("physics").TryGetProperty("geometry", out _) ? new() : null;
                 if (feet) slots = words.Select(_ => new BoneTransform[bones.GetInt32()]).ToArray();
                 getter = new(attached, f.GetProperty("capacity").GetInt32());
                 bindings = words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v),
@@ -5098,7 +5102,7 @@ internal static class NativeComparison
             int source = row.GetProperty("selected").GetInt32();
             GraphInput[] inputs = [ManagerInput(row, 0, force), ManagerInput(row, 1, force)];
             if (live != null && row.TryGetProperty("feet", out var drivers))
-                for (int i = 0; i < live.Length; i++) live[i].Prepare(drivers.GetProperty("drivers")[i]);
+                for (int i = 0; i < live.Length; i++) live[i].Prepare(drivers.GetProperty("drivers")[i], collision);
             ActorGraphFrame? result = null;
             List<float> observed = [];
             MovementCommand Mover(float speed)
@@ -5182,7 +5186,10 @@ internal static class NativeComparison
                                     controller = physics.GetProperty("flags").GetUInt32();
                                 }
                                 if (controller != initial.Controller) throw new InvalidDataException($"Controller carry at {index}.");
-                                var (scene, verify) = StrideScene(physics);
+                                if (collision != null)
+                                    check("10CA8EB shared filter", collision.Layers[43] ==
+                                        physics.GetProperty("layer43").GetUInt64() ? 1 : 0, 1, 0);
+                                var (scene, verify) = StrideScene(physics, collision);
                                 var height = physics.GetProperty("jump");
                                 var request = height.ValueKind == JsonValueKind.Number ?
                                     CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
@@ -5197,6 +5204,11 @@ internal static class NativeComparison
                                 (ordinaryMove, body, current, postFlags) = (physical.Movement, physical.Body,
                                     physical.Next, physical.Flags);
                                 controller = postFlags.Controller;
+                                if (physical.Filter is { } change)
+                                {
+                                    check("10CA8EB shared filter", change.Word, physics.GetProperty("afterFilter").GetUInt32(), 0);
+                                    foreach (var character in live!) character.SetControllerFilter(change.Word);
+                                }
                                 verify(physical.Simulation?.Proxy);
                                 CheckPhysical(physics, physical, initial, check);
                                 if (registry != null)
@@ -5571,7 +5583,8 @@ internal static class NativeComparison
             geometry.NormalThreshold, false), true, default, new(geometry, proxy.Phantom));
     }
 
-    private static (ProxyScene Scene, Action<ProxyFrameResult?> Verify) StrideScene(JsonElement test)
+    private static (ProxyScene Scene, Action<ProxyFrameResult?> Verify) StrideScene(JsonElement test,
+        SkyrimCollisionFilter? collision = null)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
         float F(string name) => test.GetProperty(name).GetSingle();
@@ -5581,6 +5594,18 @@ internal static class NativeComparison
         var fixedBody = new ProxyBody(default, default, default, 5);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
         int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0;
+        List<(int, FootRay)> visits = [];
+        var local = collision == null ? null :
+            RayScene(test.GetProperty("geometry"), (id, segment) => visits.Add((id, segment))) with
+            {
+                CollisionFilter = collision,
+                LocalQuery = ray =>
+                {
+                    visits.Add((-2, ray));
+                    phantom++;
+                    rays++;
+                }
+            };
         InvalidDataException Error(string what) =>
             new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
         IEnumerable<ProxyCastHit> Cast(ProxySweep q)
@@ -5609,9 +5634,10 @@ internal static class NativeComparison
         var scene = new ProxyScene(new(0, 0, -9.81f), Cast, Box,
             id => id == 1 && test.GetProperty("stairs").GetBoolean() ? 899511101u : 3741512247u,
             id => id == 899511101, (a, b) => Ray(a, b, true), (a, b) => Ray(a, b, false))
-            { PhantomTiltFraction = (a, b) => { phantom++; return Ray(a, b, false); } };
+            { LocalRays = local, PhantomTiltFraction = (a, b) => { phantom++; return Ray(a, b, false); } };
         void Verify(ProxyFrameResult? frame)
         {
+            if (local != null) VerifyCasts(visits, test.GetProperty("tiltCalls"), test.GetProperty("frame").GetInt32());
             if ((frame?.Steps.Length ?? 0) != test.GetProperty("steps").GetArrayLength() ||
                 boxes != test.GetProperty("tests").GetArrayLength() || casts != test.GetProperty("casts").GetArrayLength() ||
                 probes != test.GetProperty("probes").GetArrayLength() || rays != test.GetProperty("rays").GetArrayLength() ||
@@ -5838,6 +5864,14 @@ internal static class NativeComparison
                 site != row.GetProperty("route").GetInt32())
                 throw new InvalidDataException($"NPC controller dispatch {route}: {row}.");
             check("689370 controller dispatch", site, row.GetProperty("route").GetInt32(), 0);
+            if (row.TryGetProperty("writes", out var writes))
+            {
+                var change = ControllerFilterChange.Dispatch(row.GetProperty("before").GetUInt32(), route,
+                    scene.Flags, B("attached"));
+                check("66CEA0 controller filter", change.Word, row.GetProperty("after").GetUInt32(), 0);
+                check("66CEA0 controller filter", change.Written ? 1 : 0, writes.GetArrayLength(), 0);
+                if (change.Written) check("66CEA0 controller filter", change.Word, writes[0].GetUInt32(), 0);
+            }
             var move = V("move");
             if (route != NpcControllerRoute.Navmesh)
             {
@@ -6536,6 +6570,7 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("quadruped"), Check);
         RotationCases(data.GetProperty("rotation"), Check);
         DistantCases(data.GetProperty("distant"), Check);
+        DistantCases(data.GetProperty("distantFilters"), Check);
         TerrainCases(data.GetProperty("terrain"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
@@ -7298,6 +7333,7 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("physicalFeedback"), Check);
         FeedbackCases(data.GetProperty("terrainFeedback"), Check);
         FeedbackCases(data.GetProperty("footFeedback"), Check);
+        FeedbackCases(data.GetProperty("boxFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -7679,6 +7715,7 @@ internal static class NativeComparison
         FootCastCases(data.GetProperty("fallbackFootCast"), Check);
         BoxRayCases(data.GetProperty("boxRays"), Check);
         CollisionFilterCases(data.GetProperty("collisionFilters"), Check);
+        TiltRayCases(data.GetProperty("tiltRays"), Check);
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
@@ -7707,7 +7744,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 689 : 667) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 692 : 670) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7873,6 +7910,27 @@ internal static class NativeComparison
                 check("54AC90 caster slots", registry[i].Handle ?? 0, target.Handle ?? 0, 0);
             }
             step++;
+        }
+    }
+
+    private static void TiltRayCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            List<(int, FootRay)> visits = [];
+            var scene = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment))) with
+            {
+                CollisionFilter = new() { ControllerMask = row.GetProperty("mask").GetUInt64() }
+            };
+            Vector3 start = new(row.GetProperty("start").Deserialize<float[]>()!);
+            float z = QuadrupedTilt.SampleHeight(start, (a, b) =>
+            {
+                visits.Add((scene.Rigid == null ? -2 : -3, new(a, b, scene.ControllerFilter)));
+                return scene.LocalTiltFraction(a, b);
+            });
+            VerifyCasts(visits, row.GetProperty("calls"), index++);
+            check("10CA760 tilt height", z, row.GetProperty("end")[2].GetSingle(), 0);
         }
     }
 

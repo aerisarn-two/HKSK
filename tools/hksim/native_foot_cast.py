@@ -48,6 +48,7 @@ def provider(native, characters=(CHARACTER,), physical=None):
         put(proxy+0x80, "Q", phantom)
         put(phantom, "Q", tables)
         put(phantom+0x18, "Q", wrapper)
+        put(phantom+0x40, "b", -32)  # collidable back to its owner at 10CA8D6
         put(wrapper+0x10, "Q", phantom)
         put(world, "Q", tables)
         put(tables+0x30, "Q", stub+9)  # phantom type
@@ -61,19 +62,23 @@ def provider(native, characters=(CHARACTER,), physical=None):
         trace = []
         current = {}
         if physical:
-            # Use the same actor, process, controller, world and one sorted
-            # candidate as the movement worker, including its tilt probes.
+            # Share the actor, process, controller, world and sorted
+            # candidates with the movement worker, including its tilt probes.
             stack.callback(put, base+0x31df418, "Q", read(base+0x31df418, "Q")[0])
             put(base+0x31df418, "Q", db)
             actor = physical.actor
             phantom, world = physical.scene.phantom, physical.scene.world
             put(phantom+0x18, "Q", read(physical.controller+0x590, "Q")[0])
             put(physical.scene.table+0x30, "Q", stub+9)
-            candidate = read(phantom+0x1a0, "Q")[0]
-            objects = read(candidate+8, "Q")[0]
+            if physical.boxes:
+                native.call(0x107cbd0, group, limit=120000)
+                physical.trace = trace
+            else:
+                candidate = read(phantom+0x1a0, "Q")[0]
+                objects = read(candidate+8, "Q")[0]
 
         def observe(u, at, size, _):
-            if physical and not physical.animating:
+            if physical and not physical.animating and not physical.boxes:
                 return
             r = at-base
             rcx = u.reg_read(x.UC_X86_REG_RCX)
@@ -152,13 +157,16 @@ def provider(native, characters=(CHARACTER,), physical=None):
             trace.clear()
             if physical:
                 put(read(actor+0x1f8, "Q")[0]+0x108, "I", spec["race"])
-                put(phantom+0x4c, "I", spec["filter"])
-                put(objects+0x2c, "I", spec["shapes"][0][0])
-                return
-            put(actor+0x1f8, "Q", race if spec["race"] is not None else 0)
-            put(race+0x108, "I", spec["race"] or 0)
-            put(arena+0x4430, "Q", world if spec["world"] else 0)
-            put(phantom+0x48, "B", 2 if spec["proxy"] else 0)
+                if not physical.boxes:
+                    put(phantom+0x4c, "I", spec["filter"])
+                    put(objects+0x2c, "I", spec["shapes"][0][0])
+                    return
+                physical.row.update(geometry=spec, layer43=read(group+0x1d0+43*8, "Q")[0])
+            else:
+                put(actor+0x1f8, "Q", race if spec["race"] is not None else 0)
+                put(race+0x108, "I", spec["race"] or 0)
+                put(arena+0x4430, "Q", world if spec["world"] else 0)
+                put(phantom+0x48, "B", 2 if spec["proxy"] else 0)
             put(phantom+0x4c, "I", spec["filter"])
             objects = arena+0x9800
             contacts = arena+0x8000
@@ -310,6 +318,41 @@ def box_scene(k, rigid):
         spec.update(motion=(1, 4, 5)[k % 3], missing=k//3 % 9,
                     keys=[(k*7+3*j)%4 + (0x80000000 if j%5 == 2 else 0) for j in range(count)])
     return spec
+
+
+def tilt_scene(k, rigid):
+    spec = box_scene(k, rigid)
+    # Include groups which reject every candidate and groups whose
+    # decisions change after CUSTOMPICK1 is rewritten by a foot probe.
+    word = (0, 12, 0x8abc)[k//5 % 3] << 16 | 30
+    spec["filter"] = word | (0, 0, 0x4000, 0x8000, 0x1f00, 0, 0)[k%7]
+    spec["shapes"][0] = (21 << 16 | (43 if k%2 else 1),
+                         (1,0,0, 0,1,0, 0,0,1, 0,0,-.125), (.75, .75, .10, .025))
+    return spec
+
+
+def tilt_rays(native):
+    """10CA760 with bit 18 set, including the actual controller getter,
+    local route and height reconstruction on a miss."""
+    for rigid in (False, True):
+        with provider(native) as (prepare, trace, cached, read):
+            db = read(native.base+0x325bb88, "Q")[0]
+            group, controller, orient = db+0x2400, db+0x1000, db+0x2900
+            native.call(0x107cbd0, group, limit=120000)
+            put = native.movement.put
+            put(controller+0x218, "I", 1 << 18)
+            for k in range(480):
+                spec = tilt_scene(k, rigid)
+                prepare(spec)
+                mask = (0, 2, 1 << 30)[k//3 % 3]
+                put(group+0x3d0, "Q", mask)
+                i = k%4
+                p = orient+16*(i+1)
+                put(p, "4f", (k%13-6)*.07, (k%9-4)*.06, (.625, 1.5, 2.75, .05)[k//4%4], 0)
+                native.call(0x10ca760, orient, controller, i, orient+96, limit=200000)
+                assert trace[0][0] == (-3 if rigid else -2)
+                yield dict(scene=spec, mask=mask, calls=trace.copy(),
+                           start=read(p, "3f"), end=read(orient+96, "3f"))
 
 
 def box_rays(native):

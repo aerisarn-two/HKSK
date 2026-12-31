@@ -16,6 +16,9 @@ public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<Pr
 {
     /// <summary>10CA8EB: separate cast service for controller bit 18.</summary>
     public Func<Vector3, Vector3, float?>? PhantomTiltFraction { get; init; }
+    /// <summary>Optional attached phantom for NpcBody.Move. When supplied,
+    /// use its local geometry in place of PhantomTiltFraction.</summary>
+    public FootRayScene? LocalRays { get; init; }
 }
 
 public readonly record struct ProxySubstep(bool Refreshed, ControllerContact Contact, ControllerResult Dispatch,

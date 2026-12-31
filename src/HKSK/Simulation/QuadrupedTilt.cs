@@ -69,6 +69,17 @@ public sealed class QuadrupedTilt
         }
     }
 
+    /// <summary>10CA760: cast down 2.5 Havok units. On a miss use the
+    /// segment end; reconstruct a hit from that end in native order.</summary>
+    public static float SampleHeight(Vector3 start, Func<Vector3, Vector3, float?> cast)
+    {
+        var end = start - Vector3.UnitZ * 2.5f;
+        float? fraction = cast(start, end);
+        if (fraction == null) return end.Z;
+        if (!(fraction is >= 0 and <= 1)) throw new InvalidDataException("Invalid tilt hit fraction.");
+        return end.Z + (1 - fraction.Value) * 2.5f;
+    }
+
     /// <summary>1065947 through 1065999. The near-world query returns
     /// a hit fraction or null for a miss. An absent height is sampled
     /// only for an active axis and is not written back as a contact.</summary>
@@ -84,12 +95,7 @@ public sealed class QuadrupedTilt
         {
             if (Height(i) is float h) return h;
             if (cast == null) throw new InvalidDataException("Missing quadruped ground query.");
-            var start = anchors[i];
-            var end = start - Vector3.UnitZ * 2.5f;
-            float? fraction = cast(start, end);
-            if (fraction == null) return end.Z;
-            if (!(fraction is >= 0 and <= 1)) throw new InvalidDataException("Invalid tilt hit fraction.");
-            return end.Z + (1 - fraction.Value) * 2.5f;
+            return SampleHeight(anchors[i], cast);
         }
         float Axis(int i, bool active, float value)
         {

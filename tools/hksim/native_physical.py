@@ -7,9 +7,9 @@ from native_stride import run
 from native_transform import synced
 
 
-def physical(native, exterior=False, feet=False):
+def physical(native, exterior=False, feet=False, boxes=False):
     with proxy_scene(native, True) as scene:
-        worker = PhysicalWorker(native, scene, exterior, feet)
+        worker = PhysicalWorker(native, scene, exterior, feet or boxes, boxes)
         try:
             with closing(with_materials(native, run(native, scene, True, None, False, worker))) as frames:
                 worker.frames = frames
@@ -20,9 +20,10 @@ def physical(native, exterior=False, feet=False):
 
 
 class PhysicalWorker:
-    def __init__(self, native, scene, exterior, feet):
+    def __init__(self, native, scene, exterior, feet, boxes=False):
         self.native, self.scene = native, scene
         self.feet, self.animating = feet, False
+        self.boxes = boxes
         self.controller = scene.controller
         self.actor = 0x1840000
         base, u, put = native.base, native.u, native.movement.put
@@ -74,14 +75,22 @@ class PhysicalWorker:
 
     def before_animation(self):
         # 20B4D90: movement wait → 6E5280 → second wait → animation.
+        if self.boxes:
+            self.row["afterFilter"] = self.scene.read(self.scene.phantom+0x4c, "I")[0]
+            calls = self.row["tiltCalls"] = self.trace.copy()
+            self.trace.clear()
+            for target, ray in calls:
+                if target == -2:
+                    self.row["phantomRays"] += 1
+                    self.row["rays"].append(ray[:6])
         self.native.call(0x6e5280)
         self.animating = True
 
     def observe(self, u, at, size, _):
         r = at-self.native.base
         get = self.scene.read
-        if self.animating and r in (0x1096cf8, 0x1096df3):
-            return  # the foot caster executes the real layer test
+        if (self.animating or self.boxes) and r in (0x1096cf8, 0x1096df3):
+            return  # real layer test and shape slot
         if r == 0x1096cf8:
             u.reg_write(x.UC_X86_REG_RAX, 1)
             u.reg_write(x.UC_X86_REG_RIP, at+size)

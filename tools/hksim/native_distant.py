@@ -5,12 +5,12 @@ from unicorn import x86_const as x
 from native_proxy import proxy_scene
 
 
-def distant(native):
+def distant(native, filters=False):
     with proxy_scene(native, True) as scene:
-        yield from run(native, scene)
+        yield from run(native, scene, filters)
 
 
-def run(native, scene):
+def run(native, scene, filters=False):
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, get = scene.controller, scene.proxy, scene.phantom, scene.read
     a, s = scene.arena, scene.stub
@@ -52,10 +52,16 @@ def run(native, scene):
     put(a+0x2b00, "Q", a+0x2c00)
     put(a+0x2c00+0x140, "Q", s+176)
     put(scene.table+0x138, "Q", s+176)
+    if filters:
+        put(a+0x2c00+0x138, "Q", s+176)
 
     def observe(u, at, size, _):
         r = at-base
         rcx, rdx = u.reg_read(x.UC_X86_REG_RCX), u.reg_read(x.UC_X86_REG_RDX)
+        if r == 0x66cea0:
+            assert filters and rcx == a+0x2b00
+            result["writes"].append(rdx & 0xffffffff)
+            return
         if r in (0x689c78, 0x689c04):
             assert rcx == c
             result.update(route=r, frame=get(rdx, "8fB"))
@@ -82,7 +88,7 @@ def run(native, scene):
         u.reg_write(x.UC_X86_REG_RIP, at+size)
 
     for r in (0x689c78, 0x689c04, 0x6896ee, 0x6be3b2, 0x6be3fa, 0x6899e7,
-              0x6be40d, 0x6899fa, 0x6be564, 0x6c0470):
+              0x6be40d, 0x6899fa, 0x6be564, 0x6c0470, 0x66cea0):
         scene.hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
     try:
         rng = random.Random(38308)
@@ -124,7 +130,17 @@ def run(native, scene):
             put(middle+0x2a8, "f", 77)
             put(vertices, "9f", *(rng.uniform(-250, 250) for _ in range(9)))
             result = dict(tested=False, lookup=False)
+            if filters:
+                # Carry the actual filter between near and distant calls.
+                # Other controller and scene inputs are reset independently.
+                if i%16 == 0:
+                    put(phantom+0x4c, "I", (0x1234051e, 0xa53edf1e, 0x87008001, 0x1111011e)[i//16%4])
+                attached = i%11 != 7
+                put(phantom+0x18, "Q", a+0x2b00 if attached else 0)
+                result.update(before=get(phantom+0x4c, "I")[0], attached=attached, writes=[])
             native.call(0x689370, actor, r8=move, xmm1=.03125)
+            if filters:
+                result["after"] = get(phantom+0x4c, "I")[0]
             assert "route" in result and get(mesh+8, "I")[0] == 11
             yield dict(**result, visible=visible, viewer=get(viewer+0xa0, "3f"), flags=flags, enabled=enabled,
                        graph=graph, race9=race9, life9=life9, state10=state10, cell13=cell13, mode=mode, target=target,

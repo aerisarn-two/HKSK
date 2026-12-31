@@ -35,6 +35,26 @@ public readonly record struct NavTriangle(Vector3 A, Vector3 B, Vector3 C)
 
 public enum NpcControllerRoute { Simulate, Alternate, Navmesh }
 
+/// <summary>Filter on the controller's collidable. A write to the same
+/// word still invokes the world's refresh service when attached.</summary>
+public readonly record struct ControllerFilterChange(uint Word, bool Written)
+{
+    /// <summary>6BE94B marks distant controllers. 689911 clears the mark
+    /// before ordinary or alternate integration unless NoSim is set.</summary>
+    public static ControllerFilterChange Dispatch(uint word, NpcControllerRoute route, uint flags,
+        bool attached = true)
+    {
+        if (!attached) return new(word, false);
+        bool controller = (word & 127) == 30;
+        bool marked = (word & 0x8000) != 0;
+        if (route == NpcControllerRoute.Navmesh)
+            return new(controller ? word | 0x8000 : word, !controller || !marked);
+        if (controller && marked && (flags & (1u << 17)) == 0)
+            return new(word & ~0x8000u, true);
+        return new(word, false);
+    }
+}
+
 /// <summary>689370 for a loaded standing NPC with an attached proxy and world.
 /// Visible is the supplied 14E68F0 scene test. TimerTarget requires mode 4,
 /// a nonempty first entry at 806D70 and matching timer +98.</summary>

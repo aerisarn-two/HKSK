@@ -1373,6 +1373,15 @@ without division by time. Clear the old manifold and previous displacement.
 The comparison supplies visibility, lookup and a proxy outside the
 broadphase; it stops at event dispatch or either controller call.
 
+Carry `ControllerFilterChange.Dispatch(word, route, flags, attached).Word`
+between calls for the collidable attached at `+18`. Navmesh placement
+sets bit 15 on layer 30 and skips the write if already set. Other layers
+receive the unchanged word, **with** a write. Both controller routes
+clear the mark on layer 30 unless controller bit 17 (`NoSim`) is set.
+`Written` reports the `66CEA0` call independently of word equality.
+The comparison supplies a null world lock and refresh target; it carries
+the filter across routes while resetting the remaining simulation inputs.
+
 `ActorFrame.Step` wraps `QuadrupedProxy.Step` for the ordinary branch of
 `689370` (Actor and PlayerCharacter slot `C8`). Supply the displacement
 already selected by actor policy, actor yaw, the global tilt interval
@@ -2126,6 +2135,15 @@ jobs. A null delta retains an issued jump without running the controller.
 * The **incoming** bit 20 selects quick simulation. Bit 18 selects
   `PhantomTiltFraction` through `10CA8EB` → `1096BD0` instead of the
   world cast. Both callbacks return a fraction or null for a miss.
+  To compute this fraction from geometry, supply `ProxyScene.LocalRays`
+  with an attached phantom and a shared `SkyrimCollisionFilter`.
+  `NpcBody.Move` applies the controller filter change before the cast;
+  pass `NpcPhysicalFrame.Filter.Value.Word` to the subsequent animation
+  and movement queries. A skipped movement retains the original word.
+  `LocalTiltFraction` also works with standalone rigid contacts. It uses
+  Havok units and the whole controller word, without rewriting layer 43.
+  `QuadrupedTilt.SampleHeight` measures down 2.5 units and returns the
+  segment end on a miss. `LocalQuery` observes even fully filtered rays.
 * `AirAction` has already run before channel sampling. It can change
   state tags and queues even when the subsequent manager call is skipped.
   `ActorGraphFrame.ActionResults` contains only the later queue drain.
@@ -2151,6 +2169,14 @@ transforms, eight update sequences and four later displacement commands
 differed. Both runs made 55 terrain corrections, but 15 shifted to different
 frames. Scene visibility, intersections, initial slot allocation and the
 unrelated `7839C0` tail are supplied.
+
+`boxFeedback` uses the same five changing boxes and collision table for
+local tilt and foot queries. World tilt fractions and sweep contacts
+are still supplied. In a native A/B control, reinitializing the filter
+before every movement discarded the reciprocal layer-43 changes made
+by preceding foot casts. It changed 207 tilt query sequences, 538 tilt
+states and 514 actor positions over 1,120 frames. The displacement
+commands were identical. Keep this table across frames and actors.
 
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
@@ -3158,6 +3184,8 @@ when `/tmp` is a RAM filesystem.
 | `789320` → `67BAC0` → `67BD2D`, then `7898E0` | [Ordinary NPC feedback](native_jobs.py): 1,120 frames, 966 controller commands, 154 movement skips including 115 graph passes, 1,552 graph updates, 748 action calls, 600 movement callbacks, 110 stores and 94 messages. Exact post-movement flags, channels, poses and subscriber feedback. |
 | `789320` → `689370` → `1064D20` → `6B21B0`, then `7898E0` → `2FDEB0` | [Physical NPC feedback](native_physical.py): 1,120 frames, 966 integrations, 981 substeps, 1,487 sweeps, 1,361 tilt rays (531 via the phantom), 24 impacts, 200 Fall and 28 Land calls. 63 air calls precede a skipped manager pass. 1,428 graph updates including 698 jobs. Exact casts, anchors, controller flags, actor positions, actions, poses and feedback. |
 | `7DD894`, `68A00C` → `54ABE0`, `6E5280` → `54ABA0`, `AD2300` → `54AF00` | [Physical foot feedback](native_physical.py): 1,120 frames, 1,932 height reads, 155 retained heights, 104 skipped unsupported terrain queries, 1,449 graph updates, 832 solves, 4,256 phantom and 2,876 world rays. Exact 14,964 published locals and 568 ungrounded FIFO events. |
+| `689911`, `6BE94B` → `66CEA0` | [Controller filter transitions](native_distant.py): 1,024 calls in 64 sequences. 107 marks, 99 clears (24 before alternate dispatch), 68 unchanged writes on another layer and 93 calls without an attached wrapper. |
+| `10CA760` → `1096BD0` / `10542D0`, `54AF00` | [Tilt rays](native_foot_cast.py): 480 phantom and 480 rigid queries, 3,509 box calls, 532 hits. [Shared box feedback](native_physical.py): 1,120 frames, 138 filter clears, 571 local tilt rays (1,486 box calls), 7,122 foot rays (21,968 box calls), 831 solves, 352 retained heights, 14,961 exact published locals. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
