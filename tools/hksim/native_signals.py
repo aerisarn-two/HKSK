@@ -3,7 +3,7 @@ import itertools
 import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
-from native_machine import SM, graph_steps
+from native_machine import SM, NotificationProbe, graph_steps
 from native_modifiers import Probe
 
 
@@ -52,11 +52,35 @@ class SignalProbe(Probe):
                 put(node+0x28, "B", 1)
                 put(node+0x30, "Q", 1)
         super().__init__(native, None, [], gates)
+        self.notifications = None
+        if "stance" in spec:
+            from native_blender import bind_reals
+            counters = [root+512 for root in self.wrappers]
+            arena = 0x13f300
+            self.stance, _ = bind_reals(put, graph, counters, [[0x48]]*4, arena)
+            put(self.stance, "i", spec["stance"])
+            put(arena+516, "B", 3)  # iCombatStance: INT32
+            slots, values = [], []
+            for i, counter in enumerate(counters):
+                group = arena+1024+i*256
+                put(group+32, "i", 0)
+                put(group+64+28, "ibBBB", 0, -1, 0, 1, 3)
+                slots.extend((counter+0x60, counter+256+0x50))
+                values.extend(((spec["send"]+i, spec["growl"]), (60+i, "exit")))
+            self.notifications = NotificationProbe(native, values)
+            self.notifications.install_slots(slots)
+            self.copies = []
+            at = native.base + 0xb1f453
+            self.hooks.append(u.hook_add(UC_HOOK_CODE, self.copy_enable, begin=at, end=at))
         self.clone_nodes(graph, nodes, self.names, 3)
         self.counter = None
         for rva in (0xbb7090, 0xbb70ab, 0xbb70dc, 0xbb71b8, 0xbb71de, 0xbb7333, 0xbb7673):
             at = native.base + rva
             self.hooks.append(u.hook_add(UC_HOOK_CODE, self.observe_signal, begin=at, end=at))
+
+    def copy_enable(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)-0x48
+        self.copies.append((self.names[node], bool(u.reg_read(x.UC_X86_REG_R8B))))
 
     def observe_signal(self, u, address, size, data):
         rva = address-self.native.base
@@ -82,8 +106,11 @@ class SignalProbe(Probe):
             self.signals.append((self.names[node], None if entering else 5, self.raised, seen, threshold))
             self.counter = None
 
-    def begin(self):
+    def begin(self, stance=None):
         super().begin()
+        if self.notifications:
+            self.native.movement.put(self.stance, "i", stance)
+            self.notifications.begin()
         if self.initial is None:
             self.initial = self.signals.copy()
         self.signals.clear()
@@ -92,7 +119,59 @@ class SignalProbe(Probe):
         assert self.counter is None
         state, = struct.unpack("<I", self.native.u.mem_read(self.random+4, 4))
         initial, self.initial = self.initial, []
-        return [self.signals.copy(), state, self.events.copy(), initial]
+        result = [self.signals.copy(), state, self.events.copy(), initial]
+        if self.notifications:
+            result.append(self.notifications.snapshot())
+            result.append(self.copies.copy())
+            self.copies.clear()
+        return result
+
+    def close(self):
+        if self.notifications:
+            self.notifications.close()
+        super().close()
+
+
+def growl_settings(archive):
+    """Read the INT32 binding, event pair and string from the saved modifier."""
+    from reference_audit import inspect, members, payload
+    with archive.open("rb") as stream:
+        entry = dict(members(stream))["meshes/actors/sabrecat/behaviors/forwardlocomotion.hkx"]
+        data = payload(stream, *entry)
+    base, objects, links = inspect(data)
+    def text(slot):
+        start = base+links[slot]
+        return data[start:data.index(0, start)].decode()
+    graph, = (p for p, kind in objects.items() if kind == "hkbBehaviorGraphData")
+    node, = (p for p, kind in objects.items() if kind == "BSEventEveryNEventsModifier")
+    table = links[graph+120]
+    group = links[node+16]
+    field = links[group+16]
+    assert struct.unpack_from("<I4xi", data, base+group+24) == (1, 0)
+    index, bit, source = struct.unpack_from("<ibb", data, base+field+28)
+    assert (text(field), bit, source) == ("enable", -1, 0)
+    assert text(links[table+48]+8*index) == "iCombatStance" and data[base+links[graph+32]+6*index+4] == 3
+    assert data[base+node+72] == 1 and node+88 not in links
+    ids = struct.unpack_from("<i12xi", data, base+node+80)
+    assert [text(links[table+16]+8*i) for i in ids] == ["FootFront", "SoundPlay"]
+    assert objects[links[node+104]] == "hkbStringEventPayload"
+    return struct.unpack_from("<bb?", data, base+node+112), text(links[node+104]+16)
+
+
+def bound_vectors(native, archive=None):
+    """Sabre cat INT32 -> enable, including changes while a clone is live."""
+    saved, sound = growl_settings(archive) if archive else ((22, 7, True), "NPCSabreCatAttack")
+    for counter, initial, fade, gate, seed in itertools.product(
+            ((1, 1, False), (3, 1, True), saved), (0, 1, -1), (0, 1, 2, 3), (False, True), (37, 91)):
+        spec = dict(counter=counter, seed=seed, send=40, clone=True, stance=initial, growl=sound)
+        if gate:
+            spec["gate"] = [7, 8, True]
+        frames = []
+        for i in range(32):
+            events = {4: [8], 6: [7], 10: [1], 17: [1], 19: [8, 7], 26: [1]}.get(i, [])
+            frames.append((events+[5]*4, .0625, (1, 0, -1, 0, 256, 1, 1)[i%7]))
+        yield graph_steps(native, [(0, 5), (.125, 5)], frames, [0, .2, .125, .25],
+                          seconds=.25 if fade else 0, mode=fade or 1, modifiers=spec)
 
 
 def stock_counters(archive):

@@ -702,7 +702,8 @@ def collect(native, args, output):
     from native_modifiers import enable_vectors, container_vectors
     result["machineEnables"] = list(enable_vectors(native))
     result["machineContainers"] = list(container_vectors(native))
-    from native_signals import vectors as signals
+    from native_signals import vectors as signals, bound_vectors as bound_counters
+    result["boundCounters"] = list(bound_counters(native, args.stock))
     result["machineSignals"] = list(signals(native, args.stock))
     from native_edges import vectors as edges
     result["machineEdges"] = list(edges(native, args.stock))

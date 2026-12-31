@@ -1293,6 +1293,43 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void CounterKeepsItsActivationStanceAndDefersTheFootstepPayload()
+    {
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator(),
+            m_modifier = new BSEventEveryNEventsModifier
+            {
+                m_enable = true, m_eventToCheckFor = new() { m_id = 5 },
+                m_eventToSend = new() { m_id = 4, m_payload = new hkbStringEventPayload { m_data = "growl" } },
+                m_minimumNumberOfEventsBeforeSend = 1, m_numberOfEventsBeforeSend = 1,
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = 0,
+                    m_bindings = [new() { m_bitIndex = -1, m_memberPath = "enable", m_variableIndex = 0 }] }
+            }
+        };
+        var words = Variables.Of(new hkbBehaviorGraph
+        {
+            m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_INT32 }] }
+        });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MachinePlayer Open() => new(graph, words, _ => new("walk", rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }, cues: [new("5", .125)]), int.Parse);
+        words.Set(0, 256);
+        var active = Open();
+        words.Set(0, 0);
+        var inactive = Open();
+        var step = active.Step(.25f, []);
+        Assert.Equal(new GraphEvent(4, "growl"), Assert.Single(step.PendingEvents));
+        Assert.Equal("growl", Assert.Single(active.Step(.25f, []).Before).Payload);
+        words.Set(0, 1);
+        Assert.Empty(inactive.Step(.25f, []).PendingEvents);
+    }
+
+    [Fact]
     public void RandomIdleCounterHonorsRepeatedEventsAndExitFollowsTheRetirementNotice()
     {
         var graph = Machine(new Edge

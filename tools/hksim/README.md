@@ -155,7 +155,7 @@ Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
 `pending` alongside the clip crossings. `activated` and `deactivated`
 include even the clips that entered and left within a single frame.
-Entry, exit and change notifications and authored clip triggers retain
+State notifications, authored clip triggers, counter sends and modifier exits retain
 `hkbStringEventPayload` through both passes. `payload` on a crossing or
 delivery distinguishes no payload (`null`) from an empty string (`""`).
 `pendingEvents` preserves the FIFO records for the next step; `queued`
@@ -465,9 +465,17 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   exit events. A counter starts with `seen: 0`. On a match, `seen` wraps
   to zero when it sends `raised`; `threshold` then shows the **next**
   period. `input` is null on activation and deactivation; `seen` and
-  `threshold` are null for exit events. Both modifiers require a fixed
-  enabled flag, no bindings and no payloads. Counters require
+  `threshold` are null for exit events. Both outputs accept string
+  payloads. The exit modifier requires fixed enable. Counters accept
+  fixed enable or a cloned graph INT32 `enable` binding, a payload-free
+  input and
   `1 <= minimumNumberOfEventsBeforeSend <= numberOfEventsBeforeSend`.
+  [sabrecat-growl.json](cases/sabrecat-growl.json) runs the saved
+  `ForwardLocomotion` on `meshes/actors/sabrecat/sabrecatproject.hkx`.
+  With seed 37, `iCombatStance` starts at 1 and drops to 0 at step 90.
+  The clone retains its activation value. The twelfth `FootFront`
+  queues `SoundPlay` with `NPCSabreCatAttack` on row 203; the next
+  threshold is 19. The first pass of row 204 delivers the sound event.
 * `machine.edges` shows all three `BSEventOnFalseToTrueModifier` slots
   on each update, in slot order. `enabled` and `value` are the stored or
   graph BOOL inputs `bEnableEventN` and `bVariableToTestN`. `active` is
@@ -1457,6 +1465,7 @@ when `/tmp` is a RAM filesystem.
 | `AD21E0`, `ACBF23`, `ACC1C2` → `B29F40` | Same schedules in place with `userData` 0 and 1: 6,048 exact steps, 3,932 copies, 4,442 lifecycle calls, 6,876 gate deliveries and 590 seeks. |
 | 59467 `AFF450` → 60016 `B1ECB0` → 57195 `AA6960` | [Character BOOLs](native_properties.py) with `--stock`: 64 in-place controls and 99 cloned stock list bindings, 1,956 steps, 2,484 remapped copies and 2,106 lifecycle calls exact. |
 | 63207 `BB7020`, 63209 `BB7090`, 63210 `BB70C0`, 63213 `BB72F0`, 63218 `BB75C0` | [Counter and exit events](native_signals.py) with `--stock`: 324 sequences, 4,968 exact steps, 1,128 initial thresholds, 5,042 matching events, 1,943 counter sends and 838 exit sends. |
+| `B1F43E`, `B1F453`, `BB71B8`, `BB7673`, `AF2940` | 144 additional schedules, 4,608 exact steps, 1,104 INT32-to-BOOL copies, 28,793 ordered deliveries (5,123 counter strings, 666 exit strings) and 464 pending records. |
 | 63224 `BB78F0`, 63226 `BB7970`, 63227 `BB7CD0` → 63229 `BB7D70` | [Rising edges](native_edges.py) with `--stock`: 311 sequences, 5,391 exact steps, 19,419 slot histories, 4,454 delivered and 970 suppressed requests. |
 | 63306 `BBBA20` → 63823 `BDD870` → 63831 `BDDEC0` | [Speed sampler](native_speed.py): 233 synthetic queries; `--stock` adds 40,410 across 49 projects. Compared as raw float bits. |
 | 58510 → 59311 → 63306, 65237 | 136 schedules, 2,640 steps, 2,942 sampler updates and 4,446 ordered graph writes including activation. 380 ladder playing entries, maximum weight error 5.97e−8. |
@@ -1861,7 +1870,12 @@ The 240 synthetic schedules include repeated events, gate changes,
 interrupted fades, suppressed branches and counter-driven transitions.
 `--stock` adds the periods and randomization settings of all 84 unbound,
 payload-free counters in `Skyrim - Animations.bsa`, remapping their events
-to fixture IDs. The bound sabrecat counter with a string payload is excluded.
+to fixture IDs. The separate bound fixture reads the sabre cat's saved
+7–22 range and string from `forwardlocomotion.hkx`, checks the binding
+and event names, and remaps them to fixture IDs. `B1F43E` tests the full
+word (`256` is true). A disabled clone still draws its initial threshold
+at `BB7090`. While live it skips update copies; reopening a gate samples
+the current stance again.
 
 The rising-edge fixture checks all six input roles, observes the three
 queue stores at `BB7A6E`, `BB7B4A` and `BB7C35`, and reads the latches

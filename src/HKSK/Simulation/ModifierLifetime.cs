@@ -88,6 +88,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     // B15F34, B16A47, B16F71 also set bit 0 for the three control writers.
     public static bool DefaultUpdateOnly(hkbModifier node) =>
         node is hkbModifierList or hkbEventDrivenModifier or hkbDampingModifier or hkbTwistModifier
+            or BSEventEveryNEventsModifier
             or hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier;
 
     public bool SkipUpdate(hkbModifier node) => cloneModifiers

@@ -421,7 +421,6 @@ class NotificationProbe:
         self.values = {0: None}
 
     def install(self, child=None):
-        u, put = self.native.u, self.native.movement.put
         if child is None:
             slots = [NOTIFY + 64*(i//2) + 32 + 16*(i%2) for i in range(16)] + [SM+0x48]
         else:
@@ -430,7 +429,11 @@ class NotificationProbe:
             # Two authored triggers on each of the child's two clips.
             slots.extend(0x13e800+256*k+72+32*j for k in (1, 2) for j in range(2))
             for slot in slots[6::2]:
-                put(slot+17, "B", 1)  # second cue is elapsed-time (acyclic)
+                self.native.movement.put(slot+17, "B", 1)  # second cue is elapsed-time (acyclic)
+        self.install_slots(slots)
+
+    def install_slots(self, slots):
+        u, put = self.native.u, self.native.movement.put
         for i, (slot, (event, text)) in enumerate(zip(slots, self.payloads, strict=True)):
             ptr = 0
             if text is not None:
@@ -463,10 +466,10 @@ class NotificationProbe:
 
 
 def notification_vectors(native):
+    values = (None, "", "Camera3rd [Cam3]", "DLC02AnimObjectHeart")
     for duplicate, shift, fade, mode in itertools.product((False, True), range(4), (0, .25), (1, 2, 3)):
         if not fade and mode != 1:
             continue
-        values = (None, "", "Camera3rd [Cam3]", "DLC02AnimObjectHeart")
         payloads = [(20+i//4+10*((i//2)%2)+20*(i%2 and not duplicate), values[(i+shift)%4])
                     for i in range(16)] + [(99, values[shift])]
         frames = [([1, 20] if i in (1, 4, 9, 15, 21, 28) else [30, 99], .0625) for i in range(34)]

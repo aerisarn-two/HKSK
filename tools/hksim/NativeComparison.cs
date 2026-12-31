@@ -225,6 +225,8 @@ internal static class NativeComparison
             });
         }
         if (spec.TryGetProperty("counter", out var counter))
+        {
+            bool stance = spec.TryGetProperty("stance", out _);
             return Wrapped(new hkbModifierList
             {
                 m_enable = true,
@@ -233,18 +235,26 @@ internal static class NativeComparison
                     new BSEventEveryNEventsModifier
                     {
                         m_name = index.ToString(), m_enable = true,
+                        m_variableBindingSet = stance ? new()
+                        {
+                            m_indexOfBindingToEnable = 0,
+                            m_bindings = [new() { m_bitIndex = -1, m_memberPath = "enable", m_variableIndex = 0 }]
+                        } : null,
                         m_eventToCheckFor = new() { m_id = 5 },
-                        m_eventToSend = new() { m_id = spec.GetProperty("send").GetInt32() + index },
+                        m_eventToSend = new() { m_id = spec.GetProperty("send").GetInt32() + index,
+                            m_payload = stance ? new hkbStringEventPayload { m_data = spec.GetProperty("growl").GetString()! } : null },
                         m_numberOfEventsBeforeSend = counter[0].GetSByte(),
                         m_minimumNumberOfEventsBeforeSend = counter[1].GetSByte(),
                         m_randomizeNumberOfEvents = counter[2].GetBoolean()
                     },
                     new BSEventOnDeactivateModifier
                     {
-                        m_name = index.ToString(), m_enable = true, m_event = new() { m_id = 60 + index }
+                        m_name = index.ToString(), m_enable = true, m_event = new() { m_id = 60 + index,
+                            m_payload = stance ? new hkbStringEventPayload { m_data = "exit" } : null }
                     }
                 ]
             });
+        }
         float at = spec.GetProperty("alarm").GetSingle();
         int signal = index == 0 ? spec.GetProperty("event").GetInt32() : 60 + index;
         if (spec.TryGetProperty("single", out var single) && single.GetBoolean())
@@ -531,6 +541,7 @@ internal static class NativeComparison
             bool enables = wrapped && spec.TryGetProperty("enable", out _);
             bool container = wrapped && spec.TryGetProperty("container", out _);
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
+            bool stanceCounter = signals && spec.TryGetProperty("stance", out _);
             bool edges = wrapped && spec.TryGetProperty("edgeSlots", out _);
             bool contacts = wrapped && spec.TryGetProperty("contactBones", out _);
             bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
@@ -672,7 +683,11 @@ internal static class NativeComparison
                 }
                 else if (signals)
                 {
-                    variables = Variables.Of();
+                    variables = stanceCounter ? Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new() { m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_INT32 }] }
+                    }) : Variables.Of();
+                    if (stanceCounter) variables.Set(0, spec.GetProperty("stance").GetInt32());
                     variables.Space.RandomState = spec.GetProperty("seed").GetUInt32();
                 }
                 else if (spec.TryGetProperty("property", out var prop))
@@ -1105,7 +1120,8 @@ internal static class NativeComparison
                     variables.Set(0, frame[2][0].GetInt32());
                     variables.Set(1, frame[2][1].GetInt32());
                 }
-                else if (wrapped && !nested && !signals && !contacts && !sharedDrives) variables.Set(0, frame[2].GetInt32());
+                else if (stanceCounter || wrapped && !nested && !signals && !contacts && !sharedDrives)
+                    variables.Set(0, frame[2].GetInt32());
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
                     generateModifiers: look ? frame[2][4].GetSingle() == 0 : !(damping || turn) || frame[2][3].GetSingle() == 0,
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
@@ -1123,16 +1139,17 @@ internal static class NativeComparison
                 bool queued = result.Queued.SequenceEqual(row[3].Deserialize<int[]>()!);
                 bool before = result.Before.Select(e => e.EventId).SequenceEqual(row[4].Deserialize<int[]>()!);
                 bool after = result.After.Select(e => e.EventId).SequenceEqual(row[5].Deserialize<int[]>()!);
-                if (notifications || linkedNotifications)
+                if (notifications || linkedNotifications || stanceCounter)
                 {
-                    var observed = linkedNotifications ? row[14][5] : row[13];
+                    var observed = linkedNotifications ? row[14][5] : stanceCounter ? row[13][4] : row[13];
                     var delivered = result.Before.Concat(result.After).SelectMany(e =>
                         Enumerable.Repeat(e.Payload, (e.SkippedRoot ? 0 : 1) + (e.Child.HasValue ? 1 : 0))).ToArray();
                     if (!delivered.SequenceEqual(observed[0].Deserialize<string?[]>()!) ||
                         !result.PendingEvents.Select(e => e.Payload).SequenceEqual(observed[1].Deserialize<string?[]>()!))
                         throw new InvalidDataException($"Notification step {i}: native {observed}, managed " +
                             JsonSerializer.Serialize(new { delivered, result.PendingEvents }));
-                    check(linkedNotifications ? "AF2940 linked payloads" : "AF2940 notification payloads", delivered.Length,
+                    check(linkedNotifications ? "AF2940 linked payloads" : stanceCounter ? "BB71B8 counter and exit payloads" :
+                        "AF2940 notification payloads", delivered.Length,
                         observed[0].GetArrayLength(), 0);
                 }
                 var entered = result.Activated.Select(int.Parse).ToArray();
@@ -1550,6 +1567,14 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, signals {spec}: native {observed}, managed " +
                             JsonSerializer.Serialize(new { actual, result.ModifierEvents }));
                     check("63213 signal RNG", variables.Space.RandomState!.Value, observed[1].GetUInt32(), 0);
+                    if (stanceCounter)
+                    {
+                        var copies = (i == 1 ? player.InitialEnables.Concat(result.Enables) : result.Enables)
+                            .Where(e => e.Operation == EnableOperation.Copy).Select(e => (e.Modifier, e.Enabled)).ToArray();
+                        if (!copies.SequenceEqual(observed[5].EnumerateArray().Select(e => (e[0].GetString()!, e[1].GetBoolean()))))
+                            throw new InvalidDataException($"Counter enable step {i}: native {observed[5]}, managed {string.Join(", ", copies)}");
+                        check("B1F43E counter enable", copies.Length, observed[5].GetArrayLength(), 0);
+                    }
                     if (spec.TryGetProperty("path", out _))
                         check("63210 stock counters", actual.Length, expected.Length, 0);
                     for (int j = 0; j < actual.Length; j++)
@@ -3459,6 +3484,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineEnables"), rig, Check);
         Graphs(data.GetProperty("machineContainers"), rig, Check);
         Graphs(data.GetProperty("machineSignals"), rig, Check);
+        Graphs(data.GetProperty("boundCounters"), rig, Check);
         Graphs(data.GetProperty("machineEdges"), rig, Check);
         SpeedDataFile VerifySpeed(JsonElement table, string metric)
         {
@@ -4385,7 +4411,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 468 : 446) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 470 : 448) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

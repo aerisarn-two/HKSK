@@ -146,7 +146,8 @@ internal sealed class StateModifiers
                     throw new NotSupportedException($"Wrong variable type for {node.m_name}.{path}.");
                 return index;
             }
-            int enable = Binding("enable", VariableType.VARIABLE_TYPE_BOOL);
+            int enable = Binding("enable", node is BSEventEveryNEventsModifier
+                ? VariableType.VARIABLE_TYPE_INT32 : VariableType.VARIABLE_TYPE_BOOL);
             bool bound = enable >= 0 || property.HasValue;
             bool container = enable >= 0 && ReferenceEquals(node, wrapper.m_modifier) &&
                 node is hkbModifierList or hkbEventDrivenModifier;
@@ -561,14 +562,15 @@ internal sealed class StateModifiers
                     Slot(3, rising.m_bEnableEvent3, rising.m_bVariableToTest3, rising.m_EventToSend3);
                     break;
                 }
-                case BSEventEveryNEventsModifier counter when !bound && bindings.Count == 0 && node.m_enable && context != null:
+                case BSEventEveryNEventsModifier counter when bindings.Count == 0 && node.m_enable && context != null &&
+                    (!bound || enable >= 0 && context.Cloned):
                 {
                     int max = counter.m_numberOfEventsBeforeSend, min = counter.m_minimumNumberOfEventsBeforeSend;
                     var input = counter.m_eventToCheckFor;
                     var output = counter.m_eventToSend;
-                    if (min < 1 || max < min || input.m_id < 0 || output.m_id < 0 ||
-                        input.m_payload != null || output.m_payload != null)
+                    if (min < 1 || max < min || input.m_id < 0 || output.m_id < 0 || input.m_payload != null)
                         throw new NotSupportedException($"Invalid event counter or payload: {node.m_name}.");
+                    string? payload = GraphEvents.Payload(output);
                     int NextThreshold()
                     {
                         // BB7065 initializes the fixed period. BB72F0 uses bits
@@ -579,20 +581,26 @@ internal sealed class StateModifiers
                         return min + (int)((draw >> 13) % (uint)(max - min + 1));
                     }
                     int seen = 0, threshold = 0;
-                    leaves.Add((pass, _, _) =>
+                    // BB73FB marks the clone as update-free. B1F43E converts
+                    // the full INT32 on activation, even for zero (BB7090
+                    // still draws the first threshold). Events use that copy.
+                    var counterLife = new ModifierLifetime(node, bound ? () => words.Bool(enable) : null,
+                        enables, context, (pass, _, _, _) =>
                     {
                         if (pass != ModifierPass.Activate) return;
                         seen = 0;
                         threshold = NextThreshold();
                         context.Signals.Add(new(node.m_name, null, null, seen, threshold));
                     });
+                    leaves.Add(counterLife.Run);
                     onEvent.Add((id, _) =>
                     {
-                        if (id != input.m_id) return;
+                        counterLife.Receive();
+                        if (!counterLife.Enabled || id != input.m_id) return;
                         seen = (seen + 1) % threshold;
                         if (seen == 0)
                         {
-                            events.Enqueue(output.m_id);
+                            events.Enqueue(output.m_id, payload);
                             threshold = NextThreshold();
                         }
                         context.Signals.Add(new(node.m_name, id, seen == 0 ? output.m_id : null, seen, threshold));
@@ -601,12 +609,13 @@ internal sealed class StateModifiers
                 }
                 case BSEventOnDeactivateModifier exit when !bound && bindings.Count == 0 && node.m_enable && context != null:
                 {
-                    if (exit.m_event.m_id < 0 || exit.m_event.m_payload != null)
-                        throw new NotSupportedException($"Invalid exit event or payload: {node.m_name}.");
+                    if (exit.m_event.m_id < 0)
+                        throw new NotSupportedException($"Invalid exit event: {node.m_name}.");
+                    string? payload = GraphEvents.Payload(exit.m_event);
                     leaves.Add((pass, _, _) =>
                     {
                         if (pass != ModifierPass.Deactivate) return;
-                        events.Enqueue(exit.m_event.m_id);
+                        events.Enqueue(exit.m_event.m_id, payload);
                         context.Signals.Add(new(node.m_name, null, exit.m_event.m_id, null, null));
                     });
                     return;

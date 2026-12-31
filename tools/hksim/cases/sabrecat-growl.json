@@ -1,0 +1,20 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "forwardlocomotion.hkx",
+  "machine": "ForwardLocomotion",
+  "initial": "GrowlLocomotion_MG",
+  "variables": {
+    "Speed": 208.702,
+    "SpeedSampled": 208.702,
+    "TurnDeltaDamped": 0,
+    "iCombatStance": 1,
+    "iMovementSpeed": 0
+  },
+  "variableFrames": { "90": { "iCombatStance": 0 } },
+  "randomState": 37,
+  "events": {},
+  "frames": 300,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}
