@@ -1621,6 +1621,50 @@ returned `World.Character` and `Weights` for the next publication.
 This boundary assumes unit-scale world tracks, no ragdoll gate or scene
 foot pass, and already populated dense normal outputs.
 
+#### Graph cadence and trigger horizon
+
+`GraphCadence` owns two output buffers, their time offsets, interpolation
+weights and the published character frame. Start one instance per active
+wrapper. Supply `GraphFrame` with the scene delta, node translation minus
+eye position (null for no eye), bound radius, scale and update flags.
+Pass the minimum `ClipHorizon.Earliest` over the active clip controls,
+using `clock.Horizon(boundSpeed)` **before** advancing them. `Step` calls
+the supplied generator with graph seconds and a positive bone count;
+return a fresh absolute dense output and keep its arrays immutable.
+An update of `null` reuses both buffers. An update of `0` still calls
+the generator and swaps buffers. Consume `Output.World.Event` on every
+publication, including reuse.
+
+* `BE03D0` reads raw control time `+10`, even with a trimmed head or
+  enforced duration. It divides speed by enforced duration before
+  multiplying by trimmed length. Equality belongs to the forward side;
+  reverse playback searches strictly earlier cues. Acyclic triggers
+  participate without clamping. The result can be negative. No active
+  trigger gives `float.MaxValue`. This is a prediction limit, not a list
+  of delivered events.
+* `BCEDB0` subtracts frame time from both offsets. When a usable pair
+  still covers the frame, the ordinary path skips update and generation.
+  Otherwise it swaps the buffers. With default settings and distance
+  prediction enabled, the engine scales 3D distance by `80 / radius`
+  for nonzero radius. Above 400 units, prediction ranges from .08 to
+  .25 seconds at 800 units. A nearer or equal trigger deadline shortens
+  it to deadline minus half a frame. The resulting future offset must
+  exceed `1.25 * frameDelta`.
+* `BCC2C0` selects bone counts separately using **horizontal** distance
+  and inverse node scale. Each passed threshold compares its count to
+  the original capped request, taking the larger. `BoneLod` entries
+  use squared distances in saved order. `Force`, `AllowPrediction` and
+  `UseDistance` describe the tested effects of update bytes `+2A..+2C`;
+  `PredictionDisabled` is wrapper `+248`. Clearing `+2C` starts the
+  prediction distance at `FLT_MAX`.
+
+[The fixture](native_cadence.py) runs `BCD150`, `BCEDB0` and `BCF480`
+with an active graph and a root node. It supplies clip records, graph
+update and synchronous generator callbacks, scratch storage and an event
+observer. It checks full persistent local poses, including untouched tails.
+It does not select the manager's graph, run queued jobs or pump external
+events through the caller.
+
 #### Fixed blenders
 
 For a fixed Skyrim blender, set `subtree:true`, `initial` to the blender name
@@ -2450,6 +2494,8 @@ when `/tmp` is a RAM filesystem.
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
+| `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
+| `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |

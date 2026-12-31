@@ -26,6 +26,10 @@ public sealed class ClipClock
     public bool WrapParity { get; private set; }
     public BoneTransform Extracted { get; private set; } = BoneTransform.Identity;
 
+    /// <summary>Supply the current bound playback speed, before update clamping.</summary>
+    public ClipHorizon Horizon(float? speed = null) => new(Local, speed ?? (float)clip.Rate,
+        clip.PlayDuration, clip.EnforcedDuration, clip.Loop, Returning, clip.Cues);
+
     public ClipClock(MotionClip clip, double? start = null)
     {
         this.clip = clip;

@@ -3835,6 +3835,86 @@ internal static class NativeComparison
             index < calls.GetArrayLength() ? calls[index][1].GetInt32() : 0, 0);
     }
 
+    private static ClipHorizon Horizon(JsonElement row)
+    {
+        float Get(string field) => row.GetProperty(field).GetSingle();
+        float play = Get("duration") - (Get("head") + Get("tail"));
+        float enforced = Get("enforced"), end = enforced > 0 ? enforced : play;
+        int mode = row.GetProperty("mode").GetInt32();
+        var cues = row.GetProperty("triggers").EnumerateArray().Select(t =>
+        {
+            float time = t[0].GetSingle();
+            bool once = t[2].GetBoolean();
+            if (!once && t[1].GetBoolean()) time += end;
+            return new Cue("test", time, once);
+        }).ToArray();
+        return new(Get("local"), Get("speed"), play, enforced, mode == 1,
+            mode == 3 && row.GetProperty("parity").GetBoolean(), cues);
+    }
+
+    private static void DeadlineCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            var actual = ClipHorizon.Earliest(row.GetProperty("controls").EnumerateArray().Select(Horizon));
+            float expected = row.GetProperty("deadline").GetSingle();
+            if (actual != expected) throw new InvalidDataException($"Graph deadline {actual} vs {row}.");
+            check("BE03D0 clip horizon", actual, expected, 0);
+        }
+    }
+
+    private static void CadenceCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        GraphCadence? graph = null;
+        var locals = new BoneTransform[7];
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.GetProperty("start").GetBoolean())
+            {
+                graph = new(BoneTransform.Identity, 7, new(300*300, 5), new(675*675, 2));
+                Array.Clear(locals);
+            }
+            void Match(string group, float actual, float expected)
+            {
+                if (actual != expected)
+                    throw new InvalidDataException($"{index} {group}: {actual} vs {expected}");
+                check(group, actual, expected, 0);
+            }
+            bool Flag(string key) => row.GetProperty(key).GetBoolean();
+            float Get(string key) => row.GetProperty(key).GetSingle();
+            var eye = row.GetProperty("position").Deserialize<float[]>();
+            GraphFrame frame = new(Get("dt"), eye == null ? null : new Vector3(eye), Get("radius"), Get("scale"),
+                row.GetProperty("limit").GetInt32(), Flag("force"), Flag("allow"), Flag("distance"), Flag("disabled"));
+            int calls = 0;
+            var p = graph!.Step(frame, ClipHorizon.Earliest(row.GetProperty("controls").EnumerateArray().Select(Horizon)),
+                (dt, count) =>
+                {
+                    Match("BCF292 graph step", dt, row.GetProperty("updates")[calls++].GetSingle());
+                    var a = row.GetProperty("sample").EnumerateArray().Select(Read).ToArray();
+                    return new(a[0], a[1], a[2..]);
+                });
+            Match("BCF292 graph step", calls, row.GetProperty("updates").GetArrayLength());
+            Match("BCF292 graph step", p.Update.HasValue ? 1 : 0, row.GetProperty("flags")[0].GetInt32());
+            Match("BCF4F0 buffer", calls, row.GetProperty("flags")[1].GetInt32());
+            Match("BCF4F0 buffer", p.Buffer, Get("buffer"));
+            Match("BCC2C0 bones", p.Requested, Get("request"));
+            Match("BCC2C0 bones", p.Output.Pose.Local.Length, Get("count"));
+            Match("BCF090 offsets", p.Offsets.X, row.GetProperty("offsets")[0].GetSingle());
+            Match("BCF090 offsets", p.Offsets.Y, row.GetProperty("offsets")[1].GetSingle());
+            Match("BCC95C weights", p.Output.Weights.X, row.GetProperty("weights")[0].GetSingle());
+            Match("BCC95C weights", p.Output.Weights.Y, row.GetProperty("weights")[1].GetSingle());
+            p.Output.Pose.Local.CopyTo(locals, 0);
+            if (p.Output.World.Character != Read(row.GetProperty("character")) ||
+                !locals.SequenceEqual(row.GetProperty("locals").EnumerateArray().Select(Read)))
+                throw new InvalidDataException($"Scheduled character mismatch at {index}.");
+            var d = p.Output.World.Event;
+            float[] delta = [d.M11, d.M21, d.M31, d.M12, d.M22, d.M32, d.M13, d.M23, d.M33, d.M41, d.M42, d.M43];
+            for (int j = 0; j < delta.Length; j++) Match("BCF480 event", delta[j], row.GetProperty("event")[j].GetSingle());
+            index++;
+        }
+    }
+
     private static void PublicationCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static GeneratorPose Pose(JsonElement row)
@@ -5610,6 +5690,8 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("synced"), Check);
         SyncedCases(data.GetProperty("published"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
+        DeadlineCases(data.GetProperty("deadlines"), Check);
+        CadenceCases(data.GetProperty("cadence"), Check);
         AnimationTweener tweener = new();
         int routeIndex = 0;
         foreach (var row in data.GetProperty("tweeners").EnumerateArray())
@@ -5980,7 +6062,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 606 : 584) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 612 : 590) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

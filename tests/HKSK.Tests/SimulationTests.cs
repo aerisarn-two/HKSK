@@ -1202,6 +1202,37 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void GraphCadenceCanPublishMotionWithoutCallingTheGenerator()
+    {
+        var id = BoneTransform.Identity;
+        GraphCadence graph = new(id, 1);
+        GraphFrame frame = new(.025f, new Vector3(800, 0, 0), 80);
+        GeneratorPose At(float x) => new(id with { Translation = new(x, 0, 0) }, id, [id]);
+        var start = graph.Step(frame, float.MaxValue, (_, _) => At(0));
+        Assert.Equal(frame.Delta, start.Update);
+        var predicted = graph.Step(frame, float.MaxValue, (_, _) => At(10));
+        Assert.Equal(.25f, predicted.Update);
+        var reused = graph.Step(frame, float.MaxValue, (_, _) => throw new InvalidOperationException());
+        Assert.Null(reused.Update);
+        Assert.Equal(predicted.Buffer, reused.Buffer);
+        Assert.InRange(reused.Output.World.Event.Translation.X, .99999f, 1.00001f);
+        var forced = graph.Step(frame with { Force = true }, float.MaxValue, (_, _) => At(11));
+        Assert.Equal(0f, forced.Update);
+        Assert.NotEqual(reused.Buffer, forced.Buffer);
+    }
+
+    [Fact]
+    public void GraphDeadlineUsesRawControlTimeAndAsymmetricTriggerEquality()
+    {
+        ClipHorizon forward = new(.5f, 1, 1, 0, true, false, [new("cue", .5f)]);
+        Assert.Equal(0, forward.Deadline());
+        Assert.Equal(1, (forward with { Speed = -1 }).Deadline());
+        Assert.Equal(float.MaxValue, (forward with { Speed = 0 }).Deadline());
+        Assert.Equal(-.25f, (forward with { Loop = false, Speed = 2, EnforcedDuration = .25f,
+            Local = .75f, PlayDuration = .25f }).Deadline());
+    }
+
+    [Fact]
     public void BufferedPublicationUsesTheRequestedPrefixOnlyDuringInterpolation()
     {
         var id = BoneTransform.Identity;
