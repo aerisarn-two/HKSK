@@ -32,18 +32,20 @@ public sealed class FootIk
     private float lastFraction;
     private float driverError;
     private readonly bool scene;
+    private readonly Vector3[] driverNormals;
 
     public FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes = null)
-        : this(rig, node, axes, false) { }
+        : this(rig, node, axes, null) { }
 
-    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, bool scene)
+    internal FootIk(Skeleton rig, hkbFootIkModifier node, FootAxes? axes, Vector3[]? normals)
     {
-        this.scene = scene;
+        scene = normals != null;
         this.rig = rig;
         this.node = node;
         this.axes = axes;
         errorTranslation = Xyz(node.m_errorOutTranslation);
         int n = node.m_legs.Count;
+        driverNormals = normals ?? [];
         if (n < 1 || rig.Bones.Where((b, i) =>
                 b.ParentIndex >= i || b.ParentIndex < -1).Any())
             throw new NotSupportedException($"Expected independent legs and ordered bones on {node.m_name}.");
@@ -139,9 +141,9 @@ public sealed class FootIk
         }
         local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
         var correction = Quaternion.Identity;
-        if (alignment > 0 && plants.Length > 2 && sampled)
+        if (alignment > 0 && plants.Length > (scene ? 1 : 2) && sampled)
         {
-            correction = FootAlignment.Correction(world, up, supports, alignment, node, axes, cast, scratch);
+            correction = FootAlignment.Correction(world, up, supports, alignment, node, axes, cast, scratch, driverNormals);
             if (correction != Quaternion.Identity)
                 world = world with { Rotation = Multiply(correction, world.Rotation) };
             if (node.m_useCharacterUpVector) up = Rotate(Vector3.UnitZ, world.Rotation);
@@ -177,6 +179,7 @@ public sealed class FootIk
                 target = plants[i].Step(world, animated, model[a], gains, enabled, node.m_collisionFilterInfo, cast, up);
             }
             finally { plants[i].Offset(-offset); }
+            if (scene) driverNormals[i] = target.WorldNormal;
             last[i] = new(target.Hit ? target.VerticalError + offset : 0, target.Hit,
                 animated.Translation.Z < l.m_footPlantedAnkleHeightMS);
             if (target.Position.HasValue)

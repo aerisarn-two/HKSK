@@ -477,6 +477,10 @@ class Native:
                            (0xad2711, 0xad42b0), (0xad44e7, 0xa9dd40), (0xad2e88, 0xa9ddf0),
                            (0xad2d34, 0xad4560), (0xad3243, 0xaa4ee0), (0xad3f75, 0xad6c00),
                            (0xad40be, 0xad42a0),
+                           (0xad2bb0, 0xad4a90), (0xad4b08, 0xad4da0), (0xad4e5a, 0xad5ac0),
+                           (0xad4f1f, 0xad6220), (0xad4f05, 0xad5030), (0xad65dc, 0xbf73a0),
+                           (0xad5279, 0xad68f0), (0xad6957, 0xad6ba0), (0xad58a0, 0xad6d00),
+                           (0xad5c7e, 0x3fa250), (0xad5fbb, 0xad6d00), (0xad6003, 0xad6d00),
                            (0xbcce2e, 0xbf1d70), (0xbccb3c, 0xbd9090),
                            (0xbe047a, 0xadd7d0), (0xbe0493, 0xace3b0), (0xbe04c3, 0xae9710),
                            (0xbceee4, 0xbcc2c0), (0xbcf043, 0xbe03d0), (0xbcf207, 0xbcc2c0),
@@ -681,7 +685,7 @@ class Native:
                        (0xb07000, 0xb0f000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0xbf7000, 0xbfa000), (0x19f6000, 0x19f7000), (0xcc000, 0xcd000),
                        (0xae2000, 0xae6000),
-                       (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
+                       (0x19e0000, 0x19e2000), (0xad4000, 0xad6000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbb9000, 0xbbb000), (0xbbd000, 0xbc0000), (0x1865000, 0x1866000),
                        (0xb16000, 0xb1a000), (0xbb0000, 0xbb3000), (0xb04000, 0xb06000),
@@ -1044,6 +1048,8 @@ def collect(native, args, output):
     from native_scene_foot import solves
     result["footDriver"] = list(solves(native))
     assert result["footDriver"] == list(solves(native, batch=True))
+    result["footAlignment"] = list(solves(native, alignment=True))
+    assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:

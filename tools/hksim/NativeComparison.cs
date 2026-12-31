@@ -7258,6 +7258,7 @@ internal static class NativeComparison
         FootTargets(data.GetProperty("footTargets").EnumerateArray(), Check);
         FootModifiers(data.GetProperty("footModifiers"), Check);
         FootDriverCases(data.GetProperty("footDriver"), Check);
+        FootDriverCases(data.GetProperty("footAlignment"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
@@ -7284,7 +7285,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 662 : 640) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 663 : 641) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -7404,7 +7405,14 @@ internal static class NativeComparison
                     m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179,
                     m_maxAnkleAngleDegrees = spec.GetProperty("limit").GetSingle()
                 });
-            SceneFootDriver driver = new(rig, info);
+            if (spec.TryGetProperty("width", out var width))
+            {
+                info.m_isQuadrupedNarrow = width.ValueKind != JsonValueKind.Null;
+                info.m_forwardAlignFraction = spec.GetProperty("forward").GetSingle();
+                info.m_sidewaysAlignFraction = spec.GetProperty("sideways").GetSingle();
+                info.m_sidewaysSampleWidth = info.m_isQuadrupedNarrow ? width.GetSingle() : 0;
+            }
+            SceneFootDriver driver = new(rig, info, new FootAxes(Vector3.UnitY, Vector3.UnitX));
             foreach (var row in spec.GetProperty("rows").EnumerateArray())
             {
                 int calls = 0;
@@ -7423,7 +7431,14 @@ internal static class NativeComparison
                 var world = Read(row.GetProperty("world"));
                 var fraction = row.GetProperty("fraction");
                 FootControlTrack? track = fraction.ValueKind == JsonValueKind.Null ? null : new(gains, fraction.GetSingle());
-                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast);
+                FootProbeScratch? scratch = null;
+                if (row.TryGetProperty("scratch", out var slots))
+                {
+                    Vector3? Slot(int i) => slots[i].ValueKind == JsonValueKind.Null ? null :
+                        new Vector3(slots[i].Deserialize<float[]>()!);
+                    scratch = new() { Right = Slot(0), Left = Slot(1) };
+                }
+                var result = driver.Step(new(true, row.GetProperty("dt").GetSingle(), world), pose, track, Cast, scratch);
                 if ((result != null) != (track is { Fraction: > 0 }) ||
                     (result?.World ?? world) != Read(output[0]) || calls != rays.GetArrayLength() ||
                     driver.Error != row.GetProperty("error").GetSingle())
@@ -7432,9 +7447,18 @@ internal static class NativeComparison
                 for (int j = 0; j < count; j++)
                 {
                     var leg = row.GetProperty("legs")[j];
-                    if (driver.Feedback.Span[j] != new LegFeedback(default, leg[0].GetSingle(),
+                    Vector4 point = default;
+                    if (row.TryGetProperty("points", out var points))
+                    {
+                        point = new(new Vector3(points[j].Deserialize<float[]>()!), 0);
+                        var normal = new Vector3(row.GetProperty("normals")[j].Deserialize<float[]>()!);
+                        if (driver.Normals[j] != normal)
+                            throw new InvalidDataException($"Driver normal {index}:{j}: {driver.Normals[j]} vs {normal}.");
+                        check("AD2FD7 driver points", Vector4.Distance(driver.Feedback.Span[j].GroundPosition, point), 0, 0);
+                    }
+                    if (driver.Feedback.Span[j] != new LegFeedback(point, leg[0].GetSingle(),
                             leg[1].GetInt32() != 0, leg[2].GetInt32() != 0))
-                        throw new InvalidDataException($"Driver leg {index}:{j}: {driver.Feedback.Span[j]} vs {leg}.");
+                        throw new InvalidDataException($"Driver leg {index}:{j}: {driver.Feedback.Span[j]} vs {leg} at {point}.");
                 }
                 for (int j = 0; j < pose.Length; j++)
                 {

@@ -31,17 +31,50 @@ internal static class FootAlignment
     }
 
     internal static Quaternion Correction(BoneTransform world, Vector3 up, ReadOnlySpan<Vector3> points, float gain,
-        hkbFootIkModifier node, FootAxes? axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch)
+        hkbFootIkModifier node, FootAxes? axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch,
+        ReadOnlySpan<Vector3> driverNormals = default)
     {
         var current = Rotate(Vector3.UnitZ, world.Rotation);
-        var target = node.m_alignMode == 1
-            ? Narrow(world, up, points, node, axes ?? throw new NotSupportedException(
-                $"Narrow foot alignment needs model forward and right axes on {node.m_name}."), cast, scratch)
-            : Plane(points, up) ?? current;
+        bool driver = !driverNormals.IsEmpty;
+        // AD4DE2 uses the previous contact normals, not a two-point plane.
+        Vector3 target;
+        if (driverNormals.Length != 2 && node.m_alignMode == 1)
+            target = Narrow(world, up, points, node, axes ?? throw new NotSupportedException(
+                $"Narrow foot alignment needs model forward and right axes on {node.m_name}."), cast, scratch, driverNormals);
+        else
+        {
+            target = driverNormals.Length == 2 ? Unit(driverNormals[1] + driverNormals[0])
+                : Plane(points, up) ?? current;
+            if (driver && (node.m_forwardAlignFraction < 1 || node.m_sidewaysAlignFraction < 1))
+                target = DriverTilt(world.Rotation, current, target, node, axes ??
+                    throw new NotSupportedException("Partial driver alignment needs model forward and right axes."));
+        }
         var from = Unit(current);
         var diff = Vector3.Abs(target - from);
-        if (diff.X <= .1f && diff.Y <= .1f && diff.Z <= .1f) return Quaternion.Identity;
+        float tolerance = driver ? .001f : .1f;
+        if (diff.X <= tolerance && diff.Y <= tolerance && diff.Z <= tolerance) return Quaternion.Identity;
         return PartialRotation(from, target, gain);
+    }
+
+    // AD5AC0 first aligns the entire character to the support normal.
+    // The two fractions then tilt the horizontal axes independently.
+    private static Vector3 DriverTilt(Quaternion world, Vector3 current, Vector3 target,
+        hkbFootIkModifier node, FootAxes axes)
+    {
+        var from = Unit(current);
+        var diff = Vector3.Abs(target - from);
+        var aligned = world;
+        if (diff.X > .001f || diff.Y > .001f || diff.Z > .001f)
+        {
+            var q = Align(from, target);
+            if (Math.Abs(q.W) < 1) aligned = Multiply(q, world);
+        }
+        var right = Unit(Rotate(axes.Right, world));
+        if (Math.Abs(right.Z) > .999969f) return current;
+        var flat = Unit(Cross(Vector3.UnitZ, right));
+        var forward = Tilt(flat, Rotate(axes.Forward, aligned), node.m_forwardAlignFraction);
+        var side = Tilt(Cross(flat, Vector3.UnitZ), Rotate(axes.Right, aligned), node.m_sidewaysAlignFraction);
+        return Unit(Math.Abs(Math.Abs(Dot(side, forward)) - 1) < .001f ? current : Cross(side, forward));
     }
 
     private static Quaternion PartialRotation(Vector3 from, Vector3 target, float gain)
@@ -63,17 +96,29 @@ internal static class FootAlignment
     }
 
     private static Vector3 Narrow(BoneTransform world, Vector3 up, ReadOnlySpan<Vector3> points,
-        hkbFootIkModifier node, FootAxes axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch)
+        hkbFootIkModifier node, FootAxes axes, Func<FootRay, FootRayHit?> cast, FootProbeScratch? scratch,
+        ReadOnlySpan<Vector3> driverNormals)
     {
+        bool driver = !driverNormals.IsEmpty;
         var right = Unit(Rotate(axes.Right, world.Rotation));
-        var fitted = Line(points, right, Unit(Cross(up, right)), up) ?? Rotate(axes.Forward, world.Rotation);
+        var fitted = Line(points, right, Unit(Cross(up, right)), up, driver) ?? Rotate(axes.Forward, world.Rotation);
         // ACAEA0 supplies scene up, even when the fit used character up.
         var flat = Cross(Vector3.UnitZ, right);
+        if (driver && Math.Abs(right.Z) > .999969f) return Rotate(Vector3.UnitZ, world.Rotation);
         if (Dot(flat, flat) < 1.1920929e-7f) return default;
         flat = Unit(flat);
         var forward = Tilt(flat, fitted, node.m_forwardAlignFraction);
         var side = Cross(flat, Vector3.UnitZ);
-        if (node.m_sidewaysSampleWidth != 0)
+        if (driver && node.m_sidewaysSampleWidth == 0)
+        {
+            // AD53FB infers the lateral axis from the previous normals.
+            Vector3 sum = default;
+            foreach (var normal in driverNormals) sum += normal;
+            var average = Unit(sum);
+            if (Math.Abs(Dot(average, fitted)) > .999969f) return Rotate(Vector3.UnitZ, world.Rotation);
+            side = Tilt(side, Unit(Cross(fitted, average)), node.m_sidewaysAlignFraction);
+        }
+        else if (node.m_sidewaysSampleWidth != 0)
         {
             Vector3? Probe(Vector3 center)
             {
@@ -89,18 +134,26 @@ internal static class FootAlignment
             side = a == null && b == null ? right : Tilt(side,
                 Unit((a ?? world.Translation) - (b ?? world.Translation)), node.m_sidewaysAlignFraction);
         }
-        return Unit(Math.Abs(Math.Abs(Dot(side, forward)) - 1) < .001f
+        float dot = Math.Abs(Dot(side, forward));
+        return Unit((driver ? dot > .999969f : Math.Abs(dot - 1) < .001f)
             ? Rotate(Vector3.UnitZ, world.Rotation) : Cross(side, forward));
     }
 
     // B0F310 fits heights after projecting away the rotated model right.
     // Evaluate the fitted line at 0 and 1 before subtracting the intercept.
-    private static Vector3? Line(ReadOnlySpan<Vector3> points, Vector3 right, Vector3 forward, Vector3 up)
+    private static Vector3? Line(ReadOnlySpan<Vector3> points, Vector3 right, Vector3 forward, Vector3 up, bool driver)
     {
+        // AD6957 centers the projected points before the fit, unlike B0F310.
+        Vector3 mean = default;
+        if (driver)
+        {
+            foreach (var point in points) mean += point - right * Dot(right, point);
+            mean *= 1f / points.Length;
+        }
         float sx = 0, sy = 0, sxy = 0, sxx = 0;
         foreach (var point in points)
         {
-            var p = point - right * Dot(right, point);
+            var p = point - right * Dot(right, point) - mean;
             float x = Dot(p, forward), y = Dot(p, up);
             sx += x;
             sy += y;

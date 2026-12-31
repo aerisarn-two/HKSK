@@ -101,21 +101,53 @@ def solver_storage(native, read):
         put(native.tls+0x90, "Q", free)
 
 
-def solves(native, batch=False):
+@contextmanager
+def lateral_slots(native):
+    """AD56F9 leaves both the point and its valid byte alone on a miss."""
+    slots = [None, None]
+
+    def seed(u, at, size, _):
+        if u.reg_read(x.UC_X86_REG_RDI) != 0:
+            return
+        valid = u.reg_read(x.UC_X86_REG_R14)
+        points = u.reg_read(x.UC_X86_REG_RSI)
+        for i, point in enumerate(slots):
+            native.movement.put(valid+i, "B", point is not None)
+            if point:
+                native.movement.put(points+16*i, "4f", *point, 0)
+
+    address = native.base+0xad5673
+    hook = native.u.hook_add(UC_HOOK_CODE, seed, begin=address, end=address)
+    try:
+        yield slots
+    finally:
+        native.u.hook_del(hook)
+
+
+def solves(native, batch=False, alignment=False):
     """AD2300 on dense poses with an explicit track 11 and an external ray caster."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
     from native_machine import STUB, HEAP
     from native_foot import scene
     u, put = native.u, native.movement.put
-    with scene(native) as (_, _, caster, read, calls, hits), solver_storage(native, read):
+    with (scene(native) as (_, _, caster, read, calls, hits), solver_storage(native, read),
+          lateral_slots(native) as slots):
         driver, info, legs, data, parents = (0x13b000+i for i in (0, 512, 768, 1536, 2048))
         rig = CHARACTER+0x140
         table = driver+0x900
-        for variant, count, lock, rotated, feedback, limit in itertools.product(
-                (0, 1), (1, 2, 4), (False, True), (False, True), (0, .45), (65, 180)):
+        modes = [(count, None, 1, 1) for count in (1, 2, 4)]
+        if alignment:
+            modes = [(count, width, forward, sideways) for count in (2, 3, 4)
+                     for width in ((None,) if count == 2 else (None, 4, 0))
+                     for forward, sideways in ((1, 1), (.35, .7), (0, 1), (1, 0))]
+        for variant, (count, width, forward, sideways), lock, rotated, feedback, limit in itertools.product(
+                (0, 1), modes, (False, True), (False, True), (0, .45), (65,) if alignment else (65, 180)):
             reference = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                      ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
             size = len(reference)
+            if alignment:
+                for j in range(count):
+                    reference[1+3*j][1] = -4 if j < 2 else 4
             if variant:
                 for j in range(count):
                     reference[3+j*3][4:8] = (0, 0, .6, .8)
@@ -133,11 +165,15 @@ def solves(native, batch=False):
             put(CHARACTER+0x70, "Q", caster)
             put(CHARACTER+0x140, "Q", data)
             put(data+48, "4f", 0, 0, 1, 0)
+            put(data+64, "8f", 0, 1, 0, 0, 1, 0, 0, 0)
             put(data+0x88, "Q", info)
             put(driver+0x10, "Qii", driver+0x80, 0, count)
             offset = 1.125 if variant else 0
             put(info+0x10, "Qii4fI", legs, count, count, 16, 12, 0, offset, 34)
             put(info+0x40, "BB", lock, not lock)
+            if alignment:
+                put(info+0x34, "3f", forward, sideways, width or 0)
+                put(info+0x42, "B", width is not None)
             for j in range(count):
                 put(legs+96*j+16, "8f7f3h", 1, 0, 0, 0, 0, 1, -4, 0, 10, 16, 60, -10,
                     179, 0, limit, 1+j*3, 2+j*3, 3+j*3)
@@ -147,6 +183,8 @@ def solves(native, batch=False):
             if variant:
                 gains = [1, .6, .2, 1, .4, .45, feedback, .25, 0, .55, 0, .25]
                 fractions = (1, 1, None, 1, 0, 1, 1.2, 1.2, .6, .6, 1, 0, .2, .2, .6, 1)
+            if alignment:
+                gains[8] = .4
             for i, fraction in enumerate(fractions):
                 world = [i*.5, -1, .25, *IDENTITY[3:]]
                 local = [b.copy() for b in reference]
@@ -172,6 +210,10 @@ def solves(native, batch=False):
                 put(p+208+length, "12f", *gains)
                 hits[:] = [None if (i+j) % 4 == 2 else (.25+(j%2)*.4, (0, .6, .8)) for j in range(count)]
                 hits[:] = [h for hit in hits for h in (hit, None)]
+                probes = width and fraction and read(driver+0x49, "B")[0]
+                if probes:
+                    slots[:] = [(4, -2, 3) if i & 4 else None, (-1, 1, .5) if i & 8 else None]
+                    hits[:0] = [None if i & 1 else (.24, (0, 0, 1)), None if i & 2 else (.68, (0, 0, 1))]
                 calls.clear()
                 dt = (1/60, 1/30, .04, .0167)[i//4]
                 native.call(0xad4280, driver, xmm1=dt)
@@ -184,4 +226,10 @@ def solves(native, batch=False):
                                  calls=calls.copy(), error=read(driver+0x40, "f")[0],
                                  legs=[read(driver+0x80+48*j+40, "fBB") for j in range(count)],
                                  pose=[read(p+208+48*j, "12f") for j in range(size+2)]))
-            yield dict(count=count, lock=lock, limit=limit, offset=offset, reference=reference, gains=gains, rows=rows)
+                if alignment:
+                    if probes:
+                        rows[-1]["scratch"] = slots.copy()
+                    rows[-1]["points"] = [read(driver+0x80+48*j, "4f") for j in range(count)]
+                    rows[-1]["normals"] = [read(driver+0x90+48*j, "3f") for j in range(count)]
+            extra = dict(width=width, forward=forward, sideways=sideways) if alignment else {}
+            yield dict(count=count, lock=lock, limit=limit, offset=offset, reference=reference, gains=gains, rows=rows, **extra)
