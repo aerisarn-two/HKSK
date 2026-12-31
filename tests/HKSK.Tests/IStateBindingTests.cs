@@ -111,8 +111,8 @@ public sealed class IStateBindingTests
     /// <remarks>
     /// <c>BSiStateTaggingGenerator</c> is what puts a subtree under a key, and
     /// there are 249 of them across 8 projects. Not one binds <c>iState</c>:
-    /// <c>m_iStateToSetAs</c> is a plain serialised integer and the node writes the
-    /// variable by its nature. So looking for bindings is exactly the wrong way to
+    /// <c>m_iStateToSetAs</c> is a plain serialised integer. Skyrim rewrites a
+    /// direct state tag into a listener at C44D70. Looking for bindings cannot
     /// find the discrimination -- the structure carries it, not the wiring.
     /// </remarks>
     [CorpusFact]

@@ -46,6 +46,7 @@ class Native:
             (0x19e37f0, "hkbStateMachine", 0xaf3710, 0xaf3740),
             (0x19c09f0, "hkbBehaviorGraph", 0xacc560, 0xacc590),
             (0x19ddfc0, "hkbBehaviorReferenceGenerator", 0xae7230, 0xae7260),
+            (0x1a03b98, "BSiStateTaggingGenerator", 0xbb5770, 0xbb5830),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -171,7 +172,13 @@ class Native:
                 pe.qword(base + 0x19e3418 + 0xd8) != base + 0xae9230 or
                 pe.qword(base + 0x1a08ea0 + 40) != base + 0xbe1c00):
             raise ValueError("Clip update/collection slots")
-        for site, dest in ((0xb01e17, 0xb21d20), (0xb22765, 0xb236f0), (0xb22b54, 0xb23790),
+        if (pe.qword(base+0x1a12bc8+24), pe.qword(base+0x1a12bc8+40)) != (base+0xc44d00, base+0xc44d30):
+            raise ValueError("iState listener")
+        for site, dest in ((0xce09d2, 0x15a97f2), (0xce0bf1, 0x15a97f2),
+                           (0xc44e14, 0xbafcf0), (0xc44eb3, 0xaf3bd0), (0xc44eca, 0xaf3b90),
+                           (0xc44d23, 0xbca490), (0xc44d53, 0xbca620), (0xbca5f5, 0xbd69e0),
+                           (0xbca77e, 0xbd69e0), (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120),
+                           (0xb01e17, 0xb21d20), (0xb22765, 0xb236f0), (0xb22b54, 0xb23790),
                            (0xae8355, 0xaea1b0), (0xae83aa, 0xaea3c0), (0xaea235, 0xaea5c0),
                            (0xae841b, 0xae9b60), (0xae8485, 0xae9d30), (0xae9bcd, 0xae9f10),
                            (0xc5139b, 0xaa46d0), (0xaa46f3, 0x15a98ee), (0xaa4705, 0x15a98e8),
@@ -335,6 +342,8 @@ class Native:
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),
+                       (0xbb5000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
+                       (0xbd6000, 0xbd7000), (0xbdf000, 0xbe0000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
@@ -407,6 +416,11 @@ class Native:
         u.mem_write(TLS + 8, struct.pack("<Q", TLS + 0x3000))
         u.mem_write(base + 0x17c8a38, struct.pack("<Q", RETURN + 80))
         u.mem_write(RETURN + 80, bytes.fromhex("57 56 4889cf 4889c8 4889d6 4c89c1 f3a4 5e 5f c3"))
+        # Win64 memmove: CE0AB0 shifts overlapping records right; CE0980
+        # shifts them left. Restore DF before returning to the caller.
+        u.mem_write(base + 0x17c8a30, struct.pack("<Q", RETURN + 144))
+        u.mem_write(RETURN + 144, bytes.fromhex(
+            "57 56 4889cf 4889c8 4889d6 4c89c1 4839f7 760b 488d7c0fff 488d740eff fd f3a4 fc 5e 5f c3"))
         # 57152: compare the two palette-index arrays. AEDC51 only
         # consumes equality, not the sign of the CRT memcmp result.
         u.mem_write(base + 0x17c8a18, struct.pack("<Q", RETURN + 112))
@@ -593,6 +607,8 @@ def collect(native, args, output):
     result["machines"] = list(machines(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
+    import native_tags
+    result["stateTags"] = list(native_tags.vectors(native))
     import native_annotations
     result["annotations"] = list(native_annotations.vectors(native))
     for duration in (.5, 1.7):

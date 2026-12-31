@@ -554,6 +554,18 @@ row 51 and back on row 63. The slot changes on rows 57 and 71 preserve
 the current clock. Only the two actual machine entries consume RNG words,
 yielding 1015568748 and 1586005467 respectively.
 
+For a direct `BSiStateTaggingGenerator` on a machine state, Skyrim installs
+a listener and replaces the generator with its default child (`C44D70`).
+The tag adds no playback clock. The simulator preserves the saved wrapper
+and exposes the live listener order through `VariableSpace.ActiveStateTags`.
+`machine.machineWrites` records actual `iStateToSetAs` writes on state
+entry and exit, even if the child never reactivates. The highest signed
+priority wins. A tie inserts before the first equal binary-search midpoint,
+so the most recent entry need not win. Only a change of winning value,
+first entry or last exit writes the word. Last exit clears it to zero.
+An unrelated write can therefore survive a lower-priority entry or exit.
+This models the direct state rewrite, not arbitrary serialized listeners.
+
 [unequip-to-equip.json](cases/unequip-to-equip.json) exercises the same
 stock project starting in state 12 instead. `Weap_UnequipBlend` reads
 `1HM_Unequip` once, with a private turn on the lower path. Row 4 takes
@@ -1213,6 +1225,7 @@ when `/tmp` is a RAM filesystem.
 | `AF175D`, `58510`, `65198` | [One machine shared through a turn](native_nested.py): 112 schedules, 2,800 steps, 4,464 clocks, 7,352 deliveries, 15,072 output writes, 56 seeks, 1,528 turn angles and 2,800 generated world rotations exact. Checked both parent count and delta source on each turn. |
 | `B03500`, `58510`, `65198` | [Selected machines](native_nested.py): 112 schedules, 3,136 steps, 320 switches, 4,512 clocks, 7,952 deliveries, 12,960 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
 | `B0356D`, `58510`, `65198` | Mixed machine/clip selectors with repeated slots: 112 schedules, 3,136 steps, 4,320 clocks, 5,340 deliveries, 9,616 output writes and 56 forced entries exact. Published translations within 4.77e−7. |
+| `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |
 | `AF10B0`, `B2A21E`, `AE7B20` | Shared dormant descriptors between two state trees: 72 cases, 1,872 exact steps, 360 activations, 252 deactivations, 4,860 clip deltas, 792 effect deltas, 396 seeks and 4,680 playing entries. |
 | `AF14A9`, `AF1732`, `AF175D`, `AD0FA4` | Shared live clips: 216 schedules with cuts, fades, changing rates, three event masks and one or two timer wrappers. 5,400 exact steps, 564 activations, 498 deactivations, 8,943 clip deltas, 2,160 effect deltas, 1,134 timer updates and 8,685 playing entries. |

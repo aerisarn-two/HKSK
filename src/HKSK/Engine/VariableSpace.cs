@@ -23,6 +23,37 @@ public sealed class VariableSpace
     private readonly Dictionary<string, int> _words = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VariableType> _types = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pinned = new(StringComparer.Ordinal);
+    private readonly List<(MachineRuntime Owner, int Value, int Priority)> tags = [];
+
+    /// <summary>Active state listeners in character order, highest priority first.</summary>
+    public IEnumerable<(MachineRuntime Owner, int Value, int Priority)> ActiveStateTags => tags.AsReadOnly();
+
+    // BCA490/BCA620: compare the previous winning *tag*, not the word.
+    // A competing graph write survives changes below the winner.
+    internal int? StateTag(MachineRuntime owner, BSiStateTaggingGenerator tag, bool entering)
+    {
+        int previous = tags.Count == 0 ? 0 : tags[0].Value;
+        var item = (owner, tag.m_iStateToSetAs, tag.m_iPriority);
+        if (entering)
+        {
+            // BCA510 stops at the first equal midpoint (not a stable sort).
+            int low = 0, high = tags.Count - 1;
+            while (low <= high)
+            {
+                int mid = low + (high - low) / 2;
+                int priority = tags[mid].Priority;
+                if (priority == tag.m_iPriority) { low = mid; break; }
+                if (priority < tag.m_iPriority) high = mid - 1;
+                else low = mid + 1;
+            }
+            tags.Insert(low, item);
+        }
+        else if (!tags.Remove(item)) throw new InvalidOperationException("Missing active state tag.");
+        int next = tags.Count == 0 ? 0 : tags[0].Value;
+        if (next == previous && tags.Count != (entering ? 1 : 0)) return null;
+        Set("iState", next);
+        return next;
+    }
 
     /// <summary>Current graph RNG word (graph +78 → +4). Set explicitly
     /// for reproducible random calls; null refuses to guess the engine seed.</summary>

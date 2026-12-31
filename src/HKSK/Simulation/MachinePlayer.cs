@@ -153,7 +153,7 @@ public sealed class MachinePlayer
         // the first saved edge. This replay covers direct child machines.
         foreach (var state in machine.m_states)
         {
-            var child = ActiveGenerators.Unwrap(state.m_generator) switch
+            var child = ActiveGenerators.Unwrap(MachineRuntime.Playback(state)) switch
             {
                 hkbStateMachine direct => direct,
                 hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
@@ -174,7 +174,7 @@ public sealed class MachinePlayer
         }
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites, links: links);
         EnqueueNotifications();
-        var first = Runtime.Current.m_generator ?? throw new NotSupportedException("Missing initial generator.");
+        var first = MachineRuntime.Playback(Runtime.Current) ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
         var generator = BehaviorLinks.Generator(first, links);
         player = generator is hkbStateMachine nested ?
@@ -276,7 +276,7 @@ public sealed class MachinePlayer
 
     private StateClip Clip(hkbStateMachineStateInfo state)
     {
-        if (ActiveGenerators.Unwrap(state.m_generator) is not hkbClipGenerator clip)
+        if (ActiveGenerators.Unwrap(MachineRuntime.Playback(state)) is not hkbClipGenerator clip)
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
         BlenderBindings? inputs = clip.m_mode == 2 || clip.m_variableBindingSet?.m_bindings.Count > 0 ?
             new(clip, links?.Of(clip).Words ?? variables) : null;
@@ -317,7 +317,8 @@ public sealed class MachinePlayer
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         var state = states[edge.m_toStateId];
-        var generator = BehaviorLinks.Generator(state.m_generator, links);
+        var saved = MachineRuntime.Playback(state);
+        var generator = BehaviorLinks.Generator(saved, links);
         if ((player.HasMachines || generator is hkbStateMachine) &&
             (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
             throw new NotSupportedException("Nested machines require immediate state changes.");
@@ -325,7 +326,7 @@ public sealed class MachinePlayer
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId, Activate(state.m_generator));
+            player.Transition(CreateNested(nested, entry), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -338,14 +339,14 @@ public sealed class MachinePlayer
                 ReferenceEquals(tree.SavedRoot, group))
             {
                 var previous = player.DestinationModifiers;
-                player.DestinationModifiers = Activate(state.m_generator);
+                player.DestinationModifiers = Activate(saved);
                 tree.RefreshSync();
                 if (previous != player.DestinationModifiers) previous?.Run(ModifierPass.Deactivate);
                 return;
             }
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(state.m_generator));
+            player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -353,12 +354,12 @@ public sealed class MachinePlayer
         bool same = player.Destination == target;
         if (same && inputs != null && fade != null)
             throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
-        if (same && (state.m_generator is hkbModifierGenerator || player.DestinationModifiers != null))
+        if (same && (saved is hkbModifierGenerator || player.DestinationModifiers != null))
             throw new NotSupportedException("Cannot share a live wrapped clip.");
         if ((!same || player.ActiveTransitions > 0) && player.IsActive(target))
             throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
         // AF133C publishes new outputs before B2A240 clears retiring branches.
-        var modifiers = Activate(state.m_generator);
+        var modifiers = Activate(saved);
         // B1BB97 copies the child's sync record. Blend re-entry resets the
         // control after that child computed its sync time. Explicit reset
         // instead reactivates the child during enumeration (B1B81D).

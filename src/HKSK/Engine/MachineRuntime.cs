@@ -76,6 +76,10 @@ public sealed class MachineRuntime
     internal void RestoreChange() => changed = true;
 
     public State Current { get; private set; }
+    // C44D70 installs a state listener and replaces the direct tag with
+    // its default generator. Keep the saved object intact for other replays.
+    internal static hkbGenerator? Playback(State state) => state.m_generator is BSiStateTaggingGenerator tag
+        ? tag.m_pDefaultGenerator : state.m_generator;
     public int PreviousId { get; private set; }
     public float TimeInState { get; private set; }
     public int PendingCount => pending.Count;
@@ -126,9 +130,13 @@ public sealed class MachineRuntime
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         foreach (var state in states.Values)
         {
-            if (state.m_generator == null || state.m_listeners.Count > 0 ||
+            if (Playback(state) == null || state.m_listeners.Count > 0 ||
                 state.m_variableBindingSet?.m_bindings.Count > 0)
                 throw new NotSupportedException($"Missing generator, listener or bound state: {state.m_name}");
+            if (state.m_generator is BSiStateTaggingGenerator tag &&
+                (tag.m_variableBindingSet?.m_bindings.Count > 0 || !variables.Space.Has("iState") ||
+                 variables.Space.TypeOf("iState") != VariableType.VARIABLE_TYPE_INT32))
+                throw new NotSupportedException($"Expected an unbound tag and integer iState: {state.m_name}");
             if ((state.m_enterNotifyEvents?.m_events ?? []).Concat(state.m_exitNotifyEvents?.m_events ?? [])
                 .Any(e => e.m_payload != null) || machine.m_eventToSendWhenStateOrTransitionChanges.m_payload != null)
                 throw new NotSupportedException("State notification payloads require a graph event queue.");
@@ -204,7 +212,7 @@ public sealed class MachineRuntime
                     (array != machine.m_wildcardTransitions || !allowNested && !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(states[edge.m_toStateId].m_generator, links)) == null) ||
+                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(Playback(states[edge.m_toStateId]), links)) == null) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
@@ -243,6 +251,14 @@ public sealed class MachineRuntime
         if (machine.m_syncVariableIndex >= 0) variables.Set(machine.m_syncVariableIndex, id);
     }
 
+    private void Tag(bool entering)
+    {
+        if (Current.m_generator is BSiStateTaggingGenerator tag &&
+            variables.Space.StateTag(this, tag, entering) is int value)
+            writes?.Add(new(machine.m_name, entering ? ModifierPass.Activate : ModifierPass.Deactivate,
+                "iStateToSetAs", "iState", value));
+    }
+
     // AF9570 clears the low bit of +102. The child may keep updating and
     // entering states during the fade, but cannot exit the same state twice.
     internal void Exit(Queue<int> output, bool cascade = false)
@@ -253,6 +269,7 @@ public sealed class MachineRuntime
         var events = new GraphEvents(output, notifications.Scope);
         foreach (var e in Current.m_exitNotifyEvents?.m_events ?? [])
             if (e.m_id != -1) events.Enqueue(e.m_id);
+        Tag(false);
         entered = false;
         if (cascade) Nested?.Exit(output, cascade: true);
     }
@@ -267,6 +284,7 @@ public sealed class MachineRuntime
         foreach (var c in wild) c.Reset();
         foreach (var e in target.m_enterNotifyEvents?.m_events ?? [])
             if (e.m_id != -1) notifications.Enqueue(e.m_id);
+        Tag(true);
         entered = true;
     }
 
@@ -445,7 +463,7 @@ public sealed class MachineRuntime
             float remaining = p.Fade.Remaining(p.Age) - effectStep;
             p.Fade.Live?.Copy();
             p.Age += effectStep;
-            bool shared = i == 0 && ReferenceEquals(states[p.Source].m_generator, states[target].m_generator);
+            bool shared = i == 0 && ReferenceEquals(Playback(states[p.Source]), Playback(states[target]));
             effects[i] = new(target, shared || remaining <= 0);
         }
         Retire(MotionPlayer.RetiredPrefix(effects));

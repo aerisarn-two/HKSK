@@ -70,9 +70,10 @@ internal sealed class NestedMachine
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
         Drain(false);
-        var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);
+        var saved = MachineRuntime.Playback(Runtime.Current);
+        var generator = BehaviorLinks.Generator(saved, links);
         bool shared = sibling != null && ReferenceEquals(generator, sibling.Saved);
-        if (shared && Runtime.Current.m_generator is not hkbModifierGenerator
+        if (shared && saved is not hkbModifierGenerator
                 { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
             throw new NotSupportedException($"Expected a turn wrapper around shared machine {generator!.m_name}.");
         Player = shared ? new(sibling!, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
@@ -83,7 +84,7 @@ internal sealed class NestedMachine
             : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
-        Player.DestinationModifiers = activate(Runtime.Current.m_generator, Player);
+        Player.DestinationModifiers = activate(saved, Player);
         Runtime.Nested = Player.DestinationMachine?.Runtime;
     }
 
@@ -118,7 +119,8 @@ internal sealed class NestedMachine
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
-        var generator = BehaviorLinks.Generator(Runtime.Current.m_generator, links);
+        var saved = MachineRuntime.Playback(Runtime.Current);
+        var generator = BehaviorLinks.Generator(saved, links);
         int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
             pending.m_toNestedStateId : null;
         if (generator is hkbStateMachine nested)
@@ -126,21 +128,21 @@ internal sealed class NestedMachine
             var child = create(nested, entry);
             if (child.Player.ActiveLeaves.Any(root.IsActive))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
-            Player.Transition(child, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));
+            Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));
         }
         else if (generator is hkbBlenderGenerator or hkbManualSelectorGenerator)
         {
             var group = tree(generator, create, entry, Player);
             if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");
-            Player.Transition(group, fade, pending.m_toStateId, activate(Runtime.Current.m_generator, Player));
+            Player.Transition(group, fade, pending.m_toStateId, activate(saved, Player));
         }
         else
         {
             var (target, inputs) = clip(Runtime.Current);
             if (root.IsActive(target))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
-            Player.Transition(target, fade, activate(Runtime.Current.m_generator, Player), pending.m_toStateId, inputs: inputs);
+            Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
         }
     }
 

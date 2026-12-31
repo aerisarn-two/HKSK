@@ -1839,6 +1839,58 @@ internal static class NativeComparison
         }
     }
 
+    private static void StateTags(JsonElement cases, Func<hkbClipGenerator, MotionClip> resolve,
+        Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            var words = Variables.Of(new hkbBehaviorGraph
+            {
+                m_data = new() { m_stringData = new() { m_variableNames = ["iState"] } }
+            });
+            words.Set(0, -7);
+            var players = test.GetProperty("tags").EnumerateArray().Select((tag, i) =>
+            {
+                var clip = new hkbClipGenerator { m_name = $"leaf{i}" };
+                hkbStateMachineStateInfo State(int id, hkbGenerator node) => new()
+                {
+                    m_stateId = id, m_enable = true, m_generator = node,
+                    m_transitions = new() { m_transitions = [new() { m_eventId = 1, m_toStateId = 1-id }] }
+                };
+                return new MachinePlayer(new()
+                {
+                    m_name = $"owner{i}", m_syncVariableIndex = -1, m_maxSimultaneousTransitions = 1,
+                    m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+                    m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                    m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                    m_states = [State(0, clip), State(1, new BSiStateTaggingGenerator
+                    {
+                        m_iStateToSetAs = tag[0].GetInt32(), m_iPriority = tag[1].GetInt32(), m_pDefaultGenerator = clip
+                    })]
+                }, words, resolve, int.Parse);
+            }).ToArray();
+            int index = 0;
+            foreach (int action in test.GetProperty("order").Deserialize<int[]>()!)
+            {
+                if (index == 10) words.Set(0, -17);
+                var row = test.GetProperty("rows")[index++];
+                var player = players[Math.Abs(action)-1];
+                var frame = player.Step(.125f, [1]);
+                var active = words.Space.ActiveStateTags.Select(t =>
+                    (Array.FindIndex(players, p => p.Runtime == t.Owner), t.Value, t.Priority));
+                if (player.Runtime.Current.m_stateId != (action > 0 ? 1 : 0) ||
+                    frame.Activated.Length != 0 || frame.Deactivated.Length != 0 ||
+                    !active.SequenceEqual(row[2].EnumerateArray().Select(t =>
+                        (t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()))) ||
+                    !frame.MachineWrites.Select(w => w.Value).SequenceEqual(row[1].Deserialize<int[]>()!))
+                    throw new InvalidDataException($"State listener step {index}: {test}");
+                check("63560/63561 iState", words.Space.Word("iState"), row[0].GetInt32(), 0);
+                foreach (var write in frame.MachineWrites)
+                    check("65248 listener write", write.Value, row[1][0].GetInt32(), 0);
+            }
+        }
+    }
+
     private static void Machines(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -3304,6 +3356,7 @@ internal static class NativeComparison
             Duration = (float)duration, TrackCount = 1, FrameCount = 2,
             FrameDuration = (float)duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
         }, points: points);
+        StateTags(data.GetProperty("stateTags"), c => Clip(c.m_name, 1, []), Check);
         foreach (var row in data.GetProperty("curves").EnumerateArray())
         {
             var fade = new Fade(1, Curve: (BlendCurve)row[0].GetInt32());
@@ -4153,7 +4206,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 430 : 408) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 432 : 410) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
