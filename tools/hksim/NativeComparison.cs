@@ -2312,6 +2312,32 @@ internal static class NativeComparison
                 for (int j = 0; j < modifiers[i].Legs.Length; j++)
                     Check("60056 legs", modifiers[i].Legs[j] == Leg(row.GetProperty("legs")[i][j]) ? 1 : 0, 1);
         }
+        foreach (var row in data.GetProperty("footRays").EnumerateArray())
+        {
+            static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+            int calls = 0;
+            FootRayHit? Cast(FootRay ray)
+            {
+                var args = row[7][calls];
+                if (ray.Filter != args[2].Deserialize<uint?>() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                    throw new InvalidDataException($"Foot query {calls}: {row} vs {ray}.");
+                var response = row[6][calls++];
+                return response.ValueKind == JsonValueKind.Null ? null :
+                    new(response[0].GetSingle(), V(response[1]));
+            }
+            var support = FootPlacement.Cast(V(row[0]), V(row[1]), V(row[2]), row[3].GetSingle(),
+                row[4].GetSingle(), row[5].Deserialize<uint?>(), Cast);
+            if (calls != row[7].GetArrayLength() || support.HasValue != (row[8].ValueKind == JsonValueKind.Array))
+                throw new InvalidDataException($"Foot query count or hit mismatch: {row}.");
+            Check("56978 ray count", calls, row[7].GetArrayLength());
+            if (support is { } hit)
+            {
+                if (hit.Position != V(row[8][0]) || hit.Normal != V(row[8][1]))
+                    throw new InvalidDataException($"Foot support: {row} vs {hit}.");
+                Check("56978 ground point", Vector3.Distance(hit.Position, V(row[8][0])), 0);
+                Check("56978 ground normal", Vector3.Distance(hit.Normal, V(row[8][1])), 0);
+            }
+        }
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -2337,7 +2363,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 257 : 247) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 260 : 250) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

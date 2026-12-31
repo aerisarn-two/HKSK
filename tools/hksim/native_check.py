@@ -55,7 +55,8 @@ class Native:
                                      ("hkbGetUpModifier", 0x19e0830, 0xb10090),
                                      ("hkbRigidBodyRagdollControlsModifier", 0x19e1948, 0xb17110),
                                      ("hkbPoweredRagdollControlsModifier", 0x19e17e8, 0xb16e30),
-                                     ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0)):
+                                     ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a8d0),
+                                     ("hkbFootIkModifier", 0x19e0558, 0xb0b670)):
             if base + table not in pe.rtti_vftables(tag) or pe.qword(base + table + 0xb8) != base + function:
                 raise ValueError(tag)
         for table, clone in ((0x19e1648, 0xb16640), (0x19e1948, 0xb17090), (0x19e17e8, 0xb16da0)):
@@ -172,6 +173,7 @@ class Native:
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
+                           (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
                            (0xaf2779, 0xaf88c0), (0xaf8af3, 0xaf7730),
                            (0xaf2612, 0xaf8d30), (0xaf2629, 0xaf7e60), (0xaf27cd, 0xaf7c00),
                            (0xaf2637, 0xaf8b20), (0xaf7351, 0xaf8b20), (0xaf8b53, 0xaf0420),
@@ -267,7 +269,7 @@ class Native:
         self.stack = STACK
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
-        for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000),
+        for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xa9f000),
                        (0xac6000, 0xac7000), (0xac9000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
@@ -483,6 +485,8 @@ if __name__ == "__main__":
         raise RuntimeError("Run without -O: fixture invariants must be checked")
     native = Native(args.exe)
     result = vectors(native)
+    import native_foot
+    result["footRays"] = list(native_foot.vectors(native))
     if args.stock:
         from native_stock import stock
         result["stock"] = stock(native, args.stock)

@@ -27,6 +27,17 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void FootSupportProjectsTheSecondPlaneWithoutClippingItToTheFirstRay()
+    {
+        var up = Vector3.UnitZ;
+        var hit = FootPlacement.Cast(Vector3.Zero, new(4, 0, 0), up, 2, 2, 34,
+            ray => ray.From.X == 0 ? new(.5f, up) : new(.5f, new(.6f, 0, .8f)));
+        Assert.Equal(new FootSupport(new(0, 0, 3), new(.6f, 0, .8f)), hit);
+        Assert.Null(FootPlacement.Cast(Vector3.Zero, Vector3.UnitX, up, 2, 2, null,
+            ray => ray.From.X == 0 ? null : new(.5f, -up)));
+    }
+
+    [Fact]
     public void DenseSamplingNormalizesThroughTheLastInteriorSampleButCopiesTheEndpoint()
     {
         var key = BoneTransform.Identity with { Rotation = new(0, 0, 0, 1.01f) };

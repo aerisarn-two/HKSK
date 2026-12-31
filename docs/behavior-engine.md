@@ -488,6 +488,20 @@ each angle in modifier order and applies it to the child pose before
 transition blending. Repeated snapshots neither advance the filter nor
 accumulate extra rotation. Only complete skeletal poses are supported.
 
+#### Foot support queries
+
+`FootPlacement.Cast` takes two world points, a unit up vector, distances
+above and below each point, an optional collision filter and a scene
+callback. Return `null` for a miss or a segment fraction and world normal.
+Filter zero still selects the filtered callback. The solver skips the
+second ray when each XYZ difference is at most 0.001.
+
+AE 56978 accepts the primary hit directly. For a secondary hit facing
+upwards it intersects the hit's tangent plane with the primary line.
+The smaller fraction wins, with ties going to the primary. The projected
+point can lie outside the original segment. This standalone query does
+not move bones or provide a collision scene.
+
 #### Ragdoll control tracks
 
 `RagdollControls.Generate` runs an ordered list on fresh tracks. In machine

@@ -683,6 +683,7 @@ also require Python `lz4`. No game code is shipped.
 | 65237 `C436B0` → `BE1C00` | Playing entries from blenders, 180 distinct transition stacks of depth 1–3 and 16 shared effects. Peak pose/movement weight error 5.97e−8 over 556 stack entries. |
 | 32585 `540780`, 32584 `540550`, 32703 `5487FD`–`548C92` | Cache remap, key packing and the animation-driven agent's sampling loop. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
+| `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 
 Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,
 726 composed clock readings (peak cyclic error 1.48 μs), 896 completion
