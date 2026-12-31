@@ -100,11 +100,13 @@ public sealed class ClipClock
             float time = Predict(current ? 0 : echoes[i].Offset, out int wraps);
             if (!clip.Loop && clip.PingPong == PingPongMode.Off && wraps != 0) time = clip.AssetDuration;
             clip.Sample(time, sample, 1, resolved: true);
-            for (int j = 0; j < pose.Length; j++) sums[j].Add(sample[j], w);
+            for (int j = 0; j < pose.Length; j++)
+                if (clip.Valid == null || clip.Valid[j]) sums[j].Add(sample[j], w);
             total += w;
         }
         for (int j = 0; j < pose.Length; j++)
         {
+            if (clip.Valid != null && !clip.Valid[j]) continue;
             var value = sums[j].Finish(BoneTransform.Identity, 0);
             pose[j] = weight == 1 ? value : MotionClip.Blend(pose[j], value, weight);
         }

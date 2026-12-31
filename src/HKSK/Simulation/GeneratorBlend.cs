@@ -135,6 +135,15 @@ public static class GeneratorBlend
             return c.Pose with { Valid = valid, World = c.WorldWeight == 0 ? origin : c.Pose.World,
                 Extracted = c.WorldWeight == 0 ? BoneTransform.Identity : c.Pose.Extracted };
         }
+        bool[]? present = null;
+        if (active.Any(c => !c.Pose.Additive && c.Pose.Valid?.Contains(false) == true))
+        {
+            if (subtractLast || active.Any(c => c.Pose.Additive))
+                throw new NotSupportedException("Sparse normal bases require normal blender children.");
+            // B23DC6 sets validity independently of the per-bone mask.
+            // Only the single-child copy path above intersects with the mask.
+            present = new bool[n];
+        }
         var sums = new Sum[n];
         Sum worldSum = default, motion = default;
         bool additive = active.All(c => c.Pose.Additive);
@@ -145,7 +154,11 @@ public static class GeneratorBlend
             worldSum.Add(c.Pose.World, w);
             motion.Add(c.Pose.Extracted, w);
             for (int i = 0; i < n; i++)
-                if (c.Pose.Has(i)) sums[i].Add(c.Pose.Local[i], c.Weight * Mask(c, i));
+            {
+                if (!c.Pose.Has(i)) continue;
+                if (present != null) present[i] = true;
+                sums[i].Add(c.Pose.Local[i], c.Weight * Mask(c, i));
+            }
         }
         var local = new BoneTransform[n];
         for (int i = 0; i < n; i++)
@@ -165,7 +178,26 @@ public static class GeneratorBlend
         }
         return new(subtractLast || additive ? BoneTransform.Identity : worldSum.Finish(origin, threshold),
             subtractLast ? BoneTransform.Identity : motion.Finish(BoneTransform.Identity, threshold),
-            local, subtractLast || additive);
+            local, subtractLast || additive, present);
+    }
+
+    // AECF00: unlike a blender, an effect copies single-sided bones even at
+    // zero weight. Keep the union for the next effect, including across holes.
+    // Both the accumulator and its optional validity array belong to the caller.
+    internal static bool[]? TransitionLocals(BoneTransform[] local, bool[]? valid,
+        BoneTransform[] destination, bool[]? other, float weight)
+    {
+        for (int i = 0; i < local.Length; i++)
+        {
+            if (other != null && !other[i]) continue;
+            if (valid != null && !valid[i])
+            {
+                local[i] = destination[i];
+                valid[i] = true;
+            }
+            else local[i] = MotionClip.Blend(local[i], destination[i], weight);
+        }
+        return other == null || valid == null || !valid.Contains(false) ? null : valid;
     }
 
     // 59952 receives destination first, source second. Flags 1/4 override track 0 only.
@@ -174,15 +206,15 @@ public static class GeneratorBlend
     {
         if (sameGenerator) return to;
         if (from.Additive || to.Additive || from.Local.Length != to.Local.Length ||
-            from.Valid?.Contains(false) == true || to.Valid?.Contains(false) == true)
-            throw new NotSupportedException("Transition requires two complete normal poses.");
+            from.Valid is { } a && a.Length != from.Local.Length || to.Valid is { } b && b.Length != to.Local.Length)
+            throw new NotSupportedException("Transition requires two normal poses on one rig.");
         float t = fade.PoseWeight(age, remaining, offset);
-        var local = new BoneTransform[from.Local.Length];
-        for (int i = 0; i < local.Length; i++) local[i] = MotionClip.Blend(from.Local[i], to.Local[i], t);
+        var local = from.Local.ToArray();
+        var valid = TransitionLocals(local, from.Valid?.ToArray(), to.Local, to.Valid, t);
         return new(fade.Root switch
         {
             RootSource.From => from.World, RootSource.To => to.World,
             _ => MotionClip.Blend(from.World, to.World, t)
-        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local);
+        }, MotionClip.Blend(from.Extracted, to.Extracted, t), local, Valid: valid);
     }
 }

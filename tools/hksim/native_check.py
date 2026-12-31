@@ -289,6 +289,7 @@ class Native:
                            (0xb0212a, 0xb26820), (0xb1be6b, 0xb26de0),
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d02, 0xaa5f70), (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
+                           (0xaed0bb, 0xaeee10), (0xaed1aa, 0xaecca0), (0xb22b54, 0xb23790), (0xb22d9b, 0xaecca0),
                            (0xaeda29, 0xaeba90), (0xaeda40, 0xaeba90), (0xaeda4e, 0xaec530),
                            (0xb22d26, 0xaeba90), (0xb232cc, 0xaa8520), (0xb233cf, 0xaec530), (0xb233db, 0xaeca40),
                            (0xaebc18, 0xaedb80), (0xaebc4b, 0xaee3b0), (0xb1c136, 0xb1c3d0),
@@ -607,6 +608,8 @@ if __name__ == "__main__":
     result["reentries"].extend(native_ping_pong.reentries(native))
     import native_mirror
     result["clocks"].extend(native_mirror.clocks(native))
+    import native_sparse
+    result["sparsePoses"] = list(native_sparse.vectors(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

@@ -1,5 +1,7 @@
 using System.Numerics;
+using HKFBX.Hkx;
 using HKSK.Engine;
+using HKSK.Havok;
 using HKSK.Simulation;
 using HKFBX.Model;
 using HKX2;
@@ -1921,6 +1923,63 @@ public sealed class MachineRuntimeTests
         Assert.Equal(["left"], last.Deactivated);
         Assert.Equal("stop", Assert.Single(last.Pose.Clocks).Clip);
         Assert.Equal(0, last.Pose.Local[0].Translation.X);
+    }
+
+    [Fact]
+    public void MaskedBranchDoesNotFadeAnUnauthoredBoneTowardReference()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity),
+            new Bone("arm", 0, BoneTransform.Identity)] };
+        var machine = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
+        machine.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_name = "masked", m_indexOfSyncMasterChild = -1,
+            m_children = [new() { m_generator = new hkbClipGenerator { m_name = "root only" },
+                m_weight = 1, m_worldFromModelWeight = 1, m_boneWeights = new() { m_boneWeights = [1, 0] } },
+                new() { m_generator = new hkbClipGenerator { m_name = "inactive" }, m_weight = 0 }]
+        };
+        machine.m_states[1].m_generator!.m_name = "full";
+        var player = new MachinePlayer(machine, Variables.Empty, g =>
+        {
+            var value = BoneTransform.Identity with { Translation = new(g.m_name == "full" ? 8 : 2, 0, 0) };
+            return new(g.m_name, rig, new() { Duration = 1, TrackCount = 2, FrameCount = 2,
+                FrameDuration = 1, Transforms = [value, value, value, value] });
+        }, int.Parse);
+        Assert.Equal(0, player.Snapshot().Local[1].Translation.X);
+        var first = player.Step(.25f, [1]);
+        Assert.Equal(5, first.Pose.Local[0].Translation.X);
+        Assert.Equal(8, first.Pose.Local[1].Translation.X);
+        Assert.Equal(first.Pose.Local, player.Snapshot().Local);
+    }
+
+    [CorpusFact]
+    public void SparseClipSurvivesNestedMachineUntilTheOuterEffectChoosesItsBones()
+    {
+        var rig = HkxAnimationFile.ReadSkeleton(Corpus.Path_("actors", "dlc02", "riekling", "character assets", "skeleton.hkx"));
+        MotionClip Load(string name)
+        {
+            var path = Corpus.Path_("actors", "dlc02", "riekling", "animations", name+".hkx");
+            UncompressedAnimation.Read(path, out _, out _, out var binding);
+            return MotionClip.FromSpline(name, rig, binding!, loop: false);
+        }
+        var lip = Load("lip_dst");
+        var body = Load("mt_bleedout_end");
+        var child = Machine();
+        child.m_name = "mouth";
+        child.m_states[0].m_generator!.m_name = lip.Name;
+        var parent = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .5f } });
+        parent.m_states[0].m_generator = child;
+        parent.m_states[1].m_generator!.m_name = body.Name;
+        var player = new MachinePlayer(parent, Variables.Empty, g => g.m_name == lip.Name ? lip : body, int.Parse);
+        var start = player.Snapshot();
+        var frame = player.Step(.125f, [1]).Pose;
+        var full = new MotionPlayer(body, nativeClocks: true).Step(.125f).Publish(rig);
+        Assert.NotEqual(start.Local[1], full.Local[1]);
+        for (int i = 0; i < rig.Count; i++)
+            if (i != 75) Assert.Equal(full.Local[i], frame.Local[i]);
+        Assert.NotEqual(full.Local[75], frame.Local[75]);
     }
 
     [Fact]

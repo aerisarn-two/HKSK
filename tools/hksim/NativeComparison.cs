@@ -1591,6 +1591,53 @@ internal static class NativeComparison
             new Bone(source.m_bones[i].m_name, source.m_parentIndices[i], new BoneTransform(
                 new(t.M11, t.M12, t.M13), new(t.M21, t.M22, t.M23, t.M24), new(t.M31, t.M32, t.M33)))).ToArray() };
 
+    private static BoneTransform Local(byte[] raw, int i)
+    {
+        float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
+        return new(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
+    }
+
+    private static int SparseClips(JsonElement data)
+    {
+        var files = data[1].EnumerateArray().Select(raw =>
+            HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(raw.GetBytesFromBase64()))).ToArray();
+        var rig = AnimationRig(files[0].All<hkaSkeleton>().Single(s => s.m_bones.Count == 86));
+        var clips = files.Skip(1).Select((file, i) => MotionClip.FromSpline("clip"+i, rig,
+            file.All<hkaAnimationBinding>().Single(), loop: false)).ToArray();
+        int count = 0;
+        foreach (var run in data[2].EnumerateArray())
+        {
+            var sequence = run[1].EnumerateArray().Select(i => clips[i.GetInt32()]).ToArray();
+            var player = new MotionPlayer(sequence[0], nativeClocks: true);
+            var blender = run[0].GetString() == "blender" ?
+                new BlenderPlayer([new(sequence[0], .25f), new(sequence[1], .75f)]) : null;
+            if (blender == null) player.Transition(sequence[1], new(.5));
+            int step = 0;
+            foreach (var sample in run[2].EnumerateArray())
+            {
+                if (step > 0)
+                {
+                    if (blender != null) blender.Step(1f/32);
+                    else player.Step(1f/32);
+                }
+                if (step == 4 && blender == null) player.Transition(sequence[2], new(.5));
+                var frame = blender?.Current.Pose ?? player.Snapshot();
+                var published = frame.Publish(rig);
+                var mask = UInt128.Parse(sample[0].GetString()![2..], System.Globalization.NumberStyles.HexNumber);
+                var raw = sample[1].GetBytesFromBase64();
+                for (int i = 0; i < rig.Count; i++)
+                {
+                    if (frame.Has(i) != ((mask >> i & 1) != 0) || published.Local[i] != Local(raw, i))
+                        throw new InvalidDataException($"{run[0]} {run[1]} step {step}, bone {i}: " +
+                            $"{published.Local[i]} vs {Local(raw, i)}");
+                    count++;
+                }
+                step++;
+            }
+        }
+        return count;
+    }
+
     private static int FilledClip(JsonElement data)
     {
         HavokFile File(int index) => HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(data[index].GetBytesFromBase64()));
@@ -1610,8 +1657,7 @@ internal static class NativeComparison
             if (raw.Length != rig.Count*48) throw new InvalidDataException("Invalid filled pose.");
             for (int i = 0; i < rig.Count; i++)
             {
-                float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
-                var want = new BoneTransform(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
+                var want = Local(raw, i);
                 if ((!publish && !pose.Has(i)) || local[i] != want)
                     throw new InvalidDataException($"{clip.Name}@{row[0]} bone {i}: {local[i]} vs {want}");
                 count++;
@@ -1821,8 +1867,7 @@ internal static class NativeComparison
                     if (pose.Additive != (row[3].GetInt32() != 0) || pose.Has(i) != ((mask >> i & 1) != 0))
                         throw new InvalidDataException($"Mirrored track validity on {clip.Name} bone {i}");
                     if (!pose.Has(i)) continue;
-                    float F(int j) => BitConverter.ToSingle(raw, 48*i + 4*j);
-                    var want = new BoneTransform(new(F(0), F(1), F(2)), new(F(4), F(5), F(6), F(7)), new(F(8), F(9), F(10)));
+                    var want = Local(raw, i);
                     if (pose.Local[i] != want)
                         throw new InvalidDataException($"{clip.Name}@{sample[0]} bone {i}: {pose.Local[i]} vs {want}");
                     count++;
@@ -1836,11 +1881,16 @@ internal static class NativeComparison
     {
         int files = 0, samples = 0, transforms = 0, scalars = 0, nonfinite = 0, affected = 0;
         int wolf = 0, rejected = 0, filled = 0, published = 0;
-        int mirrors = 0, bindings = 0, reflected = 0;
+        int mirrors = 0, bindings = 0, reflected = 0, sparse = 0;
         while (Console.ReadLine() is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             var row = doc.RootElement;
+            if (row[0].GetString() == "sparse")
+            {
+                sparse += SparseClips(row);
+                continue;
+            }
             if (row[0].GetString() == "mirror")
             {
                 var result = MirroredClips(row);
@@ -1921,7 +1971,8 @@ internal static class NativeComparison
         Console.WriteLine($"59257 flag 8: {filled} exact local transforms.");
         Console.WriteLine($"ACDD80 dragon: {published} exact published local transforms.");
         Console.WriteLine($"59257 flag 4: {mirrors} rigs, {bindings} bindings, {reflected} exact local transforms.");
-        return (mirrors, bindings, reflected) == (50, 240, 56425) &&
+        Console.WriteLine($"ACDD80 sparse Riekling: {sparse} exact validity and published local transforms.");
+        return (mirrors, bindings, reflected, sparse) == (50, 240, 56425, 6708) &&
             (files, samples, transforms, scalars, nonfinite, affected, rejected, wolf, filled, published) ==
             (6126, 19894, 1550171, 34787, 1866, 59, 296, 1, 4266, 13 * 9 * 84) ? 0 : 1;
     }
@@ -2664,10 +2715,11 @@ internal static class NativeComparison
                 Check("59955 done", player.ActiveTransitions == 0 ? 1 : 0, i == steps ? 1 : 0);
             }
         }
-        static GeneratorPose Pose(JsonElement values, bool additive = false)
+        static GeneratorPose Pose(JsonElement values, bool additive = false, ulong? mask = null)
         {
             var t = values.EnumerateArray().Select(Read).ToArray();
-            return new(t[0], t[1], t[2..], additive);
+            return new(t[0], t[1], t[2..], additive, mask is ulong m ?
+                Enumerable.Range(0, t.Length-2).Select(i => (m >> i & 1) != 0).ToArray() : null);
         }
         void Compare(string path, GeneratorPose pose, JsonElement result)
         {
@@ -3231,6 +3283,34 @@ internal static class NativeComparison
                 row.GetProperty("subtract").GetBoolean());
             Compare("59528 " + row.GetProperty("types").GetString(), pose, row.GetProperty("result"));
         }
+        foreach (var row in data.GetProperty("sparsePoses").EnumerateArray())
+        {
+            if (row.TryGetProperty("children", out var inputs))
+            {
+                var children = inputs.EnumerateArray().Select(c => new BlendChild(
+                    Pose(c.GetProperty("tracks"), mask: c.GetProperty("valid").GetUInt64()),
+                    c.GetProperty("weight").GetSingle(), Mask: c.GetProperty("mask").Deserialize<float[]>())).ToArray();
+                var reference = row.GetProperty("reference").EnumerateArray().Select(Read).ToArray();
+                var blended = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle());
+                Compare("59528 sparse", blended, row.GetProperty("result"));
+                continue;
+            }
+            var source = Pose(row.GetProperty("source"), mask: row.GetProperty("valid").GetUInt64());
+            foreach (var layer in row.GetProperty("layers").EnumerateArray())
+            {
+                var fade = Fade.FromEffect(new hkbBlendingTransitionEffect {
+                    m_blendCurve = layer.GetProperty("curve").GetSByte(), m_flags = layer.GetProperty("flags").GetUInt16()
+                });
+                var dest = Pose(layer.GetProperty("dest"), mask: layer.GetProperty("valid").GetUInt64());
+                source = GeneratorBlend.Transition(source, dest, fade,
+                    layer.GetProperty("age").GetSingle(), layer.GetProperty("remaining").GetSingle());
+                var result = layer.GetProperty("result");
+                Compare("59952 sparse", source, result);
+                for (int i = 0; i < source.Local.Length; i++)
+                    if (source.Has(i) && source.Local[i] != Read(result.GetProperty("tracks")[i+2]))
+                        throw new InvalidDataException($"Sparse effect bone {i}: {source.Local[i]} vs {result.GetProperty("tracks")[i+2]}");
+            }
+        }
         foreach (var chain in data.GetProperty("transitions").EnumerateArray())
         {
             var pose = Pose(chain.GetProperty("source"));
@@ -3323,7 +3403,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 351 : 329) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 357 : 335) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

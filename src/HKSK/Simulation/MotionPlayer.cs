@@ -92,6 +92,10 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     /// <summary>Generator tracks for a step with an identity input world. Null for analytical clocks.</summary>
     public BoneTransform? WorldFromIdentity { get; init; }
     public BoneTransform? Extracted { get; init; }
+    // Missing locals have reference values for inspection, but cannot
+    // contribute to another generator until publication.
+    internal bool[]? Valid { get; init; }
+    public bool Has(int bone) => Valid == null || Valid[bone];
 
     /// <summary>Finish an isolated generator as a graph output. ACDE1C
     /// and ACDEC2 normalize the world and local rotations after modifiers.</summary>
@@ -275,6 +279,8 @@ public sealed class MotionPlayer
             else
             {
                 var child = layer.Tree?.Current.Pose ?? layer.Nested?.Player.Snapshot();
+                if (child?.Valid != null || layer.Leaf?.SparseNormal == true)
+                    throw new NotSupportedException("Pose modifiers require a complete child pose.");
                 var local = child?.Local ?? new BoneTransform[Rig.Count];
                 if (child == null) layer.Clock!.Sample(local, 1);
                 layer.Controls = modifiers.Generate(local, child?.WorldFromIdentity ?? layer.Clock!.Extracted, layer.Controls);
@@ -496,8 +502,8 @@ public sealed class MotionPlayer
         IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
-        if (fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
-            throw new NotSupportedException("Sparse normal clips require isolated playback or a cut.");
+        if (!nativeClocks && fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
+            throw new NotSupportedException("Sparse normal transitions require native clocks.");
         if (inputs != null && fade is { StartFraction: not 0 })
             throw new NotSupportedException("Bound destinations require a zero start fraction.");
         if (markers != null && fade?.Timing != Timing.Markers)
@@ -1112,13 +1118,19 @@ public sealed class MotionPlayer
     {
         Weights([]);
         var local = new BoneTransform[Rig.Count];
+        bool[]? valid = null;
         BoneTransform world = default, motion = default;
         List<ClockSample> clocks = [];
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
-            l.SourcePose?.CopyTo(local, 0);
+            if (l.SourcePose != null)
+            {
+                if (valid != null) throw new NotSupportedException("Drive replacement requires a complete source pose.");
+                l.SourcePose.CopyTo(local, 0);
+            }
             var pose = (l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
+            var bits = pose?.Valid ?? l.Leaf?.Valid;
             if (nativeClocks)
             {
                 var delta = l.Modifiers?.GeneratedWorld ?? pose?.WorldFromIdentity ?? l.Clock!.Extracted;
@@ -1131,45 +1143,52 @@ public sealed class MotionPlayer
                 };
                 motion = i == 0 ? extracted : MotionClip.Blend(motion, extracted, (float)l.Weight);
             }
-            if (pose != null || l.Modifiers?.ChangesPose == true)
+            if (pose != null || l.Modifiers?.ChangesPose == true ||
+                i > 0 && (bits != null || valid != null || nativeClocks && (float)l.Weight == 1))
             {
                 // Modify a private child output before the transition consumes
                 // it. Snapshots can be repeated without mutating a tree pose.
-                var child = pose?.Local;
+                var child = pose?.Local ?? new BoneTransform[Rig.Count];
+                if (pose == null) l.Clock!.Sample(child, 1);
                 if (l.Modifiers?.ChangesPose == true)
                 {
-                    child = child?.ToArray() ?? new BoneTransform[Rig.Count];
-                    if (pose == null) l.Clock!.Sample(child, 1);
+                    if (bits != null) throw new NotSupportedException("Pose modifiers require a complete child pose.");
+                    if (pose != null) child = child.ToArray();
                     l.Modifiers.Modify(child);
                 }
-                for (int j = 0; j < local.Length; j++)
-                    local[j] = l.Weight == 1 ? child![j] : MotionClip.Blend(local[j], child![j], (float)l.Weight);
+                if (i == 0)
+                {
+                    child.CopyTo(local, 0);
+                    valid = bits?.ToArray();
+                }
+                else valid = GeneratorBlend.TransitionLocals(local, valid, child, bits, (float)l.Weight);
                 if (pose != null) clocks.AddRange(pose.Clocks.Select(c => c with { Weight = c.Weight * l.Share }));
                 else clocks.Add(new(l.Clip.Name, l.Clock!.Local, l.Share, l.Speed));
                 continue;
             }
             double time = l.Clock?.Local ?? l.Clip.Local(l.Time);
+            if (i == 0) valid = bits?.ToArray();
             if (l.Clock != null) l.Clock.Sample(local, (float)l.Weight);
             else l.Clip.Sample(time, local, (float)l.Weight, resolved: true);
             clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
-        if (layers.Count == 1 && Destination is { SparseNormal: true } isolated)
-            isolated.Fill(local, 1);
-        var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events);
+        var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events, valid);
         if (!nativeClocks) return frame;
         return frame with { WorldFromIdentity = world, Extracted = motion };
     }
 
     internal static PoseFrame Frame(Skeleton rig, double time, BoneTransform[] local, Matrix4x4 root,
-        ClockSample[] clocks, IReadOnlyList<Crossing> events)
+        ClockSample[] clocks, IReadOnlyList<Crossing> events, bool[]? valid = null)
     {
+        if (valid != null && !valid.Contains(false)) valid = null;
         var model = new Matrix4x4[rig.Count];
         for (int i = 0; i < rig.Count; i++)
         {
+            if (valid != null && !valid[i]) local[i] = rig.Bones[i].ReferencePose;
             int parent = rig.Bones[i].ParentIndex;
             model[i] = MotionClip.Matrix(local[i]);
             if (parent >= 0) model[i] *= model[parent];
         }
-        return new(time, local, model, root, clocks, events);
+        return new(time, local, model, root, clocks, events) { Valid = valid };
     }
 }

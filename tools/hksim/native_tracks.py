@@ -119,7 +119,7 @@ class Tracks:
 
     def output(self, address, values=None, additive=False):
         n = self.count
-        assert n <= 50 or (n <= 127 and address == 0x13b000 and values is None)
+        assert n <= 50 or (values is None and (address == 0x13b000 or 0x1040000 <= address < 0x1050000))
         p = address + 16
         self.put(address, "QQ", p, 0)
         self.put(p, "II", 160 + n*48 + 16, 3)
@@ -409,7 +409,8 @@ class Tracks:
         self.native.call(0xb01df0, NODE, CONTEXT, INPUTS, OUTPUT)
         return self.result()
 
-    def transition(self, inputs, age, remaining, curve=0, flags=0, same=False, offset=0, mode=0, reenter=False):
+    def transition(self, inputs, age, remaining, curve=0, flags=0, same=False, offset=0, mode=0, reenter=False,
+                   validity=None):
         self.put(NODE + 0x48, "B", mode)
         self.put(NODE + 0x88, "B", reenter)
         self.put(NODE + 0x58, "HBB", flags, 0, curve)
@@ -427,6 +428,8 @@ class Tracks:
             address = OUTPUT + 0x1000*(i+1)
             self.put(INPUTS + i*8, "Q", address)
             self.output(address, inputs[i])
+            if validity is not None:
+                self.put(address + 176 + self.count*48, "Q", validity[i])
         self.output(OUTPUT)
         self.native.offset(offset)
         self.native.call(0xb1b9c0, NODE, CONTEXT, INPUTS, OUTPUT)

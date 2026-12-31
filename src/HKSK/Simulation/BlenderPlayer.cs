@@ -483,8 +483,6 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
-            if (b.Children.OfType<Leaf>().Any(l => l.Clip.SparseNormal))
-                throw new NotSupportedException($"Sparse normal clips require isolated playback: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive) &&
                 !(b.CandidateGroup && b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
                   b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
@@ -835,10 +833,17 @@ public sealed class BlenderPlayer
         if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
         if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
         {
+            if (pose.Valid?.Contains(false) == true && modifiers.NeedsWorld)
+                throw new NotSupportedException($"Pose modifier requires a complete child pose: {node.Name}.");
             // ACF9EF: run each surviving wrapper on its private output
             // before the parent applies its bone mask or movement weight.
             if (node.Mirror == null) node.Controls = modifiers.Generate(pose.Local, pose.World, node.Controls);
-            if (modifiers.ChangesPose) modifiers.Modify(pose.Local);
+            if (modifiers.ChangesPose)
+            {
+                if (pose.Valid?.Contains(false) == true)
+                    throw new NotSupportedException($"Pose modifier requires a complete child pose: {node.Name}.");
+                modifiers.Modify(pose.Local);
+            }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
         return (pose, delta);
@@ -864,7 +869,7 @@ public sealed class BlenderPlayer
                 throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
             var frame = player.Snapshot();
             clocks.AddRange(frame.Clocks.Select(sample => sample with { Weight = weight * sample.Weight }));
-            return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local), player.LastDelta);
+            return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
         // 59551 forwards the selected output without another blend/normalization.
@@ -1065,7 +1070,7 @@ public sealed class BlenderPlayer
         if (generateModifiers && arm != null) arm.Controls = machineControls;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
-        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings);
+        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);
         Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
         return generateModifiers ? root.Controls : default;
     }
@@ -1075,15 +1080,13 @@ public sealed class BlenderPlayer
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
         var (pose, delta) = Generate(root, 1, weights, samples);
-        if (pose.Valid?.Contains(false) == true)
-            throw new NotSupportedException("A material replay needs a fully populated pose.");
         if (advance)
         {
             trajectory = MotionClip.Matrix(delta) * trajectory;
             LastDelta = delta;
             time += frameTime;
         }
-        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events) with
+        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, samples.ToArray(), events, pose.Valid) with
             { WorldFromIdentity = pose.World, Extracted = pose.Extracted };
         int[] Changed(BlenderAction action) => order.Where(o => o.Action == action && o.Index >= 0)
             .Select(o => o.Index).ToArray();

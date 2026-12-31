@@ -560,8 +560,9 @@ a `seek` in sync seconds with zero elapsed playback. Keep-active children
 continue updating at zero weight, including triggers. `agent` samples the
 published entries **before** the next control is applied.
 
-For `mix.live` use distinct direct normal clips, at least one contributor
-and a complete pose. Synchronization and explicit masters require looping
+For `mix.live` use distinct direct normal clips and at least one contributor.
+Sparse normal clips retain their bone validity through the tree.
+Synchronization and explicit masters require looping
 clips at rates ≥0.001. No subtraction. The
 [gait example](cases/gait-blender.json) uses the clean PineCat bank from
 the workspace root. It deliberately tests duration-only synchronization;
@@ -1061,11 +1062,27 @@ the native cache fixture compares the post-update entry with zero offset.
 The separate spline fixture generates all 13 embedded-motion dragon clips,
 including DLC01's `special_waterdiveexit.hkx`, on their original rig.
 With flag 8 clear, `MotionClip.Generate` leaves bone
-83 absent. At the isolated output boundary `MotionPlayer.Snapshot` fills
-it from the reference pose, then `PoseFrame.Publish` normalizes the result.
+83 absent. `MotionPlayer.Snapshot` shows the reference transform for
+inspection but `PoseFrame.Has(83)` remains false until `Publish` normalizes
+the graph output.
 All 9,828 local transforms agree with `AE87D0` followed by `ACDD80`.
-Sparse normal playback is limited to isolated clips and cuts: filling a
-child before blending would change the parent's per-bone weights.
+
+The [sparse pose comparison](native_sparse.py) checks two different rules:
+
+* `B29D5A` → `AED8B3` → `AECF00`: an effect copies a bone supplied by only
+  one child, even at zero weight. Shared bones use hemisphere-corrected
+  normalized interpolation. The union feeds the next interrupted effect.
+* `B22B54` → `B23790`: the normal blender accumulates children with weight
+  greater than float epsilon (`2^-23`). A bone mask changes the weighted
+  value, not the validity union. The single active child shortcut at zero
+  reference threshold instead intersects validity with the positive mask.
+
+The synthetic checks cover 384 blends and 1,152 effect layers on 4, 33
+and 46 bones. Six runs combine the original Riekling `lip_dst`, `lip_th`
+(bone 75 only) and `mt_bleedout_end` splines with flag 8 clear. All 6,708
+validity decisions and published local transforms match Skyrim exactly.
+Use native clocks for sparse fades. Pose-changing modifiers, drive source
+replacement and recovery candidates still require complete normal inputs.
 
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file

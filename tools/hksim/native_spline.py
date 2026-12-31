@@ -195,7 +195,7 @@ def samples(native, archive, stream):
                     assets["riekling"] = raw
                 folder, _, filename = name.rpartition("/")
                 if (folder == "meshes/actors/draugr/animations" and filename[:-4] in ("mtidle", "2hmidle", "2gsidle") or
-                        folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("lip_dst", "lip_th")):
+                        folder == "meshes/actors/dlc02/riekling/animations" and filename[:-4] in ("lip_dst", "lip_th", "mt_bleedout_end")):
                     assets[filename[:-4]] = raw
                 if name.startswith("meshes/actors/canine/animations/"):
                     assets[name.split("/")[-1][:-4]] = raw
@@ -246,6 +246,8 @@ def samples(native, archive, stream):
         wolf(native, assets, stream)
         import native_mirror
         native_mirror.samples(native, archive, stream)
+        import native_sparse
+        native_sparse.riekling(native, assets, stream)
     finally:
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)
         u.mem_unmap(base + 0x369a000, 4096)

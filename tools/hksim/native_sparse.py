@@ -1,0 +1,91 @@
+"""Sparse normal local poses through 59528, 59952 and interrupted effects."""
+import base64
+import itertools
+import json
+from native_tracks import Tracks, transform, CONTEXT, NODE
+
+
+def vectors(native):
+    for n in (4, 33, 46):
+        def tracks(k):
+            return [transform((k+1)*.43 + j*.01, (.17*j + k*.8) % 4, (k+j) % 3,
+                              -1 if (k+j) % 4 == 0 else 1) for j in range(n+2)]
+
+        reference = tracks(4)[2:]
+        full = (1 << (n+1))-1
+        a, b = [sum(1 << i for i in range(n) if i % 4 in slots) for slots in ((0, 1), (1, 2))]
+        for pair, weight, masked, threshold in itertools.product(
+                ((a,b), (b,a), (full,b), (a,full), (0,b), (a,0), (a,), (a,b,1 << (n-1))),
+                (0, 1.1920928955078125e-7, .23, 1), (False, True), (0, .72)):
+            children = [dict(tracks=tracks(i), valid=v, weight=weight if i == 0 else .6,
+                             mask=([0, .4, 1, .2] if masked else [])) for i, v in enumerate(pair)]
+            result = Tracks(native, reference).blender(children, threshold)
+            yield dict(children=children, threshold=threshold, reference=reference, result=result)
+
+        for pair, age, curve in itertools.product(
+                ((a,b), (b,a), (full,b), (a,full), (0,b), (a,0), (0,0), (a,full >> 1 ^ a)),
+                (0, .17, .5, 1), range(4)):
+            source, valid = tracks(0), pair[0]
+            layers = []
+            for i, bits in enumerate((pair[1], a, b)):
+                dest = tracks(i+1)
+                options = dict(age=age, remaining=1-age, curve=curve, flags=(0, 1, 4)[i])
+                result = Tracks(native, reference).transition([dest, source], validity=[bits,valid], **options)
+                layers.append(dict(dest=dest, valid=bits, result=result, **options))
+                source, valid = result["tracks"], result["valid"]
+            yield dict(source=tracks(0), valid=pair[0], layers=layers)
+
+
+def riekling(native, assets, stream):
+    """Keep live output pointers across clip, blender, interrupted effects and graph publication."""
+    from native_spline import reference, relocate
+    files = [assets[key] for key in ("lip_dst", "lip_th", "mt_bleedout_end")]
+    rig = assets["riekling"]
+    ref = reference(rig, 86)
+    # Keep descriptors beyond the 86-bone reference pose.
+    children, states, inputs = 0x137000, 0x137080, 0x137100
+    bindings = [relocate(native, raw, 0x1010000+0x10000*i) for i, raw in enumerate(files)]
+    rows = []
+    for kind, sequence in itertools.product(("effect", "blender"), ((0,1,2), (0,2,1), (2,1,0))):
+        samples = []
+        for step in range(13):
+            f = Tracks(native, ref)
+            native.u.mem_write(0x1040000, bytes(0xa000))
+            addresses = [0x1040000+0x2000*i for i in range(5)]
+            a, b, c, out, final = addresses
+            age = step/32
+            for i, index in enumerate(sequence):
+                if i == 2 and (kind == "blender" or step < 4):
+                    break
+                f.bound_clip(bindings[index], age if i < 2 else age-.125, addresses[i])
+                native.offset(0)
+                native.call(0xae87d0, 0x138000, CONTEXT, 0, addresses[i], limit=300000)
+            f.output(out)
+            if kind == "blender":
+                f.put(NODE+96, "QIIQII", children, 2, 2, states, 2, 2)
+                f.put(NODE+148, "I", 2)
+                for i, weight in enumerate((.25, .75)):
+                    desc = 0x138000+i*512
+                    f.put(children+8*i, "Q", desc)
+                    f.put(states+2*i, "BB", 1, 0)
+                    f.put(desc+56, "Qff", 0, weight, 1)
+                    f.put(inputs+8*i, "Q", addresses[i])
+                native.call(0xb01df0, NODE, CONTEXT, inputs, out, limit=500000)
+            else:
+                f.put(NODE+96, "QQ", children, children+16)
+                for dest, source, output, t in ((b,a,out,age), (c,out,final,age-.125)):
+                    if t < 0:
+                        break
+                    f.output(output)
+                    f.put(NODE+128, "ff", .5-t, t)
+                    f.put(inputs, "QQ", dest, source)
+                    native.call(0xb1b9c0, NODE, CONTEXT, inputs, output, limit=500000)
+                    out = output
+            local = out+176
+            bits = int.from_bytes(native.u.mem_read(local+48*86, 12), "little") & ((1<<86)-1)
+            job = 0x13d000
+            f.put(job+72, "QQ", CONTEXT, out)
+            native.call(0xacdd80, 0, job)
+            samples.append([hex(bits), base64.b64encode(native.u.mem_read(local, 48*86)).decode()])
+        rows.append([kind, sequence, samples])
+    stream.write(json.dumps(["sparse", [base64.b64encode(raw).decode() for raw in [rig, *files]], rows]).encode()+b"\n")

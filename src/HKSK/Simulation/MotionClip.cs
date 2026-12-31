@@ -29,7 +29,8 @@ public sealed class MotionClip
     public SampledAnimation Animation => asset.Dense ?? asset.Grid!.Value;
     public SplineSampler? Spline => asset.Spline;
     public bool Additive => asset.Additive;
-    internal bool SparseNormal => valid != null && !asset.FillMissing && !Additive;
+    internal bool[]? Valid => asset.FillMissing ? null : valid;
+    internal bool SparseNormal => Valid != null && !Additive;
     public float AssetDuration => asset.Dense?.Duration ?? Spline!.Duration;
     public int FrameCount => asset.Dense?.FrameCount ?? Spline!.FrameCount;
     public RootMotion RootMotion => asset.Root;
@@ -222,19 +223,21 @@ public sealed class MotionClip
 
     // C4AD4E–C4AE11. Even the first key goes through normalization.
     // One ULP here can move a mapped recovery anchor by several ULPs.
-    private static BoneTransform Interpolate(BoneTransform first, BoneTransform last, float t)
+    private static BoneTransform Interpolate(BoneTransform first, BoneTransform last, float t, bool effect = false)
     {
         var q = first.Rotation;
         var r = last.Rotation;
         float dot = (q.X*r.X + q.Z*r.Z) + (q.Y*r.Y + q.W*r.W);
-        return new(first.Translation * (1 - t) + last.Translation * t,
-            Unit(q * (1 - t) + r * (dot < 0 ? -t : t)),
+        var rotation = q * (1 - t) + r * (dot < 0 ? -t : t);
+        // BF1EB1 and AEEEE0 use identity for degenerate effect inputs.
+        return new(first.Translation * (1 - t) + last.Translation * t, Unit(rotation, effect),
             first.Scale * (1 - t) + last.Scale * t);
     }
 
-    internal static Quaternion Unit(Quaternion q)
+    internal static Quaternion Unit(Quaternion q, bool effect = false)
     {
         float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
+        if (effect && square < 1.1920929e-7f) return Quaternion.Identity;
         return square == 0 ? default : q * RagdollMapper.ReciprocalRoot(square);
     }
 
@@ -258,13 +261,11 @@ public sealed class MotionClip
     }
 
     internal GeneratorPose Output(BoneTransform world, BoneTransform delta, BoneTransform[] local) =>
-        new(world, delta, local, Additive, asset.FillMissing ? null : valid?.ToArray());
+        new(world, delta, local, Additive, Valid?.ToArray());
 
     /// <summary>Dense pose path, AE 64112: hemisphere correction and normalized linear interpolation.</summary>
     public static BoneTransform Blend(BoneTransform a, BoneTransform b, float t) =>
-        new(a.Translation * (1 - t) + b.Translation * t,
-            Quaternion.Lerp(a.Rotation, b.Rotation, t),
-            a.Scale * (1 - t) + b.Scale * t);
+        Interpolate(a, b, t, effect: true);
 
     internal static Matrix4x4 Matrix(BoneTransform t) =>
         Matrix4x4.CreateScale(t.Scale) * Matrix4x4.CreateFromQuaternion(t.Rotation) *

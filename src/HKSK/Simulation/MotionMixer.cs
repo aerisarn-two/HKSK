@@ -70,10 +70,10 @@ public sealed class MotionMixer
         List<ClockSample> clocks = [];
         List<Crossing> events = [];
         var (pose, trajectory, native) = Generate(dt, 1, clocks, events);
-        if (pose.Additive || pose.Valid?.Contains(false) == true)
-            throw new NotSupportedException("A material replay needs an absolute, fully populated output pose.");
+        if (pose.Additive)
+            throw new NotSupportedException("A material replay needs an absolute output pose.");
         if (dt.HasValue) root = MotionClip.Matrix(trajectory) * root;
-        var frame = MotionPlayer.Frame(rig, players[0].Time, pose.Local, root, clocks.ToArray(), events);
+        var frame = MotionPlayer.Frame(rig, players[0].Time, pose.Local, root, clocks.ToArray(), events, pose.Valid);
         return native ? frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } : frame;
     }
 
@@ -95,13 +95,11 @@ public sealed class MotionMixer
                 continue;
             }
             var player = input.Player!;
-            if (player.Destination?.SparseNormal == true)
-                throw new NotSupportedException("Sparse normal clips require isolated playback.");
             var frame = dt.HasValue ? player.Step(dt.Value) : player.Snapshot();
             deltas[i] = dt.HasValue ? player.LastDelta : BoneTransform.Identity;
             native &= frame.Extracted.HasValue;
             children[i] = new(new(frame.WorldFromIdentity ?? BoneTransform.Identity,
-                frame.Extracted ?? BoneTransform.Identity, frame.Local, input.Additive),
+                frame.Extracted ?? BoneTransform.Identity, frame.Local, input.Additive, frame.Valid),
                 input.Weight, input.WorldWeight, input.Mask);
             foreach (var clock in frame.Clocks) clocks.Add(clock with { Weight = clock.Weight * input.Weight * parent });
             events.AddRange(frame.Crossings);

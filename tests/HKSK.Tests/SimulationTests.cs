@@ -48,7 +48,11 @@ public sealed class SimulationTests
         Assert.Equal(68.26709f, final.Extracted!.Value.Translation.Y);
         Assert.Equal(rig.Bones[83].ReferencePose.Translation, final.Local[83].Translation);
         Assert.Empty(final.Crossings);
-        Assert.Throws<NotSupportedException>(() => player.Transition(clip, new Fade(.1)));
+        player.Transition(clip, new Fade(.1));
+        var echo = player.Step(1d / 30);
+        Assert.False(echo.Has(83));
+        Assert.True(echo.Publish(rig).Has(83));
+        Assert.Equal(rig.Bones[83].ReferencePose.Translation, echo.Local[83].Translation);
     }
 
     [CorpusFact]
