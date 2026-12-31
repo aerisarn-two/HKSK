@@ -4142,6 +4142,76 @@ internal static class NativeComparison
         }
     }
 
+    private static void SelectionCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        string[] names = ["bIsSynced", "bSpeedSynced", "Speed"];
+        VariableSpace words = new();
+        ActorGraphWords? graph = null;
+        SyncedResult last = default;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool Flag(string key) => row.GetProperty(key).GetBoolean();
+            int Int(string key) => row.GetProperty(key).GetInt32();
+            float[] Read(string key) => row.GetProperty(key).Deserialize<float[]>()!;
+            var angles = new Vector3(Read("angles"));
+            var tilt = new Vector2(Read("tilt"));
+            var p = Read("previous");
+            MovementCommand previous = new(new(p), p[6], new(p[3], p[4], p[5]));
+            if (Flag("start"))
+            {
+                words = new();
+                graph = new(words, Int("capacity"), Flag("enabled"));
+            }
+            else if (angles != last.Angles || tilt != last.Tilt || previous != last.Process)
+                throw new InvalidDataException($"Discontinuous NPC at {index}.");
+            int[] values = [Flag("sync") ? -2 : 0, Flag("speedSync") ? 256 : 0,
+                BitConverter.SingleToInt32Bits(row.GetProperty("speed").GetSingle())];
+            for (int j = 0; j < names.Length; j++)
+                if ((Int("mask") & (1 << j)) != 0) words.Set(names[j], values[j]);
+            int state = Int("state");
+            NpcMovementState npc = new(state >> 14 & 15, state >> 18 & 7, state >> 21 & 15, state >> 25 & 7);
+            SyncedMotion motion = new(new(-.5f, .25f, .75f), new(.125f, -.2f, .4f), Flag("pending"));
+            List<float> observed = [];
+            MovementCommand Mover(float speed)
+            {
+                observed.Add(speed);
+                var c = Read("command");
+                return new(new(c), c[3], new(c[4], c[5], c[6]));
+            }
+            var selection = NpcMovement.Step(row.GetProperty("dt").GetSingle(), angles, tilt, previous, motion,
+                Flag("attached") ? graph : null, Flag("manager"), Int("scale") * .01f, Mover,
+                npc, Flag("blocked"), Flag("veto"), Flag("bypass"));
+            last = selection.Output;
+            int queries = selection.Route switch
+            {
+                MovementRoute.Bypass => 0,
+                MovementRoute.Mover => selection.SpeedOverride.HasValue ? 3 : 2,
+                _ => 1
+            };
+            if (!Enumerable.Range(0, queries).SequenceEqual(row.GetProperty("queries").Deserialize<int[]>()!) ||
+                !graph!.CachedNames.SequenceEqual(row.GetProperty("cached").EnumerateArray().Select(j => names[j.GetInt32()])) ||
+                (selection.SetControllerBit12 ? 4096 : 0) != Int("flags") || last.Next.TiltPending)
+                throw new InvalidDataException($"Graph lookup/flags at {index}.");
+            void Match(string group, string key, params float[] actual)
+            {
+                var expected = Read(key);
+                if (!actual.SequenceEqual(expected))
+                    throw new InvalidDataException($"{index} {key}: [{string.Join(", ", actual)}] vs [{string.Join(", ", expected)}]");
+                for (int j = 0; j < actual.Length; j++) check(group, actual[j], expected[j], 0);
+            }
+            Match("67C631 speed before mover", "observed", observed.ToArray());
+            var d = last.Process.Direction;
+            var w = last.Process.AngularRate;
+            Match("67C6E8 selected process", "process", d.X, d.Y, d.Z, w.X, w.Y, w.Z, last.Process.Speed);
+            Match("67CE22 selected angles", "final", last.Angles.X, last.Angles.Y, last.Angles.Z);
+            Match("67CE22 selected angles", "finalTilt", last.Tilt.X, last.Tilt.Y);
+            var move = last.Displacement;
+            Match("67D142 selected displacement", "displacement", move.X, move.Y, move.Z);
+            index++;
+        }
+    }
+
     private static void SyncedCases(JsonElement cases, Action<string, double, double, double> check)
     {
         SyncedResult last = default;
@@ -5868,6 +5938,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("synced"), Check);
         SyncedCases(data.GetProperty("published"), Check);
         SyncedCases(data.GetProperty("managedActors"), Check);
+        SelectionCases(data.GetProperty("selection"), Check);
         PublicationCases(data.GetProperty("interpolated"), Check);
         DeadlineCases(data.GetProperty("deadlines"), Check);
         CadenceCases(data.GetProperty("cadence"), Check);
@@ -6244,7 +6315,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 622 : 600) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 626 : 604) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

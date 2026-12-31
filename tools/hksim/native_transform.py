@@ -7,7 +7,7 @@ from native_movement import bits
 from native_tracks import IDENTITY, Tracks, transform as track
 
 
-def synced(native, publish=False, managed=False):
+def synced(native, publish=False, managed=False, selection=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -133,6 +133,10 @@ def synced(native, publish=False, managed=False):
             put(wrapper+0x238, "Q", 0)
             put(wrapper+0xf0, "Q", 0)
         u.ctl_remove_cache(base+0x67c380, base+0x67d150)
+        if selection:
+            from native_selection import routes
+            yield from routes(native, actor, process, middle, high, controller, strings)
+            return
         for i in range(0, 252, 9 if managed else 1):
             if managed:
                 from native_pump import schedule as graph_schedule

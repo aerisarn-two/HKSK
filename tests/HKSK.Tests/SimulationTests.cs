@@ -1291,6 +1291,30 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SyncedMovementSkipsTheRegistryAndSpeedSyncOnlySeedsTheMover()
+    {
+        var words = new HKSK.Engine.VariableSpace();
+        words.Set("bIsSynced", 1);
+        words.Set("bSpeedSynced", 256);
+        words.Set("Speed", BitConverter.SingleToInt32Bits(20));
+        ActorGraphWords graph = new(words, 1);
+        MovementArbiter arbiter = new(default, default);
+        MovementSelection Step(bool manager) => NpcMovement.Step(.125f, default, default, default,
+            new(Vector3.UnitX, default), graph, manager, .75f, speed =>
+                arbiter.SelectAgents(.125f, default, new(default, speed, default),
+                    [Matrix4x4.CreateTranslation(0, 1, 0)]));
+        Assert.Equal(Vector3.UnitX, Step(false).Output.Displacement);
+        words.Set("bIsSynced", 0);
+        Assert.Equal(MovementRoute.MissingManager, Step(false).Route);
+        Assert.Equal(Matrix4x4.Identity, arbiter.Agent);
+        var ordinary = Step(true);
+        Assert.Equal(15, ordinary.SpeedOverride);
+        Assert.Equal(23, ordinary.Output.Process.Speed);
+        Assert.Equal(Vector3.UnitY, arbiter.Agent.Translation);
+        Assert.Equal(["bIsSynced"], graph.CachedNames);
+    }
+
+    [Fact]
     public void SyncedDeltaPersistsButControllerTiltIsConsumedOnlyOnce()
     {
         var transform = AnimationTweener.Compose(new(Vector3.UnitX, new(.3f, -.4f, .5f), 1));

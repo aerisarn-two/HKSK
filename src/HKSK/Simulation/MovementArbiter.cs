@@ -57,7 +57,7 @@ public sealed class MovementArbiter
         return new(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, t.X, t.Y, t.Z, 1);
     }
 
-    private static Vector3 Forward(Vector3 direction)
+    internal static Vector3 Forward(Vector3 direction)
     {
         var m = AnimationTweener.Rotation(direction);
         return new(m.M21, m.M22, m.M23);
@@ -81,7 +81,13 @@ public sealed class MovementArbiter
     /// <summary>Supply one rigid delta per active agent in registration order.
     /// With an empty registry 12327EF forwards all seven command fields.</summary>
     public NpcMotion StepAgents(float dt, Vector3 actorAngles, MovementCommand command,
-        ReadOnlySpan<Matrix4x4> deltas, bool suppressTranslation = false)
+        ReadOnlySpan<Matrix4x4> deltas, bool suppressTranslation = false) =>
+        Publish(dt, actorAngles, SelectAgents(dt, actorAngles, command, deltas), suppressTranslation);
+
+    /// <summary>Advance the registry and return the command before actor policy.
+    /// Use inside the NpcMovement.Step callback to skip arbitration on other routes.</summary>
+    public MovementCommand SelectAgents(float dt, Vector3 actorAngles, MovementCommand command,
+        ReadOnlySpan<Matrix4x4> deltas)
     {
         if (deltas.Length != agents.Length)
             throw new InvalidDataException("Movement registry changed during playback.");
@@ -89,7 +95,7 @@ public sealed class MovementArbiter
             !float.IsFinite(command.Speed) || !float.IsFinite(command.Direction.LengthSquared()) ||
             !float.IsFinite(command.AngularRate.LengthSquared()) || !float.IsFinite(actorAngles.LengthSquared()))
             throw new InvalidDataException("Invalid movement command or delta.");
-        if (deltas.IsEmpty) return Publish(dt, actorAngles, command, suppressTranslation);
+        if (deltas.IsEmpty) return command;
 
         Vector3 local = default, angles = default;
         for (int i = 0; i < agents.Length; i++)
@@ -120,7 +126,6 @@ public sealed class MovementArbiter
             direction = new(velocity.Z > 0 ? -pitch : pitch, 0, Heading(velocity));
         }
         var selected = new MovementCommand(direction, speed, angles * inverse + command.AngularRate);
-        var result = Publish(dt, actorAngles, selected, suppressTranslation);
         var step = AnimationTweener.Rotation(command.AngularRate * dt);
         step.Translation = input * dt;
         Handler = Append(Handler, step);
@@ -138,7 +143,7 @@ public sealed class MovementArbiter
         }
         AnimationVelocity = displacement * inverse;
         AnimationYawRate = angles.Z / dt;
-        return result;
+        return selected;
     }
 
     private static NpcMotion Publish(float dt, Vector3 actorAngles, MovementCommand selected, bool suppressTranslation)

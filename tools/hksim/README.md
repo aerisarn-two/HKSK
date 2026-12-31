@@ -1561,6 +1561,36 @@ even a speed of .01 that a silent registered agent would filter out.
 Supplemental agent sampling is supplied; registration changes and other
 initialisers are outside this model.
 
+#### NPC movement selection
+
+`NpcMovement.Step` runs the loaded unmounted NPC path from `67C380` to
+the call at `67D142`. Keep `Output.Next`, `Output.Process`, `Output.Angles`
+and `Output.Tilt` between frames. Supply a persistent `ActorGraphWords` for
+the wrapper attached to the middle process at `+1B0`, separately from the
+manager at `+1A8`. Its `VariableSpace` must represent the project's exposed
+word slots. A missing attachment is `null`.
+
+* `Knock == 6` or bit 4 of actor `+CC` bypasses graph reads and sets
+  controller `+218` bit 12. Otherwise `bIsSynced` selects stored motion
+  even without a manager. Only this route tests process `+137`.
+* The ordinary route requires a manager. `bSpeedSynced` writes `Speed`
+  times the resolved actor scale **before** the mover runs. A missing
+  `Speed` supplies zero. The callback receives the resulting process speed;
+  return a `MovementCommand`, e.g. from `arbiter.SelectAgents(...)`. Skyrim
+  then stores the selected speed, which can differ from the earlier write.
+* Fly 0 and 5 retain process pitch and pitch rate on the ordinary path.
+  The selected direction and rates still drive displacement and turning.
+  The previous roll rate survives all tested routes.
+
+The [native fixture](native_selection.py) uses the real Actor getters,
+one project hash bucket with collisions, the NPC registry with no agents
+and a supplied handler. `BEC540` and `BEC3D0` share a cache including null
+entries. An enabled cache with zero capacity fails immediately. A full
+nonempty cache falls back to direct lookup on an uncached name, as does a
+disabled cache. Rebuild the adapter when the project or slot layout changes.
+The fixture excludes mounted actors, special race yaw, registered flight
+correction, the early `687C20` predicate and downstream controller physics.
+
 #### Synchronized actor movement
 
 When `bIsSynced` is true at `67C58D`, the actor reads a different source.
@@ -2552,6 +2582,7 @@ when `/tmp` is a RAM filesystem.
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
+| `6B61C0`, `6B6280`, `7217E0`, `BEC540`, `BEC3D0`, `67C380` | 168 ten-frame sequences: 2,776 graph queries, 1,032 mover calls, 216 synced updates, 208 missing managers and 224 bypasses. 288 temporary speed writes, 228 different from the final speed. All 26,232 components exact. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |

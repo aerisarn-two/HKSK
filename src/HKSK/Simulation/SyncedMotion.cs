@@ -8,10 +8,10 @@ public readonly record struct NpcMovementState(int SitSleep = 0, int Fly = 0, in
 {
     internal bool FullRotation => Fly is not (0 or 5);
 
-    internal void Validate()
+    internal void Validate(bool allowKnockSix = false)
     {
         if (SitSleep is < 0 or > 8 || Fly is < 0 or > 6 || Life is < 0 or > 8 ||
-            Knock is < 0 or 6 or > 7)
+            Knock is < 0 or > 7 || (Knock == 6 && !allowKnockSix))
             throw new NotSupportedException("Unsupported NPC movement state.");
     }
 
@@ -113,6 +113,12 @@ public readonly record struct SyncedMotion(Vector3 Translation, Vector3 Rotation
             process = new(new(pitch, 0, heading), length * inverse,
                 new(change.X * inverse, process.AngularRate.Y, change.Z * inverse));
         }
+        return Finish(dt, actorAngles, tilt, process, state, move, change, suppressTranslation);
+    }
+
+    internal SyncedResult Finish(float dt, Vector3 actorAngles, Vector2 tilt, MovementCommand process,
+        NpcMovementState state, Vector3 move, Vector3 change, bool suppressTranslation)
+    {
         if (TiltPending) tilt += new Vector2(change.X, change.Y);
         var angles = state.Turn(actorAngles, change, TiltPending);
         var displacement = suppressTranslation ? default : state.Move(move, angles.X);

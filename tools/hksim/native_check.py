@@ -63,6 +63,9 @@ class Native:
                                             ("bhkCharProxyController", 0x1a89578, 12, 0x1098e20),
                                             ("Actor", 0x191c0e8, 1, 0x6b21b0),
                                             ("Actor", 0x191c0d0, 1, 0x6b1ab0),
+                                            ("Actor", 0x191bec0, 2, 0x6b60b0),
+                                            ("Actor", 0x191bec0, 16, 0x6b6280),
+                                            ("Actor", 0x191bec0, 18, 0x6b61c0),
                                             ("Actor", 0x191b548, 0x70, 0x2ebce0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
@@ -415,6 +418,10 @@ class Native:
                            (0x1231a3c, 0x11d66f0), (0x1231e27, 0xedf800), (0x1231fbf, 0x3059a0),
                            (0x1232422, 0xedbdc0), (0x12325f2, 0x3059a0), (0x123276a, 0x3059a0),
                            (0x67c6f5, 0x723350), (0x67c77e, 0x120e310), (0x67ce07, 0x6740b0),
+                           (0x67c615, 0x2e6f30), (0x67c631, 0x723350), (0x6b61dc, 0x7219f0),
+                           (0x6b61ef, 0xbec140), (0x6b62af, 0xbec1a0), (0xbec160, 0xbec540),
+                           (0xbec1c0, 0xbec3d0), (0xbec608, 0xbec7e0), (0xbec616, 0xbec1d0),
+                           (0xbec68a, 0xbd3350), (0xbec516, 0xbd3420), (0xbca02c, 0xbdf360),
                            (0x6b1b20, 0xedf800), (0x6b1d4a, 0x7023e0), (0x6b1d6a, 0x7024f0),
                            (0x6b1d82, 0x702430), (0x6b1d8f, 0x702470), (0x67c572, 0x1544f0),
                            (0x67c813, 0x7023c0), (0x67c83f, 0x7024d0), (0x67c906, 0x6c2d40),
@@ -483,7 +490,8 @@ class Native:
                        (0x7ae000, 0x7af000), (0x78c000, 0x78e000), (0x20b6000, 0x20b7000),
                        (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
                        (0x17e000, 0x17f000),
-                       (0x722000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x721000, 0x724000), (0x285000, 0x286000), (0x157000, 0x158000),
+                       (0x6b6000, 0x6b7000), (0xbd2000, 0xbd4000),
                        (0x689000, 0x68a000), (0x553000, 0x554000), (0x555000, 0x556000),
                        (0x65c000, 0x65d000), (0x14e6000, 0x14e7000),
                        (0x154000, 0x155000), (0x3275000, 0x3276000), (0x1804000, 0x1805000),
@@ -814,6 +822,7 @@ def collect(native, args, output):
     from native_manager import managers
     result["managers"] = list(managers(native))
     result["managedActors"] = list(synced(native, managed=True))
+    result["selection"] = list(synced(native, selection=True))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
     result["jumpActions"] = list(native_jump.actions(native))
