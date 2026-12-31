@@ -416,8 +416,13 @@ public sealed class BlenderPlayer
         var targetMachine = create == null ? null : ActiveGenerators.FirstMachine(root);
         MachineArm? machineArm = null;
         int group = 0, leaf = 0;
-        Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot)
+        Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
+            Dictionary<hkbClipGenerator, Leaf>? alternatives = null)
         {
+            // Only a chain of selectors makes these paths mutually exclusive.
+            // Wrappers and blender descriptors start a new ownership scope.
+            if (node is hkbClipGenerator shared && alternatives?.TryGetValue(shared, out var existing) == true)
+                return existing;
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
             if (node is hkbModifierGenerator wrapper && modifiers != null)
@@ -429,7 +434,12 @@ public sealed class BlenderPlayer
                 child.Wrapper = wrapper;
                 return child;
             }
-            if (node is hkbClipGenerator clip) return new Leaf(leaf++, resolve(clip), parent, slot);
+            if (node is hkbClipGenerator clip)
+            {
+                var result = new Leaf(leaf++, resolve(clip), parent, slot);
+                alternatives?.Add(clip, result);
+                return result;
+            }
             if (node is hkbStateMachine machine && ReferenceEquals(machine, targetMachine))
                 return machineArm = new MachineArm(--group, machine, create!, entry);
             if (node is hkbManualSelectorGenerator selector)
@@ -441,10 +451,11 @@ public sealed class BlenderPlayer
                 // B0356D compares pointers. Two slots on this selector may
                 // name the same arm without reactivating its generator.
                 Dictionary<hkbGenerator, Node> arms = new(ReferenceEqualityComparer.Instance);
+                alternatives ??= new(ReferenceEqualityComparer.Instance);
                 manual.Children = selector.m_generators.Select((child, i) =>
                 {
                     if (child != null && arms.TryGetValue(child, out var arm)) return arm;
-                    var result = Visit(child, controls, i);
+                    var result = Visit(child, controls, i, alternatives);
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();

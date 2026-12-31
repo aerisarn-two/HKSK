@@ -673,6 +673,14 @@ seeks and mapped updates. `mix.live` requires an absolute output. The
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
 
+Across a chain of manual selectors, switching paths to the same clip
+preserves its clock and does not repeat activation cues. Run
+[equip-selector.json](cases/equip-selector.json) on
+`meshes/actors/character/defaultmale.hkx` to switch between the direct
+and nested paths to `1HM_Equip` and `Stf_Equip`. The native fixture checks
+1,200 snapshots across 48 schedules, including sparse poses and changes
+of rate and start time. A blender or wrapper ends this selector-only scope.
+
 For a saved tree set `subtree:true`, `initial` to the root blender or selector
 name and `variableFrames` to a dictionary of frame numbers and graph
 variable writes (use `{}` to keep the initial values). See

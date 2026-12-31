@@ -77,7 +77,25 @@ def bindings(native, archive):
         yield dict(kind=kind, slots=slots, rows=rows)
 
 
+def shared_paths(native):
+    """Same saved clip below distinct, mutually exclusive selector paths."""
+    for groups, kind, loop, dt, markers in itertools.product(
+            ([[-2, 1, 0], [0, 1]], [[-2, -3], [0, 1], [1, 0]]),
+            (0, 3, 4), (False, True), (1/30, .125), (0, 2)):
+        specs = [(d, 1, [(0, .125), (1, d*.7)][:markers]) for d in (.5, .625)]
+        controls = []
+        for i, (outer, left, right) in enumerate((
+                (0, 1, 0), (1, 1, 0), (0, 1, 1), (1, 0, 0), (1, 1, 0), (1, 1, 0),
+                (0, 0, 1), (1, 1, 1), (0, 0, 0), (2, 1, 0), (0, 1, 1), (1, 0, 1))):
+            controls.append(([outer, left, right][:len(groups)], [.75+i%3*.25, 1.25-i%2*.5],
+                             [.025*(i%4), .125]))
+        yield tree_steps(native, specs, groups, [0]*len(groups), controls[0],
+                         [(v, dt) for v in controls*2], [kind]*len(groups), loop,
+                         overlays=[(False, [0, 2]), (False, [1, 3])])
+
+
 def trees(native):
+    yield from shared_paths(native)
     layouts = [([[0, 1, 2, 3]], [0], [True]), ([[0, 1, 0, 1]], [0], [True]),
                ([[-2, 2], [0, 1]], [0, 0], [True, True]),
                ([[-2, 2], [0, 1]], [0, 17], [True, False]),
