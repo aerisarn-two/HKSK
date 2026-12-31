@@ -542,27 +542,40 @@ internal static class NativeComparison
                         m_wordMinVariableValues = Bounds(-3), m_wordMaxVariableValues = Bounds(5)
                     }
                 });
+                hkbEvaluateExpressionModifier Writer(int j) => new()
+                {
+                    m_enable = true, m_name = j.ToString(),
+                    m_variableBindingSet = !spec.TryGetProperty("enableIndex", out var index) ? null : new()
+                    {
+                        m_indexOfBindingToEnable = 0,
+                        m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = index.GetInt32() }]
+                    },
+                    m_expressions = new()
+                    {
+                        m_expressionsData = spec.GetProperty("expressions")[j].EnumerateArray()
+                            .Select(v => new hkbExpressionData
+                            {
+                                m_expression = v[0].GetString()!, m_eventMode = v[1].GetSByte(),
+                                m_assignmentVariableIndex = -1, m_assignmentEventIndex = -1
+                            }).ToArray()
+                    }
+                };
+                hkbModifier Modifier(int j)
+                {
+                    if (!spec.TryGetProperty("once", out var value)) return Writer(j);
+                    int which = value.GetInt32();
+                    var once = new BSModifyOnceModifier
+                    {
+                        m_enable = true, m_name = $"once{j}",
+                        m_pOnActivateModifier = (which & 1) != 0 ? Writer(j) : null,
+                        m_pOnDeactivateModifier = (which & 2) != 0 ? Writer(j+4) : null
+                    };
+                    return spec.GetProperty("listed").GetBoolean()
+                        ? new hkbModifierList { m_enable = true, m_userData = 1, m_modifiers = [once] } : once;
+                }
                 states = nodes.Select((node, j) => new hkbModifierGenerator
                 {
-                    m_generator = node,
-                    m_modifier = new hkbEvaluateExpressionModifier
-                    {
-                        m_enable = true, m_name = j.ToString(),
-                        m_variableBindingSet = !spec.TryGetProperty("enableIndex", out var index) ? null : new()
-                        {
-                            m_indexOfBindingToEnable = 0,
-                            m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = index.GetInt32() }]
-                        },
-                        m_expressions = new()
-                        {
-                            m_expressionsData = spec.GetProperty("expressions")[j].EnumerateArray()
-                                .Select(v => new hkbExpressionData
-                                {
-                                    m_expression = v[0].GetString()!, m_eventMode = v[1].GetSByte(),
-                                    m_assignmentVariableIndex = -1, m_assignmentEventIndex = -1
-                                }).ToArray()
-                        }
-                    }
+                    m_generator = node, m_modifier = Modifier(j)
                 }).ToArray();
                 if (spec.TryGetProperty("lists", out var lists))
                 {
@@ -997,6 +1010,22 @@ internal static class NativeComparison
                     ? new SpeedProjectBlock() : speedBlock,
                 ragdollBoneCount: sharedDrives ? 3 : null,
                 ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null, links: links);
+            bool onceExpressions = evaluate && spec.TryGetProperty("once", out _);
+            if (onceExpressions)
+            {
+                var initial = test.GetProperty("rows")[0][13][5];
+                var evaluated = player.InitialExpressions;
+                if (!evaluated.Where(e => e.Statement == 0).Select(e => int.Parse(e.Modifier))
+                        .SequenceEqual(initial[0].Deserialize<int[]>()!) ||
+                    !evaluated.Select(e => (variables.IndexOf(e.Variable!), unchecked((uint)e.Word!.Value)))
+                        .SequenceEqual(initial[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetUInt32()))) ||
+                    !Enumerable.Range(0, variables.Count).Select(k => unchecked((uint)variables.Word(k)))
+                        .SequenceEqual(initial[2].Deserialize<uint[]>()!) ||
+                    !evaluated.Select(e => e.ResultBits).SequenceEqual(initial[3].Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Initial expressions {spec}: native {initial}, managed " +
+                        JsonSerializer.Serialize(evaluated));
+                check("BBAEB0 initial statements", evaluated.Count, initial[3].GetArrayLength(), 0);
+            }
             int i = 0;
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
@@ -1510,6 +1539,8 @@ internal static class NativeComparison
                                 JsonSerializer.Serialize(result.ModifierEvents));
                         check("AF151C shared expression lists", result.Expressions.Length, observed[0].GetArrayLength(), 0);
                     }
+                    else if (onceExpressions)
+                        check("BBAF10 lifecycle statements", result.Expressions.Length, observed[3].GetArrayLength(), 0);
                     else check("58510 expression graph", result.After.Length, row[5].GetArrayLength(), 0);
                     for (int j = 0; j < result.Expressions.Length; j++)
                         check("59686 evaluations", result.Expressions[j].ResultBits, observed[3][j].GetInt32(), 0);
@@ -3389,6 +3420,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
+        Graphs(data.GetProperty("machineOnce"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
@@ -4266,7 +4298,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 459 : 437) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 461 : 439) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

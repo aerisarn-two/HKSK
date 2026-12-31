@@ -402,7 +402,7 @@ try
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
                         machineWrites = step?.MachineWrites ?? machine.InitialMachineWrites,
-                        modifierEvents = step?.ModifierEvents, expressions = step?.Expressions,
+                        modifierEvents = step?.ModifierEvents, expressions = step?.Expressions ?? machine.InitialExpressions,
                         enables = step?.Enables ?? machine.InitialEnables,
                         signals = step?.Signals ?? machine.InitialSignals, edges = step?.Edges,
                         speedWrites = step?.SpeedWrites ?? machine.InitialSpeedWrites,

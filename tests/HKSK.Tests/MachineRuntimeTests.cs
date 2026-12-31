@@ -1048,6 +1048,43 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void OneShotExitWritesAfterDestinationEntryAndOnlyAtSourceRetirement()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
+        hkbEvaluateExpressionModifier Write(string name, string text) => new()
+        {
+            m_enable = true, m_name = name,
+            m_expressions = new() { m_expressionsData = [new() { m_expression = text }] }
+        };
+        for (int i = 0; i < 2; i++)
+            graph.m_states[i].m_generator = new hkbModifierGenerator
+            {
+                m_generator = new hkbClipGenerator { m_name = $"clip{i}" },
+                m_modifier = new BSModifyOnceModifier
+                {
+                    m_enable = true,
+                    m_pOnActivateModifier = Write($"enter{i}", $"n = n + {i+1}"),
+                    m_pOnDeactivateModifier = Write($"exit{i}", "n = n * 10")
+                }
+            };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("n", 0f));
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Equal("enter0", Assert.Single(player.InitialExpressions).Modifier);
+        Assert.Empty(player.Step(.125f, []).Expressions);
+        Assert.Equal("enter1", Assert.Single(player.Step(.125f, [1]).Expressions).Modifier);
+        Assert.Equal(3, words.Real(0));
+        Assert.Equal("exit0", Assert.Single(player.Step(.125f, []).Expressions).Modifier);
+        Assert.Empty(player.Step(.125f, []).Expressions);
+        Assert.Equal(30, words.Real(0));
+    }
+
+    [Fact]
     public void ExpressionEventsTestPositiveValuesAndReadEarlierAssignmentsInTheSamePass()
     {
         var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });

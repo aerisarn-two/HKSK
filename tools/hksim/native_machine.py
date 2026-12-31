@@ -40,8 +40,10 @@ def allocator(native):
                                              (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
-            # B08A90 clones the modifier, its array and the 13-byte assignment string.
-            expression = (length, origin) in ((112, 0xb08aba), (32, 0xb080c1), (30, 0xaa3a28))
+            # BBAFB0 clones both private modifiers through B08A90, including
+            # their arrays and variable-length strings with the AA3A10 header.
+            expression = (length, origin) in ((112, 0xbbafe2), (112, 0xb08aba), (32, 0xb080c1)) or (
+                origin == 0xaa3a28 and 16 < length <= 80)
             trigger_array = length == 32 and origin in (0xae7d6a, 0xae7da5)
             pointer_map = length == 2048 and origin == 0xaa6d81
             tag_listener = length == 24 and origin == 0xc44e86

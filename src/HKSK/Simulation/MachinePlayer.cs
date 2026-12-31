@@ -107,6 +107,7 @@ public sealed class MachinePlayer
     private readonly Dictionary<int, List<GlobalEntry>> globalEntries = [];
     public NestedState? Nested => player.NestedState;
     public IReadOnlyList<ModifierWrite> InitialWrites { get; }
+    public IReadOnlyList<ExpressionUpdate> InitialExpressions { get; }
     public IReadOnlyList<MachineWrite> InitialMachineWrites { get; }
     public IReadOnlyList<ModifierEnable> InitialEnables { get; }
     public IReadOnlyList<ModifierSignal> InitialSignals { get; }
@@ -195,6 +196,7 @@ public sealed class MachinePlayer
         };
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
+        InitialExpressions = expressions.ToArray();
         InitialMachineWrites = machineWrites.ToArray();
         InitialEnables = enables.ToArray();
         InitialSignals = modifierContext.Signals.ToArray();

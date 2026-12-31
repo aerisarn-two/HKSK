@@ -76,6 +76,7 @@ class Native:
             ("hkbTimerModifier", 0x19e1ef0, 0xb18f90, 0xb18fa0, 0xad20e0),
             ("BSTimerModifier", 0x1a04df8, 0xbbbd20, 0xbbbd30, 0xad20e0),
             ("BSIsActiveModifier", 0x1a04618, 0xbb8550, 0xbb8590, 0xbb85a0),
+            ("BSModifyOnceModifier", 0x1a04b10, 0xbbaeb0, 0xad21e0, 0xbbaf10),
             ("BSEventEveryNEventsModifier", 0x1a04088, 0xbb7090, 0xad21e0, 0xad20e0),
             ("BSEventOnDeactivateModifier", 0x1a04280, 0xad20d0, 0xad21e0, 0xbb75c0),
             ("BSEventOnFalseToTrueModifier", 0x1a04380, 0xad20d0, 0xbb7970, 0xad20e0),
@@ -716,8 +717,9 @@ def collect(native, args, output):
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties
     result["machineProperties"] = list(properties(native, args.stock))
-    from native_evaluate import vectors as evaluations
+    from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
+    result["machineOnce"] = list(once_vectors(native))
     from native_nested import vectors as nested, parallel_arms, selected_machines, common_child
     result["nestedMachines"] = list(nested(native))
     result["nestedMachines"].extend(parallel_arms(native))

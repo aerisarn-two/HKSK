@@ -372,7 +372,7 @@ These are graph writes, not observations of the controller reading them.
 The state generator can be a chain of `hkbModifierGenerator` wrappers around
 a direct clip, a supported blender/selector tree or a child machine.
 Use a timer, `BSIsActiveModifier`,
-`hkbEvaluateExpressionModifier`, `BSEventEveryNEventsModifier`,
+`hkbEvaluateExpressionModifier`, `BSModifyOnceModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, `hkbDampingModifier`, `hkbTwistModifier`,
 `hkbRotateCharacterModifier`, `BSLookAtModifier`,
@@ -566,6 +566,15 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   whenever positive, 2 on a rising edge, and 3 every update after the
   first positive value, including that update. Activation clears the
   history. Use graph-local names. See [expression semantics](../../docs/behavior-engine.md#skyrim-expression-semantics).
+* `BSModifyOnceModifier` accepts fixed, enabled assignment modifiers on
+  entry, exit or both. Each private child is activated, updated once at
+  zero seconds and deactivated. Row zero (`InitialExpressions`) includes
+  initial assignments. A cut activates the destination before retiring
+  the source; a fade delays the source's exit assignment until retirement.
+  Run [jump-crossbow.json](cases/jump-crossbow.json) with state ID 4 and
+  `initial: "JumpLand_MG"` to see `BlendJump = 0.8` on row zero and
+  `JumpLandEnd` on row 2. The isolated host stays active, so its exit
+  assignment (`BlendJump = 0.6`) does not run in that example.
 * `machine.modifierEvents` records each event received by a state-local
   `hkbEventDrivenModifier`, including its active bit before and after the
   handler. A gate can surround the modifier or its whole list. Lists
@@ -1337,6 +1346,7 @@ when `/tmp` is a RAM filesystem.
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `B018D9`, `B021B0`, `63140` | [Jump compass](native_tree.py): 48 schedules, 1,584 snapshots, 384 crossings, 7,088 active records, 3,432 clip updates, 928 seeks, 2,636 visitor entries and 6,336 local transforms exact. Master 0 has zero pose weight in 976 snapshots. Reactivating the frozen compass clears its previous descriptor membership, including for clips still active on the other path. |
+| `BBAEB0`, `BBAF10`, `BBB160` | [One-shot assignments](native_evaluate.py): 96 schedules, 2,496 steps, 128 initial and 1,472 subsequent ordered writes exact. Entry only, exit only, paired, direct and listed, in-place and cloned. Includes 88 steps with multiple private calls. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `63118`, `ACDD80` | [Stock left-hand equip](native_saved_blender.py): 91 snapshots, 182 clocks, 4 deliveries and 9,009 exact published local transforms. The native fixture supplies the resolved mask from the character file. Managed replay loads the original descriptor binding. |
 | `ACE720`, `AF2940`, `AF10B0`, `AF2690` | 280 sibling-machine schedules: 7,640 exact steps, 17,587 ordered deliveries, 8,704 child updates, 14,708 clip deltas, 7,068 effect deltas, 520 seeks and 13,754 playing entries. Both branches can transition on one event. |

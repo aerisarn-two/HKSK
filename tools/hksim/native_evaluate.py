@@ -20,10 +20,13 @@ class Probe:
         u.mem_write(ROOT, bytes(0x7000))
         put(SM + 0x7c, "i", -1)
         self.wrappers = []
-        for i, state in enumerate(states):
-            root = ROOT + i*0x1000
+        self.once = spec.get("once")
+        stride = 2048 if self.once else 4096
+        for i, state in enumerate(states*2 if self.once else states):
+            root = ROOT + i*stride
             node, array, data = root + 128, root + 256, root + 320
-            self.wrappers.append(root)
+            if i < len(states):
+                self.wrappers.append(root)
             self.nodes.append(node)
             put(root, "Q", native.base + 0x19de798)
             put(root + 0x48, "QQ", node, state)
@@ -43,7 +46,7 @@ class Probe:
             ptr = root + 1024
             for j, (text, mode) in enumerate(expressions):
                 raw = text.encode("ascii")
-                assert ptr + len(raw) < root + 4096 and j < 28
+                assert ptr + len(raw) < root + stride and j < 28
                 u.mem_write(ptr, raw + b"\0")
                 put(data + 24*j, "QiiB", ptr, -1, -1, mode)
                 ptr += (len(raw) + 2) & ~1
@@ -85,6 +88,8 @@ class Probe:
                 assert (var == -1) != (event == -1), text
         put(CONTEXT + 8, "Q", 0)
         self.branches = None
+        if self.once:
+            self.once_nodes(graph, states, spec)
         if "lists" in spec:
             self.graph = graph
             self.suppressed = []
@@ -95,6 +100,34 @@ class Probe:
                       u.hook_add(UC_HOOK_CODE, self.emit, begin=emit, end=emit)]
         if self.count:
             self.hooks.append(u.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=VALUES+64, end=VALUES+63+self.count*4))
+
+    def once_nodes(self, graph, states, spec):
+        """BBAEB0/BBAF10 call private expression children, never active records."""
+        from native_modifiers import Probe as GateProbe
+        u, put = self.native.u, self.native.movement.put
+        self.compiled = [bytes(u.mem_read(node+88, 8)) for node in self.nodes]
+        self.initial = self.cloner = None
+        targets, flags, groups = {}, {}, []
+        for i, wrapper in enumerate(self.wrappers):
+            node = ROOT+0x4000+256*i
+            put(node, "Q", self.native.base+0x1a04b10)
+            put(node+40, "B", 1)
+            put(node+72, "B7xQ8xQ", 1, self.nodes[i] if self.once & 1 else 0,
+                self.nodes[i+4] if self.once & 2 else 0)
+            targets[node], flags[node] = str(i), 3
+            if spec["listed"]:
+                group = node+128
+                put(group, "Q", self.native.base+0x19e0e00)
+                put(group+40, "B", 1)
+                put(group+48, "Q", 1)
+                put(group+72, "B7xQIIQ", 1, group+96, 1, 1, node)
+                groups.append(group)
+                targets[group], flags[group] = "list", 1
+                node = group
+            put(wrapper+72, "Q", node)
+        if spec["clone"]:
+            self.cloner = GateProbe(self.native, None, [], [], targets)
+            self.cloner.clone_nodes(graph, {SM, *states, *self.wrappers}, targets, flags, reuse=groups)
 
     def shared_lists(self, graph, states, spec):
         """One persistent list per owner, two gates with the same expression child."""
@@ -134,6 +167,10 @@ class Probe:
 
     def observe(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RCX)
+        if self.once:
+            assert u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff == 0
+            self.runtime.append(self.compiled.index(bytes(u.mem_read(node+88, 8))))
+            return
         self.runtime.append(int(self.branches.enabled[node]) if self.branches else self.nodes.index(node))
         if self.branches:
             array, = struct.unpack("<Q", u.mem_read(self.graph+0x98, 8))
@@ -156,6 +193,11 @@ class Probe:
         self.writes.append(((address - VALUES - 64)//4, value & 0xffffffff))
 
     def begin(self, value):
+        if self.once:
+            if self.initial is None:
+                self.initial = self.snapshot()
+            if self.cloner:
+                self.cloner.begin()
         if self.branches:
             self.branches.begin()
             self.suppressed.clear()
@@ -169,12 +211,17 @@ class Probe:
     def snapshot(self):
         words = struct.unpack(f"<{self.count}I", self.native.u.mem_read(VALUES+64, self.count*4))
         result = [self.runtime.copy(), self.writes.copy(), words, self.results.copy(), self.raised.copy()]
+        if self.once and self.initial:
+            result.append(self.initial)
+            self.initial = []
         if self.branches:
             result.append(self.branches.events.copy())
             result.append(self.suppressed.copy())
         return result
 
     def close(self):
+        if self.once and self.cloner:
+            self.cloner.close()
         if self.branches:
             self.branches.close()
         for hook in self.hooks:
@@ -197,6 +244,20 @@ def shared_lists(native):
         frames = [(schedule.get(i, []), .0625, [i % 2, int(i % 3 != 0), 0]) for i in range(21)]
         yield graph_steps(native, [], frames, [0, .125, 0, .25], seconds=0 if fade is None else .25,
                           flags=[fade or 0]*4, mode=mode, modifiers=spec)
+
+
+def once_vectors(native):
+    for once, listed, clone, duration, mode, interrupt in itertools.product(
+            (1, 2, 3), (False, True), (False, True), (0, .25), (1, 2, 3), (False, True)):
+        if not duration and mode != 1:
+            continue
+        spec = dict(variables=["input", "BlendJump", "chain"], types=[4]*3,
+                    events=["unused", "go"], limits=False, clone=clone, listed=listed, once=once,
+                    expressions=[[(f"BlendJump = {value}", 0), (f"chain = chain + BlendJump + input + {j}", 0)]
+                                 for j, value in enumerate((.8, .2, .5, .25, .6, .3, .7, .125))])
+        steps = (1, 3, 5, 11, 13) if interrupt else (1, 6, 11, 16, 21)
+        frames = [([1] if i in steps else [], .0625, i/16) for i in range(26)]
+        yield graph_steps(native, [], frames, [0, .125, 0, .25], seconds=duration, mode=mode, modifiers=spec)
 
 
 def vectors(native):

@@ -177,6 +177,31 @@ internal sealed class StateModifiers
                     return;
                 }
             }
+            if (node is BSModifyOnceModifier once && !bound && node.m_enable && bindings.Count == 0)
+            {
+                if (once.m_pOnActivateModifier == null && once.m_pOnDeactivateModifier == null)
+                    throw new NotSupportedException($"Expected an entry or exit modifier on {node.m_name}.");
+                // BBAEB0/BBAF10 call all three virtuals directly. The private
+                // children do not join the graph's ordinary update traversal.
+                void Once(hkbModifier? child, ModifierPass when)
+                {
+                    if (child == null) return;
+                    if (!Writer(child))
+                        throw new NotSupportedException($"Expected fixed assignments on {node.m_name}/{child.m_name}.");
+                    var local = new ModifierScope();
+                    Add(child, local);
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass != when) return;
+                        local.Run(ModifierPass.Activate, 0, false);
+                        local.Run(ModifierPass.Update, 0, false);
+                        local.Run(ModifierPass.Deactivate, 0, false);
+                    });
+                }
+                Once(once.m_pOnActivateModifier, ModifierPass.Activate);
+                Once(once.m_pOnDeactivateModifier, ModifierPass.Deactivate);
+                return;
+            }
             // One lifecycle per leaf, including multi-output latches and expression arrays.
             ModifierAction? actions = null;
             void Timer(float alarm, hkbEventProperty signal, bool reset)
