@@ -246,6 +246,11 @@ public sealed class MachinePlayer
     {
         if (node is not hkbModifierGenerator wrapper) return null;
         if (owner.FindTreeWrapper(wrapper) is { } existing) return existing;
+        if (owner.ShareAssignments(wrapper, links?.Of(wrapper).Words ?? variables) is { } shared)
+        {
+            shared.Run(ModifierPass.Activate);
+            return shared;
+        }
         var group = CreateModifiers(wrapper, owner.Rig);
         // The initial child can activate before the parent's player exists.
         if (owner.SharesModifiers(group) || (owner != player && player?.SharesModifiers(group) == true))

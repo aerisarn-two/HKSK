@@ -124,7 +124,7 @@ class Native:
             raise ValueError("hkbExpressionCondition")
         if base + 0x19dfc78 not in pe.rtti_vftables("hkbEvaluateExpressionModifier"):
             raise ValueError("hkbEvaluateExpressionModifier")
-        for slot, function in ((4, 0xb083f0), (5, 0xb08130), (11, 0xb084a0)):
+        for slot, function in ((4, 0xb083f0), (5, 0xb08130), (11, 0xb084a0), (12, 0xb08a90)):
             if pe.qword(base + 0x19dfc78 + 8 * slot) != base + function:
                 raise ValueError(("hkbEvaluateExpressionModifier", slot))
         if pe.qword(base + 0x19de798 + 8 * 9) != base + 0xb03bb0:
@@ -283,6 +283,9 @@ class Native:
                            (0xb20df1, 0xb21b70), (0xb01074, 0xab5b10),
                            (0xb0869d, 0xb08c90), (0xb086be, 0xb1f920),
                            (0xb081fa, 0xb206b0), (0xb08224, 0xb08f90),
+                           (0xaf14a9, 0xaa6960), (0xb13764, 0xaa26b0),
+                           (0xb08ace, 0xb08040), (0xb080cc, 0xb07d60),
+                           (0xb07ed0, 0xaa7740),
                            (0xae8b78, 0xaeab00), (0xae8bb1, 0xbf06e0), (0xaeb324, 0xb1d750),
                            (0xae8bfc, 0xaece40), (0xaecea5, 0xaecd20),
                            (0x5487f0, 0xbc1770), (0x5488c8, 0x53fa80), (0x53fab9, 0x5414f0),

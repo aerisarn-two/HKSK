@@ -626,8 +626,8 @@ Identity matters: two direct wrappers pointing at the **same** fixed-enabled
 update visit publishes once, and only the last departure publishes the
 inverse. `BB86A3` sets bit 2 on a clone, leaving update enabled. The native
 fixture checks both in-place and cloned graphs, including interrupted fades.
-An `hkbEventDrivenModifier` can gate a modifier or a list. Fixed gates
-can also be siblings within a list. `B09AC0` restores the default bit
+An `hkbEventDrivenModifier` can gate a modifier or a list. A fixed list
+can include sibling gates with BOOL inputs. `B09AC0` restores the default bit
 on entry; `B09B60` changes it on receipt of the matching event.
 Each gate sees its active children's handlers first. The rebuild adds
 new active records before retiring outgoing records, so two gates can
@@ -635,6 +635,18 @@ exchange control on a single event. Generation follows list order.
 `MachineFrame.ModifierEvents` shows which branches received each event
 and whether it changed membership. Gate changes trigger an active-list
 rebuild between events, including repeated events in the same pass.
+
+For an unbound list `B13760` marks the original as type 3 and retains
+it. The bound gates clone separately. `B08A90` clones each expression
+modifier: `B0808D` copies the compiled program pointer and `B080CC` copies
+the statement array. `AF14A9` looks up each saved child; `AF151C`
+increments its existing record's parent count. Two open gates pointing
+at one assignment therefore execute it **once**. A replacement wrapper
+pointing at the same list keeps its live gates. In a fade the first
+visit determines update order, while `AF1732` leaves the suppression
+bit from the last path. Suppression blocks delivery but not assignment.
+This replay handles fixed assignment lists on direct state wrappers in
+one effect stack. It excludes shared expressions that raise events.
 
 For an idle cycle, `BSEventEveryNEventsModifier` counts matching events,
 not frames. `MachinePlayer.InitialSignals` gives the initial period;

@@ -531,6 +531,29 @@ internal static class NativeComparison
                         }
                     }
                 }).ToArray();
+                if (spec.TryGetProperty("lists", out var lists))
+                {
+                    var wrappers = states.Cast<hkbModifierGenerator>().ToArray();
+                    var groups = new hkbModifierList[2];
+                    for (int j = 0; j < groups.Length; j++)
+                    {
+                        hkbEventDrivenModifier Gate(int slot) => new()
+                        {
+                            m_name = (2*j + slot).ToString(), m_enable = true,
+                            m_activateEventId = 7 + slot, m_deactivateEventId = 9 + slot,
+                            m_modifier = wrappers[2*j + 1].m_modifier,
+                            m_variableBindingSet = new()
+                            {
+                                m_indexOfBindingToEnable = 0,
+                                m_bindings = [new() { m_memberPath = "enable", m_bitIndex = -1, m_variableIndex = slot }]
+                            }
+                        };
+                        groups[j] = new() { m_enable = true, m_userData = 1,
+                            m_modifiers = [wrappers[2*j].m_modifier!, Gate(0), Gate(1)] };
+                        variables.Set(j, spec.GetProperty("initial")[j].GetInt32());
+                    }
+                    for (int j = 0; j < wrappers.Length; j++) wrappers[j].m_modifier = groups[lists[j].GetInt32()];
+                }
             }
             else if (wrapped)
             {
@@ -1341,7 +1364,20 @@ internal static class NativeComparison
                             .SequenceEqual(observed[2].Deserialize<uint[]>()!))
                         throw new InvalidDataException($"Graph step {i}, statements {spec}: native {observed}, managed " +
                             JsonSerializer.Serialize(result.Expressions));
-                    check("58510 expression graph", result.After.Length, row[5].GetArrayLength(), 0);
+                    if (spec.TryGetProperty("lists", out _))
+                    {
+                        if (!result.Expressions.Select(e => e.Suppressed).SequenceEqual(
+                            observed[6].EnumerateArray().Select(v => v.GetInt32() != 0)))
+                            throw new InvalidDataException($"Step {i} mode {test.GetProperty("mode")} {spec}: native {observed}, managed " +
+                                JsonSerializer.Serialize(result.Expressions));
+                        var deliveries = observed[5].EnumerateArray().Select(v =>
+                            new ModifierEvent(v[0].ToString(), v[1].GetInt32(), v[2].GetInt32() != 0, v[3].GetInt32() != 0));
+                        if (!result.ModifierEvents.SequenceEqual(deliveries))
+                            throw new InvalidDataException($"Step {i} mode {test.GetProperty("mode")} {spec}: native {observed[5]}, managed " +
+                                JsonSerializer.Serialize(result.ModifierEvents));
+                        check("AF151C shared expression lists", result.Expressions.Length, observed[0].GetArrayLength(), 0);
+                    }
+                    else check("58510 expression graph", result.After.Length, row[5].GetArrayLength(), 0);
                     for (int j = 0; j < result.Expressions.Length; j++)
                         check("59686 evaluations", result.Expressions[j].ResultBits, observed[3][j].GetInt32(), 0);
                     for (int j = 0; j < raised.Length; j++)
@@ -3994,7 +4030,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 417 : 395) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 418 : 396) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

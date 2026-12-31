@@ -50,6 +50,32 @@ internal sealed class StateModifiers
     public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
 
+    // AF14A9/AF151C retain one active record when another wrapper reaches
+    // an already live list. Only update-only assignments can use this path.
+    private sealed class AssignmentList(Variables words)
+    {
+        public readonly HashSet<hkbModifier> Updated = new(ReferenceEqualityComparer.Instance);
+        public readonly Variables Words = words;
+        public int Owners;
+    }
+    private readonly AssignmentList? assignments;
+    private StateModifiers(hkbModifierGenerator wrapper, StateModifiers source)
+    {
+        Saved = wrapper;
+        Depth = 1;
+        root = source.root;
+        assignments = source.assignments;
+        ExclusiveNodes = source.ExclusiveNodes;
+    }
+
+    public StateModifiers? ShareAssignments(hkbModifierGenerator wrapper, Variables words) =>
+        assignments != null && ReferenceEquals(assignments.Words, words) && inner == null &&
+        wrapper.m_generator is not hkbModifierGenerator && wrapper.m_variableBindingSet?.m_bindings.Count is not > 0 &&
+        ReferenceEquals(wrapper.m_modifier, Saved.m_modifier) ? new(wrapper, this) : null;
+
+    public bool HasSharedList => assignments is { Owners: > 1 };
+    public bool SharesList(StateModifiers? other) => assignments != null && assignments == other?.assignments;
+
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, GraphEvents events,
         List<TimerUpdate> timers, List<ModifierWrite> writes, List<ExpressionUpdate> expressions,
         List<ModifierEnable> enables, ModifierContext? context = null, Skeleton? rig = null,
@@ -61,11 +87,20 @@ internal sealed class StateModifiers
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
         root = new(wrapper.m_modifier as hkbEventDrivenModifier);
+        // Adjacent gates may point to the same expression. An event statement
+        // has activation history, unlike an assignment, so exclude it here.
+        static bool Writer(hkbModifier? node) =>
+            node is hkbEvaluateExpressionModifier { m_enable: true } writer &&
+            writer.m_variableBindingSet?.m_bindings.Count is not > 0 &&
+            writer.m_expressions?.m_expressionsData.All(s => Expression.Parse(s.m_expression)?.Effect.Target != null) == true;
+        if (context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
+            list.m_modifiers.All(m => Writer(m) || m is hkbEventDrivenModifier gate && Writer(gate.m_modifier)))
+            assignments = new(words);
         void Add(hkbModifier node, ModifierScope scope)
         {
             var leaves = scope.Leaves;
             var onEvent = scope.OnEvent;
-            if (!ExclusiveNodes.Add(node))
+            if (!ExclusiveNodes.Add(node) && !(assignments != null && node is hkbEvaluateExpressionModifier))
                 throw new NotSupportedException($"Expected distinct modifiers: {node.m_name}.");
             var bindings = new Dictionary<string, int>();
             var gainProperties = new Dictionary<string, float>();
@@ -615,7 +650,13 @@ internal sealed class StateModifiers
                 or hkbFootIkControlsModifier or BSLookAtModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
-                if (context != null && node is BSIsActiveModifier latch && ReferenceEquals(node, wrapper.m_modifier))
+                if (assignments != null && node is hkbEvaluateExpressionModifier)
+                    leaves.Add((pass, dt, suppressed) =>
+                    {
+                        if (pass == ModifierPass.Update && assignments.Updated.Add(node))
+                            actions?.Invoke(pass, dt, suppressed, true);
+                    });
+                else if (context != null && node is BSIsActiveModifier latch && ReferenceEquals(node, wrapper.m_modifier))
                 {
                     ExclusiveNodes.Remove(latch);
                     leaves.Add((pass, dt, suppressed) =>
@@ -751,6 +792,12 @@ internal sealed class StateModifiers
     public void Run(ModifierPass pass, bool suppressed = false)
     {
         inner?.Run(pass, suppressed);
+        if (assignments != null)
+        {
+            if (pass == ModifierPass.Activate && ++assignments.Owners > 1) return;
+            if (pass == ModifierPass.Deactivate && --assignments.Owners > 0) return;
+            if (pass == ModifierPass.Update) assignments.Updated.Clear();
+        }
         if (pass == ModifierPass.Update)
         {
             twists.Clear();

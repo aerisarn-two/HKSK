@@ -200,17 +200,21 @@ class Probe:
         self.hooks.append(u.hook_add(UC_HOOK_CODE, retiring, begin=at, end=at))
         originals = targets.copy()
         gates = self.gates.copy()
+        def expected(source):
+            return flags[source] if isinstance(flags, dict) else flags
+        sources = {}
         def cloned(u, address, size, data):
             source, clone = u.reg_read(x.UC_X86_REG_RSI), u.reg_read(x.UC_X86_REG_RAX)
             if source not in originals:
                 return
-            if reuse:
+            if reuse is True or (reuse and source in reuse):
                 assert source == clone and u.mem_read(source+0x42, 1)[0] == 3
             else:
                 assert source != clone
             self.clones.add(clone)
             assert u.mem_read(source, 8) == u.mem_read(clone, 8)
-            assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", flags)
+            assert u.mem_read(clone+0x30, 8) == struct.pack("<Q", expected(source))
+            sources[clone] = source
             targets[clone] = originals[source]
             if source in gates:
                 self.gates[gates.index(source)] = clone
@@ -221,7 +225,7 @@ class Probe:
         def skipped(u, address, size, data):
             node = u.reg_read(x.UC_X86_REG_RDI)
             if node in targets:
-                assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1 == flags & 1
+                assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1 == expected(sources[node]) & 1
         at = self.native.base + 0xacbf23
         self.hooks.append(u.hook_add(UC_HOOK_CODE, skipped, begin=at, end=at))
 

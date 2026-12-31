@@ -290,6 +290,11 @@ public sealed class MotionPlayer
     internal StateModifiers? FindTreeWrapper(hkbModifierGenerator wrapper) =>
         layers.FindLast(l => l.Tree != null && ReferenceEquals(l.Modifiers?.Saved, wrapper))?.Modifiers;
 
+    internal StateModifiers? ShareAssignments(hkbModifierGenerator wrapper, Variables words) =>
+        wrapper.m_modifier is not hkbModifierList ? null :
+        layers.FindLast(l => ReferenceEquals(l.OwnModifiers?.Saved.m_modifier, wrapper.m_modifier))
+            ?.OwnModifiers?.ShareAssignments(wrapper, words);
+
     private void Suppression(Span<bool> suppressed)
     {
         bool inherited = true;
@@ -373,6 +378,24 @@ public sealed class MotionPlayer
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
 
+    // The newest wrapper discovers the list first. AF1732 overwrites its
+    // suppression bit on each subsequent visit, including the oldest source.
+    private StateModifiers? ModifierRecord(int index, ReadOnlySpan<bool> masks, out bool suppressed)
+    {
+        suppressed = masks[index];
+        var group = layers[index].OwnModifiers;
+        if (group?.HasSharedList != true) return group;
+        for (int j = index + 1; j < layers.Count; j++)
+            if (group.SharesList(layers[j].OwnModifiers)) return null;
+        for (int j = 0; j < index; j++)
+            if (group.SharesList(layers[j].OwnModifiers))
+            {
+                suppressed = masks[j];
+                break;
+            }
+        return group;
+    }
+
     internal bool DispatchModifiers(int global, int id, List<ModifierEvent> trace, out ChildDispatch? received)
     {
         received = null;
@@ -393,7 +416,8 @@ public sealed class MotionPlayer
             }
             if (id < 0) continue;
             if (layers[i].Tree is { } tree) changed |= tree.Dispatch(id, trace);
-            if (!suppressed[i] && layers[i].OwnModifiers is { } group) changed |= group.Receive(id, trace);
+            if (ModifierRecord(i, suppressed, out bool muted) is { } group && !muted)
+                changed |= group.Receive(id, trace);
         }
         return changed;
 
@@ -1104,7 +1128,7 @@ public sealed class MotionPlayer
                 events.AddRange(pose.Crossings);
                 if (layer.Nested != null)
                 {
-                    layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
+                    ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
                     continue;
                 }
             }
@@ -1130,7 +1154,7 @@ public sealed class MotionPlayer
                 layer.Time = clock.Local;
             }
             if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);
-            layer.OwnModifiers?.Run(ModifierPass.Update, suppressed[i]);
+            ModifierRecord(i, suppressed, out bool blocked)?.Run(ModifierPass.Update, blocked);
         }
         for (int i = 0; i < layers.Count && !nativeClocks;)
         {

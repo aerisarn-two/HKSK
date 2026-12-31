@@ -84,6 +84,11 @@ class Probe:
                 var, event = struct.unpack("<ii", u.mem_read(node + 192 + j*24 + 8, 8))
                 assert (var == -1) != (event == -1), text
         put(CONTEXT + 8, "Q", 0)
+        self.branches = None
+        if "lists" in spec:
+            self.graph = graph
+            self.suppressed = []
+            self.shared_lists(graph, states, spec)
         at, result, emit = (native.base + rva for rva in (0xb08130, 0xb081ff, 0xb082c0))
         self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at),
                       u.hook_add(UC_HOOK_CODE, self.result, begin=result, end=result),
@@ -91,8 +96,51 @@ class Probe:
         if self.count:
             self.hooks.append(u.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=VALUES+64, end=VALUES+63+self.count*4))
 
+    def shared_lists(self, graph, states, spec):
+        """One persistent list per owner, two gates with the same expression child."""
+        from native_modifiers import Probe as GateProbe
+        put = self.native.movement.put
+        gates, targets, flags, groups = [], {}, {}, []
+        for i in range(2):
+            group = ROOT + i*4096 + 2048
+            groups.append(group)
+            put(group, "Q", self.native.base+0x19e0e00)
+            put(group+40, "B", 1)
+            put(group+72, "B7xQII", 1, group+96, 3, 3)
+            put(group+96, "Q", self.nodes[2*i])
+            put(group+48, "Q", 1)
+            targets[group], flags[group] = "list", 1
+            for j in range(2):
+                node = self.nodes[2*i+j]
+                targets[node], flags[node] = str(2*i+j), 2
+                gate = group + 128 + 256*j
+                put(group+104+8*j, "Q", gate)
+                put(gate, "Q", self.native.base+0x19e0040)
+                put(gate+40, "B", 1)
+                put(gate+72, "B7xQiiB", 1, self.nodes[2*i+1], 7+j, 9+j, 0)
+                targets[gate], flags[gate] = str(len(gates)), 1
+                gates.append(gate)
+                binding = gate + 128
+                put(gate+16, "Q", binding)
+                put(binding+16, "QIIi", binding+64, 1, 1, 0)
+                offset, kind, output = self.native.modifier_roles["enable"]
+                put(binding+80, "iiiibBBBB", offset+1, 0, 0, j, -1, 0, kind, 0, output)
+        for wrapper, owner in zip(self.wrappers, spec["lists"], strict=True):
+            put(wrapper+72, "Q", groups[owner])
+        put(VALUES+64, "ii", *spec["initial"])
+        self.branches = GateProbe(self.native, None, [], gates, targets)
+        if spec["clone"]:
+            self.branches.clone_nodes(graph, {SM, *states, *self.wrappers}, targets, flags, reuse=groups)
+
     def observe(self, u, address, size, data):
-        self.runtime.append(self.nodes.index(u.reg_read(x.UC_X86_REG_RCX)))
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        self.runtime.append(int(self.branches.enabled[node]) if self.branches else self.nodes.index(node))
+        if self.branches:
+            array, = struct.unpack("<Q", u.mem_read(self.graph+0x98, 8))
+            records, count = struct.unpack("<QI", u.mem_read(array, 12))
+            active = [records+144*i for i in range(count)]
+            record, = (r for r in active if int.from_bytes(u.mem_read(r+0x58, 8), "little") == node)
+            self.suppressed.append(u.mem_read(record+0x84, 1)[0])
 
     def result(self, u, address, size, data):
         assert u.reg_read(x.UC_X86_REG_AL)
@@ -108,6 +156,9 @@ class Probe:
         self.writes.append(((address - VALUES - 64)//4, value & 0xffffffff))
 
     def begin(self, value):
+        if self.branches:
+            self.branches.begin()
+            self.suppressed.clear()
         inputs = value if isinstance(value, list) else [value]
         self.native.movement.put(VALUES + 64, "".join(self.formats[:len(inputs)]), *inputs)
         self.runtime.clear()
@@ -117,15 +168,40 @@ class Probe:
 
     def snapshot(self):
         words = struct.unpack(f"<{self.count}I", self.native.u.mem_read(VALUES+64, self.count*4))
-        return [self.runtime.copy(), self.writes.copy(), words, self.results.copy(), self.raised.copy()]
+        result = [self.runtime.copy(), self.writes.copy(), words, self.results.copy(), self.raised.copy()]
+        if self.branches:
+            result.append(self.branches.events.copy())
+            result.append(self.suppressed.copy())
+        return result
 
     def close(self):
+        if self.branches:
+            self.branches.close()
         for hook in self.hooks:
             self.native.u.hook_del(hook)
 
 
+def shared_lists(native):
+    for owners, clone, initial, fade, mode, interrupt in itertools.product(
+            ([0, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 1]), (False, True),
+            ([1, 1], [1, 0], [0, 1], [0, 0]), (None, 0, 2), (1, 2, 3), (False, True)):
+        if fade is None and (mode != 1 or interrupt):
+            continue
+        spec = dict(variables=["IsEquipping", "IsUnequipping", "bAttached"], types=[0, 0, 0],
+                    events=["unused", "go"], limits=False, clone=clone, initial=initial, lists=owners,
+                    expressions=[[("bAttached = 0", 0)], [("bAttached = 1", 0)]]*2)
+        schedule = {1:[7], 2:[8], 3:[1], 4:[9], 5:[10], 6:[8, 7], 7:[1, 9], 8:[7],
+                    9:[10], 10:[9], 11:[7], 12:[1], 13:[8], 14:[9], 15:[10], 17:[7, 8], 19:[9, 10]}
+        if interrupt:
+            schedule[5], schedule[7] = [1, 10], [9]
+        frames = [(schedule.get(i, []), .0625, [i % 2, int(i % 3 != 0), 0]) for i in range(21)]
+        yield graph_steps(native, [], frames, [0, .125, 0, .25], seconds=0 if fade is None else .25,
+                          flags=[fade or 0]*4, mode=mode, modifiers=spec)
+
+
 def vectors(native):
     native.u.mem_map(ROOT, 0x7000)
+    yield from shared_lists(native)
     for mode, limits, duration, suppression in itertools.product(range(4), (False, True), (0, .25), (1, 2, 3)):
         if not duration and suppression != 1:
             continue

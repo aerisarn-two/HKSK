@@ -508,6 +508,14 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   An enabled gate still responds to events. Bind the timer itself if it
   must keep reading the word. See the [native checks](#native-checks-skyrim-se-17104).
 
+[equip-attachment.json](cases/equip-attachment.json) starts the stock
+`meshes/actors/character/defaultmale.hkx` at `Default_Behavior` state 10.
+`WeapEquipRoot` publishes `IsEquipping` on entry. `weaponDrawEDM`
+opens in the second event pass of row 18 (`weaponDraw`, root 36,
+child 15). `bAttached` still reads 0 on that row. Rows 19–30 write
+0 and then 1 during each update. This checks the equip branch before
+its exit to locomotion.
+
 The [historical jump case](cases/jump-events.json) runs `JumpPhysics` at
 30 Hz without external events. The clip raises `pcAir` on row 12; timers
 select `Apex`, `Dropping` and `Bracing` on rows 18, 24 and 30. The
@@ -1554,6 +1562,13 @@ schedules match 1,728 steps, 12,044 gate deliveries, 1,202 timer updates,
 An in-place change at update rebuilds the surviving branches at
 `ACC1C2`: a newly selected timer starts at zero and first advances on
 the following step. A change during dispatch rebuilds between events.
+
+`native_evaluate.shared_lists` compares two gates targeting the same
+assignment and multiple wrappers pointing to the same list, as in
+`bAttachedModifierList`. In 312 cloned and in-place schedules with cuts,
+fades and interruptions, 6,552 steps matched 16,848 gate deliveries and
+12,087 ordered assignments, including 2,636 with suppression set. The
+fixture reads the suppression byte from the active record at evaluation.
 
 The signal fixture calls both finish-loaded constructors and lets the
 graph clone the two modifiers. `BB7065` copies the configured count to

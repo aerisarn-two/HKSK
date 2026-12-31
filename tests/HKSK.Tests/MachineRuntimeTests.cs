@@ -867,6 +867,37 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void TwoGatesShareOneAssignmentAndKeepTheirMembershipAcrossACut()
+    {
+        var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1 });
+        var writer = new hkbEvaluateExpressionModifier
+        {
+            m_enable = true, m_name = "count",
+            m_expressions = new() { m_expressionsData = [new() { m_expression = "n = n + 1" }] }
+        };
+        var list = new hkbModifierList { m_enable = true, m_modifiers = [
+            new hkbEventDrivenModifier { m_enable = true, m_modifier = writer,
+                m_activateEventId = 7, m_deactivateEventId = 9 },
+            new hkbEventDrivenModifier { m_enable = true, m_modifier = writer,
+                m_activateEventId = 8, m_deactivateEventId = 10 }
+        ] };
+        foreach (var state in graph.m_states.Take(2))
+            state.m_generator = new hkbModifierGenerator { m_modifier = list, m_generator = state.m_generator };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("n", 0f));
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        Assert.Single(player.Step(.1f, [7, 8]).Expressions);
+        Assert.Single(player.Step(.1f, [1, 9]).Expressions);
+        Assert.Equal(1, player.Runtime.Current.m_stateId);
+        Assert.Empty(player.Step(.1f, [10]).Expressions);
+        Assert.Equal(2f, words.Real(0));
+    }
+
+    [Fact]
     public void ExpressionEventsTestPositiveValuesAndReadEarlierAssignmentsInTheSamePass()
     {
         var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });

@@ -1,0 +1,12 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "behavior": "0_master.hkx",
+  "machine": "Default_Behavior",
+  "initial": "WeapEquipModifierGenerator",
+  "variables": { "currentDefaultState": 10, "iRightHandType": 1, "iSyncIdleLocomotion": 0 },
+  "events": {},
+  "frames": 30,
+  "hz": 30,
+  "trace": true,
+  "changes": []
+}
