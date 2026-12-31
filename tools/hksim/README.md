@@ -246,6 +246,12 @@ to REAL words. The live ancestor substitutes its own effect only at a
 strictly higher priority. An already active owner needs the local wildcard bit. Routes
 through arbitrary selector and blender arms remain outside this lookup.
 
+The ancestor's lookup at `AF4A70` searches by destination, ignoring
+event IDs. It checks the trigger interval and the ancestor's own condition
+unless `0x100` disables it. Both calls pass a null nested source, so an
+edge requiring a particular nested source cannot supply the effect.
+The local state edge wins a priority tie against the parent's wildcard.
+
 With `0x2000` on a dormant owner's global edge, `AF7258` checks the
 original edge even when a parent effect wins. `AF7339` writes the
 `toNestedStateId` index into the machine below the owner. This is
@@ -1465,6 +1471,7 @@ when `/tmp` is a RAM filesystem.
 | `AF4A70`, `ADBA30`, `B1C160` | [Bound global effects](native_nested.py): 120 schedules, 2,856 exact steps, 1,114 duration/remaining pairs, 452 start fractions, 312 seeks, 3,970 clocks and 9,602 deliveries. Includes two dormant levels, parent overrides, `0xf00` and 78 frames with simultaneous live timings. |
 | `AF7258`, `AF7339`, `AF8D6A` | [Global nested targets](native_nested.py): 192 schedules, 6,336 exact steps, 7,552 clocks, 23,928 ordered deliveries and 960 consumed indices. Includes 384 dormant entries, 192 local returns, reversed state arrays, linked event IDs, conditional edges and synchronized effects. |
 | `ACFFDC`, `AF133C`, `B2A240` | [Wrapped global siblings](native_nested.py): 432 schedules, 6,480 exact steps, 27,444 deliveries, 6,816 BOOL writes, 2,304 lifecycle calls and 7,560 clocks. Includes a third machine as source, shared and distinct latches, cloned and in-place modifiers, bound durations and all three explicit event masks. |
+| `AF4AE8`, `AF4B2C`, `AF58D3` | [Parent effect selection](native_nested.py): 240 schedules, 8,640 exact steps and 23,268 deliveries. Of 720 entries, 296 cut, 260 synchronized and 164 used an independent fade. Includes differing local and wildcard guards, unrelated event IDs, trigger windows, disabled conditions and linked owners. |
 | `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | `AD03A0`, `AD0EA0`, `ACBF23` | 144 gated machine arms under one or two independent blenders. 2,736 exact steps, 8,188 ordered deliveries, 1,824 child updates, 1,584 timer updates, 3,092 gate deliveries, 6,240 clip deltas, 1,224 effect deltas, 96 seeks and 5,760 playing entries. |
 | `AF2950`, `AF7A0B`, `AF28E5`, `B2A21E` | Two machine-bearing trees across cuts and fades: 84 schedules, 1,596 exact steps, 7,076 ordered deliveries, 1,476 child updates, 3,932 clip deltas, 1,196 effect deltas, 118 seeks and 3,536 playing entries. |

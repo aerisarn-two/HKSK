@@ -393,9 +393,12 @@ public sealed class MachineRuntime
                 var e = c.Edge;
                 if (e.m_toStateId != target || wildcard && !Has(e, FLAG_IS_LOCAL_WILDCARD) ||
                     Has(e, FLAG_DISABLED)) continue;
-                if (e.m_condition != null || Has(e, FLAG_USE_TRIGGER_INTERVAL | FLAG_USE_INITIATE_INTERVAL |
-                    FLAG_FROM_NESTED_STATE_ID_IS_VALID))
-                    throw new NotSupportedException("Conditional parent effect selection on global entry.");
+                // AF4AB7/AF4B09 pass a null nested source to AF56F0.
+                // The event check is bypassed, but the live trigger bit and
+                // parent condition (including its disable flag) still apply.
+                if (!c.Triggered || Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID) || !c.Holds(variables)) continue;
+                if (Has(e, FLAG_USE_INITIATE_INTERVAL))
+                    throw new NotSupportedException("Delayed parent effect selection on global entry.");
                 if (winner == null || e.m_priority > winner.Edge.m_priority) winner = c;
             }
             return winner;

@@ -443,6 +443,7 @@ internal static class NativeComparison
             bool nestedTarget = nested && hierarchy.TryGetProperty("wild", out var globalTarget) &&
                 globalTarget.TryGetProperty("nestedTarget", out _);
             bool wrappedGlobals = competing && hierarchy.GetProperty("wild").TryGetProperty("latches", out _);
+            bool parentEffects = guardedGlobal && hierarchy.GetProperty("wild").TryGetProperty("overrides", out _);
             BehaviorLinks? links = null;
             JsonElement machineWords = default;
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
@@ -864,6 +865,21 @@ internal static class NativeComparison
                     graph.m_wildcardTransitions = new() { m_transitions =
                         [new() { m_eventId = 47, m_toStateId = 2, m_flags = 0x500 }] };
                     graph.m_states[0].m_transitions!.m_transitions[0].m_priority = wild.GetProperty("parent").GetInt16();
+                    if (parentEffects)
+                    {
+                        var overrides = wild.GetProperty("overrides");
+                        for (int j = 0; j < 2; j++)
+                        {
+                            var edge = j == 0 ? graph.m_states[0].m_transitions!.m_transitions[0] :
+                                graph.m_wildcardTransitions.m_transitions[0];
+                            edge.m_toStateId = 1;
+                            edge.m_priority = overrides[j][0].GetInt16();
+                            edge.m_flags = overrides[j][1].GetInt16();
+                            edge.m_fromNestedStateId = 22;
+                            edge.m_triggerInterval = new() { m_enterEventId = 44, m_exitEventId = 45 };
+                            edge.m_condition = new hkbExpressionCondition { m_expression = overrides[j][3].GetString()! };
+                        }
+                    }
                     child.m_wildcardTransitions = new()
                     {
                         m_transitions = wild.GetProperty("edges").EnumerateArray().Select((e, k) => new hkbStateMachineTransitionInfo
@@ -1377,7 +1393,7 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
-                        nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
+                        parentEffects ? "AF56F0 parent effect" : nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
@@ -3646,6 +3662,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("boundGlobals"), rig, Check);
         Graphs(data.GetProperty("nestedTargets"), rig, Check);
         Graphs(data.GetProperty("wrappedGlobals"), rig, Check);
+        Graphs(data.GetProperty("parentEffects"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
@@ -4522,7 +4539,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 479 : 457) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 480 : 458) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

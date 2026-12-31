@@ -466,6 +466,13 @@ def install(native, graph, states, spec, tracks):
                 if j and wild["otherFade" if j == 2 else "fade"]:
                     put(at+32, "Q", 0x13bf00)
         put(0x139520+64, "h", wild["parent"])
+        if "overrides" in wild:
+            for i, (priority, flags, condition, _) in enumerate(wild["overrides"]):
+                at = 0x139020 if i else 0x139520
+                # The local edge fades, the parent's wildcard cuts. Both
+                # use unrelated event IDs and point to the same parent state.
+                put(at, "ii", 44, 45)
+                put(at+40, "Q4i2h", native.conditions[condition], 47 if i else 1, 1, 22, -1, priority, flags)
         if "guards" in wild:
             put(graph+0x620, "QII", graph+0x580, 1, 1)
             put(graph+0x584, "B", 3)
@@ -844,6 +851,33 @@ def wrapped_globals(native):
                            sibling=dict(event=16, guard=-1, target=-1, fade=False))
     finally:
         native.u.mem_unmap(0x962000, 4096)
+
+
+def parent_effects(native):
+    """AF4A70 calls AF56F0 twice, ignoring event IDs but not guards."""
+    from native_expression import GUARDS
+    for local, other, priority, global_fade, linked in itertools.product(
+            (0, 0x100, 1, 0x20, 0x1000), (0x800, 0x900, 0x801, 0x820), (-1, 0, 1),
+            (False, True), (False, True)):
+        ids = None
+        if linked:
+            ids = list(range(100))
+            ids[48], ids[49] = 49, 48
+        wait = [[]]*4
+        event = 49 if linked else 48
+        sequence = [[], [event], *wait, [4], *wait, [3], *wait,
+                    [44, event], *wait, [4], *wait, [3], *wait, [45, event], *wait]
+        overrides = [(1, local, 3, GUARDS[3]), (1+priority, other, 2, GUARDS[2])]
+        wild = dict(edges=[(48, 32, 0, 0x500)], parent=1, fade=global_fade,
+                    overrides=overrides, guards=[1], texts=["1"], words=[0]*16 + [1]*20)
+        if linked:
+            native.u.mem_map(0x940000, 0xb000)
+        try:
+            yield scenario(native, -1, -1, 4, .1875, 1, .0625, sequence,
+                           markers=2, outer_sync=True, wild=wild, link=ids)
+        finally:
+            if linked:
+                native.u.mem_unmap(0x940000, 0xb000)
 
 
 def global_vectors(native):

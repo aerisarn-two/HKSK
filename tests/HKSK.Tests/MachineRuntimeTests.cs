@@ -174,6 +174,29 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void ParentBlendLookupIgnoresEventIdButHonorsItsOwnGateAndCondition()
+    {
+        var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 1, m_flags = 1,
+            m_triggerInterval = new() { m_enterEventId = 44, m_exitEventId = 45 },
+            m_condition = new hkbExpressionCondition { m_expression = "speed > 10" },
+            m_transition = new hkbBlendingTransitionEffect { m_name = "parent", m_duration = .125f } });
+        var child = Machine();
+        root.m_states[1].m_generator = child;
+        root.m_states[1].m_transitions = new() { m_transitions = [new() { m_eventId = 8, m_toStateId = 0 }] };
+        child.m_wildcardTransitions = new() { m_transitions = [new()
+            { m_eventId = 7, m_toStateId = 1, m_flags = 0x500 }] };
+        var words = Variables.Of(("speed", 0f));
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, _ => new("clip", rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity] }), int.Parse);
+        Assert.Null(player.Step(.0625f, [44, 7]).Before[^1].Global!.Value.Effect);
+        words.Set(0, 20f);
+        Assert.Null(player.Step(.0625f, [8, 44, 45, 7]).Before[^1].Global!.Value.Effect);
+        Assert.Equal("parent", player.Step(.0625f, [8, 44, 7]).Before[^1].Global!.Value.Effect);
+    }
+
+    [Fact]
     public void ParentEffectOverrideKeepsBothGlobalAndNestedDestinationIds()
     {
         var root = Machine(new Edge { m_eventId = 1, m_toStateId = 1, m_priority = 1,
