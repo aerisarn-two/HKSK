@@ -1285,7 +1285,7 @@ discovery in a loaded scene.
 ### Persistent quadruped frames
 
 [`QuadrupedProxy.Step`](../../src/HKSK/Simulation/QuadrupedProxy.cs) combines
-the grounded controller, support check, integration, orientation and actor
+ground, jump and air dispatch, support, integration, orientation and actor
 publication. Start with the current phantom, velocity, previous solver
 proposal and contact manifold. Supply a `ProxyScene` with collector-order
 casts, unkeyed box and material lookups, a downward support query returning
@@ -1312,11 +1312,23 @@ move the actor because `1098920` rotates the controller offset.
   sets a five-second tilt timer on motion or a forward component change
   above 0.001. `1065A31` consumes the **original** frame interval once.
 
+Pass a resolved `CharacterJump` as `request` once. `Pending` preserves
+it across a skipped frame. A blocked request expires after the first
+integration, whereas `Controller.Launch` retains an accepted jump for
+the next substep. This can occur within the same frame. The air solver
+uses the measured proxy velocity, and the peak and unsupported-ground
+cast use `ProxyMoveFinish.Position`, including the rotated offset.
+`Steps[i].Dispatch.Hit` indicates physical landing. A first-substep hit
+survives until the one move-finish event at the end of the frame. This
+does not imply delivery of an animation graph event.
+
 The [native stride fixture](native_stride.py) executes `1064D20` without
 replacing support, state dispatch, integration, rotation, tilt or the
 actor sink. It supplies fixed floor/wall queries, step boxes, materials,
-near-world hits and a loaded NPC in one cell. This path requires grounded
-movement without carried velocity, `ChaseBip` or a missing ground probe.
+near-world hits and a loaded NPC in one cell. The tests use zero carried
+velocity, unit gravity factor, no `ChaseBip` and the controller's previous
+state word (`+204`) set to ground throughout. No external state manager
+changes this word in the tested calls.
 
 ### Input before assembly
 
@@ -2170,6 +2182,7 @@ when `/tmp` is a RAM filesystem.
 | `1098C90`, `1065ED0`, `10CA084`, `1065947` | [Integrated quadruped tilt](native_proxy.py): 512 three-frame sequences, 3,919 phantom casts, 1,961 listener passes, 1,511 step probes, 1,098 box rays and 3,896 ground rays. Exact anchors, 1,609 notifications, materials, movement and 1,536 pitch/roll updates. In 13 frames the last pass discarded all earlier contact heights. |
 | `106531F`, `10660B0`, `1066290`, `1098A80`, `B65E30` | [Yaw and rotation](native_proxy.py): 1,024 adjusted yaw calls, 512 direct quaternion inputs, 1,488 exact phantom stores and 48 skips. [Full controller frames](native_jump.py) with modifiers: 1,424 frames, 216 skipped, 784 cancellations, 424 active adjustments and 1,440 exact integration inputs. |
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
+| `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `1098C90`, `B9E4E0`, `BA0AE0`, `B65EB0` | [Single-surface proxy integration](native_proxy.py): 1,488 steps, 3,264 casts, 1,653 solves and 123 new impacts on recasts. Exact constraints, proposals, accepted positions, remaining times, final velocities and predictions. 70 quick steps retained time. |
 | `7E9810`, `B9F720`, `BA06A0`, `BA18F0` | [Persistent corners](native_proxy.py): 512 three-frame scenes, 3,735 casts (140 with tied fractions), 1,877 refreshes and 303 new recast impacts. Exact ordered contacts, 1,419 steep probes, constraints, solves and publications; 928 frames began with prior contacts. |

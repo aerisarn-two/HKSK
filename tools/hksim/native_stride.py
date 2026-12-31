@@ -7,12 +7,13 @@ from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native):
+def stride(native, jumping=False):
     with proxy_scene(native, True) as scene:
-        yield from with_materials(native, run(native, scene))
+        yield from with_materials(native, run(native, scene, jumping))
 
 
-def run(native, scene):
+def run(native, scene, jumping):
+    from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
     arena, stub, body, orient = scene.arena, scene.stub, scene.body, scene.orient
@@ -30,6 +31,15 @@ def run(native, scene):
         put(c+0x1f8, "Q", manager)
         put(manager+0x10, "Q", ground)
         native.call(0x10c82a0, ground)
+        if jumping:
+            native.call(0x10c8000, ground+0x40)
+            native.call(0x10c7c80, ground+0x80)
+            put(manager+0x18, "QQ", ground+0x40, ground+0x80)
+            process, high, race = arena+0x5600, arena+0x5700, arena+0x5a00
+            put(actor+0xf8, "Q", process)
+            put(process+8, "Q", high)
+            put(high+0x250, "Q", c)
+            put(actor+0x1f8, "Q", race)
         put(c+0x248, "f", 1)
         put(c+0xc0, "4f", .125, -.25, 0, 0)
         put(c+0x234, "f", .375)
@@ -74,6 +84,9 @@ def run(native, scene):
                 ray = read(dst, "3f4x3f")
                 if ray[2]-ray[5] < 2:
                     probes.append(ray)
+                    if drop and k < 2:
+                        u.reg_write(x.UC_X86_REG_RAX, 0)
+                        return
                     put(dst+0x80, "Q", scene.world)
                     put(dst+48, "4f", *UP, 0)
                     put(dst+64, "f", .25)
@@ -92,6 +105,9 @@ def run(native, scene):
             elif rva == 0x1098c90:
                 steps.append(dict(input=read(c+0x90, "3f"), normal=read(c+0x110, "3f"),
                                   flags=read(c+0x218, "I")[0], surface=read(c+0x1a0, "I")[0]))
+                if jumping:
+                    steps[-1].update(mode=read(c+0x200, "ii"), fall=read(c+0x240, "ff"),
+                                     pending=read(c+0x21c, "i")[0])
             elif rva == 0x106591f:
                 steps[-1].update(position=read(phantom+0x120, "3f"), velocity=read(proxy+0x60, "3f"),
                                  old=read(proxy+0x70, "3f"), flagsAfter=read(c+0x218, "I")[0],
@@ -103,27 +119,40 @@ def run(native, scene):
                 if rva == 0x2f60c0:
                     put(dst, "I", 123)
                     u.reg_write(x.UC_X86_REG_RAX, dst)
+                elif rva in (0x2f5860, 0x685a30):
+                    u.reg_write(x.UC_X86_REG_XMM0, bits(-500 if rva == 0x2f5860 else 100))
                 else:
                     u.reg_write(x.UC_X86_REG_RAX, 0)
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
         for at in (stub+16, stub+64, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
-                                                        0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0))):
+                                                        0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0, 0x2f5860, 0x685a30))):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
         rng = random.Random(78275)
-        clearance, = struct.unpack("<f", struct.pack("<f", .05))
-        for i in range(128):
-            wall = rng.choice((clearance, .125, .25, 1))
+        def f32(value):
+            return struct.unpack("<f", struct.pack("<f", value))[0]
+        for i in range(80 if jumping else 128):
+            drop = jumping and i >= 64
+            clearance = f32(.05 + ((.5, 1, 2, 3)[i % 4] if drop else 0))
+            wall = rng.choice((f32(.05), .125, .25, 1))
+            if drop:
+                wall = 4
             top = rng.choice((1, 1.25, 1.5, 1.75, 2))
             stairs = i // 4 % 2 == 0
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
             put(c+0x218, "Iiffff", flags, 11, 0, .75, .065, 0)
+            if jumping:
+                put(c+0x200, "ii", 0, 0)
+                put(c+0x240, "ff", 0, 0)
+                acrobatics = (0, .5, 1, 1.5)[i//8 % 4]
+                put(c+0x230, "f", acrobatics)
+                put(c+0x31e, "B", 0)
             put(c+0x110, "4f", *UP, 0)
             put(c+0x1a0, "I", 2)
             put(c+0x1c0, "4f", 0, 0, 0, 0)
             put(c+0x70, "4f", 0, -1, 0, 0)
             put(c+0x24c, "3f", 0, 0, .25)
-            put(proxy+0x20, "QiiQiiQii", proxy+0x200, 1, 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
+            put(proxy+0x20, "QiiQiiQii", proxy+0x200, int(not drop), 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
             put(proxy+0x200, "8fQi4xQi", 0, 0, .95, 0, *UP, .05, phantom+0x20, -1, body+0x20, -1)
             put(proxy+0x60, "8f", *ZERO, 0, *ZERO, 0)
             put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1.25, 0)
@@ -138,20 +167,34 @@ def run(native, scene):
                 put(box+0xa0, "I", 899511101 if stairs and j else 3741512247)
                 put(box+0x20, "f12x4f", .025, .475, .975, .475, 0)
                 put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
-            for k in range(10):
+            for k in range(36 if jumping else 10):
                 put(STUB+32, "Q", native.machine_scratch)
                 casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
                 dt = rng.choice((.016, .033, .05, .075))
                 move = (ZERO, ZERO, (3, 1, 0), (6, 0, 0), (4, -2, 0), ZERO, (1, 0, 0),
-                        (6, 0, 0), (-5, 0, 0), ZERO)[k]
+                        (6, 0, 0), (-5, 0, 0), ZERO)[k % 10]
                 yaw = 0 if k < 4 else rng.choice((0, .3, -.75, 1.3))
                 force = k == 0 or i % 3 == 0
+                extra = {}
+                if jumping:
+                    height = (16, 32, 64, 80)[i//2 % 4] if k == 2 and not drop else None
+                    if drop and i >= 72 and k == 0:
+                        height = 64  # request without a supporting contact
+                    if height is not None:
+                        native.call(0x10645e0, c, xmm1=height)
+                    if k >= 3:
+                        move = (1, 0, 0) if i % 2 else ZERO
+                    extra = dict(jump=height, acrobatics=acrobatics, clearance=clearance, miss=drop and k < 2)
                 put(frame, "8fB", dt, 0, 0, yaw, *move, 1, force)
                 native.call(0x1064d20, c, frame, limit=1000000)
-                assert len(events) == 1 and read(c+0x200, "i")[0] == 0
+                assert len(events) == 1
+                if jumping:
+                    extra.update(impact=bool(read(c+0x218, "I")[0] & 128))
+                else:
+                    assert read(c+0x200, "i")[0] == 0
                 yield dict(scene=i, frame=k, wall=wall, top=top, stairs=stairs, flags=flags, dt=dt, move=move,
-                           yaw=yaw, force=force, fractions=fractions, checks=checks, casts=casts, steps=steps,
+                           **extra, yaw=yaw, force=force, fractions=fractions, checks=checks, casts=casts, steps=steps,
                            probes=probes, rays=rays, tests=tests, event=events[0], actor=read(actor+0x54, "3f"),
                            basis=read(phantom+0xf0, "3f4x3f4x3f"), tilt=read(c+0x24c, "3f"),
                            timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))

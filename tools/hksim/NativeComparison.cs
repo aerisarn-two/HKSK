@@ -3831,12 +3831,15 @@ internal static class NativeComparison
         {
             float F(string name) => test.GetProperty(name).GetSingle();
             int flags = test.GetProperty("flags").GetInt32();
+            bool jumping = test.TryGetProperty("jump", out var height);
             if (test.GetProperty("frame").GetInt32() == 0)
             {
+                if (jumping) floor = floor with { Distance = F("clearance") };
                 var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
                     new(.125f, -.25f, .375f), settings, 1, (RotationFlags)(flags & 0x6000001));
                 state = new(body, Matrix4x4.CreateTranslation(start), default, default,
-                    [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, fixedBody))], new(0, 0, .25f), new(.75f, .065f))
+                    floor.Distance > .05f ? [] : [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, fixedBody))],
+                    new(0, 0, .25f), new(.75f, .065f))
                     { Forward = -Vector3.UnitY };
             }
             var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
@@ -3862,7 +3865,7 @@ internal static class NativeComparison
                 int i = ground ? probes++ : rays++;
                 var ray = test.GetProperty(ground ? "probes" : "rays")[i];
                 if (from != V(ray) || to != V(ray, 3)) throw Error($"ray {i} {from} -> {to}");
-                if (ground) return 1;
+                if (ground) return jumping && test.GetProperty("miss").GetBoolean() ? null : 1;
                 var f = test.GetProperty("fractions")[i];
                 return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
             }
@@ -3871,7 +3874,9 @@ internal static class NativeComparison
                 id => id == 899511101, (a, b) => Ray(a, b, true), (a, b) => Ray(a, b, false));
             var input = new ControllerFrame(F("dt"), V(test.GetProperty("move")), F("yaw"),
                 QuickSim: (flags & 0x100000) != 0, ForceSupport: test.GetProperty("force").GetBoolean());
-            var frame = state.Step(input, scene, actor);
+            var request = jumping && height.ValueKind == JsonValueKind.Number
+                ? CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
+            var frame = state.Step(input, scene, actor, request, jumping ? F("acrobatics") : 0);
             state = frame.State;
             var rows = test.GetProperty("steps");
             if (frame.Steps.Length != rows.GetArrayLength() || boxes != test.GetProperty("tests").GetArrayLength() ||
@@ -3879,6 +3884,7 @@ internal static class NativeComparison
                 rays != test.GetProperty("rays").GetArrayLength())
                 throw Error($"counts {frame.Steps.Length} {boxes} {casts} {probes} {rays}");
             var checks = test.GetProperty("checks").EnumerateArray().Select(i => i.GetInt32()).ToArray();
+            bool hit = false;
             for (int i = 0; i < frame.Steps.Length; i++)
             {
                 var step = frame.Steps[i];
@@ -3886,6 +3892,18 @@ internal static class NativeComparison
                 var result = step.Integration;
                 var last = result.Advances[^1];
                 int before = row.GetProperty("flags").GetInt32(), after = row.GetProperty("flagsAfter").GetInt32();
+                if (jumping)
+                {
+                    var control = step.Dispatch.State;
+                    hit |= step.Dispatch.Hit;
+                    var mode = row.GetProperty("mode");
+                    var fall = row.GetProperty("fall");
+                    if ((int)control.Mode != mode[0].GetInt32() || mode[1].GetInt32() != 0 ||
+                        control.Motion.FallStartZ != fall[0].GetSingle() || control.Motion.FallTime != fall[1].GetSingle() ||
+                        control.Jumping != ((before & 8192) != 0) || hit != ((before & 128) != 0) ||
+                        (step.Dispatch.JumpPendingAtIntegration ? 1 : 11) != row.GetProperty("pending").GetInt32())
+                        throw Error($"jump {i} {step.Dispatch}");
+                }
                 if (step.Refreshed != checks.Contains(i) || step.Dispatch.Supported != ((before & 256) != 0) ||
                     step.Contact.CanJump != ((before & 1024) != 0) ||
                     (step.Contact.CanJump || result.Advances.Any(a => a.CanJump)) != ((after & 1024) != 0) ||
@@ -3899,7 +3917,8 @@ internal static class NativeComparison
                     if (last.OrientationAnchors[j] != V(row.GetProperty("anchors")[j]) ||
                         (step.Heights[j] ?? 1.17549435e-38f) != row.GetProperty("heights")[j].GetSingle())
                         throw Error($"anchor {j} {last.OrientationAnchors[j]} height {step.Heights[j]}");
-                check("106591C stride substeps", result.Position.Z, V(row.GetProperty("position")).Z, 0);
+                check(jumping ? "106591C jump substeps" : "106591C stride substeps",
+                    result.Position.Z, V(row.GetProperty("position")).Z, 0);
             }
             var timers = V(test.GetProperty("timers"));
             var tilt = V(test.GetProperty("tilt"));
@@ -3907,7 +3926,8 @@ internal static class NativeComparison
             var mat = test.GetProperty("material");
             var p = state.Phantom;
             var finish = frame.Finish!.Value;
-            if (state.Yaw != new ControllerYaw(timers.X, timers.Y) || state.TiltTime != timers.Z ||
+            if (jumping && finish.HitPending != test.GetProperty("impact").GetBoolean() ||
+                state.Yaw != new ControllerYaw(timers.X, timers.Y) || state.TiltTime != timers.Z ||
                 state.Tilt != new ControllerTilt(tilt.X, tilt.Y, tilt.Z) ||
                 new Vector3(p.M11, p.M12, p.M13) != V(m) || new Vector3(p.M21, p.M22, p.M23) != V(m, 3) ||
                 new Vector3(p.M31, p.M32, p.M33) != V(m, 6) ||
@@ -3916,8 +3936,8 @@ internal static class NativeComparison
                 finish.EventPosition != V(test.GetProperty("event")) || finish.ActorPosition != V(test.GetProperty("actor")))
                 throw Error($"publication {state}, {finish}");
             actor = actor with { Position = finish.ActorPosition };
-            check("1064D20 quadruped frames", state.Tilt.Pitch, tilt.X, 0);
-            check("2F0EF0 stride positions", actor.Position.X, V(test.GetProperty("actor")).X, 0);
+            check(jumping ? "1064D20 jump frames" : "1064D20 quadruped frames", state.Tilt.Pitch, tilt.X, 0);
+            check(jumping ? "2F0EF0 jump positions" : "2F0EF0 stride positions", actor.Position.X, V(test.GetProperty("actor")).X, 0);
         }
     }
 
@@ -4583,6 +4603,7 @@ internal static class NativeComparison
         RotationCases(data.GetProperty("rotation"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
+        StrideCases(data.GetProperty("jumpStride"), Check);
         FinishCases(data.GetProperty("finish"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
@@ -5649,7 +5670,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 582 : 560) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 585 : 563) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

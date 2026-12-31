@@ -277,6 +277,52 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void JumpSurvivesASkippedFrameThenLaunchesAndLandsOnIntegratedSupport()
+    {
+        var geometry = new ControllerGeometry(.25f, 1.5f, .375f);
+        var settings = new ProxyManifold(geometry.NormalThreshold, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
+        var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
+            new(0, 0, .375f), settings, 1, RotationFlags.Quadruped);
+        var start = new Vector3(0, 0, 1.25f);
+        var plane = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
+        var floor = new ProxyBody(default, default, default, 5);
+        var scene = new ProxyScene(new(0, 0, -9.81f), q => [plane.CastSphere(q, .075f, .25f, 0, floor)],
+            _ => throw new InvalidOperationException(), _ => 1, _ => false, (_, _) => 1, (_, _) => null);
+        var proxy = new QuadrupedProxy(body, Matrix4x4.CreateTranslation(start), default, default,
+            [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, floor))], default);
+        var actor = new MoveFinishActor(default, -500, 100);
+        var request = CharacterJump.FromMovementMessage(64, true, false);
+        var skip = proxy.Step(new(0, default, 0), scene, actor, request);
+        Assert.Null(skip.Finish);
+        Assert.Equal(request, skip.State.Pending);
+        var takeoff = skip.State.Step(new(.05f, new(3, 1, 0), 0), scene, actor);
+        Assert.Equal(ControllerMode.Jumping, takeoff.Steps[0].Dispatch.State.Mode);
+        Assert.Equal(ControllerMode.InAir, takeoff.Steps[1].Dispatch.State.Mode);
+        Assert.Null(takeoff.State.Pending);
+        proxy = takeoff.State;
+        int impacts = 0;
+        float peak = start.Z;
+        for (int i = 0; i < 60; i++)
+        {
+            var result = proxy.Step(new(1f / 30, default, 0), scene, actor);
+            proxy = result.State;
+            peak = Math.Max(peak, proxy.Phantom.Translation.Z);
+            if (result.Steps[0].Dispatch.Hit)
+            {
+                impacts++;
+                Assert.Equal(23, i);
+                Assert.Equal(1.2445134f, proxy.Phantom.Translation.Z);
+            }
+            Assert.False(result.Finish!.Value.HitPending);
+        }
+        Assert.Equal(2.0598774f, peak);
+        Assert.Equal(1, impacts);
+        Assert.Equal(ControllerMode.Grounded, proxy.Controller.Mode);
+        // Native penetration recovery approaches the keep distance over many frames.
+        Assert.Equal(1.2497607f, proxy.Phantom.Translation.Z);
+    }
+
+    [Fact]
     public void QuickProxyRetainsTheUnclippedProposalButPublishesOnlyAcceptedTravel()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);

@@ -748,6 +748,7 @@ def collect(native, args, output):
     result["yawFrames"] = list(native_jump.controller_frames(native, adjusted=True))
     import native_stride
     result["stride"] = list(native_stride.stride(native))
+    result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     result["finish"] = list(native_proxy.finish(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))

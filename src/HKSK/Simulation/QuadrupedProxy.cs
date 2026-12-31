@@ -20,7 +20,7 @@ public readonly record struct ProxySubstep(bool Refreshed, ControllerContact Con
 public readonly record struct ProxyFrameResult(QuadrupedProxy State, ControllerPlan Plan,
     ProxySubstep[] Steps, MoveFinishResult? Finish);
 
-/// <summary>Persistent grounded quadruped, from controller input to move finish.
+/// <summary>Persistent quadruped, from controller input to move finish.
 /// Start with the current phantom and manifold. The first step refreshes
 /// support. Use the returned State for subsequent frames.</summary>
 public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vector3 Velocity,
@@ -30,19 +30,23 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
     public Vector3 Forward { get; init; }
     public ProxySurface Surface { get; private init; }
     public bool TryStep { get; init; }
+    public ControllerState Controller { get; private init; }
+    public CharacterJump? Pending { get; private init; }
     private QuadrupedTilt? Orientation { get; init; }
     private ControllerContact Contact { get; init; }
     private Vector3 SurfaceVelocity { get; init; }
     private bool Supported { get; init; }
 
-    public ProxyFrameResult Step(ControllerFrame frame, ProxyScene scene, MoveFinishActor actor)
+    public ProxyFrameResult Step(ControllerFrame frame, ProxyScene scene, MoveFinishActor actor,
+        CharacterJump? request = null, float acrobatics = 0, Func<float, float>? adjustFallDamage = null)
     {
         if (frame.FixedBodyStep || frame.ChaseBip || (Body.Rotation & RotationFlags.Quadruped) == 0 ||
             (Body.Rotation & RotationFlags.NoSim) != 0 || actor.NoSim)
             throw new NotSupportedException("Expected a simulated quadruped proxy without ChaseBip.");
         var yaw = Yaw;
         var plan = (frame with { TryStep = TryStep || frame.TryStep }).Plan(ref yaw);
-        if (plan.Count == 0) return new(this, plan, [], null);
+        request ??= Pending;
+        if (plan.Count == 0) return new(this with { Pending = request }, plan, [], null);
         var phantom = Phantom;
         ControllerRotation.Apply(ref phantom, plan.Rotation, Tilt, Body.Rotation);
         var change = Vector3.Abs(Forward - plan.Forward);
@@ -54,7 +58,8 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
         var steps = new ProxySubstep[plan.Count];
         var geometry = Body.Geometry;
         var settings = Body.Settings;
-        const ControllerMode ground = ControllerMode.Grounded;
+        var controller = Controller;
+        bool hit = false;
         bool CanStep(ProxyContact c)
         {
             var box = scene.Box(c.SurfaceId);
@@ -67,12 +72,14 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
 
         for (int i = 0; i < steps.Length; i++)
         {
-            var input = plan.InputVelocity(ground, velocity);
-            bool refresh = plan.RefreshSupport(ground, input, contact.Normal);
+            var input = plan.InputVelocity(controller.Mode, velocity);
+            bool refresh = plan.RefreshSupport(controller.Mode, input, contact.Normal);
             if (refresh)
             {
                 orientation = new(geometry, phantom);
-                var support = settings.Check(manifold.Select(c => c.Point).ToArray(), ground, ground, !plan.Still,
+                // +204 remains grounded throughout the tested 1064D20 sequences.
+                var support = settings.Check(manifold.Select(c => c.Point).ToArray(),
+                    controller.Mode, ControllerMode.Grounded, !plan.Still,
                     canStep: j => CanStep(manifold[j]), checkSupport: true, onSupport: (j, notify) =>
                     {
                         if (notify) orientation.Observe(manifold[j].Point.Position);
@@ -82,15 +89,16 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
                 speed = support.SurfaceVelocity;
             }
             var movement = new CharacterMovement(plan.Forward, plan.VelocityMod, speed);
-            var dispatch = new ControllerState(ground, default).Step(contact, movement,
+            var dispatch = controller.Step(contact, movement,
                 ProxyMoveFinish.Position(phantom, Body.Offset), input, scene.Gravity, plan.StepDelta,
-                cast: scene.GroundNormalZ, cachedSupport: refresh ? null : supported);
-            if (dispatch.State.Mode != ground)
-                throw new NotSupportedException("Grounded proxy lost support and missed the downward probe.");
+                request, scene.GroundNormalZ, acrobatics: acrobatics, cachedSupport: refresh ? null : supported);
+            controller = dispatch.State;
+            request = null;
+            hit |= dispatch.Hit;
             supported = dispatch.Supported;
             var integration = ProxyIntegration.Step(settings, phantom.Translation, dispatch.State.Motion.Velocity,
                 old, plan.StepDelta, Body.Sensitivity, scene.Cast, !plan.Still, frame.QuickSim, CanStep,
-                manifold, Observe, orientation);
+                manifold, Observe, orientation, controller.Mode);
             steps[i] = new(refresh, contact, dispatch, integration, Enumerable.Range(0, 4).Select(orientation!.Height).ToArray());
             var last = integration.Advances[^1];
             contact = contact with
@@ -105,13 +113,13 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
         }
         var tilt = orientation!.Update(Tilt, Body.Rotation.HasFlag(RotationFlags.CanPitch),
             Body.Rotation.HasFlag(RotationFlags.CanRoll), false, time, true, scene.TiltFraction);
-        var finish = ProxyMoveFinish.Publish(phantom, Body.Offset, actor, false, 0);
+        var finish = ProxyMoveFinish.Publish(phantom, Body.Offset, actor, hit, controller.Motion.FallStartZ, adjustFallDamage);
         var state = this with
         {
             Phantom = phantom, Velocity = velocity, PreviousDisplacement = old, Manifold = manifold,
             Tilt = tilt, Yaw = yaw, TiltTime = time > 0 ? time - frame.Delta : time, Forward = plan.Forward,
             Surface = surface, TryStep = steps[^1].Integration.Advances[^1].TryStep, Orientation = orientation,
-            Contact = contact, SurfaceVelocity = speed, Supported = supported
+            Contact = contact, SurfaceVelocity = speed, Supported = supported, Controller = controller, Pending = null
         };
         return new(state, plan, steps, finish);
     }

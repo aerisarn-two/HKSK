@@ -61,7 +61,7 @@ public readonly record struct ProxyAdvance(float MinimumTime, ProxyPlane[] Const
 public readonly record struct ProxyResult(Vector3 Position, Vector3 Velocity, Vector3 PreviousDisplacement,
     float Remaining, bool Fast, ProxyAdvance[] Advances);
 
-/// <summary>1098C90, ordinary grounded proxy with fixed or keyframed
+/// <summary>1098C90, ordinary simulated proxy with fixed or keyframed
 /// rigid surfaces. All vectors are in Havok units.</summary>
 public static class ProxyIntegration
 {
@@ -84,7 +84,8 @@ public static class ProxyIntegration
         Vector3 previousDisplacement, float delta, float sensitivity, Func<ProxySweep, IEnumerable<ProxyCastHit>> cast,
         bool moving, bool quick = false, Func<ProxyContact, bool>? canStep = null,
         IReadOnlyList<ProxyContact>? previous = null, Action<ProxyContact>? onSupport = null,
-        QuadrupedTilt? orientation = null)
+        QuadrupedTilt? orientation = null, ControllerMode mode = ControllerMode.Grounded,
+        ControllerMode previousMode = ControllerMode.Grounded)
     {
         if (!(delta > 1.1920929e-7f) || !float.IsFinite(delta) || !float.IsFinite(position.LengthSquared()) ||
             !float.IsFinite(previousDisplacement.LengthSquared()) || !float.IsFinite(velocity.LengthSquared()) ||
@@ -103,8 +104,8 @@ public static class ProxyIntegration
             var refreshed = manifold.Refresh(cast(new(position, position + previousDisplacement, true)), previousDisplacement);
             List<ProxyContact> notifications = [];
             orientation?.ResetHeights();
-            var contacts = settings.Prepare(refreshed.Select(c => c.Point).ToArray(), ControllerMode.Grounded,
-                ControllerMode.Grounded, moving, false, canStep == null ? null : i => canStep(refreshed[i]),
+            var contacts = settings.Prepare(refreshed.Select(c => c.Point).ToArray(), mode,
+                previousMode, moving, false, canStep == null ? null : i => canStep(refreshed[i]),
                 delta - remaining, fast, onSupport: (i, notify) =>
                 {
                     if (notify)
