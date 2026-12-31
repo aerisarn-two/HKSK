@@ -3831,6 +3831,23 @@ internal static class NativeComparison
             stats[name] = (count + 1, Math.Max(error, peak));
         }
         LookCases(data.GetProperty("look"), Check);
+        foreach (var test in data.GetProperty("jumpActions").EnumerateArray())
+        {
+            var target = test.GetProperty("target").GetString() switch
+            {
+                "player" => JumpActionTarget.SelfPlayer,
+                "mount" => JumpActionTarget.OtherMount,
+                "npc" or "nonMountPartner" or "selfMount" => JumpActionTarget.SelfNpc,
+                _ => throw new InvalidDataException("Unknown jump action target.")
+            };
+            bool Flag(string key) => test.GetProperty(key).GetBoolean();
+            var request = CharacterJump.FromAction(target, test.GetProperty("scale").GetInt32() * .01f,
+                Flag("swim"), Flag("accepted"), Flag("graph"), Flag("blocked"));
+            float? stored = test.GetProperty("stored").Deserialize<float?>();
+            if (request?.HavokHeight != stored)
+                throw new InvalidDataException($"Jump action: {test}, managed {request}");
+            Check("675110 direct jump action", request?.HavokHeight ?? 0, stored ?? 0);
+        }
         foreach (var test in data.GetProperty("launches").EnumerateArray())
         {
             static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
@@ -4846,7 +4863,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 537 : 515) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 538 : 516) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

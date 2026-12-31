@@ -190,6 +190,8 @@ class Native:
             if pe.qword(base+0x1a03548+8*slot) != base+function:
                 raise ValueError(("Cyclic", slot))
         for site, dest in ((0x6752ba, 0x10645e0), (0x7cf269, 0x10645e0), (0x6a96af, 0x10645e0),
+                           (0x675145, 0x722110), (0x675171, 0x6d3890), (0x6751b1, 0x7ae440),
+                           (0x675237, 0x78db80), (0x67528f, 0x2e6f30), (0x6752a2, 0xb97880),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -364,7 +366,11 @@ class Native:
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
         # Map just the relevant instructions, constants and globals.
         for lo, hi in [(0xaa3000, 0xaa4000), (0x19ba000, 0x19bc000), (0xa9d000, 0xaa2000),
-                       (0x7cf000, 0x7d0000), (0x6a9000, 0x6aa000), (0x675000, 0x676000),
+                        (0x7cf000, 0x7d0000), (0x6a9000, 0x6aa000), (0x675000, 0x676000),
+                       (0x6d3000, 0x6d4000), (0x31df000, 0x31e0000), (0x31a5000, 0x31a6000),
+                       (0x7ae000, 0x7af000), (0x78c000, 0x78e000), (0x20b6000, 0x20b7000),
+                       (0x1c8000, 0x1c9000), (0x1f3000, 0x1f4000), (0x23f000, 0x240000),
+                       (0x17e000, 0x17f000),
                        (0x722000, 0x723000), (0x285000, 0x286000), (0x157000, 0x158000),
                        (0x1049000, 0x104a000), (0x1064000, 0x1066000), (0x10c7000, 0x10c9000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -636,6 +642,7 @@ def collect(native, args, output):
     result["machines"] = list(machines(native))
     import native_jump
     result["launches"] = list(native_jump.vectors(native))
+    result["jumpActions"] = list(native_jump.actions(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

@@ -44,6 +44,86 @@ def ledge_messages(native, mesh):
             u.hook_del(hook)
 
 
+def actions(native):
+    """Run 675110 including actor resolution, dispatch gates and the request store."""
+    u, base, put = native.u, native.base, native.movement.put
+    actor = 0x1800000
+    process, high, controller, other, interaction, objects, stub = (
+        actor+offset for offset in (0x400, 0x500, 0x1000, 0x2000, 0x2400, 0x3000, 0x4000))
+    u.mem_map(actor, 0x5000)
+    u.mem_write(stub, b"\xc3")
+    put(actor+0x80, "Q", actor+0x300)
+    put(actor+0xf8, "Q", process)
+    put(process+8, "Q", high)
+    put(high+0x250, "Q", controller)
+    put(objects+0xbf8, "B", 1)
+    put(objects+0x1e0, "Q", objects+0x800)
+    player, force = base+0x31df300, base+0x20b6898
+    saved = [(player, bytes(u.mem_read(player, 8))), (force, bytes(u.mem_read(force, 1)))]
+    assert saved[1][1] == b"\0"
+    def service(u, address, size, _):
+        rva = address-base
+        rcx, rdx = u.reg_read(x.UC_X86_REG_RCX), u.reg_read(x.UC_X86_REG_RDX)
+        if rva == 0x2e6710:  # extra interaction lookup
+            assert rcx == actor
+            put(rdx, "Q", interaction)
+            result = 1
+        elif rva == 0x78c890:  # interaction partner lookup
+            assert rcx == interaction
+            put(rdx, "Q", other)
+            result = 1
+        elif rva == 0x1c8530:
+            result = objects
+        elif rva == 0x17eed0:
+            result = stub+16  # empty fixed string
+        elif rva == 0x7ae440:
+            assert rdx == 0x38 and u.reg_read(x.UC_X86_REG_R8) == 2
+            calls.append("player")
+            result = accepted
+        elif rva == 0x78db80:
+            assert struct.unpack("<QQQQI", u.mem_read(rcx, 36)) == (
+                base+0x18058f8, other if target == "mount" else actor, 0, objects+0x800, 2)
+            calls.append("npc")
+            result = accepted
+        else:
+            assert rva in (0xce3250, 0xce3510)
+            result = 0
+        u.reg_write(x.UC_X86_REG_RAX, int(result))
+        u.reg_write(x.UC_X86_REG_RIP, stub)
+    hooks = [u.hook_add(UC_HOOK_CODE, service, begin=base+rva, end=base+rva)
+             for rva in (0xce3250, 0xce3510, 0x2e6710, 0x78c890, 0x1c8530, 0x17eed0, 0x7ae440, 0x78db80)]
+    try:
+        for target, scale, swim, accepted, graph, blocked in itertools.product(
+                ("player", "npc", "mount", "nonMountPartner", "selfMount"),
+                (35, 100, 143), *([(False, True)]*4)):
+            calls = []
+            put(player, "Q", actor if target == "player" else 0)
+            put(force, "B", graph)
+            put(actor+0x98, "H", scale)
+            put(actor+0x204, "I", 2*(target == "selfMount") | 8*(blocked and target != "mount"))
+            put(other+0x204, "I", 2*(target == "mount") | 8*(blocked and target == "mount"))
+            put(actor+0x300+0xa9//8, "B", 2*(target in ("mount", "nonMountPartner")))
+            put(actor+0x28, "I", 10)
+            put(other+0x28, "I", 10)
+            put(interaction+8, "I", 10)
+            put(controller+0x200, "i", 5 if swim else 0)
+            put(controller+0x21c, "i", 11)
+            put(controller+0x23c, "f", -99)
+            native.call(0x675110, actor)
+            assert calls == ([] if blocked else ["player" if target == "player" else "npc"])
+            assert struct.unpack("<I", u.mem_read(actor+0x28, 4)) == (10,)
+            want, height = struct.unpack("<i28xf", u.mem_read(controller+0x21c, 36))
+            assert want == 1 or (want, height) == (11, -99)
+            yield dict(target=target, scale=scale, swim=swim, accepted=accepted, graph=graph,
+                       blocked=blocked, stored=height if want == 1 else None)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        for address, value in saved:
+            u.mem_write(address, value)
+        u.mem_unmap(actor, 0x5000)
+
+
 def vectors(native):
     u, base, put = native.u, native.base, native.movement.put
     actor, process, high, message = 0x1800000, 0x1800400, 0x1800500, 0x1800800

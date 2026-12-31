@@ -546,6 +546,14 @@ does not read a numerical event payload to choose the height.
 and dispatches `InAir` in the same step. A second request in unsupported
 flight is cleared at `+10C7D7B`. See the [native controller differential](../tools/hksim/README.md#jump-requests-and-controller-velocity).
 
+The direct action at `+675110` can also submit a request without waiting
+for `JumpBegin`. `+675269` tests `bForceJumpingFromGraph:HAVOK` after
+action dispatch. With the image default (false), a successful action
+on the requesting actor reaches `+10645E0` at `+6752BA`. A swimming
+player has a fallback even if dispatch fails. A mount resolved on behalf
+of a rider fails the identity test at `+67527F`. An animation cue alone
+cannot identify which path submitted the physical request.
+
 ## 8. Flight
 
 **FlightTakeOff, FlightCruising, FlightHovering, FlightLanding, FlightPerching,

@@ -11,6 +11,22 @@ namespace HKSK.Tests;
 public sealed class SimulationTests
 {
     [Fact]
+    public void SwimmingPlayerCanRequestAJumpAfterDispatchFailsUnlessTheGraphOwnsIt()
+    {
+        CharacterJump? Rejected(JumpActionTarget target, bool swim, bool graph = false) =>
+            CharacterJump.FromAction(target, 1, swim, actionAccepted: false, forceJumpFromGraph: graph);
+        var swim = CharacterJump.FromAnimation(1, true, false, false);
+        Assert.NotNull(swim);
+        Assert.Equal(swim, Rejected(JumpActionTarget.SelfPlayer, true));
+        Assert.Null(Rejected(JumpActionTarget.SelfPlayer, true, graph: true));
+        Assert.Null(Rejected(JumpActionTarget.SelfPlayer, false));
+        Assert.Null(Rejected(JumpActionTarget.SelfNpc, true));
+        Assert.Null(CharacterJump.FromAction(JumpActionTarget.OtherMount, 1, true, actionAccepted: true));
+        Assert.Null(CharacterJump.FromAction(JumpActionTarget.SelfNpc, 1, false, true, gettingOnOffMount: true));
+        Assert.Equal(swim, CharacterJump.FromAction(JumpActionTarget.SelfNpc, 1, true, actionAccepted: true));
+    }
+
+    [Fact]
     public void JumpUsesTheAcceptedRequestHeightAndReplacesIncomingVerticalSpeed()
     {
         Assert.Null(CharacterJump.FromMovementMessage(16, false, false));

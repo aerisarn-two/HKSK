@@ -2,6 +2,9 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
+/// <summary>Actor resolved at 6D3890 relative to the requesting controller.</summary>
+public enum JumpActionTarget { SelfNpc, SelfPlayer, OtherMount }
+
 /// <summary>Velocity in Havok units/second and the running peak Z in game units.</summary>
 public readonly record struct JumpAirState(Vector3 Velocity, float FallStartZ, float FallTime)
 {
@@ -43,8 +46,27 @@ public readonly record struct CharacterJump
         bool hasInteraction, float jumpHeightMin = 64, float jumpSwimmingMult = 2)
     {
         if (!isMount && hasInteraction) return null;
+        return Scaled(actorScale, swimming && !isMount, jumpHeightMin, jumpSwimmingMult);
+    }
+
+    /// <summary>Direct controller request from 675110, given the resolved
+    /// action target and dispatch result. A null result does not preclude
+    /// a subsequent JumpBegin from the animation graph.</summary>
+    public static CharacterJump? FromAction(JumpActionTarget target, float actorScale, bool swimming,
+        bool actionAccepted, bool forceJumpFromGraph = false, bool gettingOnOffMount = false,
+        float jumpHeightMin = 64, float jumpSwimmingMult = 2)
+    {
+        if (!Enum.IsDefined(target)) throw new ArgumentOutOfRangeException(nameof(target));
+        if (gettingOnOffMount || forceJumpFromGraph || target == JumpActionTarget.OtherMount) return null;
+        // 6751C8 retries the player decision using the controller's state.
+        if (!actionAccepted && !(target == JumpActionTarget.SelfPlayer && swimming)) return null;
+        return Scaled(actorScale, swimming, jumpHeightMin, jumpSwimmingMult);
+    }
+
+    private static CharacterJump Scaled(float actorScale, bool swimming, float jumpHeightMin, float jumpSwimmingMult)
+    {
         float height = actorScale * jumpHeightMin;
-        if (swimming && !isMount) height *= jumpSwimmingMult;
+        if (swimming) height *= jumpSwimmingMult;
         return new CharacterJump(height);
     }
 

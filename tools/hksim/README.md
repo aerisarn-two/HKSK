@@ -935,6 +935,13 @@ a selected clip.
   defaults for `fJumpHeightMin` and `fJumpSwimmingMult` are 64 and 2.
   Supply effective settings if overridden. Mount status bypasses both
   the interaction rejection and the swimming multiplier.
+* `FromAction` models the direct request in `675110`. Supply the target
+  resolved by `6D3890` and the action service's result. Getting on or off
+  a mount blocks dispatch. Otherwise the player uses `7AE440` and NPCs
+  use `78DB80`. A swimming player can still jump after failed dispatch.
+  `bForceJumpingFromGraph:HAVOK` disables the direct store **after**
+  dispatch. A rider redirected to another actor also skips it. A mount
+  acting on itself takes the ordinary swimming multiplier on this route.
 * `FromMovementMessage` models `6A9681` after the action result. The
   `MovementMessageJump` height at `+18` is already in game units. This
   route rejects mounts. `11C0A10` resolves a linked triangle edge to
@@ -943,7 +950,7 @@ a selected clip.
   to construct this message. Water changes also reach the geometry
   checks but do not by themselves create a jump message. This site
   does not establish automatic climbing over unmarked obstacles.
-* Both routes call `10645E0`. `LaunchFromGround` tests the supplied
+* All three routes call `10645E0`. `LaunchFromGround` tests the supplied
   `canJump` flag at the `10C862D` decision. When false the request
   remains pending. With vertical gravity, launch keeps horizontal
   velocity and replaces vertical velocity with `sqrt(2 |g| |h|)`.
@@ -1799,6 +1806,7 @@ when `/tmp` is a RAM filesystem.
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `B018D9`, `B021B0`, `63140` | [Jump compass](native_tree.py): 48 schedules, 1,584 snapshots, 384 crossings, 7,088 active records, 3,432 clip updates, 928 seeks, 2,636 visitor entries and 6,336 local transforms exact. Master 0 has zero pose weight in 976 snapshots. Reactivating the frozen compass clears its previous descriptor membership, including for clips still active on the other path. |
 | `BBAEB0`, `BBAF10`, `BBB160` | [One-shot assignments](native_evaluate.py): 96 schedules, 2,496 steps, 128 initial and 1,472 subsequent ordered writes exact. Entry only, exit only, paired, direct and listed, in-place and cloned. Includes 88 steps with multiple private calls. |
+| `675110`, `6D3890`, `675269`, `6752BA` | [Direct jump action](native_jump.py): 240 cases, 27 stores, 213 rejections. Native target resolution, player/NPC dispatch branches, graph setting, identity check, scale and swimming. Synthetic interaction lookups and action service results. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |
