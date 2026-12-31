@@ -1710,8 +1710,16 @@ internal static class NativeComparison
             var b = clips[2].Generate(row[2].GetSingle(), BoneTransform.Identity, BoneTransform.Identity);
             Compare(a, row[5], false);
             Compare(b, row[6], false);
-            Compare(GeneratorBlend.Generate([new(a, 1), new(b, row[3].GetSingle(), 0, row[4].Deserialize<float[]>())],
-                rest), row[7], true);
+            float weight = row[3].GetSingle();
+            var mask = row[4].Deserialize<float[]>();
+            var blendedPose = GeneratorBlend.Generate([new(a, 1), new(b, weight, 0, mask)], rest);
+            Compare(blendedPose, row[7], true);
+            var mixer = new MotionMixer([
+                new(MotionPlayer.ForMixer(clips[row[0].GetInt32()], row[1].GetSingle()), 1),
+                new(MotionPlayer.ForMixer(clips[2], row[2].GetSingle()), weight, 0, mask)]);
+            var frame = mixer.Snapshot();
+            if (!frame.Local.SequenceEqual(blendedPose.Local) || Enumerable.Range(0, rig.Count).Any(i => !frame.Has(i)))
+                throw new InvalidDataException($"Fixed wolf mixer lost a binding at sample {samples}.");
             samples++;
         }
         Console.WriteLine($"59257 wolf: {generated} exact transforms; 59528: {blended} blends, " +
@@ -2900,18 +2908,28 @@ internal static class NativeComparison
         foreach (var row in data.GetProperty("clips").EnumerateArray())
         {
             var mapping = row.GetProperty("mapping").Deserialize<short[]>()!;
-            var skeleton = new Skeleton { Name = "bound", Bones = mapping.Select((_, i) =>
-                new Bone($"bone{i}", i - 1, BoneTransform.Identity)).ToArray() };
+            bool sparse = row.TryGetProperty("reference", out var rest);
+            var reference = sparse ? rest.EnumerateArray().Select(Read) : Enumerable.Repeat(BoneTransform.Identity, mapping.Length);
+            var skeleton = new Skeleton { Name = "bound", Bones = reference.Select((t, i) =>
+                new Bone($"bone{i}", i - 1, t)).ToArray() };
             var clip = new MotionClip("bound", skeleton, new()
             {
-                Duration = 1, TrackCount = mapping.Length, FrameCount = 5, TrackToBone = mapping,
+                Duration = 1, TrackCount = mapping.Length, FrameCount = 5,
+                TrackToBone = sparse && row.GetProperty("implicit").GetBoolean() ? [] : mapping,
                 FrameDuration = .25f, Transforms = row.GetProperty("keys").EnumerateArray().Select(Read).ToArray()
-            }, loop: false);
+            }, loop: false, fillMissing: sparse && row.GetProperty("fill").GetBoolean(),
+                additive: sparse && row.GetProperty("additive").GetBoolean());
             if (row.TryGetProperty("pairs", out var pairs))
                 clip = clip.WithMirror(new(skeleton, new() { m_mirrorAxis = Vector4.UnitX,
                     m_bonePairMap = pairs.Deserialize<short[]>()! }));
-            Compare("59257", clip.Generate(row.GetProperty("time").GetSingle(), Read(row.GetProperty("world")),
-                Read(row.GetProperty("delta")), row.GetProperty("scale").GetSingle()), row.GetProperty("result"));
+            var generated = clip.Generate(row.GetProperty("time").GetSingle(), Read(row.GetProperty("world")),
+                Read(row.GetProperty("delta")), row.GetProperty("scale").GetSingle());
+            var result = row.GetProperty("result");
+            Compare(sparse ? "59257 partial interleaved" : "59257", generated, result);
+            if (sparse)
+                for (int i = 0; i < skeleton.Count; i++)
+                    if (generated.Has(i) && generated.Local[i] != Read(result.GetProperty("tracks")[i+2]))
+                        throw new InvalidDataException($"Partial interleaved bone {i}: {generated.Local[i]} vs {result.GetProperty("tracks")[i+2]}");
         }
         foreach (var row in data.GetProperty("caches").EnumerateArray())
         {
@@ -3403,7 +3421,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 357 : 335) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 360 : 338) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

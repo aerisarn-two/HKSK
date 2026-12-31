@@ -72,6 +72,33 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void InterleavedBindingUsesTrackStrideAndExchangesOnlyAuthoredBones()
+    {
+        var rest = BoneTransform.Identity with { Translation = new(7, 0, 0) };
+        var skeleton = new Skeleton { Name = "partial", Bones = [
+            new Bone("root", -1, rest), new Bone("left", 0, rest), new Bone("right", 0, rest)] };
+        var mirror = new BoneMirror(skeleton, new() { m_mirrorAxis = Vector4.UnitX, m_bonePairMap = [0, 2, 1] });
+        var track = new SampledAnimation
+        {
+            Duration = 1, FrameCount = 2, FrameDuration = 1, TrackCount = 1, TrackToBone = [2],
+            Transforms = [BoneTransform.Identity, rest with { Translation = new(4, 0, 0) }]
+        };
+        var partial = new MotionClip("right", skeleton, track).WithMirror(mirror);
+        var current = new MotionPlayer(partial, nativeClocks: true).Step(.25);
+        Assert.False(current.Has(2));
+        Assert.True(current.Has(1));
+        Assert.Equal(-1, current.Local[1].Translation.X);
+        var full = new MotionClip("base", skeleton, track, fillMissing: true);
+        var overlay = new MotionClip("delta", skeleton, track, additive: true).WithMirror(mirror);
+        var delta = MotionPlayer.ForMixer(overlay);
+        var blend = new MotionMixer([new(MotionPlayer.ForMixer(full), 1), new(delta, .5f, 0)]);
+        var mixed = blend.Step(.5);
+        Assert.Equal([7f, 6f, 2f], mixed.Local.Select(b => b.Translation.X));
+        Assert.Throws<NotSupportedException>(() => delta.Snapshot().Publish(skeleton));
+        Assert.Throws<InvalidDataException>(() => new MotionClip("bad", skeleton, track with { TrackToBone = [3] }));
+    }
+
+    [Fact]
     public void TrimKeepsLateAnnotationsAndFlag16OnlySkipsTheSlotEvents()
     {
         var saved = new hkbClipGenerator

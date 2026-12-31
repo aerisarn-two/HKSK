@@ -96,11 +96,13 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     // contribute to another generator until publication.
     internal bool[]? Valid { get; init; }
     public bool Has(int bone) => Valid == null || Valid[bone];
+    public bool Additive { get; internal init; }
 
     /// <summary>Finish an isolated generator as a graph output. ACDE1C
     /// and ACDEC2 normalize the world and local rotations after modifiers.</summary>
     public PoseFrame Publish(Skeleton rig)
     {
+        if (Additive) throw new NotSupportedException("An additive mixer input needs an absolute base.");
         if (rig.Count != Local.Length) throw new ArgumentException("Pose and rig sizes differ.");
         var local = new BoneTransform[Local.Length];
         for (int i = 0; i < local.Length; i++)
@@ -375,6 +377,14 @@ public sealed class MotionPlayer
     public TransitionEvents DefaultEvents { get; init; }
 
     public MotionPlayer(MotionClip initial, double? start = null, int capacity = 32, bool nativeClocks = false)
+        : this(initial, start, capacity, nativeClocks, mixer: false) { }
+
+    /// <summary>A fixed mixer leaf can carry a bound additive delta. Its
+    /// local samples need a base before publication or physical measurement.</summary>
+    public static MotionPlayer ForMixer(MotionClip clip, double? start = null, bool nativeClocks = true) =>
+        new(clip, start, 1, nativeClocks, mixer: true);
+
+    private MotionPlayer(MotionClip initial, double? start, int capacity, bool nativeClocks, bool mixer)
     {
         if (capacity is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(capacity));
         if (start.HasValue && !(start >= 0 && start <= initial.Duration))
@@ -382,7 +392,7 @@ public sealed class MotionPlayer
         Rig = initial.Rig;
         limit = capacity;
         this.nativeClocks = nativeClocks;
-        layers.Add(Create(initial, start));
+        layers.Add(Create(initial, start, mixer: mixer));
     }
 
     internal MotionPlayer(StateClip initial, int capacity)
@@ -411,9 +421,9 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, nested: initial));
     }
 
-    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
+    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null, bool mixer = false)
     {
-        if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
+        if (clip.Additive && !mixer) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
         if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0 || clip.PingPong != PingPongMode.Off) && !nativeClocks)
             throw new NotSupportedException($"Trimmed, retimed, reversed or ping-pong controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
@@ -502,6 +512,7 @@ public sealed class MotionPlayer
         IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
+        if (Destination?.Additive == true) throw new NotSupportedException("Cannot transition an additive mixer input.");
         if (!nativeClocks && fade != null && (destination.SparseNormal || Destination?.SparseNormal == true))
             throw new NotSupportedException("Sparse normal transitions require native clocks.");
         if (inputs != null && fade is { StartFraction: not 0 })
@@ -1173,6 +1184,7 @@ public sealed class MotionPlayer
             clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events, valid);
+        if (Destination?.Additive == true) frame = frame with { Additive = true };
         if (!nativeClocks) return frame;
         return frame with { WorldFromIdentity = world, Extracted = motion };
     }

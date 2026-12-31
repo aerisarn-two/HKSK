@@ -33,6 +33,7 @@ public sealed class MotionClip
     internal bool SparseNormal => Valid != null && !Additive;
     public float AssetDuration => asset.Dense?.Duration ?? Spline!.Duration;
     public int FrameCount => asset.Dense?.FrameCount ?? Spline!.FrameCount;
+    public int TrackCount => asset.Dense?.TrackCount ?? Spline!.TrackCount;
     public RootMotion RootMotion => asset.Root;
     public float CropStart => asset.CropStart;
     public float CropEnd => asset.CropEnd;
@@ -61,8 +62,9 @@ public sealed class MotionClip
     public MotionClip(string name, Skeleton rig, SampledAnimation animation,
         bool loop = true, double start = 0, double rate = 1,
         IEnumerable<SyncPoint>? points = null, IEnumerable<Cue>? cues = null, CacheSampler? cache = null,
-        AnimatedReference? reference = null, float enforcedDuration = 0)
-        : this(name, rig, new Asset(animation, animation.RootMotion, EnforcedDuration: enforcedDuration),
+        AnimatedReference? reference = null, float enforcedDuration = 0, bool fillMissing = false, bool additive = false)
+        : this(name, rig, new Asset(animation, animation.RootMotion, Additive: additive,
+            FillMissing: fillMissing, EnforcedDuration: enforcedDuration),
             loop, start, rate, points, cues, cache, reference) { }
 
     /// <summary>Sample a Skyrim spline binding directly. A sparse additive binding
@@ -142,25 +144,19 @@ public sealed class MotionClip
         for (int i = 0; i < rig.Count; i++)
             if (rig.Bones[i].ParentIndex < -1 || rig.Bones[i].ParentIndex >= i)
                 throw new InvalidDataException($"Expected parents before children in {rig.Name}.");
-        if (Spline is { } spline)
+        // B1D750 scatters by the same binding for interleaved keys and splines.
+        var map = asset.Dense?.TrackToBone ?? asset.Mapping!;
+        if (TrackCount <= 0 || TrackCount > rig.Count || map.Count != 0 && map.Count != TrackCount ||
+            map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Count)
+            throw new InvalidDataException($"Invalid transform track binding in {name}.");
+        if (TrackCount < rig.Count)
         {
-            var map = asset.Mapping!;
-            if (spline.TrackCount > rig.Count ||
-                (map.Length > 0 && map.Length != spline.TrackCount) ||
-                map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Length)
-                throw new InvalidDataException($"Invalid spline track binding in {name}.");
-            if (spline.TrackCount < rig.Count)
-            {
-                valid = new bool[rig.Count];
-                for (int i = 0; i < spline.TrackCount; i++) valid[Destination(map.Length == 0 ? i : map[i])] = true;
-            }
-            return;
+            valid = new bool[rig.Count];
+            for (int i = 0; i < TrackCount; i++) valid[Destination(map.Count == 0 ? i : map[i])] = true;
         }
-        if (asset.Dense is not { } animation || rig.Count == 0 || animation.FrameCount < 1 || animation.TrackCount != rig.Count ||
-            animation.Transforms.Length != (long)animation.FrameCount * rig.Count ||
-            (animation.TrackToBone.Count != 0 && animation.TrackToBone.Count != rig.Count) ||
-            !Enumerable.Range(0, rig.Count).Select(animation.BoneForTrack).Order().SequenceEqual(Enumerable.Range(0, rig.Count)))
-            throw new InvalidDataException($"Expected one transform track per bone in {name}.");
+        if (asset.Dense is not { } animation) return;
+        if (animation.FrameCount < 1 || animation.Transforms.Length != (long)animation.FrameCount * TrackCount)
+            throw new InvalidDataException($"Invalid interleaved transform array in {name}.");
         foreach (var t in animation.Transforms)
             if (!float.IsFinite(t.Translation.LengthSquared() + t.Scale.LengthSquared()) ||
                 !(t.Rotation.LengthSquared() is > 0.9f and < 1.1f))
@@ -196,16 +192,17 @@ public sealed class MotionClip
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
         int b = Math.Min((int)key + 1, Animation.FrameCount - 1), a = Math.Max(0, b - 1);
         float fraction = key - a;
-        for (int i = 0; i < pose.Length; i++)
+        for (int i = 0; i < Animation.TrackCount; i++)
         {
             int bone = Destination(Animation.BoneForTrack(i));
             var first = Animation[a, i];
             var last = Animation[b, i];
             // C4A20D copies the final key verbatim, even its quaternion.
             var value = local >= Animation.Duration ? last : Interpolate(first, last, fraction);
-            if (asset.Mirror != null) value = asset.Mirror.Reflect(bone, value);
+            if (asset.Mirror != null) value = asset.Mirror.Reflect(bone, value, Additive);
             pose[bone] = weight == 1 ? value : Blend(pose[bone], value, weight);
         }
+        if (asset.FillMissing) Fill(pose, weight);
     }
 
     // AECE40 runs at clip generation for flag 8, otherwise at the

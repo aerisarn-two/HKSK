@@ -164,18 +164,22 @@ class Tracks:
         for i in range(n+1):
             self.put(mirror+1024+16*i, "4f", 1, 0, 0, 0)
 
-    def clip(self, keys, mapping, time, world, delta, scale, duration=1, data=0x139000, pairs=None):
+    def clip(self, keys, mapping, time, world, delta, scale, duration=1, data=0x139000, pairs=None,
+             additive=False, fill=False, implicit=False):
         clip, control, binding, anim = 0x138000, 0x138200, 0x138400, 0x138600
         n = len(mapping)
         if pairs:
             self.mirror_x(pairs)
-            self.put(clip+115, "B", 4)
+        self.put(clip+115, "B", (4 if pairs else 0) | (8 if fill else 0))
         self.put(clip + 0x88, "Q", control)
         self.put(clip + 0xb0, "12f", *delta)
         self.put(clip + 0xf0, "f", time)
         self.put(control + 0x38, "Q", binding)
-        self.put(binding + 0x18, "QQII", anim, binding+128, n, n)
-        self.put(binding + 128, f"{n}h", *mapping)
+        self.put(binding + 0x18, "Q", anim)
+        if not implicit:
+            self.put(binding + 0x20, "QII", binding+128, n, n)
+            self.put(binding + 128, f"{n}h", *mapping)
+        self.put(binding + 0x40, "B", additive)
         self.put(anim, "Q8xIfI", self.native.base + 0x1a0b998, 1, duration, n)
         self.put(anim + 0x38, "QII", data, len(keys), len(keys))
         self.u.mem_write(data, b"".join(struct.pack("<12f", *t) for t in keys))

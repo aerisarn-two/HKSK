@@ -26,7 +26,7 @@ are workspace regression inputs using a frozen Skyrim project or a motion bank.
 For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
-This adapter accepts dense uncompressed or SE spline single-play, looping and ping-pong
+This adapter accepts interleaved uncompressed or SE spline single-play, looping and ping-pong
 animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
 extraction), 2 (one-leg sync in mode 3), 4 (mirror), 8 (fill missing bones),
 16 (ignore slot annotations) and 32
@@ -530,6 +530,10 @@ The first leaf must match `initial`. Child fields include `worldWeight`, `mask`,
 `additive` and nested `group`; mixer fields include `referenceThreshold` and
 `subtractLast`. Supply top-level `controls` with `weights` in child order.
 The active set is fixed; shared or synchronized saved branches are rejected.
+`MotionPlayer.ForMixer` preserves the binding's additive hint for a fixed
+input, including sparse spline overlays. The mixer combines deltas with
+a normal base before publication. A direct `MotionPlayer` requires an
+absolute clip.
 
 ### Live blender replay
 
@@ -1083,6 +1087,14 @@ and 46 bones. Six runs combine the original Riekling `lip_dst`, `lip_th`
 validity decisions and published local transforms match Skyrim exactly.
 Use native clocks for sparse fades. Pose-changing modifiers, drive source
 replacement and recovery candidates still require complete normal inputs.
+
+Interleaved clips use `TrackCount` as their frame stride, independently
+of rig size. With an empty binding, track *i* drives bone *i*. `B1D7FF`
+applies mirror pairs after the binding. Flag 8 fills absent normals with
+the unscaled reference and absent additive deltas with identity. The
+interleaved comparison covers 480 partial bindings on 4, 33 and 46 bones:
+8,600 exact local transforms including explicit permutations, implicit
+prefixes, reflection, scaling and the last key.
 
 `--stock` also runs a separate [spline comparison](native_spline.py).
 `SplineSampler.Sample` returns transform and optional float tracks in file

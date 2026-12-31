@@ -2,7 +2,22 @@
 import base64
 import itertools
 import json
-from native_tracks import Tracks, transform, CONTEXT, NODE
+from native_tracks import Tracks, transform, CONTEXT, NODE, IDENTITY
+
+
+def interleaved(native):
+    """Interleaved animation data with fewer transform tracks than output bones."""
+    for n in (4, 33, 46):
+        ref = [transform(.4 + i*.12, 0) for i in range(n)]
+        for mapping, mirror, fill, additive, i in itertools.product(
+                ([], [n-1], [n-1, 0], [1, n-1, 2]), (False, True), (False, True), (False, True), range(5)):
+            indices = mapping or list(range(n-1))
+            keys = [transform(.013*j, .087*j, j%3, -1 if j%4 else 1) for j in range(5*len(indices))]
+            args = dict(keys=keys, mapping=indices, implicit=not mapping, time=(0,.137,.5,.861,1)[i],
+                        world=IDENTITY, delta=IDENTITY, scale=(1,.7,1.4,.51,1)[i], additive=additive, fill=fill)
+            if mirror:
+                args["pairs"] = [0, *range(n-1, 0, -1)]
+            yield dict(**args, reference=ref, result=Tracks(native, ref).clip(**args))
 
 
 def vectors(native):

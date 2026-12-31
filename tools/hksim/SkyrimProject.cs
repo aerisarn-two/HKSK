@@ -285,7 +285,8 @@ internal sealed class SkyrimProject
             ? MotionClip.FromSpline(name, Rig, spline, g.m_mode == 1, cropped ? 0 : start, speed, markers, cues,
                 cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0, enforcedDuration: g.m_enforcedDuration)
             : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
-                cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration);
+                cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration,
+                fillMissing: (g.m_flags & 8) != 0, additive: hint == 1);
         if ((g.m_flags & 4) != 0)
             clip = clip.WithMirror(mirror ??= new(Rig, project.Character!.Data.m_mirroredSkeletonInfo ??
                 throw new InvalidDataException($"Missing mirror settings on {name}.")));

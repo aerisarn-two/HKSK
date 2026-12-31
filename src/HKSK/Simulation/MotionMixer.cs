@@ -99,7 +99,7 @@ public sealed class MotionMixer
             deltas[i] = dt.HasValue ? player.LastDelta : BoneTransform.Identity;
             native &= frame.Extracted.HasValue;
             children[i] = new(new(frame.WorldFromIdentity ?? BoneTransform.Identity,
-                frame.Extracted ?? BoneTransform.Identity, frame.Local, input.Additive, frame.Valid),
+                frame.Extracted ?? BoneTransform.Identity, frame.Local, input.Additive || frame.Additive, frame.Valid),
                 input.Weight, input.WorldWeight, input.Mask);
             foreach (var clock in frame.Clocks) clocks.Add(clock with { Weight = clock.Weight * input.Weight * parent });
             events.AddRange(frame.Crossings);

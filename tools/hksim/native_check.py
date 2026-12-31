@@ -610,6 +610,7 @@ if __name__ == "__main__":
     result["clocks"].extend(native_mirror.clocks(native))
     import native_sparse
     result["sparsePoses"] = list(native_sparse.vectors(native))
+    result["clips"].extend(native_sparse.interleaved(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))

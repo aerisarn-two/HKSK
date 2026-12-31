@@ -306,6 +306,7 @@ try
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
             ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
+            : plan.Mix != null ? MotionPlayer.ForMixer(first, initialTime, nativeClocks)
             : new MotionPlayer(first, initialTime, capacity, nativeClocks)
                 { DefaultEvents = coverage.defaultEvents };
         var players = new Dictionary<string, MotionPlayer>();
@@ -318,9 +319,9 @@ try
             {
                 if (c.Group != null)
                     return new MixerInput(null, c.Weight, c.WorldWeight, c.Mask, c.Additive, Build(c.Group));
-                if (!players.ContainsKey(c.Clip)) players[c.Clip] = new(clips[c.Clip], nativeClocks: nativeClocks);
-                return new MixerInput(players[c.Clip], c.Weight, c.WorldWeight, c.Mask,
-                    c.Additive || project?.Additive.Contains(c.Clip) == true);
+                if (!players.ContainsKey(c.Clip))
+                    players[c.Clip] = MotionPlayer.ForMixer(clips[c.Clip], nativeClocks: nativeClocks);
+                return new MixerInput(players[c.Clip], c.Weight, c.WorldWeight, c.Mask, c.Additive);
             }).ToArray();
             return new MotionMixer(children, mixPlan.ReferenceThreshold, mixPlan.SubtractLast);
         }
@@ -336,7 +337,7 @@ try
             players.ToDictionary(p => p.Value, p => caches![clips[p.Key]]);
         object? request = null;
         var pose = machine?.Snapshot() ?? blender?.Current.Pose ?? mixer?.Snapshot() ?? player!.Snapshot();
-        bool publish = machine == null && clips.Values.Any(c => c.Spline != null);
+        bool publish = machine == null && clips.Values.Any(c => c.Spline != null || c.TrackCount < rig.Count);
         if (publish) pose = pose.Publish(rig);
         MachineFrame? step = null;
         object Dispatch(DispatchResult[]? batch) => (batch ?? []).Select(e => new
@@ -517,7 +518,7 @@ try
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
         clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.PingPong, c.Mirrored, c.Points,
             c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null, c.Extraction,
-            spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd, c.EnforcedDuration,
+            spline = c.Spline != null, transformTracks = c.TrackCount, c.CropStart, c.CropEnd, c.EnforcedDuration,
             cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,
             additive = project?.Additive.Contains(c.Name) == true }),
         simulationMs = watch.Elapsed.TotalMilliseconds, runs, trace
