@@ -755,6 +755,56 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void LiveDifferenceFollowsMembershipAndOnlyNormalArmsSetTheParentPeriod()
+    {
+        var words = HKSK.Engine.Variables.Of(("weight", 0));
+        var branch = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = -1, m_subtractLastChild = true,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "pose" }, m_weight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "rest" }, m_variableBindingSet = Bind("weight", 0) }
+            ]
+        };
+        var root = new hkbBlenderGenerator
+        {
+            m_flags = 1, m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "body" }, m_weight = 1 },
+                new() { m_generator = branch, m_weight = 1 }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => g.m_name switch
+        {
+            "pose" => Clip("pose", 2, 8),
+            "rest" => Clip("rest", 4, 3),
+            _ => Clip("body", 1, 2)
+        });
+        Assert.Equal(5, player.Current.Pose.Local[0].Translation.X);
+        Assert.Equal(2f/3, player.Current.Frequency);
+        words.Set("weight", 1);
+        var difference = player.Step(.1f);
+        var node = difference.Nodes.Single(n => n.Index == -2);
+        Assert.True(node.Subtracting && node.Additive);
+        Assert.Equal(.5f, node.Frequency);
+        Assert.Equal(1, difference.Frequency);
+        Assert.Equal(7, difference.Pose.Local[0].Translation.X);
+        words.Set("weight", 0);
+        var normal = player.Step(.1f);
+        Assert.False(normal.Nodes.Single(n => n.Index == -2).Additive);
+        Assert.Equal(5, normal.Pose.Local[0].Translation.X);
+    }
+
+    [Fact]
+    public void SharedMarkerSegmentsWithZeroTimingWeightHaveNoFiniteNativeClock()
+    {
+        SyncPoint[] points = [new("left", .1), new("right", .6)];
+        var body = Clip("body", points: points);
+        var overlay = new MotionClip("overlay", rig, body.Animation, additive: true, points: points);
+        Assert.Throws<NotSupportedException>(() => new BlenderPlayer([new(body, 0), new(overlay, 1)], flags: 9));
+    }
+
+    [Fact]
     public void SyncedGroupSeeksItsLeavesAgainAndRetiringChildrenCanStillFire()
     {
         var words = HKSK.Engine.Variables.Of(("pace", 1), ("start", .125f));

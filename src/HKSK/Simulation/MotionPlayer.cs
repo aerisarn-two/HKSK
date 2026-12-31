@@ -95,6 +95,8 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
     // Missing locals have reference values for inspection, but cannot
     // contribute to another generator until publication.
     internal bool[]? Valid { get; init; }
+    /// <summary>The native dense bit, distinct from having every individual bone bit set.</summary>
+    public bool Dense => Valid == null;
     public bool Has(int bone) => Valid == null || Valid[bone];
     public bool Additive { get; internal init; }
 
@@ -281,7 +283,7 @@ public sealed class MotionPlayer
             else
             {
                 var child = layer.Tree?.Current.Pose ?? layer.Nested?.Player.Snapshot();
-                if (child?.Valid != null || layer.Leaf?.SparseNormal == true)
+                if (child?.Valid?.Contains(false) == true || layer.Leaf?.SparseNormal == true)
                     throw new NotSupportedException("Pose modifiers require a complete child pose.");
                 var local = child?.Local ?? new BoneTransform[Rig.Count];
                 if (child == null) layer.Clock!.Sample(local, 1);
@@ -1137,7 +1139,7 @@ public sealed class MotionPlayer
             var l = layers[i];
             if (l.SourcePose != null)
             {
-                if (valid != null) throw new NotSupportedException("Drive replacement requires a complete source pose.");
+                if (valid?.Contains(false) == true) throw new NotSupportedException("Drive replacement requires a complete source pose.");
                 l.SourcePose.CopyTo(local, 0);
             }
             var pose = (l.RepeatedBy ?? l).Tree?.Current.Pose ?? l.Nested?.Player.Snapshot();
@@ -1163,7 +1165,7 @@ public sealed class MotionPlayer
                 if (pose == null) l.Clock!.Sample(child, 1);
                 if (l.Modifiers?.ChangesPose == true)
                 {
-                    if (bits != null) throw new NotSupportedException("Pose modifiers require a complete child pose.");
+                    if (bits?.Contains(false) == true) throw new NotSupportedException("Pose modifiers require a complete child pose.");
                     if (pose != null) child = child.ToArray();
                     l.Modifiers.Modify(child);
                 }
@@ -1192,7 +1194,6 @@ public sealed class MotionPlayer
     internal static PoseFrame Frame(Skeleton rig, double time, BoneTransform[] local, Matrix4x4 root,
         ClockSample[] clocks, IReadOnlyList<Crossing> events, bool[]? valid = null)
     {
-        if (valid != null && !valid.Contains(false)) valid = null;
         var model = new Matrix4x4[rig.Count];
         for (int i = 0; i < rig.Count; i++)
         {

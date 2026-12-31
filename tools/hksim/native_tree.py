@@ -3,7 +3,7 @@ import itertools
 import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
-from native_blender import bind_reals
+from native_blender import bind_reals, overlay_assets
 from native_machine import graph_nodes, HEAP, STUB, QUEUE
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, OUTPUT
 
@@ -36,8 +36,8 @@ def selector_binding(put, arena, index, kind):
     put(arena + 1024 + index*256 + 64 + 34, "B", 3)
 
 
-def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True):
-    t = Tracks(native, [IDENTITY])
+def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, loop=True, overlays=None, subtract=False):
+    t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root = 0x131000, 0x138000
     u, put = native.u, t.put
     clips = [0x13c010 + i*0x210 for i in range(len(specs))]
@@ -51,6 +51,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
     put(QUEUE, "QI", QUEUE + 64, 128)
     cues = [(0, 5), (.08, 10), (.37, 15)]
     graph_nodes(native, graph, [root], clips, [0]*len(clips), loop, specs, cues, True)
+    assets = overlay_assets(put, overlays) if overlays else []
     world = []
     assert len(groups) == len(flags) <= 3
     kinds = selectors or [None]*len(groups)
@@ -62,6 +63,8 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             continue
         world.append([.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [nodes[child] for child in children], flags[i], world[i])
+        if subtract and i == 1:
+            put(node+0x5c, "B", 1)
     fields = [[0x4c if k is None else 0x58] for k in kinds]
     fields += [[0x60, 0x64] if i % 2 else [0x64, 0x60] for i in range(len(clips))]
     words, count = bind_reals(put, graph, [*blends, *clips], fields)
@@ -126,6 +129,31 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         put(CONTEXT + 8, "Q", 0)
         playing = [struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(entries)]
         row = dict(active=active, log=log.copy(), events=events.copy(), playing=playing)
+        if overlays:
+            # Generate in native active-record order. Feed the child output
+            # directly to the parent, including sparse bits and the blend hint.
+            outputs = {}
+            inputs = 0x13bf00
+            u.mem_write(0x13b000, bytes(0x1000))
+            u.mem_write(OUTPUT, bytes(512))
+            native.offset(0)
+            for j, (index, *_) in enumerate(active):
+                node = nodes[index]
+                output = OUTPUT if index == -1 else 0x13b000+j*512
+                t.output(output)
+                if index >= 0:
+                    native.call(0xae87d0, node, CONTEXT, 0, output)
+                else:
+                    sources = [outputs[c] for c in groups[-1-index] if c in outputs]
+                    assert len(sources) == int.from_bytes(u.mem_read(node+0x94, 4), "little")
+                    put(inputs, f"{len(sources)}Q", *sources)
+                    native.call(0xb01df0, node, CONTEXT, inputs, output)
+                    if index == -2:
+                        row["difference"] = bool(u.mem_read(node+0x9d, 1)[0])
+                        row["hint"] = bool(u.mem_read(records+144*j+0x4f, 1)[0])
+                        assert row["hint"] == bool(u.mem_read(output+16+0x3c, 1)[0] & 1)
+                outputs[index] = output
+            row["pose"] = t.result()
         log.clear()
         events.clear()
         return row
@@ -147,7 +175,37 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         for hook in hooks:
             u.hook_del(hook)
     return dict(specs=specs, groups=groups, flags=flags, initial=initial, frames=frames,
-                world=world, cues=cues, rows=rows, selectors=selectors, loop=loop)
+                world=world, cues=cues, rows=rows, selectors=selectors, loop=loop, assets=assets, subtract=subtract)
+
+
+def overlay_vectors(native):
+    body = (False, [1, 3])
+    normal = (False, [2, 0, 3, 1])
+    partial = (False, [0, 2])
+    delta = (True, [1, 2])
+    for (layout, subtract), flags, marked, dt in itertools.product((
+            ((body, normal, partial), True),
+            ((body, partial, delta, normal), True),
+            ((body, partial, normal, delta), True),
+            ((body, delta, partial), False),
+            ((body, partial, delta), False),
+            ((body, delta, (True, [0, 3])), False)),
+            ([16,16], [16,24], [16,17], [17,17], [17,25], [25,17]), (False,True), (1/30,.1)):
+        # Two shared markers with zero total timing weight produce native
+        # NaNs (B26B3C). Keep a timing donor in marked synchronized runs.
+        if marked and flags[1] & 1 and (layout[1][0] and layout[-1][0]):
+            continue
+        specs = [(duration, 1, [(0, .05*(i+1)), (1, .6+.1*i)] if marked else [])
+                 for i,duration in enumerate((1, 1.25, 1.5, 1.375)[:len(layout)])]
+        groups = [[0, -2], list(range(1, len(layout)))]
+        controls = [([outer, inner*(len(layout)-2)], [.7,1.3,.9,1.2][:len(layout)], [.1,.2,.3,0][:len(layout)])
+                    for outer,inner in ((0,0),(.4,0),(.5,.4),(.7,.8),(.2,1),(.4,.5),(.3,.2),(0,.7),(.7,.6),(.6,0))]
+        if marked and flags[1] & 1:
+            for params, _, _ in controls:
+                # First interval; a non-additive first or second slot always contributes.
+                params[1] = .15 + .7 * params[1]/(len(layout)-2)
+        yield tree_steps(native, specs, groups, flags, controls[0], [(v, dt) for v in controls*2],
+                         overlays=layout, subtract=subtract)
 
 
 def vectors(native):

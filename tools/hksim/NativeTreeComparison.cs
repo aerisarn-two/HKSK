@@ -51,14 +51,14 @@ internal static class NativeTreeComparison
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
             var world = test.GetProperty("world").Deserialize<float[][]>()!;
+            bool overlays = test.TryGetProperty("assets", out var assets) && assets.GetArrayLength() > 0;
+            var skeleton = overlays ? NativeComparison.OverlayRig() : rig;
             var clips = test.GetProperty("specs").EnumerateArray().Select((s, i) =>
             {
                 float duration = s[0].GetSingle();
-                return new MotionClip(i.ToString(), rig, new()
-                {
-                    Duration = duration, TrackCount = 1, FrameCount = 2,
-                    FrameDuration = duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-                }, loop: !test.TryGetProperty("loop", out var loop) || loop.GetBoolean(),
+                return new MotionClip(i.ToString(), skeleton, NativeComparison.BlendAsset(duration, overlays ? assets[i] : null),
+                    loop: !test.TryGetProperty("loop", out var loop) || loop.GetBoolean(),
+                    additive: overlays && assets[i].GetProperty("additive").GetBoolean(),
                     points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + i).ToString(), c[0].GetSingle())));
@@ -111,6 +111,7 @@ internal static class NativeTreeComparison
                 return new hkbBlenderGenerator
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = -1,
+                    m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
                     m_variableBindingSet = Bind(i, "blendParameter"),
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
@@ -164,6 +165,29 @@ internal static class NativeTreeComparison
                 Match($"65237 {label} entries", player.Collect(_ => null, .025f).SelectMany(e =>
                     new[] { e.Motion.Rate, e.PoseWeight, e.Motion.Weight, e.Motion.LocalTime }),
                     row.GetProperty("playing").Deserialize<float[][]>()!.SelectMany(r => r));
+                if (overlays)
+                {
+                    if (row.TryGetProperty("hint", out var hint))
+                    {
+                        var group = result.Nodes.Single(n => n.Index == -2);
+                        Match("59530 group hints", new[] { group.Additive, group.Subtracting },
+                            [hint.GetBoolean(), row.GetProperty("difference").GetBoolean()]);
+                    }
+                    var output = row.GetProperty("pose");
+                    ulong mask = output.GetProperty("valid").GetUInt64();
+                    if (output.GetProperty("additive").GetBoolean() ||
+                        (mask >> skeleton.Count & 1) != (result.Pose.Dense ? 1UL : 0UL))
+                        throw new InvalidDataException($"Tree {index}/{step}: output flags mismatch.");
+                    for (int i = 0; i < skeleton.Count; i++)
+                    {
+                        check("59528 tree validity", result.Pose.Has(i) ? 1 : 0, (mask >> i) & 1, 0);
+                        if (!result.Pose.Has(i)) continue;
+                        var expected = NativeComparison.Read(output.GetProperty("tracks")[i+2]);
+                        if (result.Pose.Local[i] != expected)
+                            throw new InvalidDataException($"Tree {index}/{step}/{i}: {result.Pose.Local[i]} vs {expected}");
+                        check("59528 tree pose", result.Pose.Local[i].Translation.X, expected.Translation.X, 0);
+                    }
+                }
                 step++;
             }
             index++;

@@ -15,6 +15,8 @@ public sealed record BlenderNodeState(int Index, string Name, float Frequency, f
 {
     public ManualSelection? Selection { get; init; }
     public MatchState? Match { get; init; }
+    public bool Additive { get; init; }
+    public bool Subtracting { get; init; }
 }
 public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights, float[] Elapsed,
     int[] Activated, int[] Deactivated, BlenderDelta[] Updates, BlenderDelta[] Seeks,
@@ -30,6 +32,7 @@ public sealed class BlenderPlayer
         public readonly string Name = name;
         public GraphClock Sync = GraphClock.Inactive;
         public bool Active, Fresh;
+        public bool Additive => this is Leaf l ? l.Clip.Additive : this is Branch { DeltaOutput: true };
         public Node? Mirror;
         public bool Suppressed;
         public float Step;
@@ -177,6 +180,8 @@ public sealed class BlenderPlayer
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
         public bool CandidateGroup;
+        public bool DeltaOutput, Subtracting;
+        public bool SubtractLast => Saved is hkbBlenderGenerator { m_subtractLastChild: true };
         public RagdollInput? Bodies;
         public MatchPoints[] Candidates = [];
         public MatchState? State => Matcher is { } m ? new(Name, Children[m.Current].Name, m.Current,
@@ -243,8 +248,17 @@ public sealed class BlenderPlayer
             if (Weights.All(w => w == 0))
                 throw new NotSupportedException("A material replay requires a contributing child.");
             Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
-            if (Slots.All(i => Children[i] is Leaf { Clip.Additive: true }))
-                throw new NotSupportedException($"Live additive overlays require an active normal base: {Name}.");
+        }
+
+        public void ResolveHint()
+        {
+            // B0242C: only the last *descriptor* can be the subtrahend.
+            // Zero-weight keep-active arms still count as active records.
+            int normals = Slots.Count(i => !Children[i].Additive);
+            Subtracting = SubtractLast && normals > 1 && Slots[^1] == Children.Length - 1 && !Children[^1].Additive;
+            DeltaOutput = Subtracting || normals == 0;
+            if (DeltaOutput && Wrapper != null)
+                throw new NotSupportedException($"Additive modifier output on {Name}.");
         }
 
         public void UpdateMatch(bool entering)
@@ -485,6 +499,8 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
+            if (b.SubtractLast && b.Children.Any(c => c is not Leaf || c.Wrapper != null))
+                throw new NotSupportedException($"Expected direct clips for live subtraction: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
             {
                 if (b.Selector != null || b.Matching != null || b.Children.Any(c => c is not Leaf ||
@@ -709,6 +725,8 @@ public sealed class BlenderPlayer
             branch.Weights = group.Weights;
             branch.Slots = group.Slots;
             branch.RestartSync = group.RestartSync;
+            branch.DeltaOutput = group.DeltaOutput;
+            branch.Subtracting = group.Subtracting;
         }
         else throw new NotSupportedException($"Cannot share a matcher or machine arm: {node.Name}.");
     }
@@ -779,6 +797,9 @@ public sealed class BlenderPlayer
         {
             foreach (int i in b.Slots)
                 Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
+            b.ResolveHint();
+            if (b == root && b.DeltaOutput)
+                throw new NotSupportedException($"Live additive overlays require an active normal base: {b.Name}.");
             if (b.Matcher is { } matcher)
             {
                 b.Frozen = !matcher.Playing;
@@ -810,9 +831,11 @@ public sealed class BlenderPlayer
             {
                 // AE902F publishes the binding hint at sync +4F. B02085
                 // ignores additive durations unless an explicit master wins.
+                // B02094 excludes the final descriptor even when B0242C
+                // cannot subtract because it is the only normal child.
                 // They still participate in marker intersection and seeks.
                 var weights = b.Slots.Select(i => b.Master >= 0 ? (i == b.Master ? 1f : 0f) :
-                    b.Children[i] is Leaf { Clip.Additive: true } ? 0f : b.Weights[i]).ToArray();
+                    b.Children[i].Additive || b.SubtractLast && i == b.Children.Length - 1 ? 0f : b.Weights[i]).ToArray();
                 b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
                     b.Fresh || b.RestartSync ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
                 b.RestartSync = false;
@@ -820,7 +843,8 @@ public sealed class BlenderPlayer
                     foreach (int i in b.Slots)
                     {
                         var child = b.Children[i];
-                        if (child.Fresh && i != b.Master) Seek(child, b.Sync.MapTo(child.Sync), order);
+                        if (child.Fresh && i != b.Master && child.Sync.Frequency != 0)
+                            Seek(child, b.Sync.MapTo(child.Sync), order);
                     }
             }
             else b.Sync = b.Master < 0 ? GraphClock.Inactive : b.Children[b.Master].Sync;
@@ -906,8 +930,8 @@ public sealed class BlenderPlayer
         if (generateModifiers && b.Mirror == null)
             b.Controls = controls ? ModifierTracks.Blend(b.Slots.Select(i =>
                 (b.Children[i].Controls, b.Weights[i])).ToArray(), b.Inputs.Threshold) : default;
-        return (GeneratorBlend.Generate(inputs, reference, b.Inputs.Threshold),
-            GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, false));
+        return (GeneratorBlend.Generate(inputs, reference, b.Inputs.Threshold, b.Subtracting),
+            GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, b.Subtracting));
     }
 
     internal void RefreshSync()
@@ -1106,7 +1130,8 @@ public sealed class BlenderPlayer
         var nodes = active.Select(n => new BlenderNodeState(n.Index, n.Name, n.Sync.Frequency, n.Sync.Local,
             n is Branch b ? b.Children.Select(child => child.Index).ToArray() : [],
             (n as Branch)?.Weights ?? [], n is Branch { Selector: null } blend ? blend.Inputs : null)
-            { Selection = (n as Branch)?.Selection, Match = (n as Branch)?.State }).ToArray();
+            { Selection = (n as Branch)?.Selection, Match = (n as Branch)?.State,
+                Additive = n.Additive, Subtracting = n is Branch { Subtracting: true } }).ToArray();
         return new(frame, active.OfType<Leaf>().Select(c => c.Index).ToArray(), weights,
             active.OfType<Leaf>().Select(c => c.Clock.Elapsed).ToArray(),
             Changed(BlenderAction.Activate), Changed(BlenderAction.Deactivate),

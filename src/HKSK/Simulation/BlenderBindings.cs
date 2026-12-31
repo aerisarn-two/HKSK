@@ -74,8 +74,6 @@ public sealed class BlenderBindings
         }
         var root = (hkbBlenderGenerator)generator;
         clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
-        if (root.m_subtractLastChild)
-            throw new NotSupportedException("Live subtraction is not supported.");
         bool parametric = (root.m_flags & 16) != 0;
         Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
         for (int i = 0; i < root.m_children.Count; i++)

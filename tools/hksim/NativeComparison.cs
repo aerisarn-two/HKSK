@@ -1331,19 +1331,12 @@ internal static class NativeComparison
             var initial = test.GetProperty("initial");
             int flags = test.GetProperty("flags").GetInt32();
             bool overlays = test.TryGetProperty("assets", out var assets) && assets.GetArrayLength() > 0;
-            var skeleton = overlays ? new Skeleton { Name = "overlays", Bones = Enumerable.Range(0, 4)
-                .Select(i => new Bone(i.ToString(), i - 1, BoneTransform.Identity)).ToArray() } : rig;
+            var skeleton = overlays ? OverlayRig() : rig;
             var children = test.GetProperty("specs").EnumerateArray().Select((s, i) =>
             {
                 float duration = s[0].GetSingle();
-                short[] map = overlays ? assets[i].GetProperty("mapping").Deserialize<short[]>()! : [0];
-                var clip = new MotionClip(i.ToString(), skeleton, new()
-                {
-                    Duration = duration, TrackCount = map.Length, TrackToBone = map, FrameCount = overlays ? 5 : 2,
-                    FrameDuration = overlays ? duration / 4 : duration,
-                    Transforms = overlays ? assets[i].GetProperty("keys").EnumerateArray().Select(Read).ToArray() :
-                        [BoneTransform.Identity, BoneTransform.Identity]
-                }, loop: test.GetProperty("loop").GetBoolean(), start: start[i], rate: s[1].GetSingle(),
+                var clip = new MotionClip(i.ToString(), skeleton, BlendAsset(duration, overlays ? assets[i] : null),
+                    loop: test.GetProperty("loop").GetBoolean(), start: start[i], rate: s[1].GetSingle(),
                     additive: overlays && assets[i].GetProperty("additive").GetBoolean(),
                     points: s[2].EnumerateArray().Select(p => new SyncPoint(p[0].ToString(), p[1].GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
@@ -3462,7 +3455,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 374 : 352) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 377 : 355) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -3731,7 +3724,22 @@ internal static class NativeComparison
         }
     }
 
-    private static BoneTransform Read(JsonElement row)
+    internal static Skeleton OverlayRig() => new() { Name = "overlays", Bones = Enumerable.Range(0, 4)
+        .Select(i => new Bone(i.ToString(), i - 1, BoneTransform.Identity)).ToArray() };
+
+    internal static SampledAnimation BlendAsset(float duration, JsonElement? asset)
+    {
+        short[] map = asset?.GetProperty("mapping").Deserialize<short[]>() ?? [0];
+        return new()
+        {
+            Duration = duration, TrackCount = map.Length, TrackToBone = map, FrameCount = asset == null ? 2 : 5,
+            FrameDuration = asset == null ? duration : duration / 4,
+            Transforms = asset?.GetProperty("keys").EnumerateArray().Select(Read).ToArray() ??
+                [BoneTransform.Identity, BoneTransform.Identity]
+        };
+    }
+
+    internal static BoneTransform Read(JsonElement row)
     {
         float[] a = row.Deserialize<float[]>()!;
         return new(new(a[0], a[1], a[2]), new(a[4], a[5], a[6], a[7]), new(a[8], a[9], a[10]));

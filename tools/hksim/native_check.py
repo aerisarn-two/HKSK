@@ -661,8 +661,9 @@ if __name__ == "__main__":
     from native_blender import vectors as blenders, overlay_vectors
     result["blenders"] = list(blenders(native))
     result["blenders"].extend(overlay_vectors(native))
-    from native_tree import vectors as trees
+    from native_tree import vectors as trees, overlay_vectors as tree_overlays
     result["trees"] = list(trees(native))
+    result["trees"].extend(tree_overlays(native))
     import native_selectors
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))

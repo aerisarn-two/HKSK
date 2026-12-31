@@ -117,7 +117,6 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
     public static GraphClock Blend(GraphClock[] children, ReadOnlySpan<float> weights, GraphClock? previous,
         float threshold = 0)
     {
-        if (children.Any(c => c.Frequency == 0)) return Inactive;
         var a = children[0];
         var shared = a.Points.Where(p => children.All(c => c.Points.Any(q => p.Name == q.Name))).ToArray();
         GraphClock origin = previous is { } old && old.Points.Length == shared.Length
@@ -130,13 +129,21 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
             origin = origin with { Points = origin.Points.Where(p => shared.Any(q => q.Name == p.Name)).ToArray() };
         var phase = origin.Encode(origin.Local);
         float sum = 0;
-        foreach (float w in weights) sum += w;
-        if (sum == 0) return Inactive;
+        for (int j = 0; j < children.Length; j++)
+            if (children[j].Frequency != 0) sum += weights[j];
+        if (sum == 0)
+        {
+            if (shared.Length >= 2)
+                throw new NotSupportedException("Zero timing weight with shared marker segments produces a nonfinite clock.");
+            return Inactive;
+        }
         float frequency;
         if (shared.Length < 2)
         {
             float duration = 0;
-            for (int j = 0; j < children.Length; j++) duration += weights[j] / children[j].Frequency;
+            // B26D21 skips a zero-frequency child, not its siblings.
+            for (int j = 0; j < children.Length; j++)
+                if (children[j].Frequency != 0) duration += weights[j] / children[j].Frequency;
             frequency = Math.Max(threshold, sum) / duration;
             if (shared.Length == 1) shared[0] = new(shared[0].Name, 0);
         }

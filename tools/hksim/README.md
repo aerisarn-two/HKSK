@@ -575,7 +575,7 @@ Synchronization and explicit masters require looping
 clips at absolute rates ≥0.001. `AE902F` publishes the binding hint at
 sync offset `+4F`. Without an explicit master, `B02085` gives additive
 clips zero timing weight. They still participate in marker intersection,
-seeks and mapped updates. No subtraction. The
+seeks and mapped updates. `mix.live` requires an absolute output. The
 [gait example](cases/gait-blender.json) uses the clean PineCat bank from
 the workspace root. It deliberately tests duration-only synchronization;
 the measured slip is a diagnostic, not an accepted gait.
@@ -597,7 +597,10 @@ leaf, including inactive slots. `blender.order` records operations: `Copy`
 indexes graph variables. Other operations index nodes: groups from −1
 down in preorder, clips from 0 in file traversal order. `blender.nodes`
 lists active records child first, with each group's child IDs, local weights,
-inputs and sync clock. Top-level `weights` are products along each leaf path.
+inputs and sync clock. `additive` is the published blend hint; `subtracting`
+reports whether the saved `subtractLastChild` is effective on this row.
+Saved direct-clip groups can switch between normal and additive output
+under a normal parent. Top-level `weights` are products along each leaf path.
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and sharing within a tree are rejected.
@@ -962,6 +965,7 @@ also require Python `lz4`. No game code is shipped.
 | `B018B0`, `B01990` → `B027F0`, `B01BB0`, `B01E50` | [657 live blender sequences](native_blender.py), including 400 synchronized. 15,465 exact snapshots including initialization: 7,702 activations, 6,425 deactivations, 30,518 update deltas, 4,056 seeks, 31,795 local/elapsed clocks, 9,343 events and 30,763 playing entries. The 132 overlay runs also check 8,976 validity decisions and 8,272 local transforms exactly. |
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
+| `B02094`, `B0242C`–`B024A3`, `B22815` | 136 additional nested sequences with additive groups and live subtraction. 2,856 exact snapshots, 12,390 active records, 24,530 REAL copies, 11,754 update deltas, 686 seeks, 1,178 events and 7,248 playing entries. 2,286 hint/subtraction pairs, 11,424 validity decisions and 8,816 local transforms exact. |
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
@@ -1508,6 +1512,16 @@ can therefore be sought two or three times before its first draw. In
 Old records update child first, even if a parent subsequently retires
 their entire branch. `65237` multiplies each movement contribution by
 the local weight and world weight at each level, preserving file order.
+
+`B0242C` enables subtraction only if the final descriptor is active,
+normal, and joined by another active normal child. A zero-weight child
+kept active still counts. `B02094` excludes the final descriptor from
+automatic timing even if subtraction cannot run. A zero-frequency child
+does not contribute to the duration sum (`B26D21`) or receive an entry
+seek (`B021B7`). With two or more shared marker segments and no timing
+weight, `B26B4F` produces a nonfinite clock. Replay rejects this case.
+No saved blender in the 1,922-node stock actor sample sets subtraction;
+these cases use synthetic graphs run through the executable.
 
 `AD0EA0` maps the step with the **previous** clocks. Each active clip
 then copies its own speed just before update (`ACBFBC`). The default

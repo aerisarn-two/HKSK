@@ -40,6 +40,28 @@ def real_inputs(put, graph, root, descriptors, parametric, rate_clips):
     return bind_reals(put, graph, [root, *descriptors, *rate_clips], fields)
 
 
+def overlay_assets(put, overlays):
+    """Five interleaved frames per binding, at most four bones per clip."""
+    assets = []
+    assert len(overlays) <= 4
+    put(CHARACTER+0x22, "h", -1)
+    put(CHARACTER+0x140, "Q", 0x135700)
+    put(0x1357a8, "f", 1)
+    for i, (additive, mapping) in enumerate(overlays):
+        binding, anim, data = 0x13e100+i*128, 0x13e500+i*128, 0x13a000+i*1024
+        keys = [transform(.7*i+.035*j, .13*j+.22*i, (j+i)%3, -1 if j%5 == 0 else 1)
+                for j in range(5*len(mapping))]
+        put(binding+32, "QII", binding+80, len(mapping), len(mapping))
+        put(binding+64, "B", additive)
+        put(binding+80, f"{len(mapping)}h", *mapping)
+        put(anim+24, "I", len(mapping))
+        put(anim+56, "QII", data, len(keys), len(keys))
+        for j, key in enumerate(keys):
+            put(data+48*j, "12f", *key)
+        assets.append(dict(additive=additive, mapping=mapping, keys=keys))
+    return assets
+
+
 def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0, bound=False,
                 overlays=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
@@ -63,23 +85,7 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
     for i, node in enumerate(clips):
         put(children + 8*i, "Q", descriptors[i])
         put(descriptors[i] + 0x30, "Q8xff", node, 0, world[i])
-    assets = []
-    if overlays:
-        put(CHARACTER+0x22, "h", -1)
-        put(CHARACTER+0x140, "Q", 0x135700)
-        put(0x1357a8, "f", 1)
-        for i, (additive, mapping) in enumerate(overlays):
-            binding, anim, data = 0x13e100+i*128, 0x13e500+i*128, 0x13a000+i*1024
-            keys = [transform(.7*i+.035*j, .13*j+.22*i, (j+i)%3, -1 if j%5 == 0 else 1)
-                    for j in range(5*len(mapping))]
-            put(binding+32, "QII", binding+80, len(mapping), len(mapping))
-            put(binding+64, "B", additive)
-            put(binding+80, f"{len(mapping)}h", *mapping)
-            put(anim+24, "I", len(mapping))
-            put(anim+56, "QII", data, len(keys), len(keys))
-            for j, key in enumerate(keys):
-                put(data+48*j, "12f", *key)
-            assets.append(dict(additive=additive, mapping=mapping, keys=keys))
+    assets = overlay_assets(put, overlays) if overlays else []
     if bound:
         rates = len(initial) == 5
         words, count = real_inputs(put, graph, root, descriptors, flags & 16, clips if rates else [])
