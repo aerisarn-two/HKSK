@@ -1141,8 +1141,10 @@ public sealed class MachineRuntimeTests
         Assert.Equal([.125f, .25f, .125f], player.Step(.125f, []).ClipUpdates.Select(c => c.Delta));
     }
 
-    [Fact]
-    public void PoweredToRigidUsesLiveCharacterThenCapturesNextUpdateForTheEffect()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PoweredToRigidUsesLiveCharacterThenCapturesNextUpdateForTheEffect(bool machineArm)
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
             m_transition = new hkbBlendingTransitionEffect { m_duration = 1, m_blendCurve = 1 } });
@@ -1158,6 +1160,26 @@ public sealed class MachineRuntimeTests
             m_modifier = new hkbRigidBodyRagdollControlsModifier { m_enable = true,
                 m_controlData = new() { m_durationToBlend = .5f, m_keyFrameHierarchyControlData = new() } }
         };
+        if (machineArm)
+        {
+            var parent = Machine();
+            parent.m_states[0].m_generator = new hkbBlenderGenerator
+            {
+                m_flags = 16, m_indexOfSyncMasterChild = -1, m_blendParameter = .25f,
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = graph },
+                    new() { m_weight = 1, m_worldFromModelWeight = 0, m_generator = new hkbModifierGenerator
+                    {
+                        m_generator = new hkbClipGenerator { m_name = "masked" },
+                        m_modifier = new hkbKeyframeBonesModifier
+                        {
+                            m_enable = true, m_keyframedBonesList = new() { m_boneIndices = [0] }
+                        }
+                    }, m_boneWeights = new() { m_boneWeights = [0] } }
+                ]
+            };
+            graph = parent;
+        }
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         var player = new MachinePlayer(graph, Variables.Empty, g => new(g.m_name, rig, new()
         {
@@ -1169,9 +1191,11 @@ public sealed class MachineRuntimeTests
             var frame = player.Step(.25f, position == 8 ? [1] : [],
                 characterPose: [BoneTransform.Identity with { Translation = position * Vector3.UnitX }]);
             Assert.Equal(50, frame.Drives[1].Powered![0]!.MaxForce);
-            Assert.True(frame.FinalDrives!.ReplacedSourcePose);
+            Assert.Equal(!machineArm, frame.FinalDrives!.ReplacedSourcePose);
             Assert.Null(frame.FinalDrives.Powered);
-            Assert.Equal(new DriveFractions(weight, weight, 0, 1-weight, 0, 0), frame.FinalDrives.Fractions);
+            float w = machineArm ? .75f : 1;
+            Assert.Equal(new DriveFractions(weight*w, weight*w, 0, (1-weight)*w, 1-w, 0), frame.FinalDrives.Fractions);
+            if (machineArm) Assert.Equal([1f], frame.FinalDrives.Keyframed!);
             Assert.Equal(expected, frame.Pose.Local[0].Translation.X);
             Assert.Equal(frame.Pose.Local, player.Snapshot().Local);
         }
@@ -1381,8 +1405,10 @@ public sealed class MachineRuntimeTests
         Assert.Equal([1f, 0f], both[1].Keyframed!);
     }
 
-    [Fact]
-    public void ChildFootTrackReachesOuterSolverBeforeASecondWriterOverridesIt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChildFootTrackReachesOuterSolverBeforeASecondWriterOverridesIt(bool machineArm)
     {
         var rig = new Skeleton { Name = "leg", Bones = [
             new Bone("root", -1, BoneTransform.Identity), new Bone("hip", 0, BoneTransform.Identity),
@@ -1399,10 +1425,23 @@ public sealed class MachineRuntimeTests
         {
             m_generator = new hkbClipGenerator { m_name = "reach" }, m_modifier = Writer("inner", 1)
         };
+        hkbGenerator source = child;
+        if (machineArm)
+            source = new hkbBlenderGenerator
+            {
+                m_flags = 16, m_indexOfSyncMasterChild = -1, m_blendParameter = .25f,
+                m_children = [
+                    new() { m_weight = 0, m_worldFromModelWeight = 1, m_generator = child },
+                    new() { m_weight = 1, m_worldFromModelWeight = 0, m_generator = new hkbModifierGenerator
+                    {
+                        m_modifier = Writer("arm", .5f), m_generator = new hkbClipGenerator { m_name = "other" }
+                    } }
+                ]
+            };
         var graph = Machine();
         graph.m_states[0].m_generator = new hkbModifierGenerator
         {
-            m_generator = child,
+            m_generator = source,
             m_modifier = new hkbModifierList { m_enable = true, m_modifiers = [
                 new hkbFootIkModifier
                 {
@@ -1423,19 +1462,30 @@ public sealed class MachineRuntimeTests
             Transforms = [At(0, 0), At(0, 22), At(4, -9), At(-4, -7)]
         }), int.Parse, castFootRay: _ => null);
         var first = player.Step(.1f, []);
-        Assert.Null(Assert.Single(first.Feet).InputTrack);
-        Assert.Empty(first.Feet[0].Queries);
+        var initial = Assert.Single(first.Feet);
+        if (machineArm)
+        {
+            Assert.Equal(.25f, initial.InputTrack!.Fraction);
+            Assert.Equal(.5f, initial.InputTrack.Gains[0]);
+            Assert.Single(initial.Queries);
+        }
+        else
+        {
+            Assert.Null(initial.InputTrack);
+            Assert.Empty(initial.Queries);
+        }
         var fade = player.Step(.25f, [12]);
-        Assert.Equal(["inner", "outer"], fade.FootWriters.Select(s => s.Modifier));
+        Assert.Equal(machineArm ? ["inner", "arm", "outer"] : new[] { "inner", "outer" },
+            fade.FootWriters.Select(s => s.Modifier));
         var probe = Assert.Single(fade.Feet);
         Assert.Single(probe.Queries);
-        Assert.Equal(.25f, probe.InputTrack!.Fraction);
-        Assert.Equal(1, probe.InputTrack.Gains[0]);
+        Assert.Equal(machineArm ? .4375f : .25f, probe.InputTrack!.Fraction);
+        Assert.Equal(machineArm ? .875f : 1, probe.InputTrack.Gains[0]);
         Assert.Equal(1, fade.FinalFootTrack!.Fraction);
         Assert.Equal(.25f, fade.FinalFootTrack.Gains[0]);
         Assert.Null(player.Step(.25f, [], generateModifiers: false).FinalFootTrack);
-        Assert.Equal(.75f, Assert.Single(player.Step(.25f, []).Feet).InputTrack!.Fraction);
-        Assert.Equal(.25f, probe.InputTrack.Fraction);
+        Assert.Equal(machineArm ? .8125f : .75f, Assert.Single(player.Step(.25f, []).Feet).InputTrack!.Fraction);
+        Assert.Equal(machineArm ? .4375f : .25f, probe.InputTrack.Fraction);
     }
 
     [Theory]

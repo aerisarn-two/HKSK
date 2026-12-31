@@ -31,6 +31,9 @@ public sealed partial class RagdollControls
     public float[]? Keyframed { get; private set; }
     public KeyframeTarget[]? Targets { get; private set; }
     private DriveFractions? fractions;
+    // Equal occupied bones do not imply equal native palette maps: a
+    // previous merge can have expanded one of them to bone-index slots.
+    private bool rigidExpanded, poweredExpanded;
     public DriveFractions Fractions => fractions ?? new(Rigid == null ? 0 : 1, BlendDuration == null ? 0 : 1,
         Powered == null ? 0 : 1, WorldFromModel == null ? 0 : 1, Keyframed == null ? 0 : 1, Targets == null ? 0 : 1);
     public bool ReplacedSourcePose { get; private init; }
@@ -49,7 +52,7 @@ public sealed partial class RagdollControls
     {
         Rigid = Rigid?.ToArray(), BlendDuration = BlendDuration, Powered = Powered?.ToArray(),
         WorldFromModel = WorldFromModel, Keyframed = Keyframed?.ToArray(), Targets = Targets?.ToArray(),
-        fractions = this.fractions
+        fractions = this.fractions, rigidExpanded = this.rigidExpanded, poweredExpanded = this.poweredExpanded
     };
 
     /// <summary>Generate a list of resolved live members on fresh tracks.
@@ -95,11 +98,16 @@ public sealed partial class RagdollControls
             _ => false
         };
 
-    private void Assign<T>(T?[] track, hkbBoneIndexArray? bones, T value) where T : class
+    private void Assign<T>(T?[] track, hkbBoneIndexArray? bones, T value, ref bool expanded) where T : class
     {
         // 59287 -> 59306 replaces only slots covered by the new palette.
         if (bones?.m_boneIndices is { Count: > 0 } indices)
+        {
+            if (!expanded && Array.Exists(track, item => item != null))
+                for (int i = 0; i < track.Length; i++)
+                    expanded |= (track[i] != null) != indices.Contains((short)i);
             foreach (int i in indices) track[i] = value;
+        }
         else Array.Fill(track, value);
     }
 
@@ -148,7 +156,7 @@ public sealed partial class RagdollControls
                     new RigidDrive(r.m_hierarchyGain, r.m_velocityDamping, r.m_accelerationGain, r.m_velocityGain,
                         r.m_positionGain, r.m_positionMaxLinearVelocity, r.m_positionMaxAngularVelocity,
                         r.m_snapGain, r.m_snapMaxLinearVelocity, r.m_snapMaxAngularVelocity,
-                        r.m_snapMaxLinearDistance, r.m_snapMaxAngularDistance, BlendDuration.Value));
+                        r.m_snapMaxLinearDistance, r.m_snapMaxAngularDistance, BlendDuration.Value), ref rigidExpanded);
                 break;
             case hkbPoweredRagdollControlsModifier powered:
                 var mode = powered.m_worldFromModelModeData;
@@ -164,7 +172,7 @@ public sealed partial class RagdollControls
                     p.m_proportionalRecoveryVelocity, p.m_constantRecoveryVelocity);
                 Powered ??= new PoweredDrive?[BoneCount];
                 if (powered.m_boneWeights?.m_boneWeights is not { Count: > 0 } weights)
-                    Assign(Powered, powered.m_bones, value);
+                    Assign(Powered, powered.m_bones, value, ref poweredExpanded);
                 else
                 {
                     // B28513 selects a different path: weights supersede the

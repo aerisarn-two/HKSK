@@ -50,6 +50,15 @@ class DriveProbe(Probe):
             put(group+48, "Q", 1)
             put(group+72, "B", 1)
             children = [node for node, tag in self.writers.items() if tag in spec["sharedDrives"][i]]
+            if spec.get("foot", [None]*4)[i]:
+                writer = root+256
+                self.writers[writer] = f"foot{i}"
+                put(writer, "Q", native.base+0x19e03e8)
+                put(writer+40, "B", 1)
+                put(writer+48, "Q", 1)
+                put(writer+72, "B", 1)
+                put(writer+80, "12f", *spec["foot"][i])
+                children.append(writer)
             put(group+80, "QII", group+96, len(children), len(children))
             put(group+96, f"{len(children)}Q", *children)
         super().__init__(native, None, [], [])
@@ -60,7 +69,7 @@ class DriveProbe(Probe):
         native.call(0xad8310, JOB+256, 1, 3, 0)
         self.data, = self.read(JOB+256, "Q")
         self.fresh = bytes(u.mem_read(self.data, self.read(self.data, "I")[0]))
-        for rva in (0xae87d0, 0xb03d40, 0xb166c0, 0xb17110, 0xb16e30):
+        for rva in (0xae87d0, 0xb03d40, 0xb166c0, 0xb17110, 0xb16e30, 0xb0a8d0):
             at = native.base + rva
             self.hooks.append(u.hook_add(UC_HOOK_CODE, self.generate, begin=at, end=at))
 
@@ -95,7 +104,9 @@ class DriveProbe(Probe):
         for node, name in self.writers.items():
             assert active.count(node) == int(name in used)
         tracks, fractions = decode(self.read, self.data, 3)
-        return dict(calls=self.calls, tracks=tracks, fractions=fractions)
+        start, fraction = self.read(self.data+196, "h2xf")
+        foot = [fraction, self.read(self.data+start, "12f")] if fraction else None
+        return dict(calls=self.calls, tracks=tracks, fractions=fractions, foot=foot)
 
 
 def settings(lists):
@@ -127,4 +138,21 @@ def nested_vectors(native):
         sequence = [[1]] + ([] if early else [[]]*5) + [[2], [], [4]] + [[]]*6
         yield scenario(native, 22, -1, 4, .25, 1, .0625, sequence, True,
                        wrapper=spec, markers=2, outer_sync=sync, inner_sync=sync)
+    yield from arm_vectors(native)
     native.u.mem_unmap(JOB, 4096)
+
+
+def arm_vectors(native):
+    """Wrapper over a nested machine and a sibling clip, each with private controls."""
+    for kind, other, sync, override, initial in itertools.product(TABLES, TABLES, (False, True), (False, True), (0, 1)):
+        wrapper = settings([[kind], [other], ["key", "rigid"], ["powered", "key"]])
+        wrapper["foot"] = [[.1*(i+1)+.023*j for j in range(12)] if enabled else None
+                           for i, enabled in enumerate((override, False, True, True))]
+        spec = dict(target=22, guard=-1, event=4, seconds=.25, childFade=True,
+                    wrapper=wrapper, timers=None, arm=True)
+        tree = dict(groups=[[1, 4]], states=[0, -1, 2, 3], blendFlags=16, initial=[initial])
+        values = [initial]*3 + [.35, .6, .25, .75, .2, 0, 1, .5, .25, .125, .35, .5, .25] + [.5]*5
+        events = {1: [1], 4: [2], 11: [2], 15: [4]}
+        frames = [(events.get(i, []), .0625, [v]) for i, v in enumerate(values)]
+        yield graph_steps(native, [], frames, [0, .125, .2, .25, .3], seconds=.25, mode=1,
+                          flags=[0, 0, 0, 2*sync], nested=spec, tree=tree)

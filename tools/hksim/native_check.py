@@ -268,6 +268,7 @@ class Native:
                            (0xb26e4d, 0xb264a0), (0xb26e6a, 0xadc6b0), (0xb26e8b, 0xadc8d0),
                            (0xb29d02, 0xaa5f70), (0xb29d5a, 0xaed200), (0xaed8b3, 0xaecf00), (0xaecf85, 0xbf1d70),
                            (0xaeda29, 0xaeba90), (0xaeda40, 0xaeba90), (0xaeda4e, 0xaec530),
+                           (0xb22d26, 0xaeba90), (0xb233cf, 0xaec530), (0xb233db, 0xaeca40),
                            (0xaebc18, 0xaedb80), (0xaebc4b, 0xaee3b0), (0xb1c136, 0xb1c3d0),
                            (0xaf133c, 0xadba30), (0xaef35a, 0xadba30), (0xb2a240, 0xadba30),
                            (0xacc0c9, 0xaef170), (0xaef1ee, 0xadba30),
@@ -557,9 +558,10 @@ if __name__ == "__main__":
     result["mappings"] = list(mappings(native, args.stock))
     from native_recovery import vectors as recoveries
     result["recoveries"] = list(recoveries(native))
-    from native_ragdoll import vectors as drives, transitions as drive_transitions
+    from native_ragdoll import vectors as drives, transitions as drive_transitions, blenders as drive_blenders
     result["drives"] = list(drives(native, args.stock))
     result["driveTransitions"] = list(drive_transitions(native))
+    result["controlBlenders"] = list(drive_blenders(native))
     import native_shared_drives
     result["sharedDrives"] = list(native_shared_drives.vectors(native))
     from native_contacts import vectors as contacts

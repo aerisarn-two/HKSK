@@ -4,6 +4,8 @@ namespace HKSK.Simulation;
 
 public sealed partial class RagdollControls
 {
+    private delegate float MixField<T>(Func<T, float> field);
+
     /// <summary>AE 59952 with distinct children. Pass the curved destination
     /// weight, and null for a child without control writers. Does not mutate
     /// either child. ReplacedSourcePose refers to this effect only.</summary>
@@ -11,84 +13,137 @@ public sealed partial class RagdollControls
     {
         if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weight));
         if (from == null && to == null) return null;
-        int n = (from ?? to!).BoneCount;
-        if (to != null && n != to.BoneCount) throw new ArgumentException("Different ragdoll capacities.");
-        float left = 1 - weight;
         var a = from?.Fractions ?? default;
         var b = to?.Fractions ?? default;
         // B29C99–B29D07. Only track 6 is cleared, not its associated mode.
         bool replace = a.Powered > 0 && a.Rigid == 0 && b.Rigid > 0;
-        if (replace) a = a with { Powered = 0 };
+        if (replace)
+        {
+            from = from!.CopyFor("");
+            from.Powered = null;
+            from.fractions = a with { Powered = 0 };
+        }
+        return Combine([(new(from, null), 1 - weight), (new(to, null), weight)], 1, replace);
+    }
+
+    internal static RagdollControls? Combine((ModifierTracks Tracks, float Weight)[] children, float scale,
+        bool replace = false)
+    {
+        int n = -1;
+        ModelMode? mode = null;
+        KeyframeTarget[]? targets = null;
+        float targetWeight = 0;
+        DriveFractions sum = default;
         // AEBBC0 scales the fraction. AEBBE3 accumulates the unscaled
         // child weight separately for normalization, even in a chain.
-        float On(float x, float y) => x * left + y * weight;
-        var f = new DriveFractions(On(a.Rigid, b.Rigid), On(a.BlendDuration, b.BlendDuration),
-            On(a.Powered, b.Powered), On(a.WorldFromModel, b.WorldFromModel),
-            On(a.Keyframed, b.Keyframed), On(a.Targets, b.Targets));
-        float divisor = 1;
-        float Mix(float? x, float? y) =>
-            (x.GetValueOrDefault() * left + y.GetValueOrDefault() * weight) * divisor;
-        float Scalar(float? x, float? y)
+        foreach (var (tracks, w) in children)
         {
-            float sum = (x.HasValue ? left : 0) + (y.HasValue ? weight : 0);
-            return (x.GetValueOrDefault() * left + y.GetValueOrDefault() * weight) * (1 / sum);
+            if (tracks.Drives is not { } d) continue;
+            if (n >= 0 && n != d.BoneCount) throw new ArgumentException("Different ragdoll capacities.");
+            n = d.BoneCount;
+            var f = d.Fractions;
+            sum = new(sum.Rigid + f.Rigid * w, sum.BlendDuration + f.BlendDuration * w,
+                sum.Powered + f.Powered * w, sum.WorldFromModel + f.WorldFromModel * w,
+                sum.Keyframed + f.Keyframed * w, sum.Targets + f.Targets * w);
+            // AEC0CF copies opaque data even for a zero-weight child.
+            mode = d.WorldFromModel ?? mode;
+            if (w > 0 && d.Targets is { Length: > 0 })
+            {
+                // AEE88C clears the count for a merge. The next populated
+                // input then follows the first-copy path again.
+                targets = targets == null ? d.Targets : null;
+                targetWeight = w;
+            }
         }
+        if (n < 0) return null;
+        float Scalar(Func<RagdollControls, float?> field)
+        {
+            float value = 0, total = 0;
+            foreach (var (tracks, w) in children)
+                if (tracks.Drives is { } d && field(d) is float x)
+                {
+                    value += x * w;
+                    total += w;
+                }
+            return value * (1 / total);
+        }
+
         // AEDB80 expands differing maps into bone slots. At AEC8AA a
         // zero denominator skips the *data pointer increment* too. Thus
         // the nonzero weights divide consecutive slots, even across holes.
-        T?[]? Palette<T>(T?[]? x, T?[]? y, Func<T?, T?, T> blend) where T : class
+        T?[]? Palette<T>(Func<RagdollControls, T?[]?> select, Func<RagdollControls, bool> isExpanded,
+            out bool expanded, Func<MixField<T>, T> create)
+            where T : class
         {
-            if (left == 0) x = null;
-            if (weight == 0) y = null;
-            if (x == null && y == null) return null;
-            var result = new T?[n];
             Span<float> sums = stackalloc float[n];
-            int written = 0;
-            if (x != null && y != null)
+            sums.Clear();
+            Span<bool> assigned = stackalloc bool[n];
+            assigned.Clear();
+            bool any = false;
+            expanded = false;
+            foreach (var (tracks, w) in children)
+            {
+                if (w == 0 || tracks.Drives is not { } d || select(d) is not { } palette) continue;
+                // AEDC4C compares the index bytes before expanding. AEE102
+                // adds a weight to every palette slot on an identical map.
+                bool same = expanded == isExpanded(d);
+                for (int i = 0; same && i < n; i++) same = assigned[i] == (palette[i] != null);
+                expanded = any ? expanded || !same : isExpanded(d);
                 for (int i = 0; i < n; i++)
                 {
-                    float sum = (x[i] != null ? left : 0) + (y[i] != null ? weight : 0);
-                    if (sum > 0) sums[written++] = sum;
+                    if (!assigned[i] && !same) sums[i] = 0;
+                    if (!any || same || palette[i] != null) sums[i] += w;
+                    assigned[i] |= palette[i] != null;
                 }
+                any = true;
+            }
+            if (!any) return null;
+            var result = new T?[n];
+            int cursor = 0;
             for (int i = 0; i < n; i++)
             {
-                divisor = x == null ? 1 / weight : y == null ? 1 / left : i < written ? 1 / sums[i] : 1;
-                if (x?[i] != null || y?[i] != null) result[i] = blend(x?[i], y?[i]);
+                while (cursor < n && sums[cursor] == 0) cursor++;
+                float inverse = cursor < n ? 1 / sums[cursor++] : 1;
+                if (!assigned[i]) continue;
+                result[i] = create(field =>
+                {
+                    float value = 0;
+                    foreach (var (tracks, w) in children)
+                        if (tracks.Drives is { } d && select(d)?[i] is { } item) value += field(item) * w;
+                    return value * inverse;
+                });
             }
             return result;
         }
         return new("", n)
         {
-            fractions = f, ReplacedSourcePose = replace,
-            Rigid = Palette(from?.Rigid, to?.Rigid, (x, y) => new(
-                Mix(x?.HierarchyGain, y?.HierarchyGain), Mix(x?.VelocityDamping, y?.VelocityDamping),
-                Mix(x?.AccelerationGain, y?.AccelerationGain), Mix(x?.VelocityGain, y?.VelocityGain),
-                Mix(x?.PositionGain, y?.PositionGain), Mix(x?.PositionMaxLinearVelocity, y?.PositionMaxLinearVelocity),
-                Mix(x?.PositionMaxAngularVelocity, y?.PositionMaxAngularVelocity), Mix(x?.SnapGain, y?.SnapGain),
-                Mix(x?.SnapMaxLinearVelocity, y?.SnapMaxLinearVelocity), Mix(x?.SnapMaxAngularVelocity, y?.SnapMaxAngularVelocity),
-                Mix(x?.SnapMaxLinearDistance, y?.SnapMaxLinearDistance), Mix(x?.SnapMaxAngularDistance, y?.SnapMaxAngularDistance),
-                Mix(x?.DurationToBlend, y?.DurationToBlend))),
-            BlendDuration = f.BlendDuration > 0 ? Scalar(from?.BlendDuration, to?.BlendDuration) : null,
-            Powered = Palette(replace ? null : from?.Powered, to?.Powered, (x, y) => new(
-                Mix(x?.MaxForce, y?.MaxForce), Mix(x?.Tau, y?.Tau), Mix(x?.Damping, y?.Damping),
-                Mix(x?.ProportionalRecoveryVelocity, y?.ProportionalRecoveryVelocity),
-                Mix(x?.ConstantRecoveryVelocity, y?.ConstantRecoveryVelocity))),
-            // AEC0CF copies opaque data even for a zero-weight destination.
-            WorldFromModel = f.WorldFromModel > 0 ? to?.WorldFromModel ?? from?.WorldFromModel : null,
-            Keyframed = f.Keyframed > 0 ? Enumerable.Range(0, n)
-                .Select(i => Scalar(from?.Keyframed?[i], to?.Keyframed?[i])).ToArray() : null,
-            Targets = f.Targets > 0 ? Sparse(from?.Targets, to?.Targets, left, weight) : null
+            fractions = new(sum.Rigid * scale, sum.BlendDuration * scale, sum.Powered * scale,
+                sum.WorldFromModel * scale, sum.Keyframed * scale, sum.Targets * scale),
+            ReplacedSourcePose = replace,
+            Rigid = Palette<RigidDrive>(d => d.Rigid, d => d.rigidExpanded, out bool rigidMap, mix => new(
+                mix(x => x.HierarchyGain), mix(x => x.VelocityDamping), mix(x => x.AccelerationGain),
+                mix(x => x.VelocityGain), mix(x => x.PositionGain), mix(x => x.PositionMaxLinearVelocity),
+                mix(x => x.PositionMaxAngularVelocity), mix(x => x.SnapGain), mix(x => x.SnapMaxLinearVelocity),
+                mix(x => x.SnapMaxAngularVelocity), mix(x => x.SnapMaxLinearDistance),
+                mix(x => x.SnapMaxAngularDistance), mix(x => x.DurationToBlend))),
+            rigidExpanded = rigidMap,
+            BlendDuration = sum.BlendDuration > 0 ? Scalar(d => d.BlendDuration) : null,
+            Powered = Palette<PoweredDrive>(d => d.Powered, d => d.poweredExpanded, out bool poweredMap, mix => new(
+                mix(x => x.MaxForce), mix(x => x.Tau), mix(x => x.Damping),
+                mix(x => x.ProportionalRecoveryVelocity), mix(x => x.ConstantRecoveryVelocity))),
+            poweredExpanded = poweredMap,
+            WorldFromModel = sum.WorldFromModel > 0 ? mode : null,
+            Keyframed = sum.Keyframed > 0 ? Enumerable.Range(0, n)
+                .Select(i => Scalar(d => d.Keyframed?[i])).ToArray() : null,
+            Targets = sum.Targets > 0 ? Sparse(targets, targetWeight) : null
         };
     }
 
-    private static KeyframeTarget[] Sparse(KeyframeTarget[]? a, KeyframeTarget[]? b, float left, float right)
+    private static KeyframeTarget[] Sparse(KeyframeTarget[]? targets, float w)
     {
-        bool first = left > 0 && a is { Length: > 0 };
-        bool second = right > 0 && b is { Length: > 0 };
-        if (first == second) return []; // AEE88C: no published count for two populated inputs.
-        float w = first ? left : right;
+        if (targets == null) return [];
         const float epsilon = 1.1920929e-7f;
-        return (first ? a : b)!.Select(t =>
+        return targets.Select(t =>
         {
             if (w < epsilon) return new KeyframeTarget(t.Bone, Vector4.Zero, Quaternion.Identity, Vector3.One);
             var q = t.Rotation * w;

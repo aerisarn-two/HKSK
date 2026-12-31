@@ -16,19 +16,27 @@ public static class FootControls
     public static FootControlTrack? Transition(FootControlTrack? from, FootControlTrack? to, float weight)
     {
         if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weight));
-        if (from is not { Fraction: > 0 }) from = null;
-        if (to is not { Fraction: > 0 }) to = null;
         if (from == null && to == null) return null;
-        if (from is { Gains.Length: not 12 } || to is { Gains.Length: not 12 })
-            throw new ArgumentException("Expected 12 foot IK gains.");
-        float left = 1 - weight;
-        float fraction = (from?.Fraction ?? 0) * left + (to?.Fraction ?? 0) * weight;
+        return Combine([(new(null, from), 1 - weight), (new(null, to), weight)], 1);
+    }
+
+    internal static FootControlTrack? Combine((ModifierTracks Tracks, float Weight)[] children, float scale)
+    {
+        float fraction = 0, total = 0;
+        Span<float> sums = stackalloc float[12];
+        sums.Clear();
+        foreach (var (tracks, weight) in children)
+        {
+            if (tracks.Foot is not { Fraction: > 0 } foot) continue;
+            if (foot.Gains.Length != 12) throw new ArgumentException("Expected 12 foot IK gains.");
+            fraction += foot.Fraction * weight;
+            total += weight;
+            for (int i = 0; i < sums.Length; i++) sums[i] += foot.Gains[i] * weight;
+        }
         if (fraction == 0) return null;
-        float inverse = 1 / ((from != null ? left : 0) + (to != null ? weight : 0));
-        var gains = new float[12];
-        for (int i = 0; i < gains.Length; i++)
-            gains[i] = ((from?.Gains[i] ?? 0) * left + (to?.Gains[i] ?? 0) * weight) * inverse;
-        return new(gains, fraction);
+        float inverse = 1 / total;
+        for (int i = 0; i < sums.Length; i++) sums[i] *= inverse;
+        return new(sums.ToArray(), fraction * scale);
     }
 
     internal static void CopyFeedback(Span<LegFeedback> legs, ReadOnlySpan<LegFeedback> driver)

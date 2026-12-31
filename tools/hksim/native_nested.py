@@ -172,14 +172,21 @@ def install(native, graph, states, spec):
             clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
         put(CHILD+0x258, "Q", clip)
         arm = CHILD
-        if spec["wrapper"]:
+        if spec["wrapper"] and "sharedDrives" not in spec["wrapper"]:
             from native_modifiers import wrap
             (arm,), modifier = wrap(native, graph, [arm], spec["wrapper"], CHILD+0xa00)
         put(descriptor+0x30, "Q", arm)
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
-        modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
-        child, first, second, destination = modifier.wrappers
+        if "arm" in spec:
+            other, = struct.unpack("<Q", native.u.mem_read(descriptor+128+0x30, 8))
+            modifier = DriveProbe(native, graph, [CHILD, clip, states[2], other], spec["wrapper"], extra=states)
+            arm, first, second, sibling_arm = modifier.wrappers
+            put(descriptor+0x30, "Q", arm)
+            put(descriptor+128+0x30, "Q", sibling_arm)
+        else:
+            modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
+            child, first, second, destination = modifier.wrappers
         put(CHILD+0x258, "Q", first)
         put(CHILD+0x458, "Q", second)
     elif spec["wrapper"] and "arm" not in spec:

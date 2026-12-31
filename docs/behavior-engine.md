@@ -578,6 +578,28 @@ each angle in modifier order and applies it to the child pose before
 transition blending. Repeated snapshots neither advance the filter nor
 accumulate extra rotation. Only complete skeletal poses are supported.
 
+#### Control tracks through blenders
+
+`ModifierTracks.Blend` accepts normal children in active order, including
+children with no writers. A machine arm finishes its inner effects first.
+Its wrapper inherits those results and may replace individual tracks.
+Each blender consumes the resulting outputs, and a selector passes its
+chosen output through. A single child at reference threshold zero takes
+the copy path at `B21E2D`. Otherwise `B22D26` calls `AEBA90` with the
+ordinary child weight, independent of the bone mask and world weight.
+
+`B233CF` → `AEC530` normalizes numeric data by the sum of participating
+weights for each track or palette slot. `B233DB` → `AECA40` scales the
+on-fractions by the reciprocal of **all** child weights. For example, an
+arm of weight .75 carrying fraction .25 and gain 1, mixed with weight
+.25 carrying fraction 1 and gain .5, yields fraction .4375 and gain .875.
+The same second arm with no writer gives fraction .1875 and gain 1.
+The reference threshold adds no control contribution. Only a transition
+can initiate powered-to-rigid pose replacement; the parent blender uses
+the already replaced pose. Live sparse target rows through a multi-input
+blender remain unverified and are rejected. The saved mask path has no
+such rows after activation.
+
 #### Foot control tracks
 
 `hkbFootIkControlsModifier` writes twelve gains to track 11 at `B27890`
@@ -754,7 +776,10 @@ its fraction. `AEC0CF` copies opaque mode data even for a zero-weight
 destination. Two populated sparse inputs with positive weights publish
 an empty target list; one populated input normalizes its weighted rotation.
 
-For differing palette maps `AEDB80` expands to one slot per bone.
+`AEDC4C` compares equal-sized palette index maps. Matching maps keep
+their slots, even across a second blend. For differing maps `AEDB80`
+expands to one slot per bone. A later input with the same expanded map
+adds its weight to every slot, including unused ones (`AEE102`).
 `AEC8AA` skips the data-pointer increment when the denominator is zero.
 This matters with gaps. With source force 2 on bones 0/4, destination
 force 4 on bone 2 and destination weight .25, the native expanded

@@ -36,6 +36,7 @@ public sealed class BlenderPlayer
         public float[]? Mask;
         public hkbModifierGenerator? Wrapper;
         public StateModifiers? Modifiers;
+        public ModifierTracks Controls;
         public GraphClock[]? Sought;
         public GraphClock Published => Sought?[0] ?? Sync;
         public abstract void Copy(List<BlenderOperation> order);
@@ -736,8 +737,8 @@ public sealed class BlenderPlayer
         if (node.Fresh && node.Wrapper != null)
         {
             var group = node.Modifiers ?? createModifiers!(node.Wrapper, rig);
-            if (group.WritesControls || SharesModifiers(group))
-                throw new NotSupportedException($"Expected disjoint modifiers without control tracks on blender arm {node.Wrapper.m_name}.");
+            if (SharesModifiers(group))
+                throw new NotSupportedException($"Expected disjoint modifiers on blender arm {node.Wrapper.m_name}.");
             exclusive.UnionWith(group.ExclusiveNodes);
             node.Modifiers = group;
             group.Run(ModifierPass.Activate);
@@ -749,11 +750,12 @@ public sealed class BlenderPlayer
         List<ClockSample> clocks, bool generateModifiers = false)
     {
         var (pose, delta) = ChildPose(node, weight, weights, clocks, generateModifiers);
+        if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
         if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
         {
             // ACF9EF: run each surviving wrapper on its private output
             // before the parent applies its bone mask or movement weight.
-            if (node.Mirror == null) modifiers.Generate(pose.Local, pose.World);
+            if (node.Mirror == null) node.Controls = modifiers.Generate(pose.Local, pose.World, node.Controls);
             if (modifiers.ChangesPose) modifiers.Modify(pose.Local);
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
@@ -765,6 +767,7 @@ public sealed class BlenderPlayer
     {
         if (node is Leaf c)
         {
+            if (generateModifiers) node.Controls = default;
             weights[c.Index] = weight;
             clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             var local = new BoneTransform[rig.Count];
@@ -782,9 +785,16 @@ public sealed class BlenderPlayer
         }
         var b = (Branch)node;
         // 59551 forwards the selected output without another blend/normalization.
-        if (b.Selector != null) return Generate(b.Children[b.Slots[0]], weight, weights, clocks, generateModifiers);
+        if (b.Selector != null)
+        {
+            var selected = b.Children[b.Slots[0]];
+            var output = Generate(selected, weight, weights, clocks, generateModifiers);
+            if (generateModifiers) b.Controls = selected.Controls;
+            return output;
+        }
         var inputs = new BlendChild[b.Slots.Length];
         var deltas = new BoneTransform[inputs.Length];
+        bool controls = false;
         for (int j = 0; j < inputs.Length; j++)
         {
             int i = b.Slots[j];
@@ -792,7 +802,11 @@ public sealed class BlenderPlayer
             var output = Generate(child, weight * b.Weights[i], weights, clocks, generateModifiers);
             inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], child.Mask);
             deltas[j] = output.Delta;
+            controls |= child.Controls != default;
         }
+        if (generateModifiers && b.Mirror == null)
+            b.Controls = controls ? ModifierTracks.Blend(b.Slots.Select(i =>
+                (b.Children[i].Controls, b.Weights[i])).ToArray(), b.Inputs.Threshold) : default;
         return (GeneratorBlend.Generate(inputs, reference, b.Inputs.Threshold),
             GeneratorBlend.Trajectory(inputs, deltas, b.Inputs.Threshold, false));
     }
@@ -959,13 +973,17 @@ public sealed class BlenderPlayer
 
     // A child event or modifier pass changes the private pose, not the
     // measured trajectory, elapsed clocks or blender membership.
-    internal void Recompose(bool generateModifiers = false, bool controlsChanged = false)
+    internal ModifierTracks Recompose(bool generateModifiers = false, bool controlsChanged = false,
+        ModifierTracks machineControls = default)
     {
-        if (!controlsChanged && Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true))) return;
+        if (!controlsChanged && Machine == null && !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
+            return default;
+        if (generateModifiers && arm != null) arm.Controls = machineControls;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings);
         Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
+        return generateModifiers ? root.Controls : default;
     }
 
     private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events, bool advance = true)

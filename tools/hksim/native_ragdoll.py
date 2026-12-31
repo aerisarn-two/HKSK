@@ -1,7 +1,7 @@
 """AE 59309: control tracks from real modifier lists over a fresh 58472 output."""
 import struct
 from native_machine import STUB
-from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENTITY, CHARACTER, REFERENCE
+from native_tracks import Tracks, NODE, CONTEXT, OUTPUT, INPUTS, CHILDREN, IDENTITY, CHARACTER, REFERENCE, STATES
 
 
 TABLES = {"key": 0x19e1648, "rigid": 0x19e1948, "powered": 0x19e17e8}
@@ -158,18 +158,93 @@ def transition(native, count, source, dest, weight, capture=False):
                                                        replaced=replaced)
 
 
+def blender(native, count, children, threshold=0):
+    """AE 59528 with full 58472 child outputs, including tracks beyond the pose."""
+    t = Tracks(native, [IDENTITY]*3)
+    put = t.put
+    def read(address, fmt):
+        return struct.unpack("<"+fmt, t.u.mem_read(address, struct.calcsize("<"+fmt)))
+    size = len(children)
+    assert 1 <= size <= 4
+    put(NODE+0x48, "f", threshold)
+    put(NODE+0x60, "QIIQII", CHILDREN, size, size, STATES, size, size)
+    put(NODE+0x94, "I", size)
+    for i, (blob, weight, world, mask) in enumerate(children):
+        assert len(blob) <= 8192
+        desc = 0x136200 + i*0x180
+        put(CHILDREN+8*i, "Q", desc)
+        put(STATES+2*i, "BB", 1, 0)
+        put(desc+0x40, "ff", weight, world)
+        if mask:
+            put(desc+0x38, "Q", desc+0x50)
+            put(desc+0x80, "QII", desc+0x90, len(mask), len(mask))
+            put(desc+0x90, f"{len(mask)}f", *mask)
+        address = OUTPUT+0x100+0x2100*i
+        put(INPUTS+8*i, "Q", address)
+        put(address, "Q", address+16)
+        t.u.mem_write(address+16, blob)
+    put(STUB+32, "Q", native.machine_scratch)
+    put(native.stack+40, "3Q", 0, 21, 0)
+    native.call(0xad8310, OUTPUT, 3, count, 0)
+    native.offset(0)
+    native.call(0xb01df0, NODE, CONTEXT, INPUTS, OUTPUT, limit=200000)
+    base, = read(OUTPUT, "Q")
+    tracks, fractions = decode(read, base, count)
+    start, fraction = read(base+196, "h2xf")
+    foot = [fraction, read(base+start, "12f")] if fraction else None
+    return bytes(t.u.mem_read(base, read(base, "I")[0])), dict(tracks=tracks, fractions=fractions, foot=foot)
+
+
+def commands(count, slot, live_targets=True):
+    ids = [0, count-1] if count > 1 and not slot else [count//2]
+    key = dict(kind="key", enable=True, indices=ids)
+    if live_targets:
+        key["targets"] = [[j, True, 5.75, -.75, slot, 3, 0, .25, 0, -.75] for j in ids]
+    return [
+        dict(kind="rigid", enable=True, indices=ids, values=[(i+1)*.17+slot for i in range(13)]),
+        dict(kind="powered", enable=True, indices=ids, values=[slot*200, .3, 1, 2, .4+slot],
+             mode=[slot, 1, 2, 4-2*slot], weights=[]), key]
+
+
+def blenders(native):
+    """Full and partial control tracks through four nested blenders."""
+    import itertools
+    for count in (1, 5, 19):
+        # B16150 clears live targets on activation. Saved graphs provide
+        # masks but no binding that can repopulate these rows.
+        a, b = (commands(count, slot, live_targets=False) for slot in (0, 1))
+        groups = [[], a[:1], b[1:2], a, b, b[1:], [b[0]], [a[1] | dict(weights=[.5]*count)],
+                  [a[0], b[0]], [a[1], b[1]], [b[1] | dict(mode=[0, 0, 0, 3])]]
+        bank, specs = [], []
+        for i, group in enumerate(groups):
+            data = bytearray(sample(native, count, group or [a[0] | dict(enable=False)], raw=True))
+            gains = None
+            if i % 3:
+                # Inject the already published track (including partial fractions).
+                start, = struct.unpack_from("<h", data, 196)
+                gains = [.37 if i % 2 else 1, [(i+1)*.192+j*.033 for j in range(12)]]
+                struct.pack_into("<f", data, 200, gains[0])
+                struct.pack_into("<12f", data, start, *gains[1])
+            bank.append(bytes(data))
+            specs.append(dict(modifiers=group, foot=gains))
+        for i, j in itertools.product(range(len(groups)), repeat=2):
+            rows = []
+            data = bank[i]
+            weights = ([1, 0], [0, 1], [.2, .53], [.75, .25], [.8, .7], [.0001, .3])[j % 6]
+            for ids, ws, threshold in (([], [.37], i % 2), ([j], weights, 0),
+                                       ([(j+1) % len(groups), i], [.53, .1, .2], 1),
+                                       ([j, 3, 4], [.71, .105, .23, .49], 0)):
+                children = [(blob, w, k*.25, [0, 0, 0] if not k and i % 2 else None)
+                            for k, (blob, w) in enumerate(zip([data]+[bank[h] for h in ids], ws))]
+                data, result = blender(native, count, children, threshold)
+                rows.append(dict(extra=[specs[h] for h in ids], weights=ws, threshold=threshold, **result))
+            yield dict(count=count, first=specs[i], blends=rows)
+
+
 def transitions(native):
     from itertools import product
     for count in (1, 5, 19):
-        def commands(slot):
-            ids = [0, count-1] if count > 1 and not slot else [count//2]
-            return [
-                dict(kind="rigid", enable=True, indices=ids, values=[(i+1)*.17+slot for i in range(13)]),
-                dict(kind="powered", enable=True, indices=ids, values=[slot*200, .3, 1, 2, .4+slot],
-                     mode=[slot, 1, 2, 4-2*slot], weights=[]),
-                dict(kind="key", enable=True, indices=ids, targets=[
-                    [j, True, 5.75, -.75, slot, 3, 0, .25, 0, -.75] for j in ids])]
-        a, b = commands(0), commands(1)
+        a, b = commands(count, 0), commands(count, 1)
         for group in (a, [*b, a[1], a[0]], [a[2], b[2]], [a[1], b[0], b[1] | dict(mode=[0, 0, 0, 3])]):
             yield sample(native, count, group, activate=True, stacked=True)
         groups = [[], a[:1], a[1:2], a, b, b[1:], [b[0]], [a[1] | dict(weights=[.5]*count)],

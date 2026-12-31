@@ -126,8 +126,9 @@ The remaining arms must be
 ordinary supported clips or trees. The machine may run its own synchronized
 effects. An inactive arm consumes a forced entry only when its weight first
 becomes positive. At zero weight its previous membership still updates
-before retirement. The next activation starts normally. Passing ragdoll
-or foot control tracks out of this arm is unsupported. During a fade
+before retirement. The next activation starts normally. The child
+machine composes its ragdoll and foot controls before its own wrapper
+and then the parent blender run. During a fade
 each state tree can own its own machine. If an arm retires during a
 child fade, in-place replay keeps the change notification pending for
 the first update after reactivation. A fresh clone clears that flag.
@@ -227,8 +228,11 @@ chains of update and event modifiers. Each modifier follows its own
 child's cues, before the next sibling updates. A retiring arm receives
 that last update; when reactivated its timers start fresh. Arm-local
 damping, twists, get-up and foot placement run on private child poses
-before blending. A zero bone mask does not disable a foot probe. Track
-writers inside the arms are unsupported.
+before blending. A zero bone mask does not disable a foot probe or
+remove that arm's control tracks. Selectors forward the selected output.
+Normal blenders use the ordinary child weights for drives, keyframe
+masks and foot gains, independently of bone masks and world weights.
+See [control tracks through blenders](../../docs/behavior-engine.md#control-tracks-through-blenders).
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
   including the initial rebuild on row zero. A leaf may use its stored
@@ -307,7 +311,7 @@ writers inside the arms are unsupported.
   `inputTrack` shows track 11 at the instant this modifier ran.
 * `machine.footWriters` lists the [control writers](../../docs/behavior-engine.md#foot-control-tracks)
   and their driver feedback. `machine.finalFootTrack` includes nested
-  effects and outer overrides. Use `controlData/gains/<name>` to bind
+  effects, blender arms and outer overrides. Use `controlData/gains/<name>` to bind
   REAL gains. The saved project uses cloned modifiers: writers with a
   binding set copy their gains but start with no feedback rows.
   Supply optional scene-driver samples by zero-based step, for example
@@ -325,8 +329,8 @@ writers inside the arms are unsupported.
   For externally resolved live rows, call `RagdollControls.Generate`
   directly and read `Targets`. The same container restrictions
   as damping apply. These are commands, not simulated rigid-body motion.
-* `machine.finalDrives` reports the result after the active transition
-  stack. Check `fractions` separately from field values: a 25% powered
+* `machine.finalDrives` reports the result after the active blenders and
+  transition stack. Check `fractions` separately from field values: a 25% powered
   track can still specify full force. `replacedSourcePose` describes the
   outermost effect. On a powered-only to rigid fade the source pose can
   come from character memory. The CLI uses a reference-initialized
@@ -836,6 +840,8 @@ also require Python `lz4`. No game code is shipped.
 | `B16640`, `B17090`, `B16DA0`, 65198 | [21 shared-writer schedules](native_shared_drives.py), 357 steps, 609 active writer records, 807 calls on 519 wrapper outputs and 11,314 exact final fields. |
 | 59309 → 60069–71 | [Ragdoll control lists](native_ragdoll.py): 124 synthetic cases and all 239 saved writers with `--stock`. Exact track presence, 20,267 rigid and 13,740 powered fields, 83 durations, 532 mode fields, 3,026 mask entries, 363 sparse counts and 1,452 sparse target fields. Includes zero-capacity outputs, overlapping lists, disabled nodes and predicted passes. |
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
+| 59528 → 59286/93/94 | [Control blenders](native_ragdoll.py): 363 four-level chains, 1,452 outputs. Exact agreement on 8,712 drive fractions, 7,260 presence decisions, 59,247 drive fields, 1,452 foot fractions and 15,264 gains. Includes zero weights, masked children, partial track 11, equal and differing palettes, and non-unit weight sums. |
+| 58510 → 65198 | [Machine arm generation](native_shared_drives.py): 72 schedules, 1,512 steps, 3,672 ordered wrapper outputs, 2,484 foot writes, 1,512 final foot fractions and 14,256 final gains exact. Includes arm retirement and reactivation, nested fades, shared drive writers and an outer override. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 50 stock modifier/skeleton pairings on simple maps. 1,628 exact timing snapshots and 134 exact initial transforms. Peak output quaternion error 6.83e−8. Includes driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
 | 59713 → 59319 | [Sibling gates](native_modifiers.py): 112 schedules, 2,016 exact steps, 9,388 deliveries, 1,152 timer updates and 2,206 BOOL writes. Includes an outer gate, simultaneous switches, timer events, cuts, fades and synchronized entry. |

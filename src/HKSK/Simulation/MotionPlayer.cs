@@ -253,11 +253,7 @@ public sealed class MotionPlayer
             }
             layer.Controls = layer.Machine?.Player.GenerateModifiers(characterPose) ?? default;
             if (layer.Tree != null)
-            {
-                if (layer.Controls != default)
-                    throw new NotSupportedException("Blending machine control tracks through a blender is not supported.");
-                layer.Tree.Recompose(generateModifiers: true);
-            }
+                layer.Controls = layer.Tree.Recompose(generateModifiers: true, machineControls: layer.Controls);
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
@@ -286,7 +282,7 @@ public sealed class MotionPlayer
         return result;
     }
 
-    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Nested?.Player.HasSourcePose == true);
+    internal bool HasSourcePose => layers.Any(l => l.SourcePose != null || l.Machine?.Player.HasSourcePose == true);
 
     internal IEnumerable<MatchState> Matches => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
