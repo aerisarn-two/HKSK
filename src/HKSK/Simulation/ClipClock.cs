@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 public readonly record struct PoseEcho(float Offset, float Weight, float Slope);
 public readonly record struct ControlSample(string Clip, float Local, float Elapsed, PoseEcho[] Echoes);
 
-/// <summary>Signed single/loop playback. AE 59253 with default animation control.</summary>
+/// <summary>Signed single, loop and ping-pong playback. AE 59253 with default animation control.</summary>
 public sealed class ClipClock
 {
     private readonly MotionClip clip;
@@ -15,6 +15,8 @@ public sealed class ClipClock
     public float Elapsed { get; private set; }
     public long Cycles { get; private set; }
     public bool Finished { get; private set; }
+    /// <summary>Mode 3 inversion bit, relative to the signed playback speed.</summary>
+    public bool Returning { get; private set; }
     public BoneTransform Extracted { get; private set; } = BoneTransform.Identity;
 
     public ClipClock(MotionClip clip, double? start = null)
@@ -57,6 +59,7 @@ public sealed class ClipClock
         Elapsed = 0;
         Cycles = 0;
         Finished = false;
+        Returning = false;
         Extracted = BoneTransform.Identity;
         if (mode == Reentry.Reset || seconds == 0)
         {
@@ -95,7 +98,7 @@ public sealed class ClipClock
             float w = current ? 1 - total : echoes[i].Weight;
             // AEADF4 asks the same control to predict with unit speed.
             float time = Predict(current ? 0 : echoes[i].Offset, out int wraps);
-            if (!clip.Loop && wraps != 0) time = clip.AssetDuration;
+            if (!clip.Loop && clip.PingPong == PingPongMode.Off && wraps != 0) time = clip.AssetDuration;
             clip.Sample(time, sample, 1, resolved: true);
             for (int j = 0; j < pose.Length; j++) sums[j].Add(sample[j], w);
             total += w;
@@ -109,13 +112,19 @@ public sealed class ClipClock
 
     // AE91FA seeks local time; AE920C sets +105, leaving both the
     // completion latch (+104) and acyclic clock (+F4) intact.
-    internal void SeekMatchStart() => Local = GraphClock.SeekSeconds(clip, 0);
+    internal void SeekMatchStart() => Local = GraphClock.SeekSeconds(clip, 0).Time;
+
+    internal static ClipClock Seek(MotionClip clip, float seconds, float? rate = null, float? start = null)
+    {
+        var (time, returning) = GraphClock.SeekSeconds(clip, seconds, rate, start);
+        return new(clip, time) { Returning = returning };
+    }
 
     // AEB484 uses the fraction directly, even at 1. AE82FD clamps it
     // on update only. Don't extrapolate a pose for invalid activation data.
     internal static float ControlledStart(MotionClip clip, float fraction)
     {
-        if (clip.Loop || !(fraction >= 0 && fraction <= 1))
+        if (clip.Loop || clip.PingPong != PingPongMode.Off || !(fraction >= 0 && fraction <= 1))
             throw new NotSupportedException($"Expected a non-cyclic clip and an initial fraction in [0,1] on {clip.Name}.");
         return clip.CropStart + clip.PlayDuration * fraction;
     }
@@ -178,8 +187,13 @@ public sealed class ClipClock
     {
         if (!(dt > 0 && float.IsFinite(dt) && float.IsFinite(rate)))
             throw new ArgumentOutOfRangeException();
-        float delta = dt * clip.ControlRate(UpdateRate(rate));
+        bool ping = clip.PingPong != PingPongMode.Off;
+        rate = UpdateRate(rate);
+        if (Returning) rate = -rate;
+        float delta = dt * clip.ControlRate(rate);
         float end = Predict(delta, out int wraps);
+        // AEA30D reflects the already predicted endpoint about the trim.
+        if (ping && (wraps & 1) != 0) end = (clip.PlayDuration - end) + 2 * clip.CropStart;
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + Local + delta)) throw new ArgumentOutOfRangeException(nameof(dt));
         // AEB5FB/AEB610: a completed control resumes when its direction
@@ -187,7 +201,7 @@ public sealed class ClipClock
         if (Finished && (Local <= clip.CropStart) == (rate > 0)) Finished = false;
         // AEA2CC compares absolute seconds to AE9710's independently rounded duration.
         float limit = clip.CropStart + clip.PlayDuration;
-        bool done = !clip.Loop && (Local + delta >= limit || Local + delta <= clip.CropStart);
+        bool done = !clip.Loop && !ping && (Local + delta >= limit || Local + delta <= clip.CropStart);
         if (done || Finished)
         {
             end = Local + delta >= limit ? limit : clip.CropStart;
@@ -199,11 +213,18 @@ public sealed class ClipClock
             // the two absolute trim endpoints. Each segment sorts independently.
             if (!Finished)
             {
-                float first = rate > 0 ? 0 : clip.PlayDuration;
-                float last = rate > 0 ? clip.PlayDuration : 0;
-                if (wraps != 0) Regular(Local, last, true, events);
-                for (int i = 1; i < wraps; i++) Regular(first, last, true, events);
-                Regular(wraps == 0 ? Local : first, end, done, events);
+                bool forward = rate > 0;
+                float from = Local;
+                // AE9C42 temporarily flips direction for each visited boundary.
+                // The signed count only requests extra segments above +1.
+                int boundaries = wraps == 0 ? 0 : Math.Max(1, wraps);
+                for (int i = 0; i < boundaries; i++)
+                {
+                    Regular(from, forward ? clip.PlayDuration : 0, true, events);
+                    if (ping) forward = !forward;
+                    from = forward ? 0 : clip.PlayDuration;
+                }
+                Regular(from, end, done, events);
             }
             // 59271 runs after regular triggers on a separate elapsed clock.
             foreach (var cue in clip.Cues)
@@ -212,7 +233,8 @@ public sealed class ClipClock
         }
         // AEA340: once already finished, flag 1 repeats the final dt
         // of embedded motion. This window does not use playback speed.
-        if (!Finished) Extracted = Extract(Local, end, wraps, scale);
+        // AEA4D3 passes no cycles to the reference frame for mode 3.
+        if (!Finished) Extracted = Extract(Local, end, ping ? 0 : wraps, scale);
         else if (clip.Extraction == ExtractionMode.ContinueAtEnd)
         {
             Extracted = rate > 0 ? Extract(Math.Max(0, limit - dt), limit, 0, scale)
@@ -223,7 +245,8 @@ public sealed class ClipClock
         // pass after completion, even if a matcher has sought backwards.
         if (!Finished) Local = end;
         Elapsed = elapsed;
-        Cycles += wraps;
+        if (ping) Returning ^= (wraps & 1) != 0;
+        else Cycles += wraps;
         Finished |= done;
         for (int i = echoes.Count - 1; i >= 0; i--)
         {

@@ -246,7 +246,10 @@ class Tracks:
             count = int.from_bytes(self.u.mem_read(queue + 20, 4), "little")
             events = [int.from_bytes(self.u.mem_read(queue + 64 + i*24, 4), "little") for i in range(count)]
             motion = struct.unpack("<12f", self.u.mem_read(clip + 0xb0, 48))
-            result.append([time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion])
+            row = [time, elapsed, self.u.mem_read(clip + 0x104, 1)[0], events, motion]
+            if loop == 3:
+                row.append(self.u.mem_read(clip + 0x106, 1)[0])
+            result.append(row)
         return dict(duration=duration, start=start, rate=rate, loop=loop, steps=steps, cues=cues, result=result,
                     reference=reference, scale=scale, fractions=fractions, flags=flags, crop=crop, initial=initial,
                     enforced=enforced)
@@ -269,7 +272,7 @@ class Tracks:
             self.clip(keys, list(range(self.count)), at, IDENTITY, IDENTITY, 1)
         self.graph([clip, effect])
         self.native.info(0x132000, 1, [], at)
-        self.put(0x13204d, "B", loop)
+        self.put(0x13204d, "B", int(loop == 1))
         self.put(0x132085, "B", 1)
         self.put(clip, "Q", self.native.base + 0x19e3418)
         self.put(clip + 0x58, "4f", *crop, start, rate)

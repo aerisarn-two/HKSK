@@ -320,13 +320,13 @@ public sealed class MachinePlayer
         // control after that child computed its sync time. Explicit reset
         // instead reactivates the child during enumeration (B1B81D).
         if (same && fade != null && fade.Reentry != Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock!.Local);
+            sharedClock = GraphClock.From(target, player.DestinationClock!.Local, returning: player.DestinationClock.Returning);
         // A cut between states that keep the very same generator active
         // does not activate a new clip or rewind the control.
         if (fade != null || !same)
             player.Transition(target, fade, modifiers, edge.m_toStateId, inputs: inputs);
         if (same && fade?.Reentry == Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock!.Local);
+            sharedClock = GraphClock.From(target, player.DestinationClock!.Local, returning: player.DestinationClock.Returning);
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
 

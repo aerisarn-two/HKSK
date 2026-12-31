@@ -674,7 +674,7 @@ public sealed class BlenderPlayer
         if (node is Leaf c)
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
-            c.Clock = new(c.Clip, GraphClock.SeekSeconds(c.Clip, syncTime, c.Rate, c.Start));
+            c.Clock = ClipClock.Seek(c.Clip, syncTime, c.Rate, c.Start);
             return;
         }
         var b = (Branch)node;
@@ -767,7 +767,7 @@ public sealed class BlenderPlayer
             }
         }
         if (node is Leaf c)
-            c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start);
+            c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
             live.Live!.Player.RetainArm();
         else if (node is Branch b)

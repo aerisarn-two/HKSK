@@ -10,13 +10,17 @@ public readonly record struct Cue(string Name, double Time, bool Once = false);
 /// <summary>Embedded motion only. The AnimationData visitor is independent of this policy.</summary>
 public enum ExtractionMode { Normal, ContinueAtEnd, Ignore }
 
+/// <summary>Mode 3 publishes either a round trip or one leg (clip flag 2).</summary>
+public enum PingPongMode { Off, RoundTrip, OneLeg }
+
 /// <summary>A clip bound to one skeleton. Clock times are in asset seconds.</summary>
 public sealed class MotionClip
 {
     private sealed record Asset(SampledAnimation? Dense, RootMotion Root, SplineSampler? Spline = null,
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
         float CropStart = 0, float CropEnd = 0, bool FillMissing = false,
-        ExtractionMode Extraction = ExtractionMode.Normal, float EnforcedDuration = 0);
+        ExtractionMode Extraction = ExtractionMode.Normal, float EnforcedDuration = 0,
+        PingPongMode PingPong = PingPongMode.Off);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -43,6 +47,7 @@ public sealed class MotionClip
     public CacheSampler? Cache { get; }
     public AnimatedReference? Reference { get; }
     public ExtractionMode Extraction => asset.Extraction;
+    public PingPongMode PingPong => asset.PingPong;
     public bool Loop { get; }
     public double Start { get; }
     public double Rate { get; }
@@ -83,6 +88,13 @@ public sealed class MotionClip
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         return new(Name, Rig, asset with { Extraction = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+    }
+
+    public MotionClip WithPingPong(PingPongMode mode)
+    {
+        if (!Enum.IsDefined(mode) || Loop && mode != PingPongMode.Off)
+            throw new ArgumentException("Ping-pong requires a non-cyclic control.", nameof(mode));
+        return new(Name, Rig, asset with { PingPong = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
     }
 
     /// <summary>Start is relative to the

@@ -174,7 +174,7 @@ def machine(native, edges, frames, disabled=-1, seconds=0, capacity=3, start=0, 
 
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
-                modifiers=None, nested=None, direct=None, trims=None, enforced=None):
+                modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % 4, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
@@ -308,6 +308,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if enforced:
         for node, length in zip(clips, enforced, strict=True):
             put(node+0x68, "f", length)
+    if ping_pong is not None:
+        for node in clips:
+            put(node+0x72, "BB", 3, ping_pong)
     if (tree or direct or {}).get("controlled"):
         for node in clips[1:3] if tree else clips:
             put(node+0x72, "B", 2)
@@ -329,7 +332,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                           probe if modifiers or nested else None, tree and tree.get("returning")) | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
-        tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced)
+        tree=tree, modifiers=modifiers, nested=nested, direct=direct, trims=trims, enforced=enforced,
+        pingPong=ping_pong)
 
 
 def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinct):

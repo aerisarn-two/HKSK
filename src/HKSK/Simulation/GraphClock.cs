@@ -11,18 +11,24 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
 
     // Independent destination seek: B1BF8D -> ACDFE0 -> AE90A0.
     // The effect supplies sync seconds, not an absolute animation time.
-    public static float SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
+    public static (float Time, bool Returning) SeekSeconds(MotionClip clip, float seconds, float? rate = null, float? start = null)
     {
-        float duration = clip.PlayDuration;
+        bool roundTrip = clip.PingPong == PingPongMode.RoundTrip;
+        float duration = roundTrip ? 2 * clip.PlayDuration : clip.PlayDuration;
         float speed = rate ?? (float)clip.Rate;
         float local = MathF.Abs(clip.ControlRate(speed)) * seconds + clip.ControlStart(start ?? (float)clip.Start);
         if (local > duration) local -= MathF.Floor(local / duration) * duration;
         local = Math.Max(0, local);
-        return (speed < 0 ? duration - local : local) + clip.CropStart;
+        bool returning = roundTrip && local > duration * .5f;
+        if (returning) local = duration - local;
+        if (speed < 0) local = duration - local;
+        if (roundTrip && local > clip.PlayDuration)
+            throw new NotSupportedException($"Reverse round-trip seek outside the asset on {clip.Name}.");
+        return (local + clip.CropStart, returning);
     }
 
     public static GraphClock From(MotionClip clip, float time, IReadOnlyCollection<string>? markers = null,
-        float? rate = null, float? start = null)
+        float? rate = null, float? start = null, bool returning = false)
     {
         float speed = rate ?? (float)clip.Rate;
         if (speed == 0) return Inactive;
@@ -30,7 +36,9 @@ internal readonly record struct GraphClock(float Frequency, float Local, bool Lo
         float duration = clip.PlayDuration * scale;
         float local = (time - clip.CropStart - clip.ControlStart(start ?? (float)clip.Start)) * scale;
         if (local < 0) local += duration;
-        if (speed < 0) local = duration - local;
+        // AE8E80 doubles the duration after fixing the local origin.
+        if (clip.PingPong == PingPongMode.RoundTrip) duration *= 2;
+        if ((speed < 0) != returning) local = duration - local;
         local = Math.Min(duration, local);
         // AE8F03 uses the saved/bound speed, not AEA5C0's control rate.
         float markerScale = 1 / MathF.Abs(speed);

@@ -127,7 +127,7 @@ public sealed class MotionPlayer
         public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
             SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? Tree?.Sync ??
-                GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start);
+                GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public long BeforeCycles;
         public float Start = (float)(clip?.Start ?? 0);
@@ -143,7 +143,7 @@ public sealed class MotionPlayer
 
         public void Seek(float seconds)
         {
-            Clock = new(Clip, GraphClock.SeekSeconds(Clip, seconds, (float)Rate, Start));
+            Clock = ClipClock.Seek(Clip, seconds, (float)Rate, Start);
             Time = Clock.Local;
         }
         public float Age;
@@ -408,8 +408,8 @@ public sealed class MotionPlayer
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
     {
         if (clip.Additive) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
-        if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0) && !nativeClocks)
-            throw new NotSupportedException($"Trimmed, retimed or reversed controls require native clocks: {clip.Name}.");
+        if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0 || clip.PingPong != PingPongMode.Off) && !nativeClocks)
+            throw new NotSupportedException($"Trimmed, retimed, reversed or ping-pong controls require native clocks: {clip.Name}.");
         var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
         if (nativeClocks)
         {
@@ -528,17 +528,17 @@ public sealed class MotionPlayer
             previous.Time = previous.Clock.Local;
             return;
         }
+        var next = Create(destination, entry, inputs);
         if (entry == null && fade.StartFraction != 0)
         {
             if (nativeClocks)
             {
                 float seconds = GraphClock.From(destination, 0).Period * (float)fade.StartFraction;
                 Seeked?.Invoke(destination, seconds);
-                entry = GraphClock.SeekSeconds(destination, seconds);
+                next.Seek(seconds);
             }
-            else entry = destination.Duration * fade.StartFraction;
+            else next.Time = destination.Duration * fade.StartFraction;
         }
-        var next = Create(destination, entry, inputs);
         next.Modifiers = modifiers;
         next.Fade = fade;
         next.TargetState = targetState;

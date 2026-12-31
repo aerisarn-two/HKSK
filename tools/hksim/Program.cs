@@ -301,7 +301,7 @@ try
     {
         static double Phase(MotionClip c, int i, int count) => c.CropStart + i * (double)c.PlayDuration / count;
         double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(first, phase, plan.Phases);
-        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0 || first.Rate < 0)
+        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0 || first.Rate < 0 || first.PingPong != PingPongMode.Off)
             ? new ClipClock(first).Local : first.Start);
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
@@ -515,7 +515,7 @@ try
             "HKSK machine kinematics v1; pre-IK, no controller", coverage,
         source = args[0], bankDigest = bank?.Digest, capacity, plan, changes, bindingsNotEvaluated = project?.Bindings,
         bones = names, parents = rig.Bones.Select(b => b.ParentIndex),
-        clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.Points,
+        clips = clips.Values.Select(c => new { c.Name, c.Duration, c.Start, c.Rate, c.Loop, c.PingPong, c.Points,
             c.FrameCount, c.RootMotion.HasMovement, embeddedReference = c.Reference != null, c.Extraction,
             spline = c.Spline != null, transformTracks = c.Spline?.TrackCount ?? rig.Count, c.CropStart, c.CropEnd, c.EnforcedDuration,
             cacheIndex = project?.Movements[c.Name].CacheIndex, denseIndex = project?.Movements[c.Name].DenseIndex,

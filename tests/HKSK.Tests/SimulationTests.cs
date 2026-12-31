@@ -386,6 +386,38 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void PingPongReflectsMotionWithoutReversingThePublishedSpeed()
+    {
+        var source = Clip("stride", motion: new() { Duration = 1,
+            Translations = [new(0, Vector3.Zero), new(1, new(8, 0, 0))] });
+        var clip = new MotionClip("return", rig, source.Animation, loop: false,
+            cues: [new("head", 0), new("tail", 1)], reference: new(1, Vector3.UnitZ,
+                [Vector4.Zero, new(8, 0, 0, 0)])).WithPingPong(PingPongMode.RoundTrip);
+        var player = new MotionPlayer(clip, nativeClocks: true);
+        Assert.Equal(8, player.Step(1).World(0).X);
+        var back = player.Step(.25);
+        Assert.Equal("tail", Assert.Single(back.Crossings).Event);
+        Assert.Equal(6, back.World(0).X);
+        Assert.Equal(-2, back.Extracted!.Value.Translation.X);
+        Assert.Equal(-1, back.Clocks.Single().Rate);
+        Assert.Equal(1, player.Playing(null, 0).Rate);
+        Assert.Equal(0, player.Step(.75).World(0).X);
+        Assert.Equal(["head", "head"], player.Step(.25).Crossings.Select(c => c.Event));
+    }
+
+    [Theory]
+    [InlineData(PingPongMode.RoundTrip, .375)]
+    [InlineData(PingPongMode.OneLeg, .875)]
+    public void PingPongFractionSeeksIntoThePublishedPeriod(PingPongMode mode, double expected)
+    {
+        var source = Clip("source");
+        var destination = new MotionClip("destination", rig, source.Animation, loop: false).WithPingPong(mode);
+        var player = new MotionPlayer(source, nativeClocks: true);
+        player.Transition(destination, new(.5, StartFraction: .75));
+        Assert.Equal(expected, player.Step(.125).Clocks.Single(c => c.Clip == destination.Name).Local);
+    }
+
+    [Fact]
     public void ReverseWalkKeepsBothRightMarkersAndTransportsTheRootBackAcrossTheSeam()
     {
         SyncPoint[] points = [new("left", .375), new("right", .875), new("right", .875)];

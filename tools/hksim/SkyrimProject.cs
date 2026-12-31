@@ -235,9 +235,9 @@ internal sealed class SkyrimProject
     public MotionClip Read(string name, bool liveInputs = false)
     {
         var g = nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name);
-        bool supportedMode = g.m_mode is 0 or 1 || liveInputs && g.m_mode == 2;
+        bool supportedMode = g.m_mode is 0 or 1 or 3 || liveInputs && g.m_mode == 2;
         bool cropped = g.m_cropStartAmountLocalTime != 0 || g.m_cropEndAmountLocalTime != 0;
-        if (!supportedMode || (g.m_flags & ~(1 | 8 | 16 | 32)) != 0)
+        if (!supportedMode || (g.m_flags & ~(1 | 8 | 16 | 32 | (g.m_mode == 3 ? 2 : 0))) != 0)
             throw new NotSupportedException($"Unsupported clip playback settings on {name}.");
         if (resolve) RequirePaths(g, "startTime", "playbackSpeed");
         else if (!liveInputs) foreach (var b in g.m_variableBindingSet?.m_bindings ?? [])
@@ -283,6 +283,7 @@ internal sealed class SkyrimProject
                 cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0, enforcedDuration: g.m_enforcedDuration)
             : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
                 cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration);
+        if (g.m_mode == 3) clip = clip.WithPingPong((g.m_flags & 2) != 0 ? PingPongMode.OneLeg : PingPongMode.RoundTrip);
         if ((g.m_flags & 33) != 0)
             clip = clip.WithExtraction((g.m_flags & 32) != 0 ? ExtractionMode.Ignore : ExtractionMode.ContinueAtEnd);
         return cropped ? clip.WithCrop(g.m_cropStartAmountLocalTime, g.m_cropEndAmountLocalTime, start) : clip;

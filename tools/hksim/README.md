@@ -26,9 +26,9 @@ are workspace regression inputs using a frozen Skyrim project or a motion bank.
 For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
 limit, and `behavior` if multiple files are present. Use unique clip names.
-This adapter accepts dense uncompressed or SE spline single-play/looping
+This adapter accepts dense uncompressed or SE spline single-play, looping and ping-pong
 animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
-extraction), 8 (fill missing bones), 16 (ignore slot annotations) and 32
+extraction), 2 (one-leg sync in mode 3), 8 (fill missing bones), 16 (ignore slot annotations) and 32
 (disable extraction). Native clocks support head and tail trims, including
 loops, seeks, re-entry and signed playback. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
@@ -66,7 +66,7 @@ and compatible marker order. Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
 
-Direct state clips accept graph REAL `playbackSpeed` (at least .001)
+Direct state clips accept graph REAL `playbackSpeed` (magnitude at least .001)
 and `startTime` (within the clip). The initial values are copied at
 activation. Updating `startTime` moves the synchronization origin without
 restarting the clip. Bound destinations require zero start fraction and
@@ -79,6 +79,16 @@ Scrubbing either way fires regular cues in file order over
 `[min(old,new), max(old,new))`. Holding a pose emits nothing. The
 acyclic clock stays frozen. The movement visitor still reports the
 published playback speed, not the derivative of the supplied fraction.
+
+Mode 3 (`WithPingPong`) publishes a non-cyclic clock. The default period
+is a round trip, or one leg with clip flag 2. At 75% of a one-second
+animation, the default seek lands halfway back; flag 2 lands at .75 s
+heading forward. `AE91CB` saves the return direction, `AEA30D` reflects
+the predicted endpoint on odd wraps, and `AE843B` flips the direction
+for the next update. `AEA4D3` extracts motion directly between endpoints,
+without adding a cycle. The visitor still reports the stored speed.
+Negative round-trip seeks that place the native control outside the
+playable interval are rejected. Use independent transitions and blenders.
 
 Each trace row shows the state **after** both dispatch passes. Inspect
 `machine.before`, `initiatedOnUpdate`, `after`, `queued`, `active` and
@@ -488,7 +498,7 @@ The bank has no graph: use explicit fades or cuts.
 ```
 
 Use the clip names from your bank or project. `nativeClocks` defaults on for
-fixed playback and agent traces. It supports independent single/loop clocks,
+fixed playback and agent traces. It supports independent single/loop/ping-pong clocks,
 distinct active transition layers and isolated self-reentry. A self-blend uses
 one event clock and up to two fading pose echoes. Set `nativeClocks:true`
 for synchronized fades between distinct cyclic generators at fixed
@@ -942,8 +952,9 @@ also require Python `lz4`. No game code is shipped.
 | 59548 `B03600`, 59551 `B037F0`, 59553 `B03820` | 190 selector trees, 3,780 exact snapshots including 9,516 active records, 22,520 copies, 498 seeks, 1,292 events and 4,380 playing entries. Six native dense output forwarding checks, in place and out of place, 1/4/46 bones. |
 | 58510 `ADAE70` → 59546, 65237 `C436B0` | 144 selector machine schedules, 2,880 exact steps with 4,245 clip deltas, 1,200 effect deltas and 850 seeks. 3,957 playing entries, maximum weight error 1.20e−7. Includes 36 gated timer schedules. |
 | 59252 `AE7B20` → `AE9760`, `AEB420` → `AEA660` | [576 fresh activations](native_annotations.py), 3,564 merged triggers, 10,944 clock/completion and queue snapshots, 8,948 deliveries exact. Includes loops, trims, enforced durations, relative-to-end and acyclic events, duplicate IDs and flag 16. |
-| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 538 activation times and 9,264 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate steps and 1,296 with enforced duration. |
-| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 2,944 re-entry steps starting with a pending effect; 944 echo records. |
+| 59253 `AE8210`, 59274 `AEA3C0`, 59257 `AE87D0` | 646 activation times and 11,640 exact clock, event and embedded-motion comparisons, including 2,196 nonpositive-rate single/loop steps and 1,296 single/loop/controlled steps with enforced duration. |
+| 59490 `B00220`, `AE9230`, 59278 `AEAB00` | 3,456 re-entry steps starting with a pending effect; 1,088 echo records. |
+| `AEA30D`, `AE843B`, `AE8E80`, `AE91CB` | [Mode 3](native_ping_pong.py): 108 controls, 2,376 exact direction bits and clocks, 32 re-entry schedules, 48 graph schedules, 3,072 steps, 4,152 clip updates, 1,008 effect updates and 72 seeks. |
 | `B1B7F0` → 59491 `B002F0`, 59398 `AF88C0` | 48 child event-mask checks and 98 retirement cases. |
 | `AF2340`, `AF2940` → `AF7A40`, `AF2690` → `AF7C00` | Persistent machine activation, event gates, arbitration, interruptions and updates. 477 sequences including 256 seeded cases, 6,534 exact snapshots each of state, previous ID, state time, pending and playing targets, ordered notifications and sync word. |
 | 59511 `B00F90` → 60024 `B1F920`, 59510 `B00F20` → 60025 `B206B0` | [Expression compiler and evaluator](native_expression.py): all 43 nonzero operator IDs, 3,650 synthetic values and decisions, including 300 RNG state checks. `--stock` adds 3,580 values and decisions plus one shared rejection. |

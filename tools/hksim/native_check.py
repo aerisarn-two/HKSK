@@ -595,6 +595,10 @@ if __name__ == "__main__":
     result["graphs"].extend(native_reverse.graphs(native))
     result["clocks"].extend(native_reverse.clocks(native))
     result["reentries"].extend(native_reverse.reentries(native))
+    import native_ping_pong
+    result["graphs"].extend(native_ping_pong.graphs(native))
+    result["clocks"].extend(native_ping_pong.clocks(native))
+    result["reentries"].extend(native_ping_pong.reentries(native))
     result["machineTrees"] = list(tree_machine_vectors(native))
     from native_modifiers import vectors as modifiers
     result["machineModifiers"] = list(modifiers(native))
