@@ -670,10 +670,11 @@ if __name__ == "__main__":
     result["blenders"].extend(native_noncyclic.blenders(native))
     result["graphs"].extend(native_noncyclic.graphs(native))
     result["machineTrees"].extend(native_noncyclic.trees(native))
-    from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors
+    from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors, nested_deltas
     result["trees"] = list(trees(native))
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
+    result["trees"].extend(nested_deltas(native))
     import native_selectors
     native_selectors.forward_outputs(native)
     result["selectorBindings"] = list(native_selectors.bindings(native, args.stock))

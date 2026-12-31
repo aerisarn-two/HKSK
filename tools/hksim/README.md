@@ -626,8 +626,12 @@ down in preorder, clips from 0 in file traversal order. `blender.nodes`
 lists active records child first, with each group's child IDs, local weights,
 inputs and sync clock. `additive` is the published blend hint; `subtracting`
 reports whether the saved `subtractLastChild` is effective on this row.
-Saved direct-clip groups can switch between normal and additive output
-under a normal parent. Top-level `weights` are products along each leaf path.
+Saved groups and manual selectors can switch between normal and additive
+output under a normal parent. A selector forwards the selected child's
+hint, including through another selector. An unwrapped group or selector
+can also supply the final subtraction descriptor. Selecting an additive
+arm disables subtraction immediately. Top-level `weights` are products
+along each leaf path.
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing
 parameter keys, other clip bindings and sharing within a tree are rejected.
@@ -1017,6 +1021,7 @@ also require Python `lz4`. No game code is shipped.
 | 58522 `ADBA30` → 59467 `AFF450` → 60016 `B1ECB0` → 60021 `B1F540` | 128 sequences use REAL inputs, 18,344 native copies across 2,432 exact order and member snapshots. 64 vary clip speed: 3,648 rate fields including inactive slots. |
 | 58510 → 59327 `AF10B0`; 58357 `ACDFE0` → `ADC520`, `ADC8D0`, `AE90A0` | [320 nested sequences](native_tree.py) with up to three blenders. 6,720 exact snapshots, 29,536 active records, 68,768 REAL copies, 27,712 update deltas, 5,696 seeks, 7,340 events and 15,232 playing entries. |
 | `B02094`, `B0242C`–`B024A3`, `B22815` | 136 additional nested sequences with additive groups and live subtraction. 2,856 exact snapshots, 12,390 active records, 24,530 REAL copies, 11,754 update deltas, 686 seeks, 1,178 events and 7,248 playing entries. 2,286 hint/subtraction pairs, 11,424 validity decisions and 8,816 local transforms exact. |
+| `B03820`, `B037F0` → `AECA70`, `B023E0` | [128 nested selector and difference schedules](native_tree.py): 2,688 exact snapshots, 15,042 active records, 1,818 selected hints, 1,680 group hint/subtraction pairs, 2,393 events, 7,734 visitor entries, 10,752 validity decisions and 8,900 local transforms. Includes repeated arm pointers, sparse and dense overlays and changes on synchronized parents. |
 | `B01C79`, `B02371`, `ACE14A` | 240 nested master schedules: 3,600 exact snapshots, 17,128 active records, 37,048 REAL copies, 16,184 update deltas, 1,808 seeks, 3,242 events and 7,416 playing entries. |
 | `B01E50`, `B01DF0`, `ACDD80` | [Stock blender subtrees](native_saved_blender.py): 91 snapshots each. Staff: 218 clip clocks, 12 deliveries and 9,009 published local transforms. Sabre cat stagger: 146 clocks, 15 deliveries and 5,824 transforms. Two-handed stagger: 164 clocks, 16 deliveries and 9,009 transforms. All exact. The native fixture uses the saved descriptors, masks, trigger tables and spline bindings with a resolved REAL input. Managed replay loads the original behavior. |
 | 60016 `B1ECB0`, 59545 `B034E0`, 59546 `B03500`, 59555 `B03970` | [Selector bindings](native_selectors.py) with `--stock`: 20 synthetic and 582 stock layouts. 7,841 exact comparisons each for the copied byte, clamped index and rebuild bit. |
@@ -1598,8 +1603,9 @@ normal, and joined by another active normal child. A zero-weight child
 kept active still counts. `B02094` excludes the final descriptor from
 automatic timing even if subtraction cannot run. A zero-frequency child
 does not contribute to the duration sum (`B26D21`) or receive an entry
-seek (`B021B7`). With two or more shared marker segments and no timing
-weight, `B26B4F` produces a nonfinite clock. Replay rejects this case.
+seek (`B021B7`). With no timing weight and at least two cyclic markers
+or one non-cyclic marker, `B26B4F` produces a nonfinite clock. Replay
+rejects this case.
 No saved blender in the 1,922-node stock actor sample sets subtraction;
 these cases use synthetic graphs run through the executable.
 

@@ -863,6 +863,49 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void SelectorChangesTheSubtrahendHintEvenWhenTheArmPositionStaysFixed()
+    {
+        var words = HKSK.Engine.Variables.Of(("choice", 0));
+        var rest = new hkbClipGenerator { m_name = "rest" };
+        var selector = new hkbManualSelectorGenerator
+        {
+            m_generators = [rest, new hkbClipGenerator { m_name = "delta" }, rest],
+            m_variableBindingSet = Bind("selectedGeneratorIndex", 0)
+        };
+        var difference = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1, m_subtractLastChild = true,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "pose" }, m_weight = 1 },
+                new() { m_generator = selector, m_weight = 1 }
+            ]
+        };
+        var root = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [
+                new() { m_generator = new hkbClipGenerator { m_name = "body" }, m_weight = 1 },
+                new() { m_generator = difference, m_weight = 1 }
+            ]
+        };
+        var player = BlenderPlayer.FromGenerator(root, words, g => g.m_name switch
+        {
+            "pose" => Clip("pose", x: 8),
+            "rest" => Clip("rest", x: 3),
+            "delta" => new MotionClip("delta", rig, Clip("delta", x: 2).Animation, additive: true),
+            _ => Clip("body", x: 4)
+        });
+        Assert.Equal(9, player.Current.Pose.Local[0].Translation.X);
+        words.Set("choice", 1);
+        var mixed = player.Step(.1f);
+        Assert.True(mixed.Nodes.Single(n => n.Index == -3).Additive);
+        Assert.False(mixed.Nodes.Single(n => n.Index == -2).Subtracting);
+        Assert.Equal(7, mixed.Pose.Local[0].Translation.X);
+        words.Set("choice", 2);
+        Assert.Equal(9, player.Step(.1f).Pose.Local[0].Translation.X);
+    }
+
+    [Fact]
     public void SharedMarkerSegmentsWithZeroTimingWeightHaveNoFiniteNativeClock()
     {
         SyncPoint[] points = [new("left", .1), new("right", .6)];

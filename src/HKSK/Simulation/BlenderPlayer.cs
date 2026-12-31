@@ -500,13 +500,13 @@ public sealed class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
-            if (b.SubtractLast && b.Children.Any(c => c is not Leaf || c.Wrapper != null))
-                throw new NotSupportedException($"Expected direct clips for live subtraction: {b.Name}.");
+            if (b.SubtractLast && b.Children.Any(c => c.Wrapper != null || c is MachineArm or Branch { Matching: not null }))
+                throw new NotSupportedException($"Expected unwrapped clip, selector or blender inputs for subtraction: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
             {
-                if (b.Selector != null || b.Matching != null || b.Children.Any(c => c is not Leaf ||
-                    c is Leaf { Clip.Additive: true, Wrapper: not null }))
-                    throw new NotSupportedException($"Expected additive clip overlays in a direct blender: {b.Name}.");
+                if (b.Matching != null || b.Children.Any(c => c is MachineArm or Branch { Matching: not null } or
+                    Leaf { Clip.Additive: true, Wrapper: not null }))
+                    throw new NotSupportedException($"Expected unwrapped additive clips under a blender or selector: {b.Name}.");
                 if (b.CandidateGroup && !(b.Children is [Leaf { Clip.Additive: false }, Leaf { Clip.Additive: true }] &&
                     b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
                     throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");

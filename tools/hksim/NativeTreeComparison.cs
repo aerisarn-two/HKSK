@@ -168,6 +168,12 @@ internal static class NativeTreeComparison
                     row.GetProperty("playing").Deserialize<float[][]>()!.SelectMany(r => r));
                 if (overlays)
                 {
+                    if (row.TryGetProperty("selectorHints", out var aliases))
+                        foreach (var alias in aliases.EnumerateArray())
+                        {
+                            var selector = result.Nodes.Single(n => n.Index == alias[0].GetInt32());
+                            Match("59553 selected hint", new[] { selector.Additive }, [alias[1].GetBoolean()]);
+                        }
                     if (row.TryGetProperty("hint", out var hint))
                     {
                         var group = result.Nodes.Single(n => n.Index == -2);

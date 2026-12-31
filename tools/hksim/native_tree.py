@@ -147,6 +147,16 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 t.output(output)
                 if index >= 0:
                     native.call(0xae87d0, node, CONTEXT, 0, output)
+                elif kinds[-1-index] is not None:
+                    # B03820 flattens selector aliases; B037F0 receives the
+                    # current arm, not all descriptors with a live pointer.
+                    source = outputs[groups[-1-index][active[j][4]]]
+                    put(inputs, "Q", source)
+                    native.call(0xb037f0, node, CONTEXT, inputs, output)
+                    alias, = struct.unpack("<i", u.mem_read(records+144*j+0x68, 4))
+                    hint = bool(u.mem_read(records+144*alias+0x4f, 1)[0])
+                    assert hint == bool(u.mem_read(output+16+0x3c, 1)[0] & 1)
+                    row.setdefault("selectorHints", []).append((index, hint))
                 else:
                     sources = [outputs[c] for c in groups[-1-index] if c in outputs]
                     assert len(sources) == int.from_bytes(u.mem_read(node+0x94, 4), "little")
@@ -232,7 +242,51 @@ def overlay_vectors(native):
                 # First interval; a non-additive first or second slot always contributes.
                 params[1] = .15 + .7 * params[1]/(len(layout)-2)
         yield tree_steps(native, specs, groups, flags, controls[0], [(v, dt) for v in controls*2],
-                         overlays=layout, subtract=subtract)
+                          overlays=layout, subtract=subtract)
+
+
+def nested_deltas(native):
+    """Unwrapped normal and additive children of a live selector or subtractor."""
+    base = (False, [1, 3])
+    normal = (False, [2, 0, 3, 1])
+    partial = (False, [0, 2])
+    delta = (True, [1, 2])
+    dense = (True, [0, 1, 2, 3])
+    layouts = [
+        ([[0, -2], [1, 2, 1, 3]], [None, 3], (base, delta, normal, dense), False),
+        ([[0, -2], [1, -3], [2, 3]], [None, 4, 3], (base, delta, partial, dense), False),
+        ([[0, -2], [1, -3], [2, 3]], [None, 3, None], (base, dense, partial, delta), False),
+        ([[0, -2], [1, -3], [2, 3]], [None, None, 3], (base, normal, partial, delta), True),
+        ([[0, -2], [-3, 3], [1, 2]], [None, None, 4], (base, delta, partial, normal), True),
+        ([[0, -2], [1, -3], [2, 3]], None, (base, partial, normal, delta), True),
+        ([[0, -2], [-3, 3], [1, 2]], None, (base, partial, normal, base), True),
+        ([[0, -2], [1, -3], [2, 3]], None, (base, delta, partial, normal), False),
+    ]
+    for (groups, kinds, assets, subtract), flags, marked, dt in itertools.product(
+            layouts, (16, 17, 24, 25), (False, True), (1/30, .125)):
+        specs = [(d, 1, [(0, .05*(i+1)), (1, .6+.1*i)] if marked else [])
+                 for i,d in enumerate((1, 1.25, 1.5, 1.375))]
+        modes = kinds or [None]*len(groups)
+        blends = [flags if k is None else 0 for k in modes]
+        controls = []
+        for i in range(20):
+            params = []
+            for j, kind in enumerate(modes):
+                if kind is not None:
+                    values = (0, 1, 0, 2, 3, 0, -1, 1)
+                elif j == 0 or marked and flags & 1:
+                    values = (.25, .6, .875, .4, .75)
+                else:
+                    values = (.2, 1, .5, 0, .8)
+                params.append(values[(i+j) % len(values)])
+            controls.append((params, [.7, 1.3, .9, 1.2], [.1, .2, .3, 0]))
+        # A selector may leave only additive timing contributors in the
+        # subtractor. Use its explicit master for marked sync in that layout.
+        masters = None
+        if marked and flags & 1 and (modes[1] is None and assets[1][0]):
+            masters = [-1, 0, -1]
+        yield tree_steps(native, specs, groups, blends, controls[0], [(v, dt) for v in controls],
+                         selectors=kinds, overlays=assets, subtract=subtract, masters=masters)
 
 
 def vectors(native):
