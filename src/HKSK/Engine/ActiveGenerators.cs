@@ -74,6 +74,20 @@ public static class ActiveGenerators
         return node;
     }
 
+    // AD03A0 can find the nested target below several descriptors and
+    // wrappers. The temporal player currently schedules the first arm first.
+    internal static hkbStateMachine? FirstMachine(hkbGenerator? node)
+    {
+        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        while (Unwrap(node) is hkbBlenderGenerator
+               { m_flags: 16, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
+        {
+            if (!seen.Add(group)) throw new InvalidDataException($"Cyclic blender on {group.m_name}.");
+            node = first.m_generator;
+        }
+        return Unwrap(node) as hkbStateMachine;
+    }
+
     /// <summary>Every generator active below one, the root itself first.</summary>
     /// <remarks>
     /// <strong>Variable indices are per file.</strong> Each behaviour packfile

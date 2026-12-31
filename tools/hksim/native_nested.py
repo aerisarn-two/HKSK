@@ -159,17 +159,23 @@ def install(native, graph, states, spec):
         # State 1 owns a blender. Replace the first descriptor's clip with
         # the machine and give that original clip to its first state.
         child = states[1]
-        descriptor, = struct.unpack("<Q", native.u.mem_read(child+256, 8))
-        clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
+        clip = child
+        for _ in range(spec.get("depth", 1)):
+            descriptor, = struct.unpack("<Q", native.u.mem_read(clip+256, 8))
+            clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
         put(CHILD+0x258, "Q", clip)
-        put(descriptor+0x30, "Q", CHILD)
+        arm = CHILD
+        if spec["wrapper"]:
+            from native_modifiers import wrap
+            (arm,), modifier = wrap(native, graph, [arm], spec["wrapper"], CHILD+0xa00)
+        put(descriptor+0x30, "Q", arm)
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
         modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
         child, first, second, destination = modifier.wrappers
         put(CHILD+0x258, "Q", first)
         put(CHILD+0x458, "Q", second)
-    elif spec["wrapper"]:
+    elif spec["wrapper"] and "arm" not in spec:
         from native_modifiers import wrap
         (child,), modifier = wrap(native, graph, [CHILD], spec["wrapper"], CHILD+0xa00)
     if spec["timers"]:
@@ -220,6 +226,7 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
 
 def vectors(native):
     yield from sibling_machines(native)
+    yield from wrapped_arms(native)
     yield from machine_arms(native)
     yield from three_levels(native)
     # Non-contiguous child IDs deliberately differ from their array indices.
@@ -325,6 +332,25 @@ def sibling_machines(native):
         yield replay([[1], *wait, [2], [16], *wait, [3]], event=2)
         yield replay([[1], [4], [16], *wait, [3]])
         yield replay([[1], *wait, [4], [3]])
+
+
+def wrapped_arms(native):
+    """Independent parent blenders above a child machine and its gated timer."""
+    for depth, initial, target, sync, mode, bound in itertools.product(
+            (1, 2), (0, .35, 1), (-1, 32), (False, True), (1, 2, 3), (False, True)):
+        groups = [[-2, 5], [1, 4]] if depth == 2 else [[1, 4]]
+        tree = dict(groups=groups, states=[0, -1, 2, 3], blendFlags=16, initial=[initial]*depth)
+        starts = [0, .125, .2, .25, .3, 0][:4+depth]
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))][:len(starts)]
+        wrapper = dict(single=True, bound=bound, alarm=.125, event=16, gate=[7, 8, True])
+        spec = dict(target=target, guard=32, event=4, seconds=.25, childFade=True,
+                    wrapper=wrapper, timers=None, arm=True, depth=depth)
+        values = [initial]*3 + [.6, .35, 0, .75, 1, 1, .2, 0, .5, .3, .7, .4, .25, .5, .5, 1]
+        events = {1: [1], 4: [2], 5: [8], 7: [7], 8: [2], 10: [2], 14: [4]}
+        frames = [(events.get(i, []), .1, [p, values[max(0, i-2)]][:depth]) for i, p in enumerate(values)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, starts, seconds=.25, mode=mode,
+                          flags=[0, 0, 0, 2*sync], sync=shapes, nested=spec, tree=tree)
 
 
 def machine_arms(native):

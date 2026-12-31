@@ -162,7 +162,7 @@ public sealed class MotionPlayer
     internal MotionClip? Destination => layers[^1].Leaf;
     internal BlenderPlayer? DestinationTree => layers[^1].Tree;
     internal ClipClock? DestinationClock => layers[^1].Clock;
-    private GraphClock PublishedClock => SourceClock(layers[^1], null);
+    internal GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
     internal bool HasMachines => layers.Exists(l => l.Machine != null);
     internal bool PendingChildren => layers.Exists(l => l.Machine?.PendingRebuild == true);
@@ -884,7 +884,8 @@ public sealed class MotionPlayer
             if (layer.Machine is { } child)
             {
                 child.Player.Seeked = Seeked;
-                var pose = child.Advance(step, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire, updates, CueRaised);
+                float childStep = layer.Tree?.MachineStep(step) ?? step;
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire, updates, CueRaised);
                 events.AddRange(pose.Crossings);
                 if (layer.Nested != null)
                 {

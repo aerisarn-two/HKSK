@@ -246,6 +246,8 @@ public sealed class BlenderPlayer
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        var targetMachine = create == null ? null : ActiveGenerators.FirstMachine(root);
+        MachineArm? machineArm = null;
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot)
         {
@@ -261,6 +263,8 @@ public sealed class BlenderPlayer
                 return child;
             }
             if (node is hkbClipGenerator clip) return new Leaf(leaf++, resolve(clip), parent, slot);
+            if (node is hkbStateMachine machine && ReferenceEquals(machine, targetMachine))
+                return machineArm = new MachineArm(--group, machine, create!, entry);
             if (node is hkbManualSelectorGenerator selector)
             {
                 var controls = new BlenderBindings(selector, variables);
@@ -298,22 +302,22 @@ public sealed class BlenderPlayer
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings);
             branch.Children = b.m_children.Select((c, i) =>
             {
-                Node child = create != null && ReferenceEquals(b, root) && i == 0 &&
-                    b.m_flags == 16 && b.m_indexOfSyncMasterChild == -1 && c.m_generator is hkbStateMachine machine
-                    ? new MachineArm(--group, machine, create, entry) : Visit(c.m_generator, bindings, i);
+                Node child = Visit(c.m_generator, bindings, i);
                 child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
                 return child;
             }).ToArray();
             return branch;
         }
-        return new((Branch)Visit(root, null, -1), modifiers) { SavedRoot = root };
+        var top = (Branch)Visit(root, null, -1);
+        return new(top, modifiers, machineArm) { SavedRoot = root };
     }
 
-    private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null)
+    private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
+        MachineArm? machineArm = null)
     {
         this.root = root;
         createModifiers = modifiers;
-        arm = root.Children.FirstOrDefault() as MachineArm;
+        arm = machineArm;
         List<int> indices = [];
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false)
         {
@@ -434,6 +438,11 @@ public sealed class BlenderPlayer
         return playing.ToArray();
     }
 
+    // Independent blenders pass through the parent step. The wrapper
+    // immediately above the machine maps it using the child's last clock.
+    internal float MachineStep(float dt) =>
+        arm?.Modifiers?.MapStep(dt, Machine!.Player.PublishedClock, []) ?? dt;
+
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
     private void MapSteps(float dt)
     {
@@ -441,7 +450,7 @@ public sealed class BlenderPlayer
         for (int j = active.Count - 1; j >= 0; j--)
         {
             var node = active[j];
-            if (node.Modifiers != null)
+            if (node.Modifiers != null && node is not MachineArm)
                 node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought);
             if (node is Branch b)
                 foreach (int i in b.Slots)
@@ -639,7 +648,12 @@ public sealed class BlenderPlayer
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
-            if (node is MachineArm) continue; // Advanced first by its owning MotionPlayer.
+            if (node is MachineArm)
+            {
+                // The owning MotionPlayer has already advanced the child.
+                node.Modifiers?.Run(ModifierPass.Update, suppressed);
+                continue;
+            }
             node.Copy(order);
             if (node is Branch b)
             {

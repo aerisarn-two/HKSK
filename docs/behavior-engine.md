@@ -384,6 +384,10 @@ have a pending entry index without an active record. `AF7339` stores the
 index when the parent selects the state. `AF8D6A` consumes it on the
 first activation of the arm, even if the blender has already run for
 several updates. `NestedLifetime.EntryIndex` reports this consumption.
+`AD03A0` still resolves that target through two independent first-arm
+descriptors and a modifier wrapper. Both blenders pass through the
+incoming delta. The timer keeps this delta, but the wrapper maps the
+machine's step using the previously published child clock.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs
