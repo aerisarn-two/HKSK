@@ -103,7 +103,7 @@ internal sealed class SkyrimProject
 
     public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
-        bool passThroughSpeed = false, RagdollInput? ragdoll = null)
+        bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null)
     {
         var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         var variables = InitialWords(initial);
@@ -139,7 +139,8 @@ internal sealed class SkyrimProject
         }
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
-            speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap), variables);
+            speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
+            castFootRay: castFootRay), variables);
     }
 
     public Fade Effect(string name)

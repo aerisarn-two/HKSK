@@ -212,7 +212,7 @@ def targets(native, cases=None):
 def modifiers(native):
     """Run the actual modifier's activate, update and modify slots over dense local poses."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
-    from native_machine import STUB, HEAP
+    from native_machine import STUB, HEAP, QUEUE
     with scene(native) as (_, _, caster, read, calls, hits):
         cursor = read(STUB+32, "Q")[0]
         for count, lock, gain, dt, feedback, rotated, tracked in itertools.product(
@@ -229,6 +229,8 @@ def modifiers(native):
             size = len(local)
             t = Tracks(native, local)
             put = t.put
+            put(CONTEXT+24, "Q", QUEUE)
+            put(QUEUE, "QI", QUEUE+64, 32)
             put(STUB+32, "Q", HEAP+0x8000)
             node, rig = 0x13b000, CHARACTER+0x140
             legs = node+512
@@ -249,7 +251,7 @@ def modifiers(native):
             for j in range(count):
                 leg = legs+j*160
                 put(leg+48, "4f", 0, 0, 0, 1)
-                put(leg+64, "8fi", 1, 0, 0, 0, 0, 1, -4, 0, -1)
+                put(leg+64, "8fi", 1, 0, 0, 0, 0, 1, -4, 0, 71+j)
                 put(leg+112, "8f3h", 10, 16, 60, -10, 179, 0, 0, 65, 1+j*3, 2+j*3, 3+j*3)
             native.call(0xb0aee0, node, CONTEXT)
             rows = []
@@ -279,13 +281,16 @@ def modifiers(native):
                 calls.clear()
                 step = dt if i < 12 else (0, .04, .0167, .001)[i-12]
                 limits = [65 if i < 12 else (0, 10.1, 180, 45)[(i+j) % 4] for j in range(count)]
+                put(QUEUE+12, "3i", 0, 0, 0)
                 native.call(0xb0b0a0, node, CONTEXT, xmm2=step)
+                events = [read(QUEUE+64+24*j, "i")[0] for j in range(read(QUEUE+20, "i")[0])]
                 put(node+0xc0, "f", offset)
                 for j, limit in enumerate(limits):
                     put(legs+140+j*160, "f", limit)
                 native.call(0xb0b670, node, CONTEXT, OUTPUT)
                 rows.append([world, [list(b) for b in local], offset, hits.copy(), calls.copy(),
                              read(node+156, "f")[0], [read(legs+136+j*160, "f10xBB") for j in range(count)],
-                             [read(p+read(p+20,"h")[0]+48*j, "12f") for j in range(size+2)], step, limits, fraction])
+                             [read(p+read(p+20,"h")[0]+48*j, "12f") for j in range(size+2)],
+                             step, limits, fraction, events])
             yield [count, lock, gains, reference, rows, tracked, control]
         put(STUB+32, "Q", cursor)

@@ -198,6 +198,20 @@ event payloads, bit fields and property bindings other than BOOL `enable`.
   bone indices, and a dense pose. The same container restrictions as
   damping apply. The trace's model transforms include the twist. The
   root trajectory and movement request do not inherit bone rotations.
+* `machine.feet` records each [foot modifier](../../docs/behavior-engine.md#foot-support-queries)
+  in generation order. Set `"footPlaneZ": 0` for an explicit horizontal
+  plane in the world-from-identity frame. All filters hit this plane
+  if their segments intersect it. This is separate from `contactZ` and
+  the material trajectory. In C# pass `castFootRay` to `MachinePlayer`
+  for other scene responses. Each sample contains the mapped delta, root
+  offset, ankle limits, rays and responses, private world transform,
+  aggregate error and per-leg feedback. The next update raises an
+  ungrounded event for each planted leg reporting a miss. Skipping
+  generation retains this feedback. A snapshot never casts new rays.
+  Bind `verticalOffset`, `errorOut`, `legs:N/maxAnkleAngleDegrees`,
+  `legs:N/verticalError`, `legs:N/hitSomething` and `legs:N/isPlantedMS`.
+  The machine has no external control track; a modifier requiring
+  track 11 sees it absent. Use `FootIk.Generate` to supply a track directly.
 * `machine.drives` reports [ragdoll controls](../../docs/behavior-engine.md#ragdoll-control-tracks)
   per surviving modifier generator, destination first, before transition
   blending. The CLI uses the ragdoll skeleton's bone count. In C# pass
@@ -501,6 +515,15 @@ directly and omitted the two `hkbFootIkModifier` wrappers. All six
 recoveries reached `Idle_1` at full weight on row 95 with 133 expression
 evaluations on that row. This does not exercise the dock arm or leg IK.
 
+Restoring `PadLevel_f` and `PadLevel_b` with `footPlaneZ` set to zero
+preserved all six recoveries and both fade windows (72 control rows).
+Replaying the saved modifier settings against the same child poses and
+scene responses in `B0B670` reproduced all 144 private world tracks,
+288 leg feedback records, 576 rays and 6,624 local transforms on rows
+89–100. The first generation, on entry after update, used delta zero
+and bound limits of zero. The next used 45° front and 65° rear. The
+test still substitutes the standing machine and bypasses motion selection.
+
 The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
 and forwards the incoming visitor weights to **each active leaf**, ignoring
@@ -685,6 +708,7 @@ also require Python `lz4`. No game code is shipped.
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `AF0820`, `AA4EE0` | 192 modifier schedules, 3,072 world and aggregate feedback samples, 4,608 leg results, 6,912 rays and 16,896 local transforms exact. Includes tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
+| `B0B150`–`B0B235` | 3,072 exact update queues, including 720 ungrounded requests from the previous generation. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
 
 Observed: 1,028 curve values exact, 390 phase pairs, 845 parent knots,

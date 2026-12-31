@@ -17,7 +17,7 @@ public sealed class FootIk
     private readonly hkbFootIkModifier node;
     private readonly FootPlant[] plants;
     private readonly Quaternion[] previous;
-    private readonly float[] errors;
+    private readonly FootResult[] last;
     private bool initialized;
     private float lastFraction;
 
@@ -33,7 +33,7 @@ public sealed class FootIk
         var used = new HashSet<int>();
         plants = new FootPlant[n];
         previous = new Quaternion[n];
-        errors = new float[n];
+        last = new FootResult[n];
         for (int i = 0; i < n; i++)
         {
             var l = node.m_legs[i];
@@ -52,6 +52,14 @@ public sealed class FootIk
     }
 
     private static Vector3 Xyz(Vector4 v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>B0B150 reads the previous generation on every update, in leg order.</summary>
+    public IEnumerable<int> UngroundedEvents()
+    {
+        for (int i = 0; i < last.Length; i++)
+            if (last[i] is { Planted: true, Hit: false } && node.m_legs[i].m_ungroundedEvent?.m_id is int id && id >= 0)
+                yield return id;
+    }
 
     /// <summary>Apply to a private local pose. Delta is the last update's mapped step.</summary>
     public FootFrame Generate(Span<BoneTransform> local, BoneTransform world, float delta,
@@ -81,7 +89,7 @@ public sealed class FootIk
         var gains = new FootGains(Gain(g.m_onOffGain), Gain(g.m_groundAscendingGain), Gain(g.m_groundDescendingGain),
             Gain(g.m_footPlantedGain), Gain(g.m_footRaisedGain), Gain(g.m_footUnlockGain));
         float bias = g.m_errorUpDownBias;
-        float error = (1 - bias) * errors.Max() + bias * errors.Min();
+        float error = (1 - bias) * last.Max(l => l.VerticalError) + bias * last.Min(l => l.VerticalError);
         var up = node.m_useCharacterUpVector ? Rotate(Vector3.UnitZ, world.Rotation) : Vector3.UnitZ;
         world = world with { Translation = world.Translation + up * (error * Gain(g.m_worldFromModelFeedbackGain)) };
         local[0] = local[0] with { Translation = local[0].Translation + Rotate(up, Quaternion.Conjugate(world.Rotation)) * offset };
@@ -94,7 +102,6 @@ public sealed class FootIk
             model[i] = parent < 0 ? b : new(model[parent].Translation + Rotate(b.Translation, model[parent].Rotation),
                 Multiply(model[parent].Rotation, b.Rotation), Vector3.One);
         }
-        var results = new FootResult[plants.Length];
         for (int i = 0; i < plants.Length; i++)
         {
             var l = node.m_legs[i];
@@ -107,8 +114,8 @@ public sealed class FootIk
                 target = plants[i].Step(world, model[a], model[a], gains, enabled, node.m_collisionFilterInfo, cast, up);
             }
             finally { plants[i].Offset(-offset); }
-            errors[i] = target.Hit ? target.VerticalError + offset : 0;
-            results[i] = new(errors[i], target.Hit, model[a].Translation.Z < l.m_footPlantedAnkleHeightMS);
+            last[i] = new(target.Hit ? target.VerticalError + offset : 0, target.Hit,
+                model[a].Translation.Z < l.m_footPlantedAnkleHeightMS);
             if (target.Position.HasValue)
             {
                 var solved = leg.Solve(target, local[a].Translation, Xyz(l.m_kneeAxisLS),
@@ -124,7 +131,7 @@ public sealed class FootIk
             local[a] = local[a] with { Rotation = previous[i] };
         }
         initialized = true;
-        return new(world, error, results);
+        return new(world, error, last.ToArray());
     }
 
     private static BoneTransform Relative(BoneTransform parent, BoneTransform child)

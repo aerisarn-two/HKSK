@@ -2365,7 +2365,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 270 : 260) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 271 : 261) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -2394,6 +2394,7 @@ internal static class NativeComparison
                 {
                     m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
                     m_footEndLS = new(0, 1, -4, 0), m_kneeAxisLS = new(1, 0, 0, 0),
+                    m_ungroundedEvent = new() { m_id = 71+j },
                     m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
                     m_maxAnkleHeightMS = 60, m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179
                 });
@@ -2413,6 +2414,10 @@ internal static class NativeComparison
                     return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
                 }
                 var pose = row[1].EnumerateArray().Select(Read).ToArray();
+                var events = ik.UngroundedEvents().ToArray();
+                if (!events.SequenceEqual(row[11].Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Foot update events {string.Join(',', events)} vs {row[11]}.");
+                check("B0B0A0 ungrounded", events.Length, row[11].GetArrayLength(), 0);
                 var result = ik.Generate(pose, Read(row[0]), row[8].GetSingle(), row[2].GetSingle(),
                     row[9].Deserialize<float[]>()!, Cast, row[10].ValueKind == JsonValueKind.Null ? null :
                         new FootControlTrack(spec[6].Deserialize<float[]>()!, row[10].GetSingle()));

@@ -35,10 +35,11 @@ internal sealed class StateModifiers
     private readonly List<(Twist Operation, float Angle)> twists = [];
     private RagdollControls? controls, inherited;
     private BoneTransform[]? childPose;
+    private BoneTransform[]? solvedPose;
     private BoneTransform childWorld;
     public bool NeedsWorld { get; private set; }
     public BoneTransform? GeneratedWorld { get; private set; }
-    public bool ChangesPose => twists.Count != 0 || inner?.ChangesPose == true;
+    public bool ChangesPose => solvedPose != null || twists.Count != 0 || inner?.ChangesPose == true;
     public readonly HashSet<hkbModifier> ExclusiveNodes = new(ReferenceEqualityComparer.Instance);
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, Queue<int> events,
@@ -151,6 +152,32 @@ internal sealed class StateModifiers
                 case BSRagdollContactListenerModifier listener when !bound && node.m_enable && context?.Cloned == true:
                     actions = context.Contacts.Bind(listener, events);
                     break;
+                case hkbFootIkModifier foot:
+                {
+                    if (context?.CastFootRay is not { } cast || rig == null || !context.Cloned)
+                        throw new NotSupportedException($"Expected a foot ray callback and cloned graph on {node.m_name}.");
+                    NeedsWorld = true;
+                    var operation = new FootRuntime(foot, rig, words, Binding);
+                    actions += (pass, delta, suppressed, publish) =>
+                    {
+                        if (pass == ModifierPass.Activate) operation.Activate();
+                        if (pass == ModifierPass.Deactivate) operation.Deactivate();
+                        if (pass == ModifierPass.Update) operation.Update(delta, suppressed, events);
+                        if (pass == ModifierPass.Generate)
+                        {
+                            var pose = childPose!.ToArray();
+                            Modify(pose);
+                            var sample = operation.Generate(pose, GeneratedWorld ?? childWorld, cast);
+                            // Cache the entire ordered prefix. Snapshots must never cast again.
+                            solvedPose = pose;
+                            twists.Clear();
+                            GeneratedWorld = sample.Result.World;
+                            context.Feet.Add(sample);
+                        }
+                        if (publish) operation.Publish();
+                    };
+                    break;
+                }
                 case hkbGetUpModifier getUp:
                 {
                     if (context?.Ragdoll is not { } input || context.SkipGenerate(node) || context.SkipUpdate(node) ||
@@ -164,7 +191,7 @@ internal sealed class StateModifiers
                         if (pass == ModifierPass.Update) operation.Update(delta);
                         if (pass != ModifierPass.Generate) return;
                         float pending = operation.Pending;
-                        // Only twists earlier in this list affect the initial
+                        // Only pose writers earlier in this list affect the initial
                         // matching frame. Never mutate the tree's child output.
                         var pose = childPose!;
                         if (operation.Initialize && ChangesPose)
@@ -478,7 +505,7 @@ internal sealed class StateModifiers
             if (bindings.Count != 0)
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.First()}.");
             bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbKeyframeBonesModifier
-                or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier;
+                or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (actions != null) leaves.Add((pass, dt, suppressed) => actions(pass, dt, suppressed, true));
@@ -548,6 +575,7 @@ internal sealed class StateModifiers
     {
         inherited = inner?.Generate(local, world, childControls) ?? childControls;
         twists.Clear();
+        solvedPose = null;
         controls = null;
         GeneratedWorld = inner?.GeneratedWorld;
         childPose = local;
@@ -559,7 +587,8 @@ internal sealed class StateModifiers
 
     public void Modify(Span<BoneTransform> pose)
     {
-        inner?.Modify(pose);
+        if (solvedPose != null) solvedPose.CopyTo(pose);
+        else inner?.Modify(pose);
         foreach (var (operation, angle) in twists) operation.Apply(pose, angle);
     }
 
@@ -594,6 +623,7 @@ internal sealed class StateModifiers
         if (pass == ModifierPass.Update)
         {
             twists.Clear();
+            solvedPose = null;
             GeneratedWorld = null;
         }
         root.Run(pass, pass == ModifierPass.Update ? updateStep : 0, suppressed);

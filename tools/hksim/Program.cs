@@ -82,6 +82,8 @@ try
         throw new InvalidDataException("Contacts require in-range steps in a saved machine replay.");
     if (plan.RandomState.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("randomState requires machine event replay.");
+    if (plan.FootPlaneZ.HasValue && (plan.Events == null || plan.Subtree))
+        throw new InvalidDataException("footPlaneZ requires machine event replay.");
     if ((plan.SpeedCache != null || plan.PassThroughSpeed) &&
         (plan.Events == null || plan.Subtree || plan.SpeedCache != null && plan.PassThroughSpeed))
         throw new InvalidDataException("Use either speedCache or passThroughSpeed with machine event replay.");
@@ -105,8 +107,13 @@ try
             plan.Controls.Count != 0 || plan.Inputs.Count != 0 || plan.Compare.Length != 0 ||
             plan.NativeClocks == false || plan.Events.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null))
             throw new InvalidDataException("Event replay requires a saved machine, trace, in-range events and no directed overrides.");
+        FootRayHit? Plane(FootRay ray)
+        {
+            float t = (ray.From.Z - plan.FootPlaneZ!.Value) / (ray.From.Z - ray.To.Z);
+            return t is >= 0 and <= 1 ? new(t, System.Numerics.Vector3.UnitZ) : null;
+        }
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
-            plan.SpeedCache, plan.PassThroughSpeed, ragdoll);
+            plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null);
         if (plan.Initial != machine.InitialGenerator)
             throw new InvalidDataException($"Expected initial generator {plan.Initial}, machine selected {machine.InitialGenerator}.");
         if (plan.VariableFrames != null)
@@ -221,6 +228,8 @@ try
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for scalar damping and dense bone twists");
         coverage.assumptions.Add("Ragdoll tracks per wrapper and after transitions; reference character pose without scene writeback");
         coverage.assumptions.Add("Contact callbacks before the first event pass; synchronous registration, no scene collision detection");
+        if (plan.FootPlaneZ.HasValue)
+            coverage.assumptions.Add($"Foot modifier queries intersect a fixed plane at Z={plan.FootPlaneZ}; all filters accepted");
         coverage.assumptions.Add("Fresh clip starts from stored settings; condition expressions evaluated by HKSK");
         if (plan.SpeedCache != null) coverage.assumptions.Add($"SpeedData project lookup: {plan.SpeedCache}");
         if (plan.PassThroughSpeed) coverage.assumptions.Add("Speed sampler passes goalSpeed through");
@@ -350,6 +359,16 @@ try
                         dampingWritesBeforeGenerate = step?.DampingWritesBeforeGenerate,
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
                         twists = step?.Twists ?? [],
+                        feet = (step?.Feet ?? []).Select(f => new
+                        {
+                            f.Modifier, f.Delta, f.Offset, f.Limits, f.Result.Error, f.Result.Legs,
+                            world = Transform(f.Result.World),
+                            queries = f.Queries.Select(q => new
+                            {
+                                from = XYZ(q.Ray.From), to = XYZ(q.Ray.To), q.Ray.Filter,
+                                fraction = q.Hit?.Fraction, normal = q.Hit is { } hit ? XYZ(hit.Normal) : null
+                            })
+                        }),
                         drives = step?.Drives ?? [], finalDrives = step?.FinalDrives,
                         contacts = step?.Contacts ?? [],
                         getUps = (step?.GetUps ?? []).Select(g => new
@@ -467,6 +486,8 @@ catch (Exception ex) when (ex is IOException or InvalidOperationException or Not
 }
 
 // Row vectors. Translation follows the three rows of the linear transform.
+static float[] XYZ(System.Numerics.Vector3 v) => [v.X, v.Y, v.Z];
+
 static float[] Matrix(System.Numerics.Matrix4x4 m) =>
     [m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33, m.M41, m.M42, m.M43];
 
@@ -487,6 +508,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public Dictionary<int, ContactInput[]>? Contacts { get; init; }
+    public float? FootPlaneZ { get; init; }
     public uint? RandomState { get; init; }
     public string? SpeedCache { get; init; }
     public bool PassThroughSpeed { get; init; }

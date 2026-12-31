@@ -978,6 +978,63 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void FootQueriesRunOncePerGenerationAndMissEventsReadThePreviousResult()
+    {
+        var rig = new Skeleton { Name = "leg", Bones = [
+            new Bone("root", -1, BoneTransform.Identity), new Bone("hip", 0, BoneTransform.Identity),
+            new Bone("knee", 1, BoneTransform.Identity), new Bone("ankle", 2, BoneTransform.Identity)] };
+        BoneTransform At(float y, float z) => BoneTransform.Identity with { Translation = new(0, y, z) };
+        var graph = Machine();
+        graph.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "stand" },
+            m_modifier = new hkbFootIkModifier
+            {
+                m_enable = true, m_name = "foot", m_raycastDistanceUp = 16, m_raycastDistanceDown = 12,
+                m_gains = new() { m_onOffGain = 1, m_ankleOrientationGain = 1, m_worldFromModelFeedbackGain = 1 },
+                m_legs = [new()
+                {
+                    m_hipIndex = 1, m_kneeIndex = 2, m_ankleIndex = 3, m_kneeAxisLS = Vector4.UnitX,
+                    m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16,
+                    m_minAnkleHeightMS = -10, m_maxAnkleHeightMS = 60,
+                    m_maxKneeAngleDegrees = 179, m_maxAnkleAngleDegrees = 60, m_ungroundedEvent = new() { m_id = 71 }
+                }],
+                m_variableBindingSet = new()
+                {
+                    m_indexOfBindingToEnable = -1,
+                    m_bindings = [
+                        new() { m_memberPath = "verticalOffset", m_variableIndex = 0, m_bitIndex = -1 },
+                        new() { m_memberPath = "errorOut", m_variableIndex = 1, m_bitIndex = -1 },
+                        new() { m_memberPath = "legs:0/verticalError", m_variableIndex = 2, m_bitIndex = -1 }]
+                }
+            }
+        };
+        var words = Variables.Of(("shift", 1), ("previous", -1), ("current", -1));
+        int rays = 0;
+        var player = new MachinePlayer(graph, words, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 4, FrameCount = 1, FrameDuration = 1,
+            Transforms = [At(0, 0), At(0, 22), At(4, -9), At(-4, -7)]
+        }), int.Parse, castFootRay: _ => ++rays == 1 ? new(.5f, Vector3.UnitZ) : null);
+        Assert.Equal(0f, words.Real(2));
+        var first = player.Step(.1f, []);
+        Assert.Equal(1, first.Pose.Local[0].Translation.Z);
+        Assert.Equal(9f, words.Real(2));
+        Assert.Equal(0f, words.Real(1));
+        Assert.Equal(first.Pose.Local, player.Snapshot().Local);
+        Assert.Equal(1, rays);
+        var miss = player.Step(.1f, []);
+        Assert.Empty(miss.After);
+        Assert.Equal(9f, words.Real(1));
+        Assert.Equal(9f, miss.Pose.WorldFromIdentity!.Value.Translation.Z);
+        Assert.Equal(0f, words.Real(2));
+        Assert.Equal(71, Assert.Single(player.Step(.1f, [], generateModifiers: false).After).EventId);
+        Assert.Equal(2, rays);
+        Assert.Equal(71, Assert.Single(player.Step(.1f, []).After).EventId);
+        Assert.True(Assert.Single(first.Feet).Result.Legs[0].Hit);
+    }
+
+    [Fact]
     public void ModelTwistTurnsTheHeadAroundWorldUpInAnIdentityModelWithoutAccumulatingSnapshots()
     {
         var rig = new Skeleton { Name = "test", Bones = [

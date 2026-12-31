@@ -16,6 +16,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<SpeedWrite> SpeedWrites { get; } = [];
     public List<DampingWrite> DampingWrites { get; } = [];
     public List<TwistSample> Twists { get; } = [];
+    public Func<FootRay, FootRayHit?>? CastFootRay { get; init; }
+    public List<FootSample> Feet { get; } = [];
     public int? RagdollBones { get; } = ragdollBones;
     public RagdollInput? Ragdoll { get; } = ragdoll;
     public List<GetUpSample> GetUps { get; } = [];

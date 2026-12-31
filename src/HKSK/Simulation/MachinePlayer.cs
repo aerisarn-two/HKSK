@@ -29,6 +29,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public SpeedWrite[] SpeedWrites { get; init; } = [];
     public DampingWrite[] DampingWrites { get; init; } = [];
     public TwistSample[] Twists { get; init; } = [];
+    public FootSample[] Feet { get; init; } = [];
     public RagdollControls[] Drives { get; init; } = [];
     public RagdollControls? FinalDrives { get; init; }
     public GetUpSample[] GetUps { get; init; } = [];
@@ -101,7 +102,8 @@ public sealed class MachinePlayer
         Func<hkbClipGenerator, MotionClip> resolve, Func<string, int> eventIndex,
         TransitionEvents defaultEvents = TransitionEvents.Default, Func<hkbClipGenerator, MotionClip>? resolveLeaf = null,
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
-        RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null)
+        RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
+        Func<FootRay, FootRayHit?>? castFootRay = null)
     {
         this.resolve = resolve;
         this.resolveLeaf = resolveLeaf ?? resolve;
@@ -110,7 +112,8 @@ public sealed class MachinePlayer
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
-            ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap);
+            ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
+            { CastFootRay = castFootRay };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         Runtime = new(machine, variables, graphClocks: true, allowNested: true);
@@ -324,6 +327,7 @@ public sealed class MachinePlayer
         modifierContext.SpeedWrites.Clear();
         modifierContext.DampingWrites.Clear();
         modifierContext.Twists.Clear();
+        modifierContext.Feet.Clear();
         modifierContext.Drives.Clear();
         modifierContext.GetUps.Clear();
         modifierContext.Contacts.Begin(contacts);
@@ -357,7 +361,8 @@ public sealed class MachinePlayer
             throw new NotSupportedException("Effect and clip stacks diverged.");
         int beforeGenerate = modifierContext.DampingWrites.Count;
         var finalDrives = generateModifiers ? player.GenerateModifiers(characterPose) : null;
-        if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 || initiated != null ||
+        if (modifierContext.Twists.Count != 0 || modifierContext.GetUps.Count != 0 ||
+            modifierContext.Feet.Count != 0 || initiated != null ||
             after.Any(e => e.TargetState != null || e.Child?.TargetState != null) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
@@ -370,6 +375,7 @@ public sealed class MachinePlayer
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),
             DampingWrites = modifierContext.DampingWrites.ToArray(), DampingWritesBeforeGenerate = beforeGenerate,
             Twists = modifierContext.Twists.ToArray(),
+            Feet = modifierContext.Feet.ToArray(),
             Drives = modifierContext.Drives.ToArray(), FinalDrives = finalDrives,
             GetUps = modifierContext.GetUps.ToArray(),
             Contacts = modifierContext.Contacts.Updates.ToArray(),
