@@ -136,7 +136,7 @@ public sealed class MachinePlayer
         player = generator is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             generator is (hkbBlenderGenerator or hkbManualSelectorGenerator) and var group ?
-            new(Tree(group), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
+            new(Tree(group, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), capacity: machine.m_maxSimultaneousTransitions, nativeClocks: true)
                 { DefaultEvents = defaultEvents };
         player.ActivationChanged = Activation;
@@ -203,8 +203,8 @@ public sealed class MachinePlayer
         return Resolve(clip, resolve);
     }
 
-    private BlenderPlayer Tree(hkbGenerator group) =>
-        BlenderPlayer.FromGenerator(group, variables, c => Resolve(c, resolveLeaf), ragdoll);
+    private BlenderPlayer Tree(hkbGenerator group, Func<hkbStateMachine, int?, NestedMachine> create, int? entry) =>
+        BlenderPlayer.FromState(group, variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry);
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
     {
@@ -258,7 +258,9 @@ public sealed class MachinePlayer
                 previous?.Run(ModifierPass.Deactivate);
                 return;
             }
-            player.Transition(Tree(group), fade, edge.m_toStateId, Activate(state.m_generator));
+            int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
+                edge.m_toNestedStateId : null;
+            player.Transition(Tree(group, CreateNested, entry), fade, edge.m_toStateId, Activate(state.m_generator));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -309,8 +311,7 @@ public sealed class MachinePlayer
         if (previous == current) current?.Rebuild(player, player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
-        Runtime.Nested = current != null && ActiveGenerators.Unwrap(Runtime.Current.m_generator) is hkbStateMachine
-            ? current.Runtime : null;
+        Runtime.Nested = player.DestinationMachine?.Runtime;
     }
 
     /// <summary>Advance both event passes. By default run one current-pose modifier pass.

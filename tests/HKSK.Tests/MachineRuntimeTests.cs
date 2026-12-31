@@ -105,6 +105,51 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void InactiveBlenderArmConsumesForcedEntryOnlyOnceAndContributesItsOwnPose()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var words = Variables.Of(("mix", 1f));
+        var graph = Machine(new Edge { m_eventId = 12, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });
+        var inner = Machine();
+        inner.m_states[0].m_generator!.m_name = "rest";
+        inner.m_states[2].m_generator!.m_name = "reach";
+        graph.m_states[1].m_generator = new hkbBlenderGenerator
+        {
+            m_flags = 16, m_indexOfSyncMasterChild = -1,
+            m_variableBindingSet = new()
+            {
+                m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "blendParameter", m_variableIndex = 0, m_bitIndex = -1 }]
+            },
+            m_children = [
+                new() { m_generator = inner, m_weight = 0, m_worldFromModelWeight = 1 },
+                new() { m_generator = new hkbClipGenerator { m_name = "walk" }, m_weight = 1, m_worldFromModelWeight = 1 }
+            ]
+        };
+        var player = new MachinePlayer(graph, words, g =>
+        {
+            float z = g.m_name switch { "reach" => 8, "walk" => 4, _ => 0 };
+            var key = BoneTransform.Identity with { Translation = new(0, 0, z) };
+            return new(g.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1, Transforms = [key, key]
+            });
+        }, int.Parse);
+        Assert.Empty(player.Step(.1f, [12]).NestedLifetimes);
+        words.Set(0, .25f);
+        var first = player.Step(.1f, []);
+        Assert.Equal(2, Assert.Single(first.NestedLifetimes).EntryIndex);
+        Assert.Equal(7, first.Pose.Local[0].Translation.Z);
+        Assert.Equal(0, first.Pose.Clocks[0].Local);
+        words.Set(0, 1f);
+        Assert.Equal(["reach"], player.Step(.1f, []).Deactivated);
+        words.Set(0, .25f);
+        var second = player.Step(.1f, []);
+        Assert.Null(Assert.Single(second.NestedLifetimes).EntryIndex);
+        Assert.Equal(1, second.Pose.Local[0].Translation.Z);
+    }
+
+    [Fact]
     public void CueRebuildsGrandchildPoseBeforePublicationAndCutsRetireInsideOut()
     {
         var root = Machine(new Edge { m_eventId = 15, m_toStateId = 1 });

@@ -106,6 +106,8 @@ public sealed class MotionPlayer
         public readonly MotionClip? Leaf = clip;
         public readonly BlenderPlayer? Tree = tree;
         public readonly NestedMachine? Nested = nested;
+        public NestedMachine? Machine => Nested ?? Tree?.Machine;
+        public bool OwnsMachine => Nested != null || Tree?.HasMachineArm == true;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public IEnumerable<MotionClip> Clips => Nested?.Player.ActiveLeaves ?? Tree?.Clips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
@@ -153,7 +155,8 @@ public sealed class MotionPlayer
     internal ClipClock? DestinationClock => layers[^1].Clock;
     private GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.Clips);
-    internal NestedMachine? Nested => layers.Find(l => l.Nested != null)?.Nested;
+    internal NestedMachine? Nested => layers.Find(l => l.Machine != null)?.Machine;
+    internal NestedMachine? DestinationMachine => layers[^1].Machine;
     internal IEnumerable<(string Clip, float Local)> ActiveClocks
     {
         get
@@ -165,7 +168,7 @@ public sealed class MotionPlayer
                 }
                 else if (layers[i].Tree is { } tree)
                 {
-                    foreach (var c in tree.Current.Pose.Clocks) yield return (c.Clip, (float)c.Local);
+                    foreach (var c in tree.ActiveClocks) yield return c;
                 }
                 else yield return (layers[i].Clip.Name, layers[i].Clock!.Local);
         }
@@ -180,7 +183,7 @@ public sealed class MotionPlayer
     }
     internal bool SharesModifiers(StateModifiers group) =>
         layers.Any(l => l.Modifiers?.ExclusiveNodes.Overlaps(group.ExclusiveNodes) == true ||
-            l.Nested?.Player.SharesModifiers(group) == true);
+            l.Machine?.Player.SharesModifiers(group) == true);
 
     private void Suppression(Span<bool> suppressed)
     {
@@ -199,7 +202,7 @@ public sealed class MotionPlayer
     {
         foreach (var layer in layers)
         {
-            layer.Nested?.Player.CaptureSourcePoses(characterPose);
+            layer.Machine?.Player.CaptureSourcePoses(characterPose);
             layer.SourcePose = null;
             if (!layer.CapturePose) continue;
             layer.SavedPose = CharacterPose(characterPose);
@@ -217,7 +220,13 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
-            layer.Controls = layer.Nested?.Player.GenerateModifiers(characterPose) ?? default;
+            layer.Controls = layer.Machine?.Player.GenerateModifiers(characterPose) ?? default;
+            if (layer.Tree?.Machine != null)
+            {
+                if (layer.Controls != default)
+                    throw new NotSupportedException("Blending machine control tracks through a blender is not supported.");
+                layer.Tree.Recompose();
+            }
             if (layer.Modifiers is not { } modifiers) continue;
             if (!modifiers.NeedsWorld) layer.Controls = modifiers.Generate(childControls: layer.Controls);
             else
@@ -260,7 +269,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
             if (!suppressed[i])
             {
-                if (layers[i].Nested is { } child)
+                if (layers[i].Machine is { } child)
                 {
                     changed |= child.Player.DispatchModifiers(id, trace, out var descendant);
                     received = child.Dispatch(id) with { Child = descendant };
@@ -481,7 +490,7 @@ public sealed class MotionPlayer
 
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers)
     {
-        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || Nested != null ||
+        if (nested.Player.Rig != Rig || nested.Player.ActiveLeaves.Any(IsActive) || layers.Any(l => l.OwnsMachine) ||
             (nested.Player.DestinationModifiers is { } inner &&
                 (SharesModifiers(inner) || modifiers?.ExclusiveNodes.Overlaps(inner.ExclusiveNodes) == true)))
             throw new NotSupportedException("Expected one disjoint nested machine on the same rig.");
@@ -499,6 +508,8 @@ public sealed class MotionPlayer
     {
         if (tree.Rig != Rig || tree.Clips.Any(IsActive))
             throw new NotSupportedException("Expected disjoint generators on the same rig.");
+        if (tree.HasMachineArm && layers.Any(l => l.OwnsMachine))
+            throw new NotSupportedException("Expected one child machine per level.");
         if (fade != null && (fade.StartFraction != 0 ||
             !Enum.IsDefined(fade.Curve) || !Enum.IsDefined(fade.Events) || !Enum.IsDefined(fade.Reentry)))
             throw new NotSupportedException("Blender destinations require a supported effect with no start fraction.");
@@ -539,17 +550,22 @@ public sealed class MotionPlayer
         }
         RefreshDescendants();
         layers.Add(next);
-        var initial = next;
+        NotifyInitial(next);
+        // A single event can select edges at both levels. AF10B0
+        // synchronizes the surviving child first, then the parent once.
+        if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
+    }
+
+    private void NotifyInitial(Layer initial)
+    {
         while (initial.Nested is { } machine) initial = machine.Player.layers[^1];
         if (initial.Tree is { } tree)
         {
+            if (tree.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
             foreach (int i in tree.Current.Active) ActivationChanged?.Invoke(tree.ClipAt(i), true);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(initial.Clip, true);
-        // A single event can select edges at both levels. AF10B0
-        // synchronizes the surviving child first, then the parent once.
-        if (nativeClocks && Nested?.PendingRebuild != true) RefreshSync([]);
     }
 
     private void RefreshDescendants()
@@ -557,7 +573,7 @@ public sealed class MotionPlayer
         foreach (var layer in layers)
         {
             layer.Tree?.RefreshSync();
-            if (layer.Nested is not { PendingRebuild: false } child) continue;
+            if (layer.Machine is not { PendingRebuild: false } child) continue;
             child.Player.RefreshDescendants();
             child.Player.RefreshSync([]);
         }
@@ -665,7 +681,11 @@ public sealed class MotionPlayer
     private static GraphClock SourceClock(Layer source, IReadOnlyCollection<string>? markers) =>
         source.Fade == null ? source.Published(markers) : source.Sync?.Parent ?? GraphClock.Inactive;
 
-    internal void ChildRebuilt() => RefreshSync([]);
+    internal void ChildRebuilt()
+    {
+        foreach (var layer in layers) layer.Tree?.Recompose();
+        RefreshSync([]);
+    }
 
     // At ACE0D4 the machine and its child use the same record. Mapping
     // the phase back into that record can change its low bits. Preserve
@@ -787,6 +807,7 @@ public sealed class MotionPlayer
         int retire = RetiredPrefix(effects);
         foreach (var l in layers) l.Before = l.Time;
         List<Crossing> events = [];
+        (BlenderPlayer Owner, List<BlenderOperation> Order, List<Crossing> Events)? deferred = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
         if (suppressAll) suppressed.Fill(true);
         else Suppression(suppressed);
@@ -796,7 +817,6 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             var clock = layer.Clock!;
-            int firstEvent = events.Count;
             float step = clipSteps[i];
             if (machine && layers.Count == 1)
             {
@@ -807,15 +827,26 @@ public sealed class MotionPlayer
             if (layer.Modifiers != null)
                 step = layer.Modifiers.MapStep(step, layer.Published(null), layer.SeekClocks);
             layer.SeekClocks = null;
-            if (layer.Nested is { } child)
+            if (layer.Machine is { } child)
             {
                 child.Player.Seeked = Seeked;
                 var pose = child.Advance(step, frameTime ?? (float)dt, suppressed[i], retiringBranch || i < retire, updates, CueRaised);
                 events.AddRange(pose.Crossings);
-                layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
-                continue;
+                if (layer.Nested != null)
+                {
+                    layer.Modifiers?.Run(ModifierPass.Update, suppressed[i]);
+                    continue;
+                }
             }
-            if (layer.Tree is { } tree)
+            int firstEvent = events.Count;
+            if (layer.Tree is { HasMachineArm: true } owner)
+            {
+                // AF2690 sends change notifications before AF10B0 enters a
+                // newly contributing arm. The old arm still updates above.
+                var (order, cues) = owner.Update(step, events, updates, frameTime ?? (float)dt);
+                if (!retiringBranch && i >= retire) deferred = (owner, order, cues);
+            }
+            else if (layer.Tree is { } tree)
             {
                 var current = tree.Advance(step, frameTime ?? (float)dt, events, updates, retiringBranch || i < retire);
                 if (!retiringBranch && i >= retire)
@@ -844,6 +875,18 @@ public sealed class MotionPlayer
             while (end < layers.Count && layers[end].Link != null) end++;
             Advance(i, end, dt);
             i = end;
+        }
+        // AF2690 sends the state-change notification before B2A22F
+        // deactivates the retiring subtree (which can enqueue events too).
+        updateMachine?.Invoke();
+        if (deferred is { } work)
+        {
+            var old = work.Owner.Machine;
+            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events);
+            if (old == null && work.Owner.Machine is { } arm) NotifyInitial(arm.Player.layers[^1]);
+            foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
+            foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
+            foreach (int j in current.Deactivated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)
@@ -874,9 +917,6 @@ public sealed class MotionPlayer
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
-        // AF2690 sends the state-change notification before B2A22F
-        // deactivates the retiring subtree (which can enqueue events too).
-        updateMachine?.Invoke();
         // The entire child will leave during the parent rebuild. Keep
         // the previous active order, including any retiring child effects.
         if (retiringBranch) return Snapshot(events);
@@ -899,7 +939,7 @@ public sealed class MotionPlayer
     {
         Weights([]);
         var local = new BoneTransform[Rig.Count];
-        var nestedPose = Nested?.Player.Snapshot();
+        var nestedPose = layers.Find(l => l.Nested != null)?.Nested?.Player.Snapshot();
         List<ClockSample> clocks = [];
         for (int i = 0; i < layers.Count; i++)
         {

@@ -46,6 +46,25 @@ public sealed class BlenderPlayer
             bindings?.CopyClip(slot, ref Rate, ref Start, Clip.Animation.Duration, order);
     }
 
+    // The descriptor is persistent; AF10B0 creates a live machine only
+    // when the slot contributes. AF7339 can precede that by several frames.
+    private sealed class MachineArm(int index, hkbStateMachine saved,
+        Func<hkbStateMachine, int?, NestedMachine> create, int? entry) : Node(index, saved.m_name)
+    {
+        public NestedMachine? Live { get; private set; }
+        public void Enter()
+        {
+            Live = create(saved, entry);
+            entry = null;
+        }
+        public void Leave()
+        {
+            Live!.Deactivate();
+            Live = null;
+        }
+        public override void Copy(List<BlenderOperation> order) { }
+    }
+
     private sealed class Branch(int index, string name, int flags, int master, float minimum, float maximum,
         BlenderInputs inputs, BlenderBindings? bindings) : Node(index, name)
     {
@@ -130,6 +149,7 @@ public sealed class BlenderPlayer
     }
 
     private readonly Branch root;
+    private readonly MachineArm? arm;
     private readonly Leaf[] leaves;
     private readonly Skeleton rig;
     private readonly BoneTransform[] reference;
@@ -141,11 +161,16 @@ public sealed class BlenderPlayer
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
     public PoseMatcher? Matcher => root.Matcher;
-    public IEnumerable<MatchState> Matches => active.OfType<Branch>().Select(b => b.State).OfType<MatchState>();
+    public IEnumerable<MatchState> Matches => (Machine?.Player.Matches ?? [])
+        .Concat(active.OfType<Branch>().Select(b => b.State).OfType<MatchState>());
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
-    internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
+    internal bool HasMachineArm => arm != null;
+    internal NestedMachine? Machine => arm?.Live;
+    internal IEnumerable<MotionClip> Clips => (Machine?.Player.ActiveLeaves ?? []).Concat(leaves.Select(c => c.Clip));
+    internal IEnumerable<(string Clip, float Local)> ActiveClocks =>
+        (Machine?.Player.ActiveClocks ?? []).Concat(active.OfType<Leaf>().Select(c => (c.Name, c.Clock.Local)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal BoneTransform LastDelta { get; private set; }
 
@@ -200,7 +225,12 @@ public sealed class BlenderPlayer
     }
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
-        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null)
+        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null) =>
+        FromState(root, variables, resolve, ragdoll, null, null);
+
+    internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
+        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
+        Func<hkbStateMachine, int?, NestedMachine>? create, int? entry)
     {
         if (root is not (hkbManualSelectorGenerator or hkbBlenderGenerator))
             throw new NotSupportedException($"Expected a blender or manual selector: {root.m_name}.");
@@ -248,7 +278,9 @@ public sealed class BlenderPlayer
                     b.m_children.Select(c => c.m_worldFromModelWeight).ToArray()), bindings);
             branch.Children = b.m_children.Select((c, i) =>
             {
-                var child = Visit(c.m_generator, bindings, i);
+                Node child = create != null && ReferenceEquals(b, root) && i == 0 &&
+                    b.m_flags == 16 && b.m_indexOfSyncMasterChild == -1 && c.m_generator is hkbStateMachine machine
+                    ? new MachineArm(--group, machine, create, entry) : Visit(c.m_generator, bindings, i);
                 child.Mask = c.m_boneWeights?.m_boneWeights.ToArray();
                 return child;
             }).ToArray();
@@ -260,12 +292,13 @@ public sealed class BlenderPlayer
     private BlenderPlayer(Branch root)
     {
         this.root = root;
+        arm = root.Children.FirstOrDefault() as MachineArm;
         List<int> indices = [];
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false)
         {
             b.Validate(needsSync);
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
-            var list = b.Children.Distinct().SelectMany(c => c is Branch group ?
+            var list = b.Children.Distinct().Where(c => c is not MachineArm).SelectMany(c => c is Branch group ?
                 Validate(group, needsSync || b.Synchronized) : [(Leaf)c]).ToArray();
             if (b.Synchronized)
                 for (int i = 0; i < list.Length; i++)
@@ -353,6 +386,8 @@ public sealed class BlenderPlayer
                 float world = b.Matcher == null ? b.Inputs.WorldWeights[i] : 1;
                 if (weight == 0 && !b.KeepActive) continue;
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
+                else if (b.Children[i] is MachineArm machine)
+                    playing.AddRange(machine.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
                 else
                 {
                     var c = (Leaf)b.Children[i];
@@ -417,6 +452,7 @@ public sealed class BlenderPlayer
                 group.UpdateMatch(entering: true);
                 group.Resolve();
             }
+            else if (node is MachineArm machine) machine.Enter();
             else
             {
                 var leaf = (Leaf)node;
@@ -427,9 +463,8 @@ public sealed class BlenderPlayer
         }
         if (node is Leaf c)
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start);
-        else
+        else if (node is Branch b)
         {
-            var b = (Branch)node;
             foreach (int i in b.Slots) Rebuild(b.Children[i], next, order);
             if (b.Matcher is { } matcher)
             {
@@ -472,6 +507,15 @@ public sealed class BlenderPlayer
             clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             return (c.Clip.Generate(c.Clock.Local, BoneTransform.Identity, c.Clock.Extracted), c.Delta);
         }
+        if (node is MachineArm machine)
+        {
+            var player = machine.Live!.Player;
+            if (player.Rig != rig || player.ActiveLeaves.Intersect(leaves.Select(l => l.Clip)).Any())
+                throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
+            var frame = player.Snapshot();
+            clocks.AddRange(frame.Clocks.Select(sample => sample with { Weight = weight * sample.Weight }));
+            return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local), player.LastDelta);
+        }
         var b = (Branch)node;
         // 59551 forwards the selected output without another blend/normalization.
         if (b.Selector != null) return Generate(b.Children[b.Slots[0]], weight, weights, clocks);
@@ -508,6 +552,7 @@ public sealed class BlenderPlayer
 
     internal void Deactivate()
     {
+        if (Machine != null) arm!.Leave();
         List<BlenderOperation> order = [];
         foreach (var node in active) node.Copy(order);
     }
@@ -517,12 +562,20 @@ public sealed class BlenderPlayer
     internal BlenderFrame Advance(float dt, float frameTime, List<Crossing>? graphEvents,
         List<ClipUpdate>? updates, bool retiring)
     {
+        var (order, events) = Update(dt, graphEvents, updates, frameTime);
+        return retiring ? Current : Finish(frameTime, order, events);
+    }
+
+    internal (List<BlenderOperation> Order, List<Crossing> Events) Update(float dt, List<Crossing>? graphEvents,
+        List<ClipUpdate>? updates, float frameTime)
+    {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
         MapSteps(dt);
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
+            if (node is MachineArm) continue; // Advanced first by its owning MotionPlayer.
             node.Copy(order);
             if (node is Branch b)
             {
@@ -542,8 +595,11 @@ public sealed class BlenderPlayer
             c.Speed = (after - before) / frameTime;
         }
         graphEvents?.AddRange(events);
-        // AF2690 removes this whole branch before the next membership rebuild.
-        if (retiring) return Current;
+        return (order, events);
+    }
+
+    internal BlenderFrame Finish(float frameTime, List<BlenderOperation> order, List<Crossing> events)
+    {
         List<Node> next = [];
         Rebuild(root, next, order);
         foreach (var node in active) node.Active = false;
@@ -551,11 +607,23 @@ public sealed class BlenderPlayer
         foreach (var node in active)
             if (!node.Active)
             {
+                if (node is MachineArm machine) machine.Leave();
                 node.Copy(order); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
         active = next;
         return Current = Publish(frameTime, order, events);
+    }
+
+    // A child event or modifier pass changes the private pose, not the
+    // measured trajectory, elapsed clocks or blender membership.
+    internal void Recompose()
+    {
+        if (Machine == null) return;
+        List<ClockSample> clocks = [];
+        var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks);
+        var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings);
+        Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
     }
 
     private BlenderFrame Publish(float frameTime, List<BlenderOperation> order, List<Crossing> events)

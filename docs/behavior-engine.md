@@ -376,6 +376,11 @@ rebuild per event. Entry runs outside in. On a cut the removed machines
 exit inside out during deactivation; on a fade the current descendants
 exit outside in before the destination's entry. A fading descendant
 can enter another state and owe a new exit at retirement.
+In an independent parametric blender, a machine in the first slot can
+have a pending entry index without an active record. `AF7339` stores the
+index when the parent selects the state. `AF8D6A` consumes it on the
+first activation of the arm, even if the blender has already run for
+several updates. `NestedLifetime.EntryIndex` reports this consumption.
 Several `hkbModifierGenerator` nodes can wrap the child machine and each
 of its state clips. Their output remains live until the branch retires.
 A timer on a clip inside that child runs

@@ -541,7 +541,7 @@ internal static class NativeComparison
                     }).ToArray()
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
-                    trees ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                    trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
                 if (hierarchy.TryGetProperty("grand", out var grand))
                 {
                     child.m_states[0].m_generator = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
@@ -556,7 +556,12 @@ internal static class NativeComparison
                 if (hierarchy.TryGetProperty("timers", out var timers) && timers.ValueKind == JsonValueKind.Object)
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
-                if (sharedDrives)
+                if (hierarchy.TryGetProperty("arm", out _))
+                {
+                    ((hkbBlenderGenerator)states[1]).m_children[0].m_generator = child;
+                    graph.m_states[2].m_generator = nodes[3];
+                }
+                else if (sharedDrives)
                 {
                     graph.m_states[0].m_generator = nodes[0];
                     ((hkbModifierGenerator)states[0]).m_generator = child;
@@ -688,7 +693,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(observed[0].GetArrayLength() > 1 ? "58510 three levels" :
+                    check(hierarchy.TryGetProperty("arm", out _) ? "58510 machine arm" :
+                        observed[0].GetArrayLength() > 1 ? "58510 three levels" :
                         trees ? "58510 nested trees" : "58510 nested graph", clocks.Length, row[2].GetArrayLength(), 0);
                     for (int j = 0; j < result.Seeks.Length; j++)
                         check("59259 nested seek", result.Seeks[j].SyncSeconds, seekRow[j][1].GetSingle(), 0);
@@ -2391,7 +2397,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 280 : 270) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 281 : 271) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -49,8 +49,9 @@ class Probe:
         self.native = native
         self.modifier = modifier
         self.nodes = [SM, CHILD, GRAND] if deep else [SM, CHILD]
+        self.pending = {}
         self.hooks = [native.u.hook_add(UC_HOOK_CODE, self.observe, begin=native.base+a, end=native.base+a)
-                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339)]
+                      for a in (0xaf2340, 0xaf2940, 0xaf2690, 0xaf2950, 0xaf7339, 0xaf8d6a)]
 
     def begin(self, *inputs):
         self.events, self.steps, self.lifecycle, self.indices = [], [], [], []
@@ -61,11 +62,16 @@ class Probe:
         rva = address - self.native.base
         if rva == 0xaf7339:
             level = self.nodes.index(u.reg_read(x.UC_X86_REG_RSI))
-            self.indices.append([level, u.reg_read(x.UC_X86_REG_EAX)])
+            self.pending[level] = u.reg_read(x.UC_X86_REG_EAX)
             return
         node = u.reg_read(x.UC_X86_REG_RCX)
         level = self.nodes.index(node)
-        if rva == 0xaf2940:
+        if rva == 0xaf8d6a:
+            # A zero-weight blender arm can consume the index much later.
+            index, = struct.unpack("<i", u.mem_read(node+0xfc, 4))
+            assert index == self.pending.pop(level)
+            self.indices.append([level, index])
+        elif rva == 0xaf2940:
             event, = struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 4))
             self.events.append([level, event])
         elif rva == 0xaf2690:
@@ -144,6 +150,14 @@ def install(native, graph, states, spec):
         if g["target"] >= 0:
             put(CHILD + 0x4dc, "i2xH", g["target"], 0x2000)
     modifier, child, destination = None, CHILD, states[3]
+    if "arm" in spec:
+        # State 1 owns a blender. Replace the first descriptor's clip with
+        # the machine and give that original clip to its first state.
+        child = states[1]
+        descriptor, = struct.unpack("<Q", native.u.mem_read(child+256, 8))
+        clip, = struct.unpack("<Q", native.u.mem_read(descriptor+0x30, 8))
+        put(CHILD+0x258, "Q", clip)
+        put(descriptor+0x30, "Q", CHILD)
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
         modifier = DriveProbe(native, graph, [CHILD, *states[1:]], spec["wrapper"], extra=states[:1])
@@ -199,6 +213,7 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
 
 
 def vectors(native):
+    yield from machine_arms(native)
     yield from three_levels(native)
     # Non-contiguous child IDs deliberately differ from their array indices.
     for target, guard, dt, (seconds, mode, fade) in itertools.product(
@@ -282,6 +297,27 @@ def trees(native):
             layouts, range(3), (22, 32), (1/30, .1),
             ([[1, 2], [], [4]], [[1], [2, 4]], [[1], [4], [2]], [[1], [], [], [2], [], [], [], [4]])):
         yield replay(selectors, 17, markers, .25, 1, 2, target, dt, [[], []]+sequence+[[]]*10)
+
+
+def machine_arms(native):
+    for initial, seconds, mode, target, parametric, inner_sync in itertools.product(
+            (0, .35, 1), (0, .25), (1, 2, 3), (-1, 32), (False, True), (False, True)):
+        if not seconds and (inner_sync or mode != 1):
+            continue
+        groups = [[1, -2], [4, 5]] if parametric else [[1, 4]]
+        tree = dict(groups=groups, states=[0, -1, 2, 3], blendFlags=16, initial=[initial, .25][:len(groups)])
+        starts = [0, .125, .2, .25, .3, 0][:4+len(groups)]
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))][:len(starts)]
+        for early in (False, True):
+            spec = dict(target=target, guard=-1 if early else 32, event=4, seconds=seconds,
+                        childFade=bool(seconds), wrapper=None, timers=None, arm=True)
+            control = [initial, initial, initial, .6, .35, 0, .75, 1, 1, .2, 0, .5, .3, .7, .4, .25, .5, .5, 1]
+            events = {1: [1], 2: [2], 4: [4]} if early else {1: [1], 4: [2], 8: [2], 10: [2], 14: [4]}
+            frames = [(events.get(i, []), .1, [p, [0, .25, 1, .75][i % 4]][:len(groups)])
+                      for i, p in enumerate(control)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, starts, seconds=seconds, mode=mode,
+                              flags=[0, 0, 0, 2*inner_sync], sync=shapes, nested=spec, tree=tree)
 
 
 def three_levels(native):

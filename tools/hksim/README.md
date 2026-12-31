@@ -101,7 +101,15 @@ distinct active generators, immediate state changes and
 zero destination start fraction. Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires cyclic clips, positive rates and compatible
-marker order. Machines inside blenders are outside this path.
+marker order.
+
+The first arm of an independent parametric blender (flags 16, no master)
+can be a machine when replaying a state. The remaining arms must be
+ordinary supported clips or trees. The machine may run its own synchronized
+effects. An inactive arm consumes a forced entry only when its weight first
+becomes positive. At zero weight its previous membership still updates
+before retirement. The next activation starts normally. Passing ragdoll
+or foot control tracks out of this arm is unsupported.
 
 * `machine.nested` reports the child's current and previous IDs, time and
   effects. Follow `child` for deeper levels. A child can remain live after its parent changes state.
@@ -538,6 +546,19 @@ scene responses in `B0B670` reproduced all 144 private world tracks,
 and bound limits of zero. The next used 45° front and 65° rear. The
 test still substitutes the standing machine and bypasses motion selection.
 
+With the machine arm enabled, a separate historical replay opens the
+**unmodified** 81aw project at `PineCatRootBehavior` / `PineCatRoot_MG`.
+It reaches `PineCatCourse` → `PineCatMotion` → `DockStanding` →
+`PineCatStanding` → `PineCatIdles` without substituting a standing clip.
+At 30 Hz, supply `DeathAnimation` at step 4, a bone-3/external penetration
+at step 15 and `GetUpBegin` at step 24, with the same six external
+ragdoll samples and the synthetic plane. All six enter `FullyRagdoll`
+on row 16, `GetUpFromRagdoll` on 40, and `AliveState` on 101. `Idle_1`
+has full weight and `bAnimationDriven` clears on 107. The first generation
+on return already sees ankle limits of 45° and 65° from the earlier
+standing phase. This is a managed integration test of one path through
+the saved root, not a native comparison of the entire project.
+
 The `agent` trace is independent of the displayed blend. AE 65237 checks
 the **exact** blender class at `C438EE`. A matcher instead takes `C43E20`
 and forwards the incoming visitor weights to **each active leaf**, ignoring
@@ -684,6 +705,7 @@ also require Python `lz4`. No game code is shipped.
 | 65200 `C41864` → 58510 `ADAE70`, 58344 `ACD4B0` → 58377 `ACFC70`, 58329 `ACBC60` | Two FIFO passes around a real graph update. 26,614 steps across 1,081 sequences: both dispatch passes, pending queue, state/time, active effects, ages, clip order and clocks exact. |
 | 58366 `ACE720`, 58381 `AD03A0`, 59400 `AF8B90`, 59372 `AF4A30`, 59405 `AF8D30`, 59380 `AF56F0` | [Two-machine schedules](native_nested.py) including [nested drives](native_shared_drives.py): 1,333 sequences, 24,901 exact steps, 64,516 ordered deliveries, 16,291 child updates, 1,459 activations and 1,423 deactivations. 39,921 playing entries, peak weight error 2.39e−7. |
 | `AF7339`, `AF9570`, `ACE0D4`, `AD0EA0` | 338 three-machine schedules: 6,074 exact steps, 19,479 ordered deliveries, 9,602 child updates, 11,473 clip deltas, 5,399 effect deltas and 870 seeks. Includes simultaneous transitions at all levels, suppressed branches, forced grandchild entry and 10,489 playing entries. |
+| `AF7339` → `AF8D6A`, `AF10B0`, `B2A21E` | 168 machine-arm schedules: 3,192 exact steps, 7,848 ordered deliveries, 1,440 child updates, 6,004 clip deltas, 1,392 effect deltas and 88 seeks. Includes delayed consumption of a forced entry, reactivation, a sibling ladder and 5,464 playing entries. |
 | Nested blenders and selectors | 352 of the schedules use two live trees inside the child. 5,680 exact steps, 11,631 clip deltas and 2,068 seeks. Parameters change on entry, interruption and retirement. |
 | Nested modifiers in the same fixture | 408 parent-wrapper schedules (8,412 steps) and 144 child-list/chain schedules (3,024 steps). Combined: 7,832 timer updates, 9,249 BOOL writes and 3,935 gate deliveries. |
 | 65198 nested outputs | 36 additional drive schedules within that total. 981 wrapper outputs, 20,115 exact final fields. Parent writes preserve the other tracks' partial on-fractions from the child effect. |
