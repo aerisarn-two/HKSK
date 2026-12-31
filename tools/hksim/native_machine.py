@@ -14,6 +14,36 @@ QUEUE, NOTIFY = 0x136000, 0x137000
 CLONES = [0x13d010 + i*0x110 for i in range(7)]
 
 
+class IndexedPoseJob:
+    """Run C41730 with clip indices as the only synthetic pose inputs."""
+    def __init__(self, native, graph, tracks):
+        from native_damping import JOB
+        self.native, self.job, self.output = native, JOB, JOB+256
+        native.u.mem_map(JOB, 4096)
+        tracks.output(self.output, [IDENTITY]*3)
+        tracks.put(JOB+16, "Q", JOB+128)
+        tracks.put(JOB+192, "QQQ", graph, CONTEXT, self.output)
+        at = native.base+0xae87d0
+        self.hook = native.u.hook_add(UC_HOOK_CODE, self.leaf, begin=at, end=at)
+
+    def leaf(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        index, rest = divmod(node-0x13c010, 0x210)
+        assert not rest and 0 <= index < 6
+        output, = struct.unpack("<Q", u.mem_read(u.reg_read(x.UC_X86_REG_R9), 8))
+        pose = IDENTITY*3
+        pose[24] = index
+        self.native.movement.put(output+64, "36fQ", *pose, 3)
+        u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+
+    def generate(self):
+        self.native.call(0xc41730, rdx=self.job, limit=200000)
+
+    def close(self):
+        self.native.u.hook_del(self.hook)
+        self.native.u.mem_unmap(self.job, 4096)
+
+
 def allocator(native):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
@@ -357,6 +387,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if modifiers and "arms" in modifiers:
         for ptr, wrapper in zip(slots, wrappers, strict=True):
             put(ptr, "Q", wrapper)
+    if modifiers and modifiers.get("generateLatch"):
+        from native_modifiers import LatchJob
+        probe = LatchJob(probe, graph, tracks)
     if tree and tree.get("repeatWrapper"):
         states[3] = states[1]
     for i, node in enumerate(states):

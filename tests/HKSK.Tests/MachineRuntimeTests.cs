@@ -148,7 +148,7 @@ public sealed class MachineRuntimeTests
             { m_eventId = 8, m_toStateId = 0, m_transition = new hkbBlendingTransitionEffect { m_duration = .125f } }] };
         var casting = new BSIsActiveModifier
         {
-            m_enable = true, m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+            m_enable = true, m_userData = 2, m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
                 m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 0 }] }
         };
         for (int i = 1; i <= 2; i++)
@@ -1869,9 +1869,13 @@ public sealed class MachineRuntimeTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OutgoingLatchClearsTheWordOnlyWhenItsLastParentLeaves(bool shared)
+    [InlineData(false, true, 2)]
+    [InlineData(true, true, 2)]
+    [InlineData(false, true, 0)]
+    [InlineData(true, true, 0)]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 0)]
+    public void LatchGenerationCanRestoreTheWordAfterAnotherLatchRetires(bool shared, bool cloned, int flags)
     {
         var graph = Machine(new Edge { m_eventId = 1, m_toStateId = 1,
             m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
@@ -1885,7 +1889,7 @@ public sealed class MachineRuntimeTests
                 m_generator = new hkbClipGenerator { m_name = state.m_stateId.ToString() },
                 m_modifier = new BSIsActiveModifier
                 {
-                    m_enable = true, m_name = $"flag{state.m_stateId}",
+                    m_enable = true, m_userData = (ulong)flags, m_name = $"flag{state.m_stateId}",
                     m_variableBindingSet = new()
                     {
                         m_indexOfBindingToEnable = -1,
@@ -1901,20 +1905,24 @@ public sealed class MachineRuntimeTests
         {
             Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
             Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-        }), int.Parse);
+        }), int.Parse, cloneModifiers: cloned);
         Assert.True(words.Bool(0));
         var first = player.Step(.125f, [1]);
         var last = player.Step(.125f, []);
+        bool repeats = cloned && flags == 0;
+        Assert.Equal(flags == 2 ? 0 : shared && !cloned ? 1 : 2,
+            first.Writes.Count(w => w.Pass == ModifierPass.Generate));
+        Assert.Equal(repeats ? 1 : 0, last.Writes.Count(w => w.Pass == ModifierPass.Generate));
         if (shared)
         {
-            Assert.Equal(ModifierPass.Update, Assert.Single(first.Writes).Pass);
-            Assert.Equal(ModifierPass.Update, Assert.Single(last.Writes).Pass);
+            Assert.Single(first.Writes, w => w.Pass == ModifierPass.Update);
+            Assert.Single(last.Writes, w => w.Pass == ModifierPass.Update);
             Assert.True(words.Bool(0));
             return;
         }
-        Assert.Equal(["flag1", "flag0", "flag0"], last.Writes.Select(w => w.Modifier));
-        Assert.Equal([true, true, false], last.Writes.Select(w => w.Value));
-        Assert.False(words.Bool(0));
+        Assert.Equal(["flag1", "flag0", "flag0"], last.Writes.Take(3).Select(w => w.Modifier));
+        Assert.Equal([true, true, false], last.Writes.Take(3).Select(w => w.Value));
+        Assert.Equal(repeats, words.Bool(0));
         player.Step(.125f, []);
         Assert.True(words.Bool(0));
     }

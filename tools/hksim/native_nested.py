@@ -3,7 +3,7 @@ import itertools
 import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as x
-from native_machine import SM, graph_steps
+from native_machine import SM, IndexedPoseJob, graph_steps
 
 
 CHILD = 0x134010
@@ -197,10 +197,10 @@ class MachineWords:
 
 class ParallelJob(MachineWords):
     """Keep the original mask, machine, effect and wrapper jobs; supply only leaf poses."""
-    def __init__(self, native, graph, spec, blend, config, tracks):
-        from native_damping import JOB
-        from native_tracks import CONTEXT, IDENTITY
+    def __init__(self, native, graph, spec, blend, config, tracks, clones=None):
         super().__init__(native, graph, spec, True)
+        self.clones = clones
+        self.latch = "latch" in config
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         put = native.movement.put
@@ -213,41 +213,28 @@ class ParallelJob(MachineWords):
             put(blend+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
             put(table+80, "iiiibBBBB", 0x59, 0, 0, 6, -1, 0, 3, 4, 0)
-        native.u.mem_map(JOB, 4096)
-        self.output = JOB+256
-        tracks.output(self.output, [IDENTITY]*3)
-        put(JOB+16, "Q", JOB+128)
-        put(JOB+192, "QQQ", graph, CONTEXT, self.output)
+        self.pose = IndexedPoseJob(native, graph, tracks)
         for i, weight in enumerate([] if "switch" in config else config["masks"]):
-            mask = JOB+512+128*i
+            mask = self.pose.job+512+128*i
             put(blend+384+128*i+56, "Q", mask)
             put(mask+48, "QIIf", mask+64, 1, 1, weight)
-        at = native.base+0xae87d0
-        self.pose = native.u.hook_add(UC_HOOK_CODE, self.leaf, begin=at, end=at)
         self.turns = []
         at = native.base+0xb29250
         self.turn_hook = native.u.hook_add(UC_HOOK_CODE, self.turn, begin=at, end=at)
+
+    def begin(self, *inputs):
+        if self.clones:
+            self.clones.begin()
+        super().begin()
 
     def turn(self, u, address, size, data):
         node = u.reg_read(x.UC_X86_REG_RCX)
         self.turns.append(struct.unpack("<f", u.mem_read(node+112, 4))[0])
 
-    def leaf(self, u, address, size, data):
-        from native_machine import STUB
-        from native_tracks import IDENTITY
-        node = u.reg_read(x.UC_X86_REG_RCX)
-        index, rest = divmod(node-0x13c010, 0x210)
-        assert not rest and 0 <= index < 6
-        output, = struct.unpack("<Q", u.mem_read(u.reg_read(x.UC_X86_REG_R9), 8))
-        pose = IDENTITY*3
-        pose[24] = index
-        self.native.movement.put(output+64, "36fQ", *pose, 3)
-        u.reg_write(x.UC_X86_REG_RIP, STUB+8)
-
     def snapshot(self):
-        from native_damping import JOB
         self.turns.clear()
-        self.native.call(0xc41730, rdx=JOB, limit=200000)
+        before = len(self.writes)
+        self.pose.generate()
         if self.turns:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
@@ -261,15 +248,19 @@ class ParallelJob(MachineWords):
             parent, = struct.unpack("<i", read(upper+0x78, 4))
             assert 0 <= parent < count
             assert ptr(records[parent]+0x58) == (self.blend if self.master == 0 else 0x13b800)
-        value, = struct.unpack("<f", self.native.u.mem_read(self.output+176, 4))
-        rotation = struct.unpack("<4f", self.native.u.mem_read(self.output+96, 16))
-        return [*super().snapshot(), value, rotation, self.turns.copy()]
+        value, = struct.unpack("<f", self.native.u.mem_read(self.pose.output+176, 4))
+        rotation = struct.unpack("<4f", self.native.u.mem_read(self.pose.output+96, 16))
+        result = [*super().snapshot(), value, rotation, self.turns.copy()]
+        if self.latch:
+            assert all(slot == 4 for slot, _ in self.writes[before:])
+            result.append(len(self.writes)-before)
+        return result
 
     def close(self):
-        from native_damping import JOB
-        self.native.u.hook_del(self.pose)
+        self.pose.close()
         self.native.u.hook_del(self.turn_hook)
-        self.native.u.mem_unmap(JOB, 4096)
+        if self.clones:
+            self.clones.close()
         super().close()
 
 
@@ -325,6 +316,7 @@ def install(native, graph, states, spec, tracks):
         if g["target"] >= 0:
             put(CHILD + 0x4dc, "i2xH", g["target"], 0x2000)
     modifier, child, destination = None, CHILD, states[3]
+    clones = None
     sibling = spec.get("sibling")
     parallel = "parallel" in spec
     mixed = spec.get("parallel", {}).get("mixed", False)
@@ -384,6 +376,19 @@ def install(native, graph, states, spec, tracks):
                 put(descriptor+64, "ff", 1, config.get("world", 0))
                 if not mixed:
                     put(descriptor+128+48, "Q", GRAND)
+                elif "latch" in config:
+                    from native_modifiers import arm_latches, Probe as Outputs
+                    # The absent sibling leaves BOOL word 4 free. Capture
+                    # its writes alongside the parent and child machine words.
+                    wrapped = [CHILD]
+                    arm_latches(native, graph, wrapped, 4)
+                    latch = wrapped[0]+128
+                    put(latch+81, "B", config["latch"])
+                    put(latch+48, "Q", config["userData"])
+                    put(descriptor+48, "Q", wrapped[0])
+                    if config["clone"]:
+                        clones = Outputs(native, None, [], [])
+                        clones.clone_nodes(graph, {SM, CHILD, *states, clip, *wrapped}, {latch: "ready"}, 2)
             if config.get("common"):
                 machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
                 for parent in (CHILD, GRAND):
@@ -511,7 +516,7 @@ def install(native, graph, states, spec, tracks):
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third)
     if parallel:
-        modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks)
+        modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     elif "payloads" in spec:
@@ -1204,7 +1209,7 @@ def selected_machines(native, mixed=False, overlay=False):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False):
+def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1227,6 +1232,8 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             spec["parallel"]["mixed"] = True
             if not switch:
                 spec["parallel"]["world"] = int(not simultaneous)
+                if latch:
+                    spec["parallel"]["latch"] = simultaneous
             events = {1: [1], 5: [2], 15: [4]}
             if simultaneous:
                 events[13] = [2]
@@ -1245,6 +1252,12 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
                 events[10] = [16]
         frames = [(events.get(i, []), dt, []) for i in range(25)]
         # At 30 Hz the second event precedes retirement of the first fade.
+        if latch:
+            for clone, flags in itertools.product((False, True), (0, 2)):
+                variant = dict(spec, parallel=dict(spec["parallel"], clone=clone, userData=flags))
+                yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                                  seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
+            continue
         for reentry in range(4) if default_turn and simultaneous and fade and dt < .05 else (0,):
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,

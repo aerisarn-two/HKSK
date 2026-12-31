@@ -3,7 +3,7 @@ import itertools
 import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as x
-from native_machine import SM, graph_steps
+from native_machine import SM, IndexedPoseJob, graph_steps
 
 
 def member_roles(native, pe):
@@ -405,12 +405,31 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     return wrappers, probe
 
 
-def latch_vectors(native):
+class LatchJob:
+    """Generate after both FIFO passes, recording even repeated BOOL stores."""
+    def __init__(self, probe, graph, tracks):
+        self.probe = probe
+        self.begin = probe.begin
+        self.pose = IndexedPoseJob(probe.native, graph, tracks)
+
+    def snapshot(self):
+        before = len(self.probe.writes)
+        self.pose.generate()
+        return [*self.probe.snapshot(), len(self.probe.writes)-before]
+
+    def close(self):
+        self.pose.close()
+        self.probe.close()
+
+
+def latch_vectors(native, generate=False):
     """Multiple wrappers refer to the same fixed BSIsActiveModifier."""
     for owners, clone, slot, fade, schedule in itertools.product(
             ([0, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 1], [1, 0, 0, 1]),
             (False, True), (0, 4), (None, 0, 2), ((1, 6, 8), (2, 3, 4), (1, 7, 13))):
         spec = dict(latch=True, latchOwners=owners, clone=clone, reverse=False, slot=slot, alarm=1, event=60)
+        if generate:
+            spec["generateLatch"] = True
         shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
         frames = [([1] if i in schedule else [], .0625, i % 2) for i in range(20)]
         yield graph_steps(native, [(0, 5), (.35, 25)], frames, [0, .2, .125, .25],

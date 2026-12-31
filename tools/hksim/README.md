@@ -381,6 +381,16 @@ while its first arm changes from idle to forward (row 4), right (32),
 backward (56), idle (81), mirrored turn (101) and idle (121).
 The outgoing locomotion generator still responds to direction on row 82.
 
+The machine arm may have a direct fixed-enabled `BSIsActiveModifier`
+wrapper. On the same project, [spider-stagger.json](cases/spider-stagger.json)
+starts `Root` with `RootBehavior` already active. Its **local** wildcard
+selects `StaggerBehavior` state 0, not the dormant global destination 1.
+Magnitudes 0, .5 and 1 select Small, Med and Back on rows 4, 54 and 131.
+The clips emit `ReturnToDefault` on rows 23, 101 and 167. Each return
+enters `DefaultBehavior` state 1 (`MeleeCombatBlend`) and sets
+`IsAttackReady` and `bMLh_Ready`; the first two wrappers retire on rows
+59 and 136. These are graph outputs, not game-side attack decisions.
+
 A state can also use a bone switch with two machine arms. Both receive
 independent time steps even if the mask selects no bones. The override
 is the nested target, while the default supplies world and movement
@@ -528,6 +538,19 @@ event payloads, bit fields and property bindings other than BOOL `enable` and RE
 false update per row, with no release at the handoff. It returns to true
 on row 31 when the last owner retires. The native modifier fixture checks
 3,840 ordered BOOL writes over 144 schedules and 2,880 steps.
+
+For a fixed-enabled latch directly under a wrapper, a current-pose
+generation job can write the same output again **after** retirement
+of another writer. `B03E71` calls `AEEF80` per surviving wrapper.
+`AEEFE3` tests bit 1 on the original node, even when `ACE3B0` returned
+a clone. With the bit set, as on the spider, generation skips the latch.
+With it clear, `AE6FF0` sets the bit on the runtime object and `AEF0C8`
+publishes the outputs. In-place this happens once; a clone already has
+bit 1 from `BB86A3`, but the original stays clear, so each wrapper
+publishes on every generation. The 144 schedules with `C41730` produced
+5,842 writes, 2,002 of them during generation. The mixed blender fixture
+checks both saved bits and both execution modes: 448 schedules, 11,200
+steps and 12,224 latch writes, including 2,320 during generation.
 
 Inside machine-owned trees, individual clip or group arms can carry
 chains of update and event modifiers. Each modifier follows its own

@@ -33,6 +33,12 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
     private readonly Dictionary<BSIsActiveModifier, int> latchParents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<BSIsActiveModifier> updatedLatches = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<BSIsActiveModifier> modifiedInPlace = new(ReferenceEqualityComparer.Instance);
+
+    // AEEFE3 tests the original node even when ACE3B0 returned a clone.
+    // AE6FF0 sets bit 1 only on the object passed to modify().
+    public bool GenerateLatch(BSIsActiveModifier node) =>
+        (node.m_userData & 2) == 0 && (cloneModifiers || modifiedInPlace.Add(node));
 
     public void BeginUpdate() => updatedLatches.Clear();
 

@@ -718,6 +718,13 @@ internal sealed class StateModifiers
                 else if (context != null && node is BSIsActiveModifier latch && ReferenceEquals(node, wrapper.m_modifier))
                 {
                     ExclusiveNodes.Remove(latch);
+                    // B03E71 executes once per surviving wrapper, not per
+                    // active modifier record. AEF0C8 copies its outputs again.
+                    if (actions != null && (latch.m_userData & 2) == 0)
+                        scope.Generators.Add(() =>
+                        {
+                            if (context.GenerateLatch(latch)) actions(ModifierPass.Generate, 0, false, true);
+                        });
                     leaves.Add((pass, dt, suppressed) =>
                     {
                         if (context.PublishLatch(latch, pass)) actions?.Invoke(pass, dt, suppressed, true);

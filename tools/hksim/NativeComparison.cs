@@ -434,6 +434,7 @@ internal static class NativeComparison
             bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
+            bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool selectedOverlay = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("overlay", out _);
             int[]? linked = nested && hierarchy.TryGetProperty("link", out var map) ? map.Deserialize<int[]>() : null;
             JsonElement childPayloads = default;
@@ -457,6 +458,7 @@ internal static class NativeComparison
                 hierarchy.GetProperty("timers").ValueKind == JsonValueKind.Object;
             if (nested) spec = hierarchy.GetProperty(innerControls ? "timers" : "wrapper");
             bool wrapped = spec.ValueKind == JsonValueKind.Object;
+            bool generateLatch = wrapped && spec.TryGetProperty("generateLatch", out _);
             bool armModifiers = wrapped && spec.TryGetProperty("arms", out _);
             int armOutput = armModifiers && spec.TryGetProperty("armOutput", out var output) ? output.GetInt32() : -1;
             bool damping = wrapped && spec.TryGetProperty("damping", out _);
@@ -569,7 +571,8 @@ internal static class NativeComparison
             bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
             bool driveArms = sharedDrives && trees;
             hkbModifierGenerator[] driveWrappers = [];
-            bool clone = wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
+            bool clone = blendLatch ? hierarchy.GetProperty("parallel").GetProperty("clone").GetBoolean() :
+                wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
                 wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
@@ -1035,6 +1038,21 @@ internal static class NativeComparison
                         owner.m_children[0].m_generator = driveWrappers[0];
                         descriptor.m_generator = driveWrappers[3];
                     }
+                    else if (blendLatch)
+                        owner.m_children[0].m_generator = new hkbModifierGenerator
+                        {
+                            m_generator = child, m_modifier = new BSIsActiveModifier
+                            {
+                                m_name = "ready", m_enable = true,
+                                m_userData = hierarchy.GetProperty("parallel").GetProperty("userData").GetUInt64(),
+                                m_bInvertActive0 = hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean(),
+                                m_variableBindingSet = new()
+                                {
+                                    m_indexOfBindingToEnable = -1,
+                                    m_bindings = [new() { m_memberPath = "bIsActive0", m_bitIndex = -1, m_variableIndex = 4 }]
+                                }
+                            }
+                        };
                     else owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
                     graph.m_states[2].m_generator = nodes[parallel ? 5 : 3];
                 }
@@ -1215,8 +1233,13 @@ internal static class NativeComparison
                 }
                 else if (guardedGlobal || stanceCounter || wrapped && !nested && !signals && !contacts && !sharedDrives)
                     variables.Set(0, frame[2].GetInt32());
+                // Plain timer/latch schedules stop after ADAE70. ParallelJob
+                // also runs C41730, so its writes include the generation pass.
+                bool generate = look ? frame[2][4].GetSingle() == 0 :
+                    damping || turn ? frame[2][3].GetSingle() == 0 :
+                    parallel || sharedDrives || generateLatch || !wrappedGlobals && !wrapped;
                 var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
-                    generateModifiers: look ? frame[2][4].GetSingle() == 0 : !(damping || turn) || frame[2][3].GetSingle() == 0,
+                    generateModifiers: generate,
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
                         new RagdollContact(c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle())).ToArray() : null);
                 var row = test.GetProperty("rows")[i++];
@@ -1342,12 +1365,22 @@ internal static class NativeComparison
                     if (outputWords)
                     {
                         var copies = observed[5];
+                        var machineCopies = copies[0].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()));
+                        if (blendLatch)
+                        {
+                            var values = machineCopies.Where(c => c.Item1 == 4).Select(c => c.Item2);
+                            if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(values) ||
+                                result.Writes.Count(w => w.Pass == ModifierPass.Generate) != copies[5].GetInt32())
+                                throw new InvalidDataException($"Arm latch step {i}, {hierarchy}: native {copies}, managed {JsonSerializer.Serialize(result.Writes)}");
+                            check("BB8550 blender arm latch", result.Writes.Length, values.Count(), 0);
+                            machineCopies = machineCopies.Where(c => c.Item1 != 4);
+                        }
                         if (!result.MachineWrites.Select(w => (variables.IndexOf(w.Variable), w.Value)).SequenceEqual(
-                                copies[0].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()))) ||
+                                machineCopies) ||
                             !Enumerable.Range(0, parallel ? 6 : 4).Select(variables.Word).SequenceEqual(copies[1].Deserialize<int[]>()!))
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
-                        check("ADBA30 machine outputs", result.MachineWrites.Length, copies[0].GetArrayLength(), 0);
+                        check("ADBA30 machine outputs", result.MachineWrites.Length, machineCopies.Count(), 0);
                         if (parallel) check(mixedBlend ? "65198 mixed blender pose" :
                             switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
                             selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
@@ -1770,6 +1803,9 @@ internal static class NativeComparison
                 if (wrapped && !scalar && !sharedDrives)
                 {
                     var expected = nested ? row[14][5] : trees ? row[14] : row[row.GetArrayLength() - 2];
+                    if (generateLatch)
+                        check("AEF0C8 generated latch copies", result.Writes.Count(w => w.Pass == ModifierPass.Generate),
+                            expected[6].GetInt32(), 0);
                     var updatesExpected = expected[0].EnumerateArray().Select(v =>
                         (v[0].ToString(), v[1].GetSingle(), v[2].GetInt32() != 0));
                     var received = expected[4].EnumerateArray().Select(v =>
@@ -3625,10 +3661,12 @@ internal static class NativeComparison
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("switchOverlays"), rig, Check);
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
+        Graphs(data.GetProperty("blendLatches"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
+        Graphs(data.GetProperty("generatedLatches"), rig, Check);
         Graphs(data.GetProperty("modifierPayloads"), rig, Check);
         Graphs(data.GetProperty("machineBranches"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
@@ -4571,7 +4609,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 486 : 464) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 488 : 466) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

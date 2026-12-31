@@ -106,9 +106,11 @@ public static class ActiveGenerators
         // A clip has no descriptor to overwrite the first arm's entry.
         // BlenderBindings resolves a fixed mask before the first pose.
         if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
-            blend.m_children is [{ m_generator: hkbStateMachine machineArm }, { m_generator: hkbClipGenerator }] &&
+            blend.m_children is [{ m_generator: var armRoot }, { m_generator: hkbClipGenerator }] &&
+            armRoot is hkbStateMachine or hkbModifierGenerator { m_generator: hkbStateMachine,
+                m_modifier: BSIsActiveModifier { m_enable: true } } &&
             blend.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
-            return machineArm;
+            return (hkbStateMachine)Unwrap(armRoot)!;
         if (node is hkbManualSelectorGenerator selector)
         {
             if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];
