@@ -82,6 +82,7 @@ class Native:
             ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a710, 0xb0a750, 0xad20e0),
             ("BSRagdollContactListenerModifier", 0x1a03038, 0xbb1fa0, 0xbb2370, 0xbb1fc0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
+            ("BSLookAtModifier", 0x1a04898, 0xbb9d90, 0xbba0b0, 0xbb9f00),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -94,6 +95,7 @@ class Native:
                 base + 0x193bf18 not in pe.rtti_vftables("BSRagdollContactListenerModifierInterface")):
             raise ValueError("Ragdoll contact interfaces")
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
+                                      (0x1a04898, 23, 0xbba0c0),
                                       (0x1a03038, 12, 0xbb1f50), (0x1a03108, 0, 0xbb2470), (0x193bf18, 1, 0x7dcc30),
                                       (0x19de8b0, 4, 0xb04330), (0x19de8b0, 5, 0xb048a0),
                                       (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
@@ -274,6 +276,8 @@ class Native:
                            (0xacc0c9, 0xaef170), (0xaef1ee, 0xadba30),
                            (0xaef23f, 0xaef3c0), (0xaef308, 0xaef420), (0xaff654, 0xb1ecb0),
                            (0xaff558, 0xb00070), (0xb1ed6c, 0xaa6960),
+                           (0xbba25c, 0xbbeab0), (0xbbf377, 0xbbf5c0), (0xbbf430, 0xbbf5c0),
+                           (0xbbf630, 0xa9fc60), (0xbbfa92, 0xbbea80), (0xbbfcec, 0xaa46d0),
                            (0xacfda4, 0xaef0f0), (0xacfe4a, 0xb29f40),
                            (0xb1ee5a, 0xb1f750), (0xaffc04, 0xab1130), (0xc4a3e2, 0xc4ac00)):
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
@@ -301,7 +305,7 @@ class Native:
                        (0xae2000, 0xae6000),
                        (0x19e0000, 0x19e2000), (0xad4000, 0xad5000), (0xcb000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
-                       (0xbbe000, 0xbbf000),
+                       (0xbb9000, 0xbbb000), (0xbbe000, 0xbc0000), (0x1865000, 0x1866000),
                        (0xb16000, 0xb1a000), (0xbb0000, 0xbb3000), (0xb04000, 0xb06000),
                        (0xb4a000, 0xb4b000), (0x1a03000, 0x1a04000),
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
@@ -521,6 +525,8 @@ if __name__ == "__main__":
     from native_expression import vectors as expressions
     result["expressions"] = list(expressions(native, args.stock))
     result["footTargets"] = list(native_foot.targets(native))  # requires the acosf import
+    import native_look
+    result["look"] = list(native_look.vectors(native, args.stock))
     result["footModifiers"] = list(native_foot.modifiers(native, args.stock))
     result["footWriters"] = list(native_foot.writers(native))
     result["footTransitions"] = list(native_foot.transitions(native))

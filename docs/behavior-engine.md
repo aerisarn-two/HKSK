@@ -578,6 +578,31 @@ each angle in modifier order and applies it to the child pose before
 transition blending. Repeated snapshots neither advance the filter nor
 accumulate extra rotation. Only complete skeletal poses are supported.
 
+#### Bethesda look-at
+
+`LookAt` holds one `BSLookAtModifier` activation. `BB9D90` checks **all**
+bone and eye indices against the skeleton and initializes the local
+forward axes. An out-of-range upper index disables the entire solve.
+`BBA0B0` stores the latest update delta. `BBA0C0` modifies a private
+dense pose using that delta and the incoming world track.
+
+`BBEAB0` measures the angle from the **last** listed body bone to the
+world target transformed into model space. The camera coordinates can
+replace that target. The outside latch sets above limit plus threshold,
+holds in between, and clears at or below limit or when tracking stops.
+The event fires only on entry. With continuation enabled the body aims
+at a horizontal point on the limit, at the original target distance.
+The eyes still use the real target.
+
+`BBF377` visits the body in file order. Each enabled bone except the
+last gets at most the remaining angle divided by the remaining enabled
+count. `BBF392` subtracts the requested turn before filtering. The last
+enabled bone and each eye use their own limits. `BBF5C0` blends the
+previous and desired model forward directions, normalizes, and saves
+the result back in local coordinates. Gains use `clamp(gain × dt × 30,
+0, 1)` even for a gain of one. Disabled bones still filter toward their
+authored axes. Turns below .001 radians do not rotate the pose.
+
 #### Control tracks through blenders
 
 `ModifierTracks.Blend` accepts normal children in active order, including

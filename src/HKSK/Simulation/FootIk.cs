@@ -212,15 +212,6 @@ public sealed class FootIk
         return (rotation.W < 0 ? -axis : axis, angle * gain * .5f);
     }
 
-    private static BoneTransform Relative(BoneTransform parent, BoneTransform child)
-    {
-        var q = Quaternion.Conjugate(parent.Rotation);
-        var r = Vector3.One / parent.Scale;
-        var inverse = r + r - r * parent.Scale * r;
-        return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q),
-            Multiply(q, child.Rotation), child.Scale * inverse);
-    }
-
     private static float Dot4(Quaternion a, Quaternion b) =>
         (a.X*b.X + a.Z*b.Z) + (a.Y*b.Y + a.W*b.W);
 

@@ -75,9 +75,18 @@ public sealed class RagdollMapper
     }
 
     // BF17B0 and BECBB9 multiply scales but don't scale translations.
-    private static BoneTransform Compose(BoneTransform parent, BoneTransform child) =>
+    internal static BoneTransform Compose(BoneTransform parent, BoneTransform child) =>
         new(parent.Translation + Rotate(child.Translation, parent.Rotation),
             Multiply(parent.Rotation, child.Rotation), parent.Scale * child.Scale);
+
+    internal static BoneTransform Relative(BoneTransform parent, BoneTransform child)
+    {
+        var q = Quaternion.Conjugate(parent.Rotation);
+        var r = Vector3.One / parent.Scale;
+        var inverse = r + r - r * parent.Scale * r;
+        return new(Rotate(child.Translation, q) - Rotate(parent.Translation, q),
+            Multiply(q, child.Rotation), child.Scale * inverse);
+    }
 
     private static BoneTransform[] Model(short[] parents, ReadOnlySpan<BoneTransform> local)
     {

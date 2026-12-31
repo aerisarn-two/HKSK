@@ -1959,6 +1959,62 @@ internal static class NativeComparison
 
     }
 
+    private static void LookCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
+        static BSLookAtModifierBoneData BoneData(JsonElement b) => new()
+        {
+            m_index = b[0].GetInt16(), m_fwdAxisLS = new(V(b, 1), b[4].GetSingle()),
+            m_limitAngleDegrees = b[5].GetSingle(), m_onGain = b[6].GetSingle(), m_offGain = b[7].GetSingle(),
+            m_enabled = b[8].GetBoolean()
+        };
+        int index = -1;
+        foreach (var sample in cases.EnumerateArray())
+        {
+            index++;
+            var pose = sample.GetProperty("pose").EnumerateArray().Select(Read).ToArray();
+            var rig = new Skeleton { Name = "look", Bones = sample.GetProperty("parents").EnumerateArray()
+                .Select((p, i) => new Bone($"bone{i}", p.GetInt32(), pose[i])).ToArray() };
+            var s = sample.GetProperty("settings");
+            var op = new LookAt(rig, new()
+            {
+                m_bones = sample.GetProperty("bones").EnumerateArray().Select(BoneData).ToList(),
+                m_eyeBones = sample.GetProperty("eyes").EnumerateArray().Select(BoneData).ToList(),
+                m_limitAngleDegrees = s[0].GetSingle(), m_limitAngleThresholdDegrees = s[1].GetSingle(),
+                m_continueLookOutsideOfLimit = s[2].GetBoolean(), m_onGain = s[3].GetSingle(),
+                m_offGain = s[4].GetSingle(), m_useBoneGains = s[5].GetBoolean(),
+                m_targetOutOfLimitEvent = new() { m_id = sample.GetProperty("event").GetInt32() }
+            });
+            check("63273 look validity", op.Valid ? 1 : 0, sample.GetProperty("valid").GetBoolean() ? 1 : 0, 0);
+            var world = Read(sample.GetProperty("world"));
+            bool camera = sample.GetProperty("camera").GetBoolean();
+            int step = -1;
+            foreach (var row in sample.GetProperty("rows").EnumerateArray())
+            {
+                step++;
+                var local = pose.ToArray();
+                var raised = op.Apply(local, world, row[1].GetSingle(), row[0].GetBoolean(),
+                    camera ? default : V(row[2]), camera ? V(row[2]) : null);
+                check("63350 look outside", op.Outside ? 1 : 0, row[3].GetBoolean() ? 1 : 0, 0);
+                check("63350 look event", raised ?? -1, row[4].GetInt32(), 0);
+                for (int j = 0; j < op.Axes.Length; j++)
+                {
+                    var expected = V(row[5][j]);
+                    if (expected != op.Axes[j])
+                        throw new InvalidDataException($"Look axis {index}:{step}:{j} {op.Axes[j]} vs {expected}");
+                    check("63351 look history", Vector3.Distance(op.Axes[j], expected), 0, 0);
+                }
+                for (int j = 0; j < local.Length; j++)
+                {
+                    var expected = Read(row[6][j]);
+                    if (expected != local[j])
+                        throw new InvalidDataException($"Look pose {index}:{step}:{j} {local[j]} vs {expected}");
+                    check("63278 look transform", (local[j].Rotation - expected.Rotation).Length(), 0, 0);
+                }
+            }
+        }
+    }
+
     public static int Run()
     {
         using var doc = JsonDocument.Parse(Console.OpenStandardInput());
@@ -1972,6 +2028,7 @@ internal static class NativeComparison
             if (!double.IsFinite(error)) throw new InvalidDataException(name);
             stats[name] = (count + 1, Math.Max(error, peak));
         }
+        LookCases(data.GetProperty("look"), Check);
         Expressions(data.GetProperty("expressions"), Check);
         Machines(data.GetProperty("machines"), Check);
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
@@ -2581,7 +2638,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 314 : 304) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 319 : 309) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
