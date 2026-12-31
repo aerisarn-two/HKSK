@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False, scheduled=False):
+           prepared=False, scheduled=False, ordinary=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -176,7 +176,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                             config.update(actions=layout["actions"], notify=layout["notify"])
                             if prepared:
                                 profile = profiles[i//9 % len(profiles)]
-                                config.update(profile, prepared=True, jobs=True, scheduled=scheduled)
+                                config.update(profile, prepared=True, jobs=True, scheduled=scheduled, ordinary=ordinary)
                 schedule = graph_schedule(native, 900, .03125, .35, False, False, config)
             put(world, "12f", *IDENTITY)
             put(actor+0x48, "3f", (-1.4, .4, 1.5, 0)[i%4], .23, (0, .87, 5.98)[i//4 % 3])
@@ -186,6 +186,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             put(middle+0x2a8, "f", 11)
             put(controller+0x218, "I", 0)
             sit, fly = i//7 % 9, i % 7
+            if ordinary:
+                fly = 5 if i % 2 else 0
             if prepared and i < 99:
                 sit = 0
             life = (sit+fly) % 9 if i >= 126 else 0
@@ -194,7 +196,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
             put(actor+0xc8, "I", state)
             for step in range(40 if managed else 8):
                 dt = .03125 if managed else (1/30, .117, .55)[(step+i) % 3]
-                no_sim = (step % 8 in (1, 2, 5)) != (i//63 % 2 == 1)
+                no_sim = not ordinary and (step % 8 in (1, 2, 5)) != (i//63 % 2 == 1)
                 blocked = step % 8 == 4 or (step == 0 and i % 2 == 0)
                 veto = (i+step) % 7 == 0
                 pending = flags() & 64 if scheduled else 0
@@ -264,6 +266,8 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                     native.call(0x6b1ab0, actor+0xd0, event)
                     events.append(dict(transform=floats(event, 12), stored=floats(high+0x418, 6), flags=flags()))
                 if scheduled:
+                    if ordinary:
+                        extra["post"] = row["feedback"]["update"]["post"]
                     yield dict(**extra, start=step == 0, angles=angles, tilt=tilt, dt=dt, noSim=no_sim, blocked=blocked,
                                veto=veto, state=state, before=before, previous=previous, pendingTilt=bool(pending),
                                stored=floats(high+0x418, 6), flags=flags(), final=floats(actor+0x48, 3),

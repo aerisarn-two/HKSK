@@ -80,6 +80,11 @@ class Native:
                                             ("TESNPC", 0x185ec20, 0x20, 0x146790),
                                             ("Actor", 0x191b548, 0x99, 0x6879a0),
                                             ("Actor", 0x191b548, 0xc8, 0x689370),
+                                            ("Actor", 0x191b548, 0x11b, 0x6b15f0),
+                                            ("Actor", 0x191b548, 0x11c, 0x6b1620),
+                                            ("Actor", 0x191b548, 0xaf, 0x67d370),
+                                            ("Actor", 0x191b548, 0xb0, 0x67d3a0),
+                                            ("Actor", 0x191b548, 0xe3, 0x6c9850),
                                             ("Actor", 0x191b548, 0x11a, 0x6b1580),
                                             ("Actor", 0x191b548, 0xa4, 0x673820),
                                             ("MovementControllerNPC", 0x192f0e8, 7, 0x1213180),
@@ -484,6 +489,7 @@ class Native:
                            (0x789364, 0x67bac0), (0x7893c4, 0x67bac0), (0x67bbbb, 0x67c380),
                            (0x789352, 0x6fde10), (0x7893b2, 0x6fde10), (0x67bb08, 0x6fde10),
                            (0x67bb99, 0x7977b0), (0x67bbb0, 0x67c210), (0x78992a, 0x8083d0),
+                           (0x67bbea, 0x6d33d0), (0x67bd66, 0x722110), (0x67bdac, 0x700e00),
                            (0x78990b, 0x18ff80), (0x789939, 0x67da60), (0x789941, 0x2fdbf0),
                            (0x789949, 0x2fdd30), (0x789963, 0x723b60), (0x78996e, 0x67d930),
                            (0x2e6f5e, 0x3c65c0), (0x3c65e1, 0x3afeb0),
@@ -580,7 +586,7 @@ class Native:
                        (0x6e4000, 0x6e7000),
                        (0x789000, 0x78a000), (0x797000, 0x798000), (0x799000, 0x79a000),
                        (0x3245000, 0x3246000), (0x324f000, 0x3250000), (0x6fd000, 0x6fe000),
-                       (0x67b000, 0x67c000),
+                       (0x67b000, 0x67c000), (0x6c9000, 0x6ca000),
                        (0x71c000, 0x71d000), (0x6f6000, 0x6f7000), (0x6ae000, 0x6af000),
                        (0xbd0000, 0xbd1000), (0x393000, 0x394000), (0x3e6000, 0x3e7000),
                        (0x420000, 0x421000), (0x7a7000, 0x7a8000), (0x1931000, 0x1932000),
@@ -942,6 +948,8 @@ def collect(native, args, output):
     from native_jobs import scheduled, process_lists
     result["scheduledFeedback"] = list(scheduled(native))
     result["processLists"] = list(process_lists(native))
+    result["ordinaryFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True,
+                                              actions=True, prepared=True, scheduled=True, ordinary=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))

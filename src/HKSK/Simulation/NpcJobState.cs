@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-/// <summary>One NPC present in both Main prepare render job groups. Motion
+/// <summary>One NPC in the Main prepare render job lists. Motion
 /// includes pending controller tilt from the preceding publication.</summary>
 public readonly record struct NpcJobState(Vector3 Angles, Vector2 Tilt, MovementCommand Process, SyncedMotion Motion)
 {
@@ -19,16 +19,59 @@ public readonly record struct NpcJobState(Vector3 Angles, Vector2 Tilt, Movement
     {
         if (transformSources.Length != scenes.Length || actor.Manager != null && actor.Manager != manager)
             throw new ArgumentException("Expected one transform subscription per graph of this actor.");
+        var (movement, moved) = Move(delta, scale, getter, mover, actor, blocked, suppressTranslation);
+        var (animation, next) = moved.Animate(scale, manager, actor, policy, actions, channels, channelInput,
+            selected, scenes, transformSources, noSim, blocked, suppressed, delivered);
+        return new(movement, animation, next);
+    }
+
+    /// <summary>67C380. Invoke only for a non-null movement job delta.
+    /// Retain the returned state even if the actor has no animation job.</summary>
+    public (MovementSelection Movement, NpcJobState Next) Move(float delta, float scale, ActorGraphWords? getter,
+        Func<float, MovementCommand> mover, ActionActor actor, bool blocked = false, bool suppressTranslation = false)
+    {
         var movement = NpcMovement.Step(delta, Angles, Tilt, Process, Motion, getter, actor.Manager != null,
             scale, mover, actor.State, blocked, suppressTranslation, actor.ActorFlag4, actor.ActorFlag31);
         var output = movement.Output;
+        return (movement, new(output.Angles, output.Tilt, output.Process, output.Next));
+    }
+
+    /// <summary>7898E0 animation stage. Supply the animation job's delta
+    /// in each scene, independently of any preceding movement delta.</summary>
+    public (NpcGraphUpdate Animation, NpcJobState Next) Animate(float scale, GraphManager manager,
+        ActionActor actor, ActorUpdateInput policy, NpcActions actions, ActorChannels channels,
+        ActorChannelInput channelInput, int selected, GraphInput[] scenes, ReadOnlySpan<bool> transformSources,
+        bool noSim = false, bool blocked = false, IReadOnlySet<string>? suppressed = null,
+        Action<NpcActionResult>? delivered = null)
+    {
+        if (transformSources.Length != scenes.Length || actor.Manager != null && actor.Manager != manager)
+            throw new ArgumentException("Expected one transform subscription per graph of this actor.");
         if (manager.MovementTypes is { } types)
             types.Input = types.Input with { Scale = scale, Blocked = blocked };
-        var animation = manager.StepNpc(policy, actor, actions, channels, channelInput with { Process = output.Process },
+        var animation = manager.StepNpc(policy, actor, actions, channels, channelInput with { Process = Process },
             selected, scenes, suppressed, delivered);
-        var motion = animation.Frame == null ? output.Next : output.Next.Receive(animation.Frame.Graphs,
-            transformSources, output.Angles, actor.State, noSim, blocked);
-        return new(movement, animation, new(output.Angles, output.Tilt, output.Process, motion));
+        var motion = animation.Frame == null ? Motion : Motion.Receive(animation.Frame.Graphs,
+            transformSources, Angles, actor.State, noSim, blocked);
+        return (animation, this with { Motion = motion });
+    }
+}
+
+/// <summary>Actor +204 and controller +218 after the ordinary movement
+/// worker. Supply controller flags after physical work. Assumes a loaded
+/// scene root, a controller, no mount and no flight correction.</summary>
+public readonly record struct NpcJobFlags(uint Actor, uint Controller)
+{
+    /// <summary>67BD2D, 6B1620, 67D370. No movement call means no writes.
+    /// GlobalFlag is the nonzero test at 323042C.</summary>
+    public NpcJobFlags AfterMovement(MovementSelection? movement, bool sceneFlag20, bool globalFlag)
+    {
+        if (movement is not { } selected) return this;
+        if ((Actor & 2) != 0) throw new NotSupportedException("Mounted movement flags are not verified.");
+        uint flags = Controller & ~((1u << 18) | (1u << 20));
+        if (selected.SetControllerBit12) flags |= 1u << 12;
+        if (sceneFlag20) flags |= 1u << 18;
+        if (globalFlag) flags |= 1u << 20;
+        return new(Actor | 4, flags);
     }
 }
 

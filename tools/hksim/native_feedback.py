@@ -76,7 +76,7 @@ class Feedback:
                 self.hooks.append(u.hook_add(UC_HOOK_CODE, self.update, begin=base+r, end=base+r))
             if config.get("scheduled"):
                 from native_jobs import ActorJobs
-                self.jobs = ActorJobs(self, arena+0x3400)
+                self.jobs = ActorJobs(self, arena+0x3400, config["ordinary"])
 
     def get(self, at, fmt="Q"):
         return struct.unpack("<"+fmt, self.native.u.mem_read(at, struct.calcsize("<"+fmt)))

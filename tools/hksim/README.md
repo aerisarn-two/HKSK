@@ -1837,6 +1837,21 @@ sites, supplying stable handles, memory, OS services and actor work.
 The cell callback body, player, concurrent scheduling, handle changes
 and the explicit delta path at `744945` remain outside this comparison.
 
+For separate dispatch, call `NpcJobState.Move` only for a movement
+job with a non-null delta. Use the resulting state for `Animate`, even
+when the two jobs have different deltas. If no movement ran, animate
+from the previous state. Supply `timer.GlobalDelta` and `timer.TimeScale`
+to the channels and the animation delta to each `GraphFrame`.
+
+On the ordinary loaded, unmounted controller path, apply
+`NpcJobFlags.AfterMovement` before preparing the actor graph policy.
+`67BD2D` sets actor bit 2; `6B1620` copies scene `+F4` bit 20 into
+controller bit 18, and `67D370` writes controller bit 20 from `323042C`.
+Without a movement call these writes are skipped. The ordinary feedback
+probe runs the complete movement worker with a zero initial row delta
+and observes the command in place of integration at actor slot `+640`.
+It uses Fly 0/5, a loaded root, no mount and no `NoSim` flag.
+
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
 default-object keyword query and extra-data lookup). Pass `Enabled` to
@@ -2834,6 +2849,7 @@ when `/tmp` is a RAM filesystem.
 | `2FDEB0` → `553FC0` → `BC0680`, then `67C380` | [Prepared NPC feedback](native_feedback.py): 1,120 frames, 836 passes, 672 prediction reads, 830 action calls, 1,527 updates (731 jobs), 587 movement callbacks, 92 stores and 78 messages. 36 frames shortened at least one requested prefix. Exact published locals, world frames, tag samples, process data and displacement; includes 14 passes with tag writes and no generation. |
 | `60EF30`, `EBC170`, `789320`/`789380` → `67BAC0`, then `7898E0` | [Movement before animation](native_jobs.py): 1,120 frames, 263 pending tilts, 836 graph passes, 901 action calls, 1,555 updates (752 jobs), 596 movement callbacks, 105 stores, 90 messages and 838 transform deliveries. Exact channel words, flags, process, poses and controller input. Compared to graph-first replay, channel words differed in 729 frames, update timing in 188 and displacement in 280. |
 | `6E5100` → `77C950`, `6E5170` → `7836E0` → `78A2D0` | [Process lists](native_jobs.py): 96 outer serial runs including 127/128/129 handles, duplicates and missing actors. 1,624 movement jobs, 998 movement calls, 667 animation calls (179 zero delta), 379 extra cell calls. All 11,664 ordered comparisons exact, including 70 scaled target movements. |
+| `789320` → `67BAC0` → `67BD2D`, then `7898E0` | [Ordinary NPC feedback](native_jobs.py): 1,120 frames, 966 controller commands, 154 movement skips including 115 graph passes, 1,552 graph updates, 748 action calls, 600 movement callbacks, 110 stores and 94 messages. Exact post-movement flags, channels, poses and subscriber feedback. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

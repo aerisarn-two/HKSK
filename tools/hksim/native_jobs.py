@@ -100,12 +100,13 @@ def actor_jobs(native, dispatch=False):
 
 class ActorJobs:
     """One enabled process-list row and the same actor's animation handle."""
-    def __init__(self, feedback, arena):
+    def __init__(self, feedback, arena, ordinary):
         self.feedback, self.native = feedback, feedback.native
+        self.ordinary = ordinary
         self.actor, self.row = feedback.actor, arena
         base, u, put = self.native.base, self.native.u, self.native.movement.put
         self.saved = [(base+r, bytes(u.mem_read(base+r, 8))) for r in
-                      (0x3245540, 0x324f0b0, 0x3275608, 0x31a5720)]
+                      (0x3245540, 0x324f0b0, 0x3275608, 0x31a5720, 0x323042c)]
         put(base+0x3245540, "Q", self.row)
         put(base+0x324f0b0, "Q", base+0x192e6b8)  # IMovementMotionDrivenControl absent
         put(base+0x31a5720, "Q", arena+256)  # ordinary timer
@@ -114,6 +115,9 @@ class ActorJobs:
         self.hooks = [u.hook_add(UC_HOOK_CODE, self.observe, begin=base+r, end=base+r) for r in
                       (0x78990b, 0x789939, 0x789941, 0x789949, 0x789963, 0x78996e,
                        0x7977b0, 0x67c210, 0x67c380, 0x2fdeb0)]
+        if ordinary:
+            assert self.feedback.get(base+0x20d19f8, "B")[0]
+            self.hooks.append(u.hook_add(UC_HOOK_CODE, self.observe, begin=base+0x67d142, end=base+0x67d142))
 
     def observe(self, u, at, size, _):
         r = at-self.native.base
@@ -127,13 +131,17 @@ class ActorJobs:
             assert self.feedback.get(u.reg_read(x.UC_X86_REG_RCX), "I")[0] == 42
             self.native.movement.put(u.reg_read(x.UC_X86_REG_RDX), "Q", self.actor)
             self.native.movement.put(self.actor+0x28, "I", 11)
+        elif r == 0x67d142:
+            self.displacement = self.feedback.get(u.reg_read(x.UC_X86_REG_R8), "3f")
         u.reg_write(x.UC_X86_REG_RIP, at+size)
 
     def run(self, k):
         u, base, put = self.native.u, self.native.base, self.native.movement.put
         self.trace = []
-        put(self.row, "QfB", self.actor, .03125, 1)
+        put(self.row, "QfB", self.actor, 0 if self.ordinary else .03125, 1)
         put(self.feedback.high+0x1fc, "i", 99)
+        if self.ordinary:
+            return self.run_ordinary(k)
         u.reg_write(x.UC_X86_REG_RSP, self.native.stack)
         u.reg_write(x.UC_X86_REG_RCX, 0)
         u.emu_start(base+(0x789320 if k % 2 else 0x789380), base+0x67d142, count=100000)
@@ -146,6 +154,27 @@ class ActorJobs:
         assert self.trace == [0x7977b0, 0x67c210, 0x67c380, 0x2fdeb0]
         assert self.feedback.get(self.actor+0x28, "I")[0] == 10
         return displacement
+
+    def run_ordinary(self, k):
+        # 6E5100 supplies zero. Let the worker return through 67BDB1;
+        # observe the physical input at Actor +640 without integrating it.
+        put, get = self.native.movement.put, self.feedback.get
+        self.displacement = None
+        global_flag = k % 3 == 1
+        put(self.native.base+0x323042c, "I", int(global_flag))
+        controller = get(self.feedback.middle+0x250)[0]
+        initial = (int(k % 4 == 2) << 18) | (int(k % 5 == 3) << 20)
+        put(controller+0x218, "I", initial)
+        put(self.feedback.high+0x1f4, "f", 1)
+        self.native.call(0x789320, 0, limit=100000)
+        assert get(self.feedback.high+0x1fc, "i")[0] == -1
+        assert get(self.feedback.high+0x1f4, "I")[0] == 0xff7fffff
+        self.feedback.data["post"] = dict(initial=initial, globalFlag=global_flag,
+                                          flags=get(self.actor+0x204, "I")[0])
+        self.native.call(0x7898e0, 42, limit=1200000)
+        expected = [0x67c210, 0x67c380] if self.displacement is not None else []
+        assert self.trace == [0x7977b0, *expected, 0x2fdeb0]
+        return self.displacement
 
     def close(self):
         for hook in self.hooks:
