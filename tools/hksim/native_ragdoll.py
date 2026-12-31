@@ -182,7 +182,7 @@ def transition(native, count, source, dest, weight, capture=False, masks=None):
                                                        replaced=replaced)
 
 
-def blender(native, count, children, threshold=0):
+def blender(native, count, children, threshold=0, hints=None):
     """AE 59528 with full 58472 child outputs, including tracks beyond the pose."""
     t = Tracks(native, [IDENTITY]*3)
     put = t.put
@@ -207,6 +207,8 @@ def blender(native, count, children, threshold=0):
         put(INPUTS+8*i, "Q", address)
         put(address, "Q", address+16)
         t.u.mem_write(address+16, blob)
+        if hints:
+            put(address+16+60, "B", hints[i])
     put(STUB+32, "Q", native.machine_scratch)
     put(native.stack+40, "3Q", 0, 21, 0)
     native.call(0xad8310, OUTPUT, 3, count, 0)
@@ -230,13 +232,15 @@ def commands(count, slot, live_targets=True):
              mode=[slot, 1, 2, 4-2*slot], weights=[]), key]
 
 
-def control_input(native, count, group, i):
+def control_input(native, count, group, i, zero_lanes=False):
     data = bytearray(sample(native, count, group, raw=True))
     gains = None
     if i % 3:
         # Inject the already published track (including partial fractions).
         start, = struct.unpack_from("<h", data, 196)
         gains = [.37 if i % 2 else 1, [(i+1)*.192+j*.033 for j in range(12)]]
+        if zero_lanes:
+            gains[1][i%3::3] = [0]*4
         struct.pack_into("<f", data, 200, gains[0])
         struct.pack_into("<12f", data, start, *gains[1])
     return bytes(data), dict(modifiers=group, foot=gains)
@@ -289,6 +293,35 @@ def blenders(native):
                 rows.append(dict(extra=[specs[h] for h in ids], weights=ws, threshold=threshold, **result))
             yield dict(count=count, first=specs[i], blends=rows)
     yield from sparse_blenders(native)
+    yield from additive_blenders(native)
+
+
+def additive_blenders(native):
+    """Track 2 hint selects a distinct pass for tracks 4–8 and 11 too."""
+    import itertools
+    for count in (1, 5, 19):
+        a, b = (commands(count, i, live_targets=False) for i in range(2))
+        bank = [control_input(native, count, group, i, zero_lanes=True) for i, group in enumerate(
+            ([a[0] | dict(enable=False)], a, b, a[:1], b[1:], [a[1]], b[:1]))]
+        for i, j, reverse in itertools.product(range(len(bank)), range(len(bank)), (False, True)):
+            children = [bank[i], bank[j]]
+            hints = [False, True]
+            if reverse:
+                children.reverse()
+                hints.reverse()
+            ws = ([.17, .41], [.5, 0], [1, 1], [.2, 1e-8], [.7, .125], [.3, .6])[i % 6]
+            rows = []
+            data, first = children[0]
+            for others, weights, additive in ((children[1:], ws, hints),
+                    ([bank[i], bank[j]], [.23, .46, .8], [False, True, True]),
+                    ([bank[j], bank[i]], [.5, .325, .05], [False, True, False]),
+                    ([bank[i], bank[j]], [.7, .125, .55], [True, True, True]),
+                    ([bank[j]], [.375, .25], [False, False])):
+                inputs = [(blob, w, 0, [0]*3) for (blob, _), w in zip([(data, None), *others], weights)]
+                data, result = blender(native, count, inputs, i % 2, additive)
+                rows.append(dict(extra=[spec for _, spec in others], weights=weights, hints=additive,
+                                 threshold=i % 2, **result))
+            yield dict(count=count, first=first, blends=rows)
 
 
 def transitions(native):

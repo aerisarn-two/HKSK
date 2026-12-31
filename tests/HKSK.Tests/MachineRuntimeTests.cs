@@ -1357,6 +1357,27 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void AdditiveControlsPreserveUnsetLanesAndCanExceedUnitFraction()
+    {
+        static ModifierTracks Arm(short bone, float gain) => new(
+            RagdollControls.Generate(3, [new hkbKeyframeBonesModifier
+            {
+                m_enable = true, m_keyframedBonesList = new() { m_boneIndices = [bone] }
+            }]), new(Enumerable.Repeat(gain, 12).ToArray(), 1));
+        var a = Arm(0, .5f);
+        var b = Arm(1, .75f);
+        var mixed = ModifierTracks.Blend([(b, .25f), (a, .5f)], additive: [true, false]);
+        Assert.Equal(1.25f, mixed.Foot!.Fraction);
+        Assert.Equal(.6875f, mixed.Foot.Gains[0]);
+        Assert.Equal([1f, .25f, 0f], mixed.Drives!.Keyframed!);
+
+        var deltas = ModifierTracks.Blend([(a, .5f), (b, .25f)], additive: [true, true]);
+        Assert.Equal([.5f, .75f, 3.40282e38f], deltas.Drives!.Keyframed!);
+        var parent = ModifierTracks.Blend([(deltas, .5f), (Arm(2, 0), .25f)]);
+        Assert.Equal(1, parent.Drives!.Keyframed![2]);
+    }
+
+    [Fact]
     public void KeyframeActivationResetsSparseTargetsWithoutChangingTheMaskOrSavedRows()
     {
         var key = new hkbKeyframeBonesModifier

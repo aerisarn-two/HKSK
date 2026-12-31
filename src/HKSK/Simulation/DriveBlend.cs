@@ -27,7 +27,7 @@ public sealed partial class RagdollControls
     }
 
     internal static RagdollControls? Combine((ModifierTracks Tracks, float Weight)[] children, float scale,
-        bool replace = false)
+        bool replace = false, (ModifierTracks Tracks, float Weight)[]? normal = null)
     {
         int n = -1;
         ModelMode? mode = null;
@@ -58,14 +58,16 @@ public sealed partial class RagdollControls
         if (n < 0) return null;
         float Scalar(Func<RagdollControls, float?> field)
         {
-            float value = 0, total = 0;
-            foreach (var (tracks, w) in children)
+            ModifierTracks.Numeric lane = default;
+            foreach (var (tracks, w) in normal ?? children)
                 if (tracks.Drives is { } d && field(d) is float x)
-                {
-                    value += x * w;
-                    total += w;
-                }
-            return value * (1 / total);
+                    lane.Add(x, w, false);
+            lane.Normalize();
+            if (normal != null)
+                foreach (var (tracks, w) in children.AsSpan(1))
+                    if (tracks.Drives is { } d && field(d) is float x)
+                        lane.Add(x, w, true);
+            return lane.Value;
         }
 
         // AEDB80 expands differing maps into bone slots. At AEC8AA a
@@ -103,7 +105,7 @@ public sealed partial class RagdollControls
             for (int i = 0; i < n; i++)
             {
                 while (cursor < n && sums[cursor] == 0) cursor++;
-                float inverse = cursor < n ? 1 / sums[cursor++] : 1;
+                float inverse = normal == null && cursor < n ? 1 / sums[cursor++] : 1;
                 if (!assigned[i]) continue;
                 result[i] = create(field =>
                 {

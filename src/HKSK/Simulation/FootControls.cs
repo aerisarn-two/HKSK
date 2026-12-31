@@ -20,23 +20,32 @@ public static class FootControls
         return Combine([(new(null, from), 1 - weight), (new(null, to), weight)], 1);
     }
 
-    internal static FootControlTrack? Combine((ModifierTracks Tracks, float Weight)[] children, float scale)
+    internal static FootControlTrack? Combine((ModifierTracks Tracks, float Weight)[] children, float scale,
+        (ModifierTracks Tracks, float Weight)[]? normal = null)
     {
-        float fraction = 0, total = 0;
-        Span<float> sums = stackalloc float[12];
+        float fraction = 0;
+        Span<ModifierTracks.Numeric> sums = stackalloc ModifierTracks.Numeric[12];
         sums.Clear();
         foreach (var (tracks, weight) in children)
+            if (tracks.Foot is { Fraction: > 0 } foot) fraction += foot.Fraction * weight;
+        if (fraction == 0) return null;
+        foreach (var (tracks, weight) in normal ?? children)
         {
             if (tracks.Foot is not { Fraction: > 0 } foot) continue;
             if (foot.Gains.Length != 12) throw new ArgumentException("Expected 12 foot IK gains.");
-            fraction += foot.Fraction * weight;
-            total += weight;
-            for (int i = 0; i < sums.Length; i++) sums[i] += foot.Gains[i] * weight;
+            for (int i = 0; i < sums.Length; i++) sums[i].Add(foot.Gains[i], weight, false);
         }
-        if (fraction == 0) return null;
-        float inverse = 1 / total;
-        for (int i = 0; i < sums.Length; i++) sums[i] *= inverse;
-        return new(sums.ToArray(), fraction * scale);
+        foreach (ref var sum in sums) sum.Normalize();
+        if (normal != null)
+            foreach (var (tracks, weight) in children.AsSpan(1))
+            {
+                if (tracks.Foot is not { Fraction: > 0 } foot) continue;
+                if (foot.Gains.Length != 12) throw new ArgumentException("Expected 12 foot IK gains.");
+                for (int i = 0; i < sums.Length; i++) sums[i].Add(foot.Gains[i], weight, true);
+            }
+        var gains = new float[12];
+        for (int i = 0; i < sums.Length; i++) gains[i] = sums[i].Value;
+        return new(gains, fraction * scale);
     }
 
     internal static void CopyFeedback(Span<LegFeedback> legs, ReadOnlySpan<LegFeedback> driver)

@@ -16,6 +16,7 @@ class DriveProbe(Probe):
     def __init__(self, native, graph, states, spec, *, extra=()):
         u, put = native.u, native.movement.put
         self.graph = graph
+        self.additive = states[-1] if spec.get("additive") else None
         self.wrappers, self.calls = [], []
         put(SM + 0x7c, "i", -1)
         u.mem_write(JOB, bytes(4096))
@@ -86,6 +87,8 @@ class DriveProbe(Probe):
                 self.native.movement.put(base+16*(i+1)+8, "f", 1)
                 self.native.movement.put(base+start, "12f", *IDENTITY)
             self.native.movement.put(base+start+48, "I", 3)
+            if node == self.additive:
+                self.native.movement.put(base+60, "B", 1)
             u.reg_write(x.UC_X86_REG_RIP, STUB+8)
         elif address == self.native.base+0xb03d40:
             self.calls.append([self.wrappers.index(node), []])
@@ -139,19 +142,25 @@ def nested_vectors(native):
         yield scenario(native, 22, -1, 4, .25, 1, .0625, sequence, True,
                        wrapper=spec, markers=2, outer_sync=sync, inner_sync=sync)
     yield from arm_vectors(native)
+    yield from arm_vectors(native, additive=True)
     native.u.mem_unmap(JOB, 4096)
 
 
-def arm_vectors(native):
+def arm_vectors(native, additive=False):
     """Wrapper over a nested machine and a sibling clip, each with private controls."""
     for kind, other, sync, override, initial in itertools.product(TABLES, TABLES, (False, True), (False, True), (0, 1)):
         wrapper = settings([[kind], [other], ["key", "rigid"], ["powered", "key"]])
+        if additive:
+            wrapper["additive"] = True
+            initial *= .7
         wrapper["foot"] = [[.1*(i+1)+.023*j for j in range(12)] if enabled else None
                            for i, enabled in enumerate((override, False, True, True))]
         spec = dict(target=22, guard=-1, event=4, seconds=.25, childFade=True,
                     wrapper=wrapper, timers=None, arm=True)
         tree = dict(groups=[[1, 4]], states=[0, -1, 2, 3], blendFlags=16, initial=[initial])
         values = [initial]*3 + [.35, .6, .25, .75, .2, 0, 1, .5, .25, .125, .35, .5, .25] + [.5]*5
+        if additive:
+            values = [min(.9, v) for v in values]
         events = {1: [1], 4: [2], 11: [2], 15: [4]}
         frames = [(events.get(i, []), .0625, [v]) for i, v in enumerate(values)]
         yield graph_steps(native, [], frames, [0, .125, .2, .25, .3], seconds=.25, mode=1,

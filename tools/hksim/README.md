@@ -258,6 +258,9 @@ before blending. A zero bone mask does not disable a foot probe or
 remove that arm's control tracks. Selectors forward the selected output.
 Normal blenders use the ordinary child weights for drives, keyframe
 masks and foot gains, independently of bone masks and world weights.
+An additive clip arm may carry a control writer or a list of writers.
+Its contributions follow normal-track normalization. Fractions can exceed
+one, and a zero additive gain can leave a previously absent lane unset.
 See [control tracks through blenders](../../docs/behavior-engine.md#control-tracks-through-blenders).
 
 * `machine.enables` shows `enable` copies and lifecycle calls in order,
@@ -1086,6 +1089,8 @@ also require Python `lz4`. No game code is shipped.
 | 59952 → 59303 → 59286/93 | [Drive transitions](native_ragdoll.py): 363 three-effect chains, 1,089 replacement decisions, 6,534 fractions and 45,197 output fields exact. Includes holes in both palettes, unassigned tracks, zero weights, sparse counts and a separate three-frame character-pose capture check at each capacity. |
 | 59528 → 59286/93/94 | [Control blenders](native_ragdoll.py): 363 four-level chains and 180 three-level chains with one live target track, 1,992 outputs. Exact agreement on 11,952 drive fractions, 9,960 presence decisions, 94,095 drive fields, 1,992 foot fractions and 21,744 gains. Includes zero weights, masked children, partial track 11, equal and differing palettes, and non-unit weight sums. |
 | 58510 → 65198 | [Machine arm generation](native_shared_drives.py): 72 schedules, 1,512 steps, 3,672 ordered wrapper outputs, 2,484 foot writes, 1,512 final foot fractions and 14,256 final gains exact. Includes arm retirement and reactivation, nested fades, shared drive writers and an outer override. |
+| `B22AC9`, `AEBD60`, `AEC01B`, `AEC669` | [294 additional five-level control chains](native_ragdoll.py): 1,470 outputs with mixed and all-additive passes, followed by ordinary parents. 8,820 drive fractions, 44,484 drive fields, 1,470 foot fractions and 14,148 gains exact, including unset lanes. |
+| `65198`, `B0BA19` | [72 additive arm schedules](native_shared_drives.py): 1,512 steps, 3,960 wrapper outputs, 2,412 foot writes and 14,256 gains exact. Fractions exceeded one on 612 rows. [16 solver schedules](native_foot.py) with repeated and falling fractions above one: 256 generations, 640 rays, 640 legs and 2,176 local transforms exact. |
 | 59762/63/66 → 64167, 59321 | [Get-up](native_getup.py): 24 synthetic and 51 stock modifier/skeleton pairings. 1,650 exact timing snapshots and 136 exact initial transforms. Peak output quaternion error 6.83e−8. Includes chain mapping, driver loss, skipped calls, reactivation, invalid indices and different model and world up. |
 | 63088–94 → 60844/45 | [Contact callbacks](native_contacts.py): 36 synthetic schedules and all 50 saved listeners. 862 exact graph steps, 934 registration lists and hit latches, 223 delivered and 15 suppressed requests. Includes gate re-entry, repeated contacts, pointer aliases, unmapped bones and transitions triggered in the second event pass. |
 | 59713 → 59319 | [Sibling gates](native_modifiers.py): 112 schedules, 2,016 exact steps, 9,388 deliveries, 1,152 timer updates and 2,206 BOOL writes. Includes an outer gate, simultaneous switches, timer events, cuts, fades and synchronized entry. |

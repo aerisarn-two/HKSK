@@ -633,8 +633,9 @@ advances neither the filter nor the latch.
 
 #### Control tracks through blenders
 
-`ModifierTracks.Blend` accepts normal children in active order, including
-children with no writers. A machine arm finishes its inner effects first.
+`ModifierTracks.Blend` accepts children in active order, including children
+with no writers. Pass their pose hints in `additive` (default: all normal).
+A machine arm finishes its inner effects first.
 Its wrapper inherits those results and may replace individual tracks.
 Each blender consumes the resulting outputs, and a selector passes its
 chosen output through. A single child at reference threshold zero takes
@@ -643,7 +644,9 @@ ordinary child weight, independent of the bone mask and world weight.
 
 `B233CF` → `AEC530` normalizes numeric data by the sum of participating
 weights for each track or palette slot. `B233DB` → `AECA40` scales the
-on-fractions by the reciprocal of **all** child weights. For example, an
+on-fractions by the reciprocal of the total normal pose weight. `B22B18`
+counts weights above 2⁻²³ even on arms with no writers. Smaller weights
+still enter track accumulation. A zero total skips scaling. For example, an
 arm of weight .75 carrying fraction .25 and gain 1, mixed with weight
 .25 carrying fraction 1 and gain .5, yields fraction .4375 and gain .875.
 The same second arm with no writer gives fraction .1875 and gain 1.
@@ -654,6 +657,18 @@ alongside other masks, drives and foot gains. Two live target tracks are
 rejected: in the 19-bone fixture the merge at `AEE9D6` also changed the
 first four gains in track 11. The saved mask path has no live rows after
 activation.
+
+`B22AC9` then adds additive tracks at their raw weights above 2⁻²³, with
+no second normalization. A full normal track with gain .5 plus a full
+additive track with gain .75 at weight .25 yields fraction 1.25 and gain
+.6875. The foot solver tests exactly one or a rising fraction (`B0BA19`);
+holding at 1.25 does not keep probes enabled.
+
+For scalar data, including individual mask entries and foot gains, an
+additive zero leaves an unset lane at the native sentinel `3.40282e38f`.
+`AEC01B` gives the first actual value the cumulative track weight.
+`AEC669` skips unset lanes during normalization. Preserve those values
+through nested outputs. Live targets are unsupported on additive passes.
 
 #### Foot control tracks
 

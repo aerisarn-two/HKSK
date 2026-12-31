@@ -411,8 +411,11 @@ def modifiers(native, archive=None):
         narrow = itertools.product((3, 4), (False, True), (1, .35), (1/30,), (.45,), (False, True),
                                    (False, True), ((1, 1, 0), (.35, .7, 0), (1, 1, 5), (0, 0, 2), (.62, .31, 4)))
         partial = itertools.product((1, 2, 3, 4), (False, True), (.35,), (1/30,), (.45,), (True,), (False, True), (None,))
-        for config, sparse in itertools.chain(((c, False) for c in itertools.chain(plane, narrow)),
-                                              ((c, True) for c in partial)):
+        overflow = itertools.product((1, 2, 3, 4), (False, True), (.35,), (1/30,), (.45,), (False, True),
+                                     (True,), (None,))
+        for config, sparse, over in itertools.chain(((c, False, False) for c in itertools.chain(plane, narrow)),
+                                                    ((c, True, False) for c in partial),
+                                                    ((c, False, True) for c in overflow)):
             count, lock, gain, dt, feedback, rotated, tracked, line = config
             local = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
                                   ((j*5, 0, 22), (0, 4, -9), (0, -4, -7))]
@@ -476,6 +479,8 @@ def modifiers(native, archive=None):
                     put(OUTPUT+176+48*size, "I", mask)
                 # Move tracks 0–2 beyond the extended header before inserting track 11.
                 fraction = (None, .2, .2, .6, .4, 1, 1, 0)[i % 8]
+                if over:
+                    fraction = (1, 1.25, 1.25, 1.75, 1.5, 1, .9, 0)[i % 8]
                 p = OUTPUT + 16
                 if fraction is not None:
                     length = 96 + size*48 + 16

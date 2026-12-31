@@ -318,6 +318,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             put(node+0x6c, "f", .375)
     if nested:
         from native_nested import install
+        if nested.get("wrapper") and nested["wrapper"].get("additive"):
+            put(0x13e100+4*128+64, "B", 1)
         probe = install(native, graph, states, nested)
     if overlays:
         from native_sparse import EffectProbe

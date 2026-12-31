@@ -647,7 +647,8 @@ internal static class NativeComparison
                         : test.GetProperty("markers").EnumerateArray().Select((t, i) => new SyncPoint(i.ToString(), t.GetSingle())),
                     cues: test.GetProperty("cues").EnumerateArray().Select(c =>
                         new Cue((c[1].GetInt32() + (seconds == 0 ? 0 : index)).ToString(), c[0].GetSingle())),
-                    enforcedDuration: enforced?[index] ?? 0);
+                    enforcedDuration: enforced?[index] ?? 0,
+                    additive: driveArms && index == 4 && spec.TryGetProperty("additive", out _));
                 if (ping) clip = clip.WithPingPong(node.m_flags == 2 ? PingPongMode.OneLeg : PingPongMode.RoundTrip);
                 return test.TryGetProperty("trims", out var trims) && trims.ValueKind == JsonValueKind.Array
                     ? clip.WithCrop(trims[index][0].GetSingle(), trims[index][1].GetSingle()) : clip;
@@ -2572,10 +2573,12 @@ internal static class NativeComparison
                     var weights = row.GetProperty("weights").Deserialize<float[]>()!;
                     var children = row.GetProperty("extra").EnumerateArray().Select(Child).Prepend(previous)
                         .Select((c, i) => (c, weights[i])).ToArray();
-                    previous = ModifierTracks.Blend(children, row.GetProperty("threshold").GetSingle());
+                    var hints = row.TryGetProperty("hints", out var h) ? h.Deserialize<bool[]>() : null;
+                    previous = ModifierTracks.Blend(children, row.GetProperty("threshold").GetSingle(), hints);
                     DriveSample.Compare(previous.Drives!, row, check, blender: true);
                     var expected = FootTrack(row.GetProperty("foot"));
-                    check("59294 blender foot fraction", previous.Foot?.Fraction ?? 0, expected?.Fraction ?? 0, 0);
+                    check(hints?.Contains(true) == true ? "59286 additive control fraction" : "59294 blender foot fraction",
+                        previous.Foot?.Fraction ?? 0, expected?.Fraction ?? 0, 0);
                     if (previous.Foot?.Fraction != expected?.Fraction)
                         throw new InvalidDataException($"Foot fraction {previous.Foot?.Fraction} vs {expected?.Fraction}: {row}");
                     if (expected == null) continue;
@@ -3693,7 +3696,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 396 : 374) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 397 : 375) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
