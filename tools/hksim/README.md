@@ -1814,7 +1814,28 @@ jobs. The [job fixture](native_jobs.py) observes the outer callbacks
 and runs the two actor workers separately with an enabled, positive-delta
 row, an ordinary timer, empty mover queues and no motion-driven control
 interface. Handle resolution and scene work around `2FDEB0` are supplied.
-This does not simulate concurrent workers or establish eligibility.
+This tests the worker bodies independently of eligibility.
+
+`NpcJobPlan.Build` models the NPC portion of the two process lists
+with stable handles and flags. Supply the ordered handles, their resolved
+actors, the `NpcJobTimer` and the separate `+1E5` and `+1E6` gates.
+`77C950` takes the first 128 handles **before** resolution and queues
+each resolved occurrence, even if its process is missing. `789320`
+requires a process. It resets high-process `+1FC` and `67BAC0` expands
+the zero row delta to global seconds unless process `+137` is set.
+Null movement delta means no `67C380` call. Timer mode 4 applies
+`8083D0` to movement only for the target. Animation always multiplies
+global seconds by `TimeScale`, even for other actors, and can call
+`2FDEB0` with zero seconds.
+
+`78A2D0` scans the full list and checks actor flags, process, scene
+root, parent and attached cell. `7836E0` queues the eligible animation
+handles, then additional `7899B0` jobs for cell flag 13. The list
+comparison executes both producers and child dispatchers inside the
+outer serial worker. It observes `67C380`, `2FDEB0` and `675E50` call
+sites, supplying stable handles, memory, OS services and actor work.
+The cell callback body, player, concurrent scheduling, handle changes
+and the explicit delta path at `744945` remain outside this comparison.
 
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
@@ -2812,6 +2833,7 @@ when `/tmp` is a RAM filesystem.
 | `2FCB40` → `6B6300`, `6B13D0`, `5503F0` | [Actor update data](native_update.py): 1,536 calls, 894 ordered selected-wrapper reads, 1,100 forced frames, 416 prediction permissions, 600 job requests, 520 zero limits. All 10,752 flag and count comparisons exact; verified callback, actor, viewer and post-channel pointers. |
 | `2FDEB0` → `553FC0` → `BC0680`, then `67C380` | [Prepared NPC feedback](native_feedback.py): 1,120 frames, 836 passes, 672 prediction reads, 830 action calls, 1,527 updates (731 jobs), 587 movement callbacks, 92 stores and 78 messages. 36 frames shortened at least one requested prefix. Exact published locals, world frames, tag samples, process data and displacement; includes 14 passes with tag writes and no generation. |
 | `60EF30`, `EBC170`, `789320`/`789380` → `67BAC0`, then `7898E0` | [Movement before animation](native_jobs.py): 1,120 frames, 263 pending tilts, 836 graph passes, 901 action calls, 1,555 updates (752 jobs), 596 movement callbacks, 105 stores, 90 messages and 838 transform deliveries. Exact channel words, flags, process, poses and controller input. Compared to graph-first replay, channel words differed in 729 frames, update timing in 188 and displacement in 280. |
+| `6E5100` → `77C950`, `6E5170` → `7836E0` → `78A2D0` | [Process lists](native_jobs.py): 96 outer serial runs including 127/128/129 handles, duplicates and missing actors. 1,624 movement jobs, 998 movement calls, 667 animation calls (179 zero delta), 379 extra cell calls. All 11,664 ordered comparisons exact, including 70 scaled target movements. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

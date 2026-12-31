@@ -4577,6 +4577,48 @@ internal static class NativeComparison
         }
     }
 
+    private static void ProcessListCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool Flag(string key) => row.GetProperty(key).GetBoolean();
+            var actors = row.GetProperty("actors").EnumerateArray().Where(a => a.GetProperty("resolved").GetBoolean())
+                .ToDictionary(a => a.GetProperty("key").GetUInt32(), a => new NpcJobActor(
+                    a.GetProperty("flags").GetUInt32(), a.GetProperty("extra").GetUInt32(),
+                    a.GetProperty("process").GetBoolean(), a.GetProperty("blocked").GetBoolean(),
+                    a.GetProperty("root").GetBoolean(), a.GetProperty("parent").GetBoolean(),
+                    a.GetProperty("cell").Deserialize<byte?>(), a.GetProperty("cellFlags").GetUInt32()));
+            var ratio = row.GetProperty("ratio");
+            NpcJobTimer timer = new(row.GetProperty("dt").GetSingle(), ratio[1].GetSingle(), ratio[0].GetSingle(),
+                row.GetProperty("mode").GetInt32(), row.GetProperty("target").GetUInt32(),
+                Flag("effect") ? new(Flag("disabled") ? 3 : 1, Flag("named"), Flag("linked"),
+                    row.GetProperty("factor").GetSingle()) : null, row.GetProperty("fallback").GetSingle());
+            var jobs = NpcJobPlan.Build(row.GetProperty("order").Deserialize<uint[]>()!, actors, timer,
+                Flag("move"), Flag("animate"));
+            int[] workers = [0x789320, 0x7898e0, 0x7899b0], calls = [0x67bbbb, 0x789954, 0x7899e9];
+            var submitted = row.GetProperty("enqueued");
+            var visits = row.GetProperty("visits");
+            int next = 0;
+            void Match(double a, double b) => check("77C950/7836E0 NPC jobs", a, b, 0);
+            Match(jobs.Length, submitted.GetArrayLength());
+            for (int i = 0; i < jobs.Length; i++)
+            {
+                var job = jobs[i];
+                Match(workers[(int)job.Kind], submitted[i][0].GetInt32());
+                Match(job.Handle, submitted[i][1].GetUInt32());
+                if (job.Kind == NpcJobKind.Movement && job.Delta == null) continue;
+                var visit = visits[next++];
+                Match(calls[(int)job.Kind], visit[0].GetInt32());
+                Match(job.Handle, visit[1].GetUInt32());
+                Match(job.Delta ?? 0, visit[2].GetSingle());
+            }
+            Match(next, visits.GetArrayLength());
+            if (!jobs.Where(j => j.Reset).Select(j => j.Handle).ToHashSet()
+                .SetEquals(row.GetProperty("reset").Deserialize<uint[]>()!))
+                throw new InvalidDataException("Movement process reset mismatch.");
+        }
+    }
+
     private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
     {
         string[] names = ["Speed", "Pitch", "Roll", "Direction", "TurnDelta", "PitchDelta"];
@@ -6518,6 +6560,7 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
         FeedbackCases(data.GetProperty("scheduledFeedback"), Check);
+        ProcessListCases(data.GetProperty("processLists"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -6905,7 +6948,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 650 : 628) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 651 : 629) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

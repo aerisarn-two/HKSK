@@ -477,6 +477,10 @@ class Native:
                            (0x6e5137, 0x77c950), (0x6e514f, 0xebb1b0), (0x6e5157, 0xebb1d0),
                            (0x6e5229, 0x7836e0), (0x6e5241, 0xebb1b0), (0x6e5249, 0xebb1d0),
                            (0x77cad9, 0xebb070), (0x77cc17, 0xebb070), (0x783828, 0xebb070),
+                           (0x77cb37, 0x2676c0), (0x7837c1, 0x78a2d0), (0x78a320, 0x2676c0),
+                           (0x78a3b1, 0x78bb90), (0x78a3c9, 0x78bb90), (0x7838be, 0xebb070),
+                           (0x7899d6, 0x18ff80), (0x7899e9, 0x675e50), (0x67bb4a, 0x8083d0),
+                           (0x808410, 0x319330), (0x67bdb8, 0x6fde30), (0x67bdc9, 0x702520),
                            (0x789364, 0x67bac0), (0x7893c4, 0x67bac0), (0x67bbbb, 0x67c380),
                            (0x789352, 0x6fde10), (0x7893b2, 0x6fde10), (0x67bb08, 0x6fde10),
                            (0x67bb99, 0x7977b0), (0x67bbb0, 0x67c210), (0x78992a, 0x8083d0),
@@ -570,7 +574,9 @@ class Native:
                        (0x146000, 0x147000), (0x185e000, 0x185f000), (0x2ee000, 0x2ef000),
                        (0x671000, 0x672000), (0x726000, 0x727000), (0x3336000, 0x3337000),
                        (0x54d000, 0x54e000), (0x2fc000, 0x2fe000), (0x2ef000, 0x2f0000),
-                       (0x60e000, 0x610000), (0xebb000, 0xebe000), (0x20b4000, 0x20b5000),
+                       (0x60e000, 0x610000), (0xebb000, 0xebf000), (0x20b4000, 0x20b5000),
+                       (0x77c000, 0x77d000), (0x783000, 0x784000), (0x78a000, 0x78c000),
+                       (0x319000, 0x31a000), (0x20a5000, 0x20a6000),
                        (0x6e4000, 0x6e7000),
                        (0x789000, 0x78a000), (0x797000, 0x798000), (0x799000, 0x79a000),
                        (0x3245000, 0x3246000), (0x324f000, 0x3250000), (0x6fd000, 0x6fe000),
@@ -933,8 +939,9 @@ def collect(native, args, output):
     result["feedback"] = list(synced(native, managed=True, embedded=True, feedback=True))
     result["actionFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True))
     result["preparedFeedback"] = list(synced(native, managed=True, embedded=True, feedback=True, actions=True, prepared=True))
-    from native_jobs import scheduled
+    from native_jobs import scheduled, process_lists
     result["scheduledFeedback"] = list(scheduled(native))
+    result["processLists"] = list(process_lists(native))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
