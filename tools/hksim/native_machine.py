@@ -253,7 +253,7 @@ def resolved_effects(native):
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
-                trace_modes=False, cycle=4, payloads=None, foot_writers=None):
+                trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
@@ -452,7 +452,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                             probe if modifiers or nested or overlays or payloads else None,
                             trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4,
-                            strings=strings)
+                            strings=strings, horizons=horizons)
     if bound_effect:
         u.hook_del(hook)
     if payloads:
@@ -601,7 +601,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
 
 
 def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False,
-                   bound_effect=False, collect=False, strings=None):
+                   bound_effect=False, collect=False, strings=None, horizons=False):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -631,6 +631,11 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
+    if horizons:
+        from native_cadence import ActiveDeadlines
+        scan = ActiveDeadlines(native, graph, clips)
+        hooks.append(scan.hook)
+        scan.sample()
     for events, dt, *inputs in frames:
         if strings:
             strings.begin()
@@ -712,13 +717,15 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             row.append(durations)
         row.append(seeks.copy())
         rows.append(row)
+        if horizons:
+            scan.sample()
     for hook in hooks:
         u.hook_del(hook)
     if probe:
         probe.close()
     if strings:
         strings.close()
-    return dict(rows=rows)
+    return dict(rows=rows, horizons=scan.samples) if horizons else dict(rows=rows)
 
 
 def clip_returns(native):

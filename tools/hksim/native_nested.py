@@ -824,7 +824,8 @@ def reference(native, graph, child, ids, rates):
 
 def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, sequence=None,
              child_fade=False, cues=None, wrapper=None, timers=None, markers=0, outer_sync=False, inner_sync=False,
-             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None, wild=None, payloads=None):
+             grand=None, sibling=None, fraction=0, link=None, rates=None, machine_words=None, wild=None, payloads=None,
+             horizons=False):
     spec = dict(target=target, guard=guard, event=event, seconds=seconds, childFade=child_fade,
                 wrapper=wrapper, timers=timers)
     sequence = sequence or [[], [1], [2], [], [], [], [3], [], [], [], [1, 2], [], [], []]
@@ -865,7 +866,7 @@ def scenario(native, target=32, guard=22, event=2, seconds=0, mode=1, dt=.1, seq
         spec["rates"] = rates
     return graph_steps(native, cues or [(0, 5), (.175, 10)], frames,
                        starts, seconds=seconds, mode=mode, flags=flags, sync=shapes, nested=spec,
-                       fraction=fraction, direct=direct)
+                       fraction=fraction, direct=direct, horizons=horizons)
 
 
 def fraction_vectors(native):

@@ -321,7 +321,7 @@ internal sealed class SkyrimProject
             string tag = events[t.EventId];
             uint flags = data.m_eventInfos[t.EventId].m_flags;
             if ((flags & 2) != 0) points.Add(new(tag, syncTime));
-            if ((flags & 1) == 0) cues.Add(t.Cue(tag));
+            cues.Add(t.Cue(tag) with { Silent = (flags & 1) != 0 });
         }
         var cache = movement == null ? null : CacheSampler.FromBlock(movement);
         var start = Value(g, "startTime", g.m_startTime);

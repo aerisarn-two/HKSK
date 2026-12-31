@@ -826,7 +826,10 @@ internal static class NativeComparison
                         var value = childPayloads[5 + 2*(index-1) + j];
                         if (value[0].GetInt32() != id) throw new InvalidDataException("Trigger slot.");
                         return new Cue(name, c[0].GetSingle(), j == 1) { Payload = value[1].GetString() };
-                    }),
+                    }).Concat(synchronized ? sync[index][2].EnumerateArray().Select(p =>
+                        new Cue((70 + p[0].GetInt32()).ToString(), p[1].GetSingle()) { Silent = true }) :
+                        test.GetProperty("markers").EnumerateArray().Select((t, i) =>
+                            new Cue((70 + i).ToString(), t.GetSingle()) { Silent = true })),
                     enforcedDuration: enforced?[index] ?? 0,
                     additive: driveArms && index == 4 && spec.TryGetProperty("additive", out _) ||
                         damping && spec.TryGetProperty("deltaClips", out var deltas) &&
@@ -1379,6 +1382,19 @@ internal static class NativeComparison
                 check("BBAEB0 initial statements", evaluated.Count, initial[3].GetArrayLength(), 0);
             }
             int i = 0;
+            bool deadlines = test.TryGetProperty("horizons", out var horizons);
+            void Scan()
+            {
+                var sample = horizons[i];
+                var controls = player.ActiveHorizons.Where(c => c.Horizon.Cues.Count > 0).Select(c =>
+                    (int.Parse(c.Clip), c.Horizon.Local, c.Horizon.Speed)).ToArray();
+                float deadline = player.Deadline();
+                if (!controls.SequenceEqual(sample[1].EnumerateArray().Select(c =>
+                        (c[0].GetInt32(), c[1].GetSingle(), c[2].GetSingle()))) || deadline != sample[0].GetSingle())
+                    throw new InvalidDataException($"Graph deadline {i}: {deadline} [{string.Join(", ", controls)}] vs {sample}.");
+                check("BE03D0 live deadline", deadline, sample[0].GetSingle(), 0);
+            }
+            if (deadlines) Scan();
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
                 if (look)
@@ -1437,6 +1453,7 @@ internal static class NativeComparison
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
                         new RagdollContact(c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle())).ToArray() : null);
                 var row = test.GetProperty("rows")[i++];
+                if (deadlines) Scan();
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
                 var clocks = trees ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
@@ -6347,6 +6364,7 @@ internal static class NativeComparison
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        Graphs(data.GetProperty("activeDeadlines"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("syncPaths"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("sharedLadders"), rig, Check, "shared ladders");
         NativeTreeComparison.Run(data.GetProperty("splitAttacks"), rig, Check, "split attacks");
@@ -7401,7 +7419,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 670 : 648) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 671 : 649) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

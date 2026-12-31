@@ -7,6 +7,8 @@ namespace HKSK.Simulation;
 
 public readonly record struct Cue(string Name, double Time, bool Once = false)
 {
+    /// <summary>Event flag 1: participates in scheduling but not delivery.</summary>
+    public bool Silent { get; init; }
     public string? Payload { get; init; }
     internal object? PayloadSource { get; init; }
     internal Crossing Crossing(string clip, bool suppressed = false) =>
@@ -63,6 +65,7 @@ public sealed class MotionClip
     public double Rate { get; }
     public double Duration => AssetDuration;
     public IReadOnlyList<SyncPoint> Points { get; }
+    public IReadOnlyList<Cue> Triggers { get; }
     public IReadOnlyList<Cue> Cues { get; }
 
     public MotionClip(string name, Skeleton rig, SampledAnimation animation,
@@ -93,26 +96,26 @@ public sealed class MotionClip
     }
 
     public MotionClip WithPlayback(double start, double rate, IEnumerable<SyncPoint> points) =>
-        new(Name, Rig, asset, Loop, start, rate, points, Cues, Cache, Reference);
+        new(Name, Rig, asset, Loop, start, rate, points, Triggers, Cache, Reference);
 
     public MotionClip WithExtraction(ExtractionMode mode)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        return new(Name, Rig, asset with { Extraction = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+        return new(Name, Rig, asset with { Extraction = mode }, Loop, Start, Rate, Points, Triggers, Cache, Reference);
     }
 
     public MotionClip WithPingPong(PingPongMode mode)
     {
         if (!Enum.IsDefined(mode) || Loop && mode != PingPongMode.Off)
             throw new ArgumentException("Ping-pong requires a non-cyclic control.", nameof(mode));
-        return new(Name, Rig, asset with { PingPong = mode }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+        return new(Name, Rig, asset with { PingPong = mode }, Loop, Start, Rate, Points, Triggers, Cache, Reference);
     }
 
     public MotionClip WithMirror(BoneMirror mirror)
     {
         if (mirror.Rig != Rig)
             throw new ArgumentException($"Mirror rig mismatch on {Name}.");
-        return new(Name, Rig, asset with { Mirror = mirror }, Loop, Start, Rate, Points, Cues, Cache, Reference);
+        return new(Name, Rig, asset with { Mirror = mirror }, Loop, Start, Rate, Points, Triggers, Cache, Reference);
     }
 
     private int Destination(int bone) => asset.Mirror?.Partner(bone) ?? bone;
@@ -120,7 +123,7 @@ public sealed class MotionClip
     /// <summary>Start is relative to the
     /// trimmed interval, as are regular cues. Samples and control clocks stay in asset seconds.</summary>
     public MotionClip WithCrop(float head, float tail, double? start = null) =>
-        new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, start ?? Start, Rate, Points, Cues, Cache, Reference);
+        new(Name, Rig, asset with { CropStart = head, CropEnd = tail }, Loop, start ?? Start, Rate, Points, Triggers, Cache, Reference);
 
     private MotionClip(string name, Skeleton rig, Asset source,
         bool loop, double start, double rate, IEnumerable<SyncPoint>? points, IEnumerable<Cue>? cues,
@@ -141,12 +144,13 @@ public sealed class MotionClip
         // A two-clip PhaseMap still requires unambiguous interior markers.
         Points = PhaseMap.Validate(PlayDuration, points ?? [], leaf: true);
         // AE 59252 -> AEB420 -> AEA660: stable sort of resolved float times.
-        Cues = (cues ?? []).Select(c => c is { Payload: not null, PayloadSource: null }
+        Triggers = (cues ?? []).Select(c => c is { Payload: not null, PayloadSource: null }
             ? c with { PayloadSource = new object() } : c).OrderBy(c => (float)c.Time).ToArray();
+        Cues = Triggers.Any(c => c.Silent) ? Triggers.Where(c => !c.Silent).ToArray() : Triggers;
         double bound = Math.Max(Duration, EnforcedDuration);
         if (!(EnforcedDuration >= 0 && float.IsFinite(EnforcedDuration) &&
               float.IsFinite((float)rate) && start >= -CropStart && start <= bound) ||
-            Cues.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : bound))))
+            Triggers.Any(c => !(c.Time >= 0 && c.Time <= (c.Once ? float.MaxValue : bound))))
             throw new InvalidDataException($"Invalid clock or cue in {name}.");
         for (int i = 0; i < rig.Count; i++)
             if (rig.Bones[i].ParentIndex < -1 || rig.Bones[i].ParentIndex >= i)

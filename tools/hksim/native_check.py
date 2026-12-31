@@ -945,7 +945,7 @@ def collect(native, args, output):
     result["synced"] = list(synced(native))
     result["published"] = list(synced(native, publish=True))
     result["interpolated"] = list(interpolated(native))
-    from native_cadence import deadlines, cadence
+    from native_cadence import deadlines, active_deadlines, cadence
     result["deadlines"] = list(deadlines(native))
     result["cadence"] = list(cadence(native))
     result["zeroCadence"] = list(cadence(native, zero=True))
@@ -970,6 +970,7 @@ def collect(native, args, output):
     from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
+    result["activeDeadlines"] = list(active_deadlines(native))
     from native_pump import pump
     result["pump"] = list(pump(native))
     from native_manager import managers, embedded

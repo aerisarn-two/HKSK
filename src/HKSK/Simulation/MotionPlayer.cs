@@ -292,7 +292,7 @@ public sealed class MotionPlayer
         layer.SeekClocks = null;
         return mapped;
     }
-    internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls
+    internal IEnumerable<(string Clip, ClipClock Clock, float Rate)> ActiveControls
     {
         get
         {
@@ -306,7 +306,7 @@ public sealed class MotionPlayer
                 {
                     foreach (var c in tree.ActiveControls) yield return c;
                 }
-                else yield return (layers[i].Clip.Name, layers[i].Clock!);
+                else yield return (layers[i].Clip.Name, layers[i].Clock!, (float)layers[i].Rate);
         }
     }
     internal Action<MotionClip, bool>? ActivationChanged { get; set; }

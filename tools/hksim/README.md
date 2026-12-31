@@ -1718,8 +1718,9 @@ foot pass, and already populated dense normal outputs.
 weights and the published character frame. Start one instance per active
 wrapper. Supply `GraphFrame` with the scene delta, node translation minus
 eye position (null for no eye), bound radius, scale and update flags.
-Pass the minimum `ClipHorizon.Earliest` over the active clip controls,
-using `clock.Horizon(boundSpeed)` **before** advancing them. `Step` calls
+Pass `MachinePlayer.Deadline()` **before** advancing the graph. For a
+custom control set use `ClipHorizon.Earliest` over `clock.Horizon(boundSpeed)`.
+`Step` calls
 the supplied generator with graph seconds and a nonnegative bone count;
 return a fresh absolute dense output and keep its arrays immutable.
 An update of `null` reuses both buffers. An update of `0` still calls
@@ -1733,6 +1734,17 @@ publication, including reuse.
   participate without clamping. The result can be negative. No active
   trigger gives `float.MaxValue`. This is a prediction limit, not a list
   of delivered events.
+* `ActiveHorizons` uses the last copied playback speed of each live
+  generator, including fading sources and nested children. `BE0460`
+  walks active records, `ACE3B0` resolves the instance and `BE04BB`
+  reads the generator field before the next binding update. Do not use
+  the target state's rate, mapped step or current graph variable instead.
+* `MotionClip.Triggers` includes `Cue.Silent` entries. These shorten
+  prediction without entering `MotionClip.Cues` or the FIFO. Supply the
+  trigger time separately from the sync point: relative markers can use
+  different end times for the two purposes. `SkyrimProject` retains both.
+  In 3,432 live scans, dropping silent markers would delay 615 deadlines;
+  inspecting just the first clip would delay 970 (overlapping counts).
 * `BCEDB0` subtracts frame time from both offsets. When a usable pair
   still covers the frame, the ordinary path skips update and generation.
   Otherwise it swaps the buffers. With default settings and distance
@@ -3050,6 +3062,7 @@ when `/tmp` is a RAM filesystem.
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |
 | `BCC95C`, `BCCD60`, `AED200`, `BF1D70` | 480 buffered publications, 204 interpolations including 92 endpoint weights, 120 zero requests, 104 copies exceeding the requested prefix. 49,200 exact components including untouched slots, roots, character frames and events. |
 | `BE03D0`, `AE9710` | 2,400 single and 800 triple active clip sets, including 367 zero and 141 negative scheduling horizons. All 3,200 results exact. |
+| `BE0460` → `ACE3B0`, `BE04BB` after graph rebuild | [Active deadlines](native_cadence.py): 120 schedules, 3,432 exact scans including 156 zero deadlines, 7,248 ordered controls with exact times and rates. Includes nested fades, interrupted synchronized blenders, changing REAL inputs and silent markers. |
 | `BCEDB0`, `BCC2C0`, `BCF480` | 64 sequences of 24 frames, 685 updates (18 zero and 231 longer than frame time), 851 buffer reuses with nonzero transform events. 34,477 exact scalar checks plus 1,536 character frames and 10,752 persistent local transforms. |
 | `BCF292` → `ACBC60`, `BCCF52` → `ACD4B0`, `BCB5AC` → `ACD1D0` | 36 live wrapper schedules, 1,440 frames, 1,131 graph updates (14 zero), 861 FIFO passes and 1,752 ordered deliveries. All states, clocks, discards and generated/interpolated poses exact. Nine notification cycles discarded 36 events at the five-pass limit. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
@@ -3341,7 +3354,7 @@ the tail cleared by `BCCF69`. Generation sees the final active state.
 The change notification emitted on the next update is distinct from the
 entry and exit events consumed in the current pump.
 
-Use `DirectHorizon.Deadline()` before `GraphCadence.Step`, and call
+Use `MachinePlayer.Deadline()` before `GraphCadence.Step`, and call
 `StepWrapper` only inside the generation callback, including on a forced
 zero-second update. This path supports unbound clip states with cuts,
 including the foot writer described above. The fixture runs the live graph update, state machine, controls,

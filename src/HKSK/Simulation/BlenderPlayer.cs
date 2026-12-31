@@ -364,9 +364,9 @@ public sealed partial class BlenderPlayer
         MachineLast ? clips.Concat(machines) : machines.Concat(clips);
     internal IEnumerable<MotionClip> ActiveClips => Ordered(Machines.SelectMany(m => m.Player.ActiveLeaves),
         active.OfType<Leaf>().Select(c => c.Clip));
-    internal IEnumerable<(string Clip, ClipClock Clock)> ActiveControls =>
+    internal IEnumerable<(string Clip, ClipClock Clock, float Rate)> ActiveControls =>
         Ordered(Machines.SelectMany(m => m.Player.ActiveControls), active.OfType<Leaf>().Where(c => c.Alias == null)
-            .Select(c => (c.Name, c.Clock)));
+            .Select(c => (c.Name, c.Clock, c.Rate)));
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }

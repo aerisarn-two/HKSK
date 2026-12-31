@@ -28,7 +28,7 @@ public sealed class ClipClock
 
     /// <summary>Supply the current bound playback speed, before update clamping.</summary>
     public ClipHorizon Horizon(float? speed = null) => new(Local, speed ?? (float)clip.Rate,
-        clip.PlayDuration, clip.EnforcedDuration, clip.Loop, Returning, clip.Cues);
+        clip.PlayDuration, clip.EnforcedDuration, clip.Loop, Returning, clip.Triggers);
 
     public ClipClock(MotionClip clip, double? start = null)
     {

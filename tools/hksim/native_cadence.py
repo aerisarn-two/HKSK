@@ -1,5 +1,6 @@
 """Animation graph update horizons and wrapper scheduling (Skyrim SE 1.7.104)."""
 import struct
+import itertools
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_tracks import Tracks, IDENTITY, transform
@@ -55,6 +56,57 @@ def deadlines(native):
             yield dict(controls=controls, deadline=value)
     finally:
         u.mem_unmap(graph, 0x2000)
+
+
+class ActiveDeadlines:
+    """Scan the rebuilt records through Skyrim's lookup, not the pose visitor."""
+    def __init__(self, native, graph, clips):
+        self.native, self.graph, self.clips = native, graph, clips
+        self.samples = []
+        at = native.base+0xbe04bb
+        self.hook = native.u.hook_add(UC_HOOK_CODE, self.control, begin=at, end=at)
+
+    def control(self, u, at, size, data):
+        node = u.reg_read(x.UC_X86_REG_RBX)
+        control, = struct.unpack("<Q", u.mem_read(node+0x88, 8))
+        local, = struct.unpack("<f", u.mem_read(control+0x10, 4))
+        rate, = struct.unpack("<f", u.mem_read(node+0x64, 4))
+        self.active.append((self.clips.index(node), local, rate))
+
+    def sample(self):
+        self.active = []
+        self.native.call(0xbe03d0, self.graph)
+        bits = self.native.u.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff
+        self.samples.append((struct.unpack("<f", struct.pack("<I", bits))[0], self.active))
+
+
+def active_deadlines(native):
+    from native_machine import graph_steps
+    from native_nested import scenario
+    for dt, markers, mode, flags in itertools.product((.03125, .1), (0, 2), (1, 2, 3), (0, 2)):
+        shapes = [(d, 1, [(i % 2, .125), (1-i % 2, d*.75)][:markers])
+                  for i, d in enumerate((1, 1.2, 2, 1.375, .875, 1.5))]
+        for delay in (0, 2):
+            tree = dict(groups=[[0, 1], [2, 3], [4, 5]], states=[-1, -2, -3, -1], blendFlags=17,
+                        rates=True, initial=[.5]*3 + [1]*6)
+            frames = []
+            for i in range(24):
+                params = [[.25, .6, .75, .4, .5, .25, 1, 0, .5][(i+j) % 9] for j in range(3)]
+                rates = [[.8, 1, 1.3, .9][(i//2+j) % 4] for j in range(6)]
+                frames.append(([1]*[2, 2+delay].count(i), dt, params + rates))
+            yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18)], frames, [0, .125, .2, 0, .1, .2],
+                              seconds=.35, mode=mode, sync=shapes, flags=[flags]*4, tree=tree, horizons=True)
+        for bound in (False, True):
+            frames = [([1] if i in (2, 4, 17) else [], dt, [[.5, 1.25, 1.73, 1][(i+j)%4] for j in range(4)])
+                      for i in range(32)]
+            yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18), (.7, 24)],
+                              frames if bound else [f[:2] for f in frames], [0, .125, .2, 0],
+                              seconds=.35, mode=mode, sync=shapes[:4], flags=[flags]*4,
+                              direct=dict(start=False, initial=[1]*4) if bound else None, horizons=True)
+        wait = [[]] * (int(.25/dt) + 2)
+        sequence = [[], [1], [2], *wait, [3], *wait, [1, 2], *wait]
+        yield scenario(native, -1, -1, 2, .25, mode, dt, sequence, markers=markers, child_fade=True,
+                       outer_sync=bool(flags), inner_sync=bool(flags), horizons=True)
 
 
 def cadence(native, zero=False):

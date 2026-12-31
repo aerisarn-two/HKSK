@@ -278,6 +278,13 @@ public sealed class MachinePlayer
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
 
+    /// <summary>BE03D0 scans the live generators, including fading sources and
+    /// silent triggers. Read their last copied rates before the next update.</summary>
+    public IEnumerable<(string Clip, ClipHorizon Horizon)> ActiveHorizons =>
+        player.ActiveControls.Select(c => (c.Clip, c.Clock.Horizon(c.Rate)));
+
+    public float Deadline() => ClipHorizon.Earliest(ActiveHorizons.Select(c => c.Horizon));
+
     /// <summary>One snapshot per live control. Pose echoes are not additional playing clips.</summary>
     public IEnumerable<ControlSample> ActiveControls => player.ActiveControls.Select(c =>
         new ControlSample(c.Clip, c.Clock.Local, c.Clock.Elapsed, c.Clock.Echoes.ToArray())
