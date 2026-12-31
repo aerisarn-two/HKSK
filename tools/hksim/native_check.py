@@ -47,6 +47,10 @@ class Native:
                                             ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
                                             ("bhkQuadOrientationController", 0x1a92d08, 4, 0x10c9fb0),
                                             ("bhkQuadOrientationController", 0x1a92d08, 7, 0x10ca420),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 2, 0x10c9ca0),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 3, 0x10c9e60),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 8, 0x10ca460),
+                                            ("bhkQuadOrientationController", 0x1a92d08, 9, 0x10ca590),
                                             ("bhkBipedOrientationController", 0x1a8ab30, 4, 0x10a08a0),
                                             ("bhkBipedOrientationController", 0x1a8ab30, 7, 0x10a09b0),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
@@ -214,6 +218,10 @@ class Native:
                            (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
                            (0x1067f11, 0x1051d10), (0x10ca084, 0xaa71c0), (0x1068393, 0xaa7200),
                            (0x10683a7, 0xaa7200), (0x10685f3, 0x1068740),
+                           (0x1097294, 0x1063880), (0x1099a63, 0x1063880),
+                           (0x1063b92, 0x15a98e8), (0x1063bb8, 0x15a98ee),
+                           (0x10ca4bd, 0x10ca620), (0x10ca530, 0x10ca620),
+                           (0x10ca6d9, 0x15a9936), (0x10ca674, 0x10ca760),
                            (0x11c0e31, 0x121b2e0), (0x10c8095, 0x1049b50), (0x10c81a6, 0x1065f00),
                            (0x10c864d, 0x1065f00), (0x10c7f4f, 0x1065f30), (0x7cf22d, 0x2e6f30),
                            (0xbb35fe, 0xaeca70), (0xbb361b, 0xbbd520),
@@ -401,6 +409,7 @@ class Native:
                        (0x1097000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
                        (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
+                       (0x1063000, 0x1064000), (0x1099000, 0x109a000), (0x1868000, 0x1869000),
                        (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
                        (0x1051000, 0x1052000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
                        (0xb37000, 0xb38000), (0x19e6000, 0x19e7000),
@@ -684,6 +693,7 @@ def collect(native, args, output):
     result["simplex"] = list(native_proxy.simplex(native))
     result["manifold"] = list(native_proxy.manifold(native))
     result["steps"] = list(native_proxy.steps(native))
+    result["tilt"] = list(native_proxy.tilt(native))
     import native_random
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags

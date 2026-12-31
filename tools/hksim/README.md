@@ -1118,6 +1118,27 @@ contact, not route planning or a jump animation trigger. The comparison
 checks the decision and notification call, not subsequent body tilt,
 mesh subshape keys or special material callbacks.
 
+### Quadruped orientation
+
+[`ControllerGeometry` and `QuadrupedTilt`](../../src/HKSK/Simulation/QuadrupedTilt.cs)
+use the radius, full length and rise supplied to the controller. In the
+tested image the slope setting is 47 degrees. Its cosine is the controller
+normal threshold. At `1063BB8`, the sine call receives that **cosine**,
+so `Reach` is `rise / sin(threshold) * threshold`. `MaxSlopeCosine` on
+the proxy is a separate input.
+
+Create one tilt pass from the actor transform, then call `Observe` for
+each contact notification in order. The four anchors are independent
+of foot IK. Each contact contributes to the nearest member of each
+horizontal pair. A repeated contribution averages the prior height and
+the new one equally, so changing contact order can change the tilt.
+`Update` uses the post-integration gate (`time` at `+22C`, `enabled`
+at `+31F`), previous angles and gain. An active axis lacking a height
+queries 2.5 Havok units downward. Supply a fraction in [0,1] or null
+for a miss. The near-world path uses the bottom of the ray on a miss.
+The output is controller pitch and roll in radians; this comparison
+does not apply the angles to a skeleton or emulate distant-world casts.
+
 ### Input before assembly
 
 A directory containing `bank.json` takes precedence over HBT detection.
@@ -1966,6 +1987,7 @@ when `/tmp` is a RAM filesystem.
 | `C2CF30`–`C2E268` | [Proxy simplex](native_proxy.py): 2,592 solves, 8,004 exact interactions. Includes 287 partial advances, 159 cases reaching four active planes, moving surfaces, friction, priority and singular contacts. Positions, velocities, times, penalties and status match exactly. |
 | `1098E90`, `B9D340`, `BA04D0`, `10976A0` | [Proxy support](native_proxy.py): 1,320 manifolds, 3,714 extracted contacts, 2,124 supplied step decisions and 6,241 final constraints. Exactly 772 supported, 186 sliding and 362 unsupported surfaces; 350 `CanJump` and 664 `TryStep` results. |
 | `1067E90`, `10C9FB0`, `10CA420`, `B37200` | [Capsule vs box](native_proxy.py): 2,040 synthetic contacts with real quadruped/biped orientation and box cast slots. 993 early rejections, 1,047 exact local rays and fractions, 151 hits and 896 accepted steps. |
+| `1063B00`, `10C9CA0`, `10C9E60`, `1065947`, `10CA460` | [Quadruped tilt](native_proxy.py): 768 updates with 3,072 anchors, 3,063 ordered contacts and 406 supplied ray results (87 misses). Geometry, heights, casts, gain and both angles exact. Trigonometric CRT imports use float-rounded host math. |
 | `7CF1E0`, `6A9681`, `10645E0`, `10C8030`, `10C7CC0` | [Controller jump](native_jump.py): 742 request checks (10 rejected), 702 launches and 2,808 air updates exact. Includes blocked and open ground gates, a second request in air, zero and tilted gravity, measured peak and elapsed time. Synthetic scene accessors supply position, velocity and world gravity. Separate 48-way navmesh edge probe assumes successful geometry checks and allocation; only six linked type-2 cases construct a message. |
 | `63118` → `AECA70`, `BBD520`; `58510`, `65237` | [Bone switches](native_switch.py): 168 exact track sets (3,255 local slots including sparse holes), 54 schedules, 1,350 snapshots, 5,400 active records, 4,050 visitor entries, 1,026 events and 4,900 exact valid local transforms. Includes overlapping, negative, short and absent masks, non-unit scales and the 32-bit validity boundary. |
 | `AD21E0`, `AF14B1`, `BB35E0`, `C436B0` | [Shared switch paths](native_switch.py): 224 schedules, 6,048 snapshots, 23,824 active records, 10,784 clip updates, 3,280 events, 11,216 visitor entries and 21,176 exact valid local transforms. Includes ascending and descending independent ladders, shared switches, nested selectors, sparse inputs and reactivation with both initial skip bits. |

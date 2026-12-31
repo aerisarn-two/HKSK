@@ -240,3 +240,102 @@ def steps(native):
         for hook in hooks:
             u.hook_del(hook)
         u.mem_unmap(arena, 0x3000)
+
+
+def tilt(native):
+    """Controller geometry initialization and quadruped tilt after contacts."""
+    from native_jump import controller_scene
+    from native_movement import unary_float, bits
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1801000
+    u.mem_map(arena, 0x3000)
+    hooks = []
+    atan = base+0x17c8e50
+    saved = bytes(u.mem_read(atan, 8))
+    # controller_frames already translated the return path through
+    # 106599C. Re-translate with the shorter emulation stop address.
+    u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
+    try:
+        controller, data, _, stub = controller_scene(native)
+        table, orient, info, body, point = arena+0x400, arena+0x1000, arena+0x1200, arena+0x1400, arena+0x1800
+        put(orient, "Q", base+0x1a92d08)
+        put(controller+0x190, "Q", orient)
+        put(atan, "Q", stub+5)
+        hooks.append(u.hook_add(UC_HOOK_CODE, unary_float, math.atan, begin=stub+5, end=stub+5))
+        u.mem_write(stub+1, b"\xc3"*5)
+        for i, offset in enumerate((0x80, 0x20, 0x40, 0x198), 1):
+            put(table+offset, "Q", stub+i)
+        def read(at, fmt):
+            return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+        def scene(u, address, size, _):
+            dst = u.reg_read(x.UC_X86_REG_RDX)
+            if address == stub+1:
+                u.reg_write(x.UC_X86_REG_RAX, body if special else 0)
+            elif address == stub+2:
+                put(dst, "16f", *frame)
+            elif address == stub+3:
+                put(dst, "I", 0x1234)
+            else:
+                assert address == stub+4 and read(dst+36, "I")[0] == 0x1234
+                rays.append(read(dst, "3f4x3f"))
+                f = fractions[len(rays)-1]
+                if f is not None:
+                    put(dst+64, "f", f)
+                u.reg_write(x.UC_X86_REG_RAX, int(f is not None))
+        hooks.append(u.hook_add(UC_HOOK_CODE, scene, begin=stub+1, end=stub+4))
+        put(body+0x20, "Q", body+0x100)
+        put(body+0x118, "I", 9)
+        def section(lo, hi):
+            u.reg_write(x.UC_X86_REG_RSP, native.stack-0x208)
+            u.reg_write(x.UC_X86_REG_RSI, info if lo == 0x1063b00 else controller)
+            u.reg_write(x.UC_X86_REG_R14, controller)
+            u.reg_write(x.UC_X86_REG_RBP, 0)
+            u.reg_write(x.UC_X86_REG_XMM7, 0)
+            u.reg_write(x.UC_X86_REG_XMM12, bits(1))
+            u.emu_start(base+lo, base+hi, count=5000)
+            assert u.reg_read(x.UC_X86_REG_RIP) == base+hi
+        rng = random.Random(80142)
+        for i in range(768):
+            radius, length = rng.choice(((.25, 1.5), (.25, .5), (.375, 1.25), (.4, 1.75)))
+            rise = rng.choice((.1, .2, .375, .6))
+            put(info+0x50, "f", rise)
+            put(info+0x64, "ff", length, radius)
+            section(0x1063b00, 0x1063bef)
+            threshold, = read(controller+0x300, "f")
+            height, reach = read(controller+0x30c, "ff")
+            assert height == read(info+0x50, "f")[0]
+            special = i % 2 == 0
+            c, s = rng.choice(((1, 0), (.6, .8), (.8, -.6)))
+            frame = (1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, .25, -1, 2, 0)
+            native.call(0x10c9ca0, orient, controller)
+            native.call(0x10ca590, orient)
+            anchors = [read(orient+16+j*16, "3f") for j in range(4)]
+            contacts = []
+            for j in range(i % 9):
+                xy = rng.choice(((.25, -1), (-1, 0), (1, -2), (-.25, -1), (.5, .5)))
+                p = (*xy, rng.uniform(-1, 4))
+                put(point, "4f", *p, 0)
+                native.call(0x10c9e60, orient, point)
+                contacts.append(p)
+            heights = read(orient+0x50, "4f")
+            rays = []
+            fractions = [rng.choice((None, 0, .25, .8, 1)) for _ in range(4)]
+            pitch, roll, gain = rng.uniform(-1, 1), rng.uniform(-1, 1), rng.choice((0, .125, .6, 1, 1.5))
+            flags = (i % 4) << 25 | (0x20000 if i % 7 == 0 else 0)
+            time = 0 if i % 11 == 0 else .03
+            enabled = i % 13 != 0
+            put(controller+0x218, "I", flags)
+            put(controller+0x22c, "f", time)
+            put(controller+0x31f, "B", enabled)
+            put(controller+0x24c, "fff", pitch, roll, gain)
+            section(0x1065947, 0x106599c)
+            yield dict(radius=radius, length=length, rise=rise, threshold=threshold, reach=reach,
+                       special=special, axis=(c, s), anchors=anchors, contacts=contacts, heights=heights,
+                       fractions=fractions, rays=rays, before=(pitch, roll, gain), flags=flags, time=time,
+                       enabled=enabled, after=read(controller+0x24c, "3f"))
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        u.mem_write(atan, saved)
+        u.ctl_remove_cache(base+0x1065940, base+0x1065a60)
+        u.mem_unmap(arena, 0x3000)

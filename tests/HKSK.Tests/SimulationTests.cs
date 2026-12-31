@@ -27,6 +27,32 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void QuadrupedCombinesOrderedContactHeightsAndProbesOnlyTheMissingEnd()
+    {
+        var geometry = new ControllerGeometry(.25f, 1.5f, .375f);
+        Assert.Equal(.40572882f, geometry.Reach);
+        var model = new QuadrupedTilt(geometry, Matrix4x4.Identity);
+        model.Observe(new(-1, 1, 1));
+        model.Observe(new(1, 1, 3));
+        model.Observe(new(1, 1, 2.5f));
+        Assert.Equal(2.25f, model.Height(0));
+        Assert.Null(model.Height(1));
+        Assert.Equal(1, model.Height(2));
+        Assert.Equal(2.75f, model.Height(3));
+        int casts = 0;
+        var tilt = model.Update(new(0, 0, 1.5f), true, true, false, .03f, true, (from, to) =>
+        {
+            casts++;
+            Assert.Equal(new Vector3(0, -.5f, .25f), from);
+            Assert.Equal(new Vector3(0, -.5f, -2.25f), to);
+            return null;
+        });
+        Assert.Equal(1, casts);
+        Assert.Null(model.Height(1));
+        Assert.Equal(new ControllerTilt(-.82030475f, .82030475f, 1), tilt);
+    }
+
+    [Fact]
     public void QuadrupedTestsTheBoxFromTheNearestRaisedCapsuleEnd()
     {
         var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),

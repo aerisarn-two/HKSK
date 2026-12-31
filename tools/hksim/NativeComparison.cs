@@ -3817,6 +3817,47 @@ internal static class NativeComparison
         }
     }
 
+    private static void TiltCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
+        foreach (var test in cases.EnumerateArray())
+        {
+            float F(string key) => test.GetProperty(key).GetSingle();
+            var geometry = new ControllerGeometry(F("radius"), F("length"), F("rise"));
+            if (geometry.Reach != F("reach") || geometry.NormalThreshold != F("threshold"))
+                throw new InvalidDataException($"Controller geometry: {test}, managed {geometry}");
+            var frame = Matrix4x4.CreateTranslation(.25f, -1, 2);
+            frame.M22 = frame.M33 = test.GetProperty("axis")[0].GetSingle();
+            frame.M23 = test.GetProperty("axis")[1].GetSingle();
+            frame.M32 = -frame.M23;
+            var model = new QuadrupedTilt(geometry, frame, test.GetProperty("special").GetBoolean());
+            foreach (var point in test.GetProperty("contacts").EnumerateArray()) model.Observe(V(point));
+            for (int i = 0; i < 4; i++)
+            {
+                float height = test.GetProperty("heights")[i].GetSingle();
+                if (model.Anchors[i] != V(test.GetProperty("anchors")[i]) ||
+                    model.Height(i) != (height == 1.17549435e-38f ? null : height))
+                    throw new InvalidDataException($"Quadruped anchor {i}: {test}, managed {model.Anchors[i]}, {model.Height(i)}");
+                check("10C9E60 orientation anchors", model.Height(i) ?? 0, model.Height(i) == null ? 0 : height, 0);
+            }
+            int flags = test.GetProperty("flags").GetInt32(), casts = 0;
+            var rays = test.GetProperty("rays");
+            var before = V(test.GetProperty("before"));
+            var result = model.Update(new(before.X, before.Y, before.Z), (flags & 1<<25) != 0, (flags & 1<<26) != 0,
+                (flags & 1<<17) != 0, F("time"), test.GetProperty("enabled").GetBoolean(), (start, end) =>
+                {
+                    if (start != V(rays[casts]) || end != V(rays[casts], 3))
+                        throw new InvalidDataException($"Tilt probe: {test}, managed {start} to {end}");
+                    var f = test.GetProperty("fractions")[casts++];
+                    return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
+                });
+            var after = V(test.GetProperty("after"));
+            if (casts != rays.GetArrayLength() || result != new ControllerTilt(after.X, after.Y, after.Z))
+                throw new InvalidDataException($"Tilt update: {test}, managed {result}");
+            check("10CA460 quadruped tilt", result.Pitch, after.X, 0);
+        }
+    }
+
     private static void StepCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -4073,6 +4114,7 @@ internal static class NativeComparison
         SimplexCases(data.GetProperty("simplex"), Check);
         ManifoldCases(data.GetProperty("manifold"), Check);
         StepCases(data.GetProperty("steps"), Check);
+        TiltCases(data.GetProperty("tilt"), Check);
         foreach (var test in data.GetProperty("flight").EnumerateArray())
         {
             static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -5138,7 +5180,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 553 : 531) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 555 : 533) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

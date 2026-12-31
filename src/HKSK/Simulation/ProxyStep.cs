@@ -15,7 +15,7 @@ public readonly record struct StepDecision(int CapsuleEnd, StepRay? LocalRay)
 public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vector3 EndA, Vector3 EndB,
     float Radius, float Rise, float Reach, bool Quadruped)
 {
-    private static void CheckFrame(Matrix4x4 m)
+    internal static void CheckFrame(Matrix4x4 m)
     {
         var x = new Vector3(m.M11, m.M12, m.M13);
         var y = new Vector3(m.M21, m.M22, m.M23);
@@ -27,13 +27,13 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
             throw new InvalidDataException("A rigid step-query transform is required.");
     }
 
-    private Vector3 Raised(Vector3 p)
+    internal static Vector3 Raised(Matrix4x4 actor, Vector3 p, float rise)
     {
-        var x = new Vector3(Actor.M11, Actor.M12, Actor.M13);
-        var y = new Vector3(Actor.M21, Actor.M22, Actor.M23);
-        var z = new Vector3(Actor.M31, Actor.M32, Actor.M33);
-        var v = (y * p.Y + x * p.X) + (z * p.Z + Actor.Translation);
-        v.Z += Rise;
+        var x = new Vector3(actor.M11, actor.M12, actor.M13);
+        var y = new Vector3(actor.M21, actor.M22, actor.M23);
+        var z = new Vector3(actor.M31, actor.M32, actor.M33);
+        var v = (y * p.Y + x * p.X) + (z * p.Z + actor.Translation);
+        v.Z += rise;
         return v;
     }
 
@@ -54,8 +54,8 @@ public readonly record struct ProxyStep(Matrix4x4 Actor, Vector3 Position, Vecto
         var start = Position;
         if (Quadruped)
         {
-            var a = Raised(EndA);
-            var b = Raised(EndB);
+            var a = Raised(Actor, EndA, Rise);
+            var b = Raised(Actor, EndB, Rise);
             index = Dot(point-b, point-b) <= Dot(point-a, point-a) ? 1 : 0;
             start = index == 1 ? b : a;
         }
