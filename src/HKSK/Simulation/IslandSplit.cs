@@ -19,9 +19,12 @@ public sealed partial class RigidIslands<T>
         {
             var island = active[j];
             if ((island.Flags31&3) == 0) continue;
-            if (island.Key is RagdollIsland || MinimumIslandSize != 0 || (island.Flags31&12) != 0 ||
-                agents.Track(island.Key).Any(e => e.Support != null || e.PendingManager != null))
-                throw new NotSupportedException("Expected ungrouped topology without a live skeletal solver.");
+            bool joint = island.Key is JointRagdoll;
+            if (MinimumIslandSize != 0 || (island.Flags31&12) != 0 ||
+                (joint && (masters != null || island.Actions.Count != 0)) ||
+                agents.Track(island.Key).Any(e => e.PendingManager != null ||
+                    (joint ? e.Support?.Partner == null : e.Support != null)))
+                throw new NotSupportedException("Expected ungrouped topology or intact rigs with automatic dynamic contacts.");
             visit?.Invoke(island);
             Split(island,masters,entities,edge,moved);
         }
@@ -32,11 +35,12 @@ public sealed partial class RigidIslands<T>
     {
         var bodies = island.Members.ToArray();
         var index = new Dictionary<T,int>(ReferenceEqualityComparer.Instance);
-        var entries = new IReadOnlyList<IslandMaster<T>>[bodies.Length];
+        var solver = island.Key as JointRagdoll;
+        var entries = solver?.SplitEntries(bodies) ?? new IReadOnlyList<IslandMaster<T>>[bodies.Length];
         for (int j = 0; j < bodies.Length; j++)
         {
             index.Add(bodies[j],j);
-            entries[j] = masters?.Invoke(bodies[j]) ?? [];
+            if (solver == null) entries[j] = masters?.Invoke(bodies[j]) ?? [];
         }
         if (entries.Sum(e => e.Count) != island.Usage.Constraints)
             throw new ArgumentException("Expected current master entries for all constraints.");
@@ -105,13 +109,15 @@ public sealed partial class RigidIslands<T>
         if (active.Count+inactive.Count+groups.Length-1 > ushort.MaxValue)
             throw new NotSupportedException("Split exceeds native island slots.");
         var parts = new RigidIsland<T>[groups.Length];
+        var rigs = solver?.Separate(groups);
         parts[0] = island;
+        if (rigs != null) island.Key = rigs[0];
         island.Members.Clear();
         for (int j = 0; j < groups.Length; j++)
         {
             if (j != 0)
             {
-                var child = new RigidIsland<T>(new object(),active.Count,[],default,0,21)
+                var child = new RigidIsland<T>(rigs?[j] ?? new object(),active.Count,[],default,0,21)
                     { Phase = unchecked((byte)(island.Phase+j-1)) };
                 active.Add(child);
                 parts[j] = child;
@@ -143,6 +149,6 @@ public sealed partial class RigidIslands<T>
             if (slots.Count == slots.Capacity) slots.Capacity = Math.Max(1,2*slots.Count);
             slots.Add(a);
         }
-        agents.Partition(parts,moved);
+        agents.Partition(parts,solver,moved);
     }
 }

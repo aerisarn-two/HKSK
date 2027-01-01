@@ -1553,6 +1553,19 @@ a current contact. Read `Patches` and `Masters` from the combined solver
 afterwards. This covers automatic dynamic contacts, not pre-bound support
 patches, fixed partners during migration or a third skeleton.
 
+`separateIslands` enables default maintenance on the same pair of rigs.
+Supply `JointSettings.MasterSize` from each joint entry and pass no
+external master list to `SplitActive(true)`. The solver derives the
+contact sizes from live manifolds. When the last inter-rig link goes
+away, the next positive step can restore both original solver keys.
+Use the current keys immediately, before the budget check and solve.
+Another broadphase crossing can rejoin them in that same step.
+The comparison supplies a per-joint breakdown of the original scratch
+budget and tests intact skeletons, zero grouping threshold and no actions.
+Across 480 frames, enabling maintenance changed solver grouping but
+preserved every solved velocity, published local, world and transform
+event from `warmIslands`.
+
 `sphereDiscovery` continues through the contact manager factory and
 discrete narrowphase. For this path, put an empty manager-backed
 `RagdollPatch` in the `JointRagdoll` for each potential support pair.
@@ -2734,7 +2747,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4469,6 +4482,7 @@ in memory for comparisons that use several groups together.
 | `B62160`, `B61D30`, `B5ECA0` | [Small free islands](native_islands.py): 122 searches across thresholds 3–10, 29 absorptions including eight double merges, 2,333 solves and 6,912 exact body records with current owners and slots. |
 | `B7F9C0`, `B5EF92`, `B5F1A2` | [Sleeping merges](native_islands.py): 44 queued absorptions including 17 sleeping survivors, 17 sleeping sources and 10 sleeping pairs. Half occurred on zero-only frames. All 2,221 solves and 6,912 body records exact. |
 | `B80A80`, `B60870`, `B5F3D0`, `B7BE60` | [Island separation](native_islands.py): 256 worlds, 236 visits, 195 splits, 3,414 ordered unions, 1,122 action queries and 2,062 track copies. All 712 resulting slots, 3,298 body indices and 3,365 agent records exact. |
+| `B6CE71`, `B5FF62`, `B6011A`, `B889C0` | [Live separation](native_registration.py): 166 checks, 26 splits, 33 joins including 13 in the same interval as a split. 364 four-body and 437 eight-body solves, 7,322 agent visits, 6,993 point histories and 93 impacts exact. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
 | `B6DF68`, `C066E0`, `B889C0`, `B860F0` | [Live inter-rig collisions](native_registration.py): 79 requests, 12 merges, 24 four-body and 607 eight-body solves, 7,272 capsule visits, 5,867 solved point histories and 141 impacts exact. Clearing only the collision masks reproduces the joint-only control. Enabling collisions changes 447 of 480 poses, 150 world tracks, 157 transform events and 85 Actor transforms at identical times. |
 | `B7EDA1`, `B7EE69`, `B6DF68` | [Mixed inter-rig collisions](native_registration.py): 545 creations including 163 sphere-first reversals (16 before the merge drain), 429 destructions, 6,187 visits, 3,568 material code pairs, 3,502 solved point histories and 109 impacts exact. |

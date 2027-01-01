@@ -24,6 +24,8 @@ public readonly record struct JointSettings(int Parent, int Priority, Vector3 Ch
     /// an ordinary contact is inserted at the joint's priority.</summary>
     public uint ConstraintId { get; init; }
     public uint ParentEntityId { get; init; }
+    /// <summary>Master entry +24 through +28. Supply for island splitting.</summary>
+    public (ushort Schema,ushort Results,ushort Scratch)? MasterSize { get; init; }
 }
 
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
@@ -138,6 +140,48 @@ public sealed class JointRagdoll : RagdollIsland
         accumulators = new VelocityAccumulator[motions.Length+1];
         accumulators[0] = VelocityAccumulator.Fixed;
         damping = Enumerable.Repeat(solver.Class,motions.Length+1).ToArray();
+    }
+
+    internal IReadOnlyList<IslandMaster<T>>[] SplitEntries<T>(T[] bodies) where T : class
+    {
+        var result = bodies.Select(_ => new List<IslandMaster<T>>()).ToArray();
+        foreach (var (body,contact) in masters)
+        {
+            if (contact == null)
+            {
+                var joint = joints[parentJoint[body]];
+                var size = joint.MasterSize ?? throw new InvalidOperationException("Supply master sizes before splitting.");
+                result[body].Add(new(bodies[body],bodies[joint.Parent],size.Schema,size.Results,size.Scratch));
+            }
+            else if (contact is { Partner: int other, Manager: { } manager, ObstacleId: not null })
+            {
+                var size = manager.MasterSize();
+                result[body].Add(new(bodies[body],bodies[other],size.Schema,size.Results,size.Scratch));
+            }
+            else throw new NotSupportedException("Expected automatic dynamic contacts during separation.");
+        }
+        return result;
+    }
+
+    // Drivers and joint runtimes still belong to the original rigs.
+    // The new island slots follow component order, not creation order.
+    internal JointRagdoll[] Separate(int[][] groups)
+    {
+        if (rigs == null || groups.Length != 2)
+            throw new NotSupportedException("Expected two complete skeleton components.");
+        int cut = rigs[0].motions.Length;
+        foreach (var group in groups)
+        {
+            int start = group[0] == 0 ? 0 : cut;
+            if (!group.SequenceEqual(Enumerable.Range(start,start == 0 ? cut : motions.Length-cut)))
+                throw new NotSupportedException("Cannot separate individual skeleton bones.");
+        }
+        var second = patches.Where(p => p.Body >= cut).ToArray();
+        rigs[0].SetPatches(patches.Where(p => p.Body < cut).ToArray());
+        foreach (var patch in second) patch.Rebase(-cut);
+        rigs[1].SetPatches(second);
+        SetPatches([]);
+        return groups[0][0] == 0 ? rigs : [rigs[1],rigs[0]];
     }
 
     private void SetPatches(RagdollPatch[] next)

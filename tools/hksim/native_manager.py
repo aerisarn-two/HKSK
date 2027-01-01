@@ -205,8 +205,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                                 from native_registration import JoinedRegistration, JoinedMixedRegistration
                                                 cls = JoinedMixedRegistration if config.get("mixedContacts") else JoinedRegistration
                                                 if config.get("warm"):
-                                                    from native_registration import WarmRegistration
-                                                    cls = WarmRegistration
+                                                    from native_registration import WarmRegistration, SeparateRegistration
+                                                    cls = SeparateRegistration if config.get("separate") else WarmRegistration
                                             elif config.get("mixedContacts"):
                                                 from native_registration import MixedRegistration, StorageRegistration
                                                 cls = StorageRegistration if config.get("constraintStorage") else MixedRegistration

@@ -237,16 +237,32 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
 
     // B60303 uses in-place tail swaps only if fewer than one eighth
     // of the bodies leave. Otherwise redistribute in original track order.
-    internal void Partition(RigidIsland<T>[] parts, Action<bool>? moved)
+    internal void Partition(RigidIsland<T>[] parts, JointRagdoll? combined, Action<bool>? moved)
     {
         var home = parts[0];
-        var source = tracks[home.Key];
-        foreach (var part in parts.Skip(1))
+        if (combined != null)
         {
-            tracks.Add(part.Key,[]);
-            foreach (var body in part.Members)
+            var old = tracks[combined];
+            tracks.Remove(combined);
+            tracks.Add(home.Key,old);
+            foreach (var entry in old) entry.Island = home.Key;
+        }
+        var source = tracks[home.Key];
+        foreach (var part in parts)
+        {
+            if (part != home) tracks.Add(part.Key,[]);
+            int offset = combined == null ? 0 : bodies[part.Members[0]].Body!.Value;
+            for (int j = 0; j < part.Members.Count; j++)
             {
-                bodies[body] = bodies[body] with { Island = part.Key };
+                var body = part.Members[j];
+                var current = bodies[body];
+                // Separate has already rebased attached constraints.
+                if (offset != 0)
+                    foreach (var e in links[body])
+                        if (ReferenceEquals(e.First,body) && e.ConstraintIndex < 0) e.Support!.Rebase(-offset);
+                bodies[body] = current with { Island = part.Key, Body = current.Body-offset };
+                var children = constraints[body].Children;
+                for (int k = 0; k < children.Length; k++) children[k] -= offset;
                 constraints[body].Owner = part;
             }
         }

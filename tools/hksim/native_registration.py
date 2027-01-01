@@ -699,6 +699,7 @@ class FreeRegistration(TimedRegistration):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         put = native.movement.put
         islands = [s+0x5000 for s in self.states]
+        self.solver_islands = islands
         self.clock.free_islands(stack, islands, self.refit, self.sweep)
         put(self.physics+0x20, "4f", .125, -.25, -9.81, 0)
         for island, w in zip(islands, wrappers):
@@ -794,9 +795,9 @@ class JointRegistration(FreeRegistration):
 
         def storage(u, at, size, _):
             island = u.reg_read(x.UC_X86_REG_R9)
-            assert island-0x5000 in self.states
+            i = self.solver_islands.index(island)
             if self.joined:
-                put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x6000, 0x5000)
+                put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", self.states[i]+0xb000, 0x5000)
             elif getattr(self,"capsules",False):
                 put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x7000, 0x3000)
             else:
@@ -1091,6 +1092,7 @@ class LinkedRegistration(SweepRegistration):
                     matrix=get(table+0x26e0,"100B"))
         bodies = [h-36 for h in handles]
         tracks = [s+0x5098 for s in self.states]
+        self.agent_tracks = tracks
         for track in tracks:
             put(track,"HB5xQii",960,2,track+0x100,0,8)
         for j,h in enumerate(handles):
@@ -1252,9 +1254,10 @@ class ClusterRegistration(SphereRegistration):
 
     def cluster(self,i,row):
         get, s = self.get, self.states[i]
-        track = s+0x5098
+        island = self.solver_islands[i]
+        track = island+0x98
         bodies = [s+0x1000+0x300*j for j in range(4)]
-        if self.joined and get(s+0x5068,"I")[0] == 8:
+        if self.joined and get(island+0x68,"I")[0] == 8:
             assert i == 0
             self.patches[1] = []
             bodies.extend(self.states[1]+0x1000+0x300*j for j in range(4))
@@ -1271,7 +1274,7 @@ class ClusterRegistration(SphereRegistration):
                     assert get(entry+0x30)[0] == constraint+0x400
                     order.append([j,-1])
                     continue
-                assert get(constraint+0x10)[0] == s+0x5000 and get(constraint+0x68,"I")[0] == 0xffffffff
+                assert get(constraint+0x10)[0] == island and get(constraint+0x68,"I")[0] == 0xffffffff
                 h = partners.index(other)
                 index = get(entry+0x3a,"H")[0]
                 assert get(get(other+0x110)[0]+8*index)[0] == constraint
@@ -1280,7 +1283,7 @@ class ClusterRegistration(SphereRegistration):
                 attached[j,h] = entry
                 order.append([j,h])
                 self.patches[i].append((atom,n))
-        assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3*(len(bodies)//4)
+        assert get(island+0x28,"I")[0] == len(order) == len(attached)+3*(len(bodies)//4)
         for h,other in enumerate(partners):
             ptr,count = get(other+0x110,"QI")
             joints = self.specs[i].get("jointSlaves",[[]]*len(partners))[h]
@@ -1578,7 +1581,7 @@ class JoinedRegistration(InternalRegistration):
 
     def cluster(self,i,row):
         super().cluster(i,row)
-        p = self.states[i]+0x5000
+        p = self.solver_islands[i]
         row["cluster"][-1]["usage"] = self.get(p+16,"4I8xI5xBB")
 
 
@@ -1648,6 +1651,65 @@ class WarmRegistration(JoinedMixedRegistration):
             assert len(records)+6 == get(island+0x28,"I")[0]
         at = native.base+0xc066e0
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class SeparateRegistration(WarmRegistration):
+    """Run default maintenance before the solver. Retain the original
+    drivers, but follow newly allocated islands through repeated joins."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        from native_machine import STUB
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,world,u,base = native.movement.put,self.physics,native.u,native.base
+        stack.callback(u.mem_write,base+0x20bce00,bytes(u.mem_read(base+0x20bce00,8)))
+        put(base+0x20bce00,"Q",STUB+64)
+        put(world+0x2000,"Q12xf",base+0x19f6350,100)
+        put(world+0x148,"B",1)
+        put(world+0x4c,"I",0x80000002)
+        self.specs[0]["sweep"]["separate"] = True
+        for s,spec in zip(self.states,self.specs):
+            # Distribute the supplied joint budget across real master
+            # entries, since B6011A transfers these words on a split.
+            put(s+0x5010,"I",768)
+            for j,c in enumerate(spec["constraints"]):
+                entry = get(s+0x3060+0x500*j)[0]
+                c["sizes"] = [768,0,42+int(j!=0)]
+                put(entry+36,"3H",*c["sizes"])
+
+        def watch(u,at,size,_):
+            row = self.passes[-1]
+            if at == base+0xb608c0:
+                row.setdefault("checks",[]).append(get(u.reg_read(x.UC_X86_REG_RDX)+44,"H")[0])
+                return
+            if at == base+0xb5ff62:
+                row["split"] = True
+                return
+            ptr,n = get(world+64,"QI")
+            active = get(ptr,f"{n}Q")
+            assert active[0] == self.states[0]+0x5000
+            self.solver_islands[:] = active
+            self.agent_tracks[:] = [p+0x98 for p in active]
+            row["maintenance"] = []
+            if "split" in row:
+                assert n == 2
+                self.patches = [[],[]]
+            for i,p in enumerate(active):
+                ptr,count = get(p+96,"QI")
+                assert count == 8//n and get(p+44,"H")[0] == i
+                row["maintenance"].append(get(p+16,"4I8xI4xBBB"))
+                for j,b in enumerate(get(ptr,f"{count}Q")):
+                    assert b == self.states[i+j//4]+0x1000+0x300*(j%4)
+                    assert get(b+0x130)[0] == p and get(b+0xfc,"H")[0] == j
+                    if "split" not in row:
+                        continue
+                    entries,length = get(b+0x100,"QH")
+                    for k in range(length):
+                        entry = entries+64*k
+                        c,a,other,atom = get(entry,"4Q")
+                        assert a == b and get(c+16)[0] == get(other+0x130)[0] == p and get(c+96)[0] == entry
+                        if get(atom,"H")[0] == 25:
+                            self.patches[i].append((atom,get(atom+4,"H")[0]))
+        for r in (0xb608c0,0xb5ff62,0xb6ce74):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
 class StorageRegistration(MixedRegistration):

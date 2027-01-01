@@ -196,6 +196,16 @@ public sealed class ContactManifold
     // B8CDF8: the second point reserves an extra 48 bytes for spin.
     private static int SchemaDelta(int n) => (n%2 == 0 ? 64 : 48) + (n == 2 ? 48 : 0);
 
+    // The master entry carries the complete atom size, not the last
+    // point delta or the island's historical maximum.
+    internal (int Schema,int Results,int Scratch) MasterSize()
+    {
+        if (points.Count == 0) throw new InvalidOperationException("Detached contact.");
+        int rolling = (Friction.Rolling.Coefficient & 0x7fff) != 0 ? 1 : 0;
+        int slots = points.Count+(points.Count > 1 ? 1 : 0);
+        return (144+96*rolling+SchemaBytes,2+2*rolling+slots,3+3*rolling+slots);
+    }
+
     // B70080 accounts for the empty atom at attachment. B8CE24 then
     // compares the point estimate and the full entry size separately.
     // The high-water mark never decreases on removal or rollback.
