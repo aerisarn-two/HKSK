@@ -321,7 +321,7 @@ public sealed class MachinePlayer
     private StateModifiers? Activate(hkbGenerator? node, MotionPlayer owner)
     {
         if (node is not hkbModifierGenerator wrapper) return null;
-        if (owner.FindTreeWrapper(wrapper) is { } existing) return existing;
+        if (owner.FindWrapper(wrapper) is { } existing) return existing;
         if (owner.ShareAssignments(wrapper, links?.Of(wrapper).Words ?? variables) is { } shared)
         {
             shared.Run(ModifierPass.Activate);

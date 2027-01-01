@@ -19,6 +19,7 @@ internal sealed class EffectTiming(Variables variables, int index, int fractionI
     public float Fraction { get; private set; } = fraction;
     public float? Deadline { get; private set; }
     public bool UsesClock => endMode != 0;
+    public bool BindsFraction => fractionIndex >= 0;
 
     public void Copy()
     {
@@ -387,8 +388,8 @@ public sealed class MotionPlayer
             l.Tree?.SharesModifiers(group) == true ||
             l.Machines.Any(m => m.Player.SharesModifiers(group)));
 
-    internal StateModifiers? FindTreeWrapper(hkbModifierGenerator wrapper) =>
-        layers.FindLast(l => l.Tree != null && ReferenceEquals(l.Modifiers?.Saved, wrapper))?.Modifiers;
+    internal StateModifiers? FindWrapper(hkbModifierGenerator wrapper) =>
+        layers.FindLast(l => (l.Tree != null || l.Leaf != null) && ReferenceEquals(l.OwnModifiers?.Saved, wrapper))?.Modifiers;
 
     internal StateModifiers? ShareAssignments(hkbModifierGenerator wrapper, Variables words) =>
         wrapper.m_modifier is not hkbModifierList ? null :
@@ -877,8 +878,15 @@ public sealed class MotionPlayer
              // an inactive source, so a sync connection starts without a seek.
              layers[1].Leaf != null && layers[1].Sync == null && layers[2].Nested != null &&
                 fade.Timing == layers[2].Fade!.Timing);
-        if ((!direct && !nested) || fade is not { StartFraction: 0, Live: null } ||
-            modifiers != null || inputs != null || entry != null || layers.Any(l => l.Modifiers != null || l.Inputs != null))
+        static bool Independent(Fade? f) => f is { Timing: Timing.Independent, StartFraction: 0 } &&
+            f.Live is null or { UsesClock: false, BindsFraction: false };
+        bool wrapped = layers is [{ Leaf: { Loop: true } source, Modifiers: { } live, Borrowed: false },
+                { Tree.Machines.Length: 0, Fade: { } first }] && source == clip && live == modifiers &&
+            !live.HasGeneration && !live.HasSharedList && Independent(first) && Independent(fade) &&
+            fade.Reentry == Reentry.Default && limit >= 2;
+        bool plain = (direct || nested) && fade is { StartFraction: 0, Live: null } &&
+            modifiers == null && layers.All(l => l.Modifiers == null);
+        if (!(plain || wrapped) || inputs != null || entry != null || layers.Any(l => l.Inputs != null))
             throw new NotSupportedException("Expected a return to an unbound clip in a verified stack.");
         var old = layers.FindLast(l => l.Leaf == clip)!;
         // The new destination owns the active record. Older effects still
@@ -886,7 +894,8 @@ public sealed class MotionPlayer
         var clock = old.Clock!;
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, false);
         clock.Reenter(fade.Reentry, (float)fade.Seconds, old.Start, (float)old.Rate);
-        var next = new Layer(clip, clock.Local) { Clock = clock, Rate = old.Rate, Fade = fade, TargetState = target };
+        var next = new Layer(clip, clock.Local) { Clock = clock, Rate = old.Rate, Fade = fade, TargetState = target,
+            Modifiers = modifiers };
         if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
         foreach (var layer in layers)
             if (layer.Leaf == clip)

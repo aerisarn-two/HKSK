@@ -53,6 +53,20 @@ class TreePoseJob(IndexedPoseJob):
         return struct.unpack("<f", self.native.u.mem_read(self.output+176, 4))[0]
 
 
+class ReturningWrapperJob(TreePoseJob):
+    def __init__(self, probe, graph, tracks):
+        super().__init__(probe.native, graph, tracks)
+        self.begin = probe.begin
+        self.probe = probe
+
+    def snapshot(self):
+        return [*self.probe.snapshot(), super().snapshot()]
+
+    def close(self):
+        super().close()
+        self.probe.close()
+
+
 def allocator(native):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
@@ -341,6 +355,12 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         if tree.get("controlled"):
             bound = [clips[1]]
             fields.append([0x6c])
+        if tree.get("durations"):
+            assert not bound and not direct
+            bound = [0x13bc00+256*i for i in range(4)]
+            fields += [[0x50]]*4
+            hook = resolved_effects(native)
+            bound_effect = True
         words, count = bind_reals(put, graph, nodes + bound, fields, 0x13f300)
         for i, selector in enumerate(selectors):
             if selector:
@@ -416,6 +436,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         probe = LatchJob(probe, graph, tracks)
     if tree and tree.get("repeatWrapper"):
         states[3] = states[1]
+    if tree and tree.get("clipReturn"):
+        states[2] = states[0]
+        probe = ReturningWrapperJob(probe, graph, tracks)
     if foot_writers:
         from native_scene_foot import wrap_feet
         states = wrap_feet(native, states, *foot_writers)
@@ -956,6 +979,33 @@ def synchronized_returns(native):
             frames.append(([1]*events.count(i), dt, [phase, .75, .375][:len(groups)]))
         yield graph_steps(native, [(.17, 15), (.35, 24), (.52, 10)], frames, [0, .125, .2, .3, .28][:4+deep],
                           seconds=.25, mode=mode, flags=[2]*4, tree=tree, sync=shapes, trace_modes=True)
+
+
+def wrapped_clip_returns(native):
+    """Revisit a live modifier generator after entering a selector or ladder."""
+    for mode, dt, delay, selector, bound, gated in itertools.product(
+            (1, 2, 3), (1/30, .0625), (0, 1, 3, None), (False, True), (False, True), (False, True)):
+        if delay is None and (not selector or mode == 3):
+            continue  # clip 1 must be selected and allowed to fire its entry cue
+        def values(i):
+            phase = 0 if delay is None else float(i % 2) if selector else (.25, .75, .5)[i % 3]
+            return [phase] + ([.3125 if i < 7 else .25, .4375 if i < 8 else .375, .25, .25] if bound else [])
+        tree = dict(groups=[[1, 2]], states=[0, -1, 0, 3], blendFlags=17, selectors=[selector],
+                    initial=values(0), clipReturn=True, durations=bound)
+        spec = dict(single=True, alarm=.25, bound=False, event=60)
+        if gated:
+            spec["gate"] = [7, 8, True]
+        events = [3, 20] if delay is None else [3, 3+delay, 20]
+        frames = [([1]*events.count(i) + {9: [8], 12: [7]}.get(i, []), dt, values(i))
+                  for i in range(32)]
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        cues = [(.13, 0)] if delay is None else []
+        test = graph_steps(native, cues + [(.17, 15), (.35, 24), (.52, 10)], frames, [0, .125, .2, .3],
+                           seconds=.3125, mode=mode, flags=[0]*4, tree=tree, modifiers=spec, sync=shapes,
+                           trace_modes=True)
+        if delay is None:
+            assert 1 in test["rows"][3][5] and test["rows"][3][9] == [1, 2]
+        yield test
 
 
 def tree_machine_vectors(native):

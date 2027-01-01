@@ -406,10 +406,14 @@ internal static class NativeComparison
             bool synchronized = sync.ValueKind == JsonValueKind.Array;
             var flags = test.GetProperty("flags").Deserialize<ushort[]>();
             bool bound = test.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object;
-            bool durationInput = bound && direct.TryGetProperty("effect", out _);
-            int[] effectFields = durationInput && direct.TryGetProperty("effectFields", out var fieldsIn)
+            bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
+            bool clipReturn = trees && tree.TryGetProperty("clipReturn", out _);
+            int effectBase = trees && tree.TryGetProperty("durations", out var live) && live.GetBoolean()
+                ? tree.GetProperty("groups").GetArrayLength() : 0;
+            bool durationInput = effectBase > 0 || bound && direct.TryGetProperty("effect", out _);
+            int[] effectFields = bound && durationInput && direct.TryGetProperty("effectFields", out var fieldsIn)
                 ? fieldsIn.Deserialize<int[]>()! : [80];
-            int endMode = durationInput && direct.TryGetProperty("endMode", out var end) ? end.GetInt32() : 0;
+            int endMode = bound && durationInput && direct.TryGetProperty("endMode", out var end) ? end.GetInt32() : 0;
             hkbBlendingTransitionEffect? Effect(int i) => seconds == 0 ? null : new()
             {
                 m_variableBindingSet = !durationInput ? null : new()
@@ -418,7 +422,7 @@ internal static class NativeComparison
                     m_bindings = effectFields.Select((field, j) => new hkbVariableBindingSetBinding
                     {
                         m_memberPath = field == 80 ? "duration" : "toGeneratorStartTimeFraction",
-                        m_variableIndex = effectFields.Length * i + j, m_bitIndex = -1
+                        m_variableIndex = effectBase + effectFields.Length * i + j, m_bitIndex = -1
                     }).ToList()
                 },
                 m_endMode = (sbyte)endMode, m_duration = seconds, m_eventMode = test.GetProperty("mode").GetSByte(),
@@ -516,7 +520,6 @@ internal static class NativeComparison
             bool stacked = wrapped && spec.TryGetProperty("depth", out _);
             float[] elapsed = new float[armModifiers ? spec.GetProperty("arms").GetArrayLength() :
                 stacked ? 4 * (spec.GetProperty("depth").GetInt32()-1) : 4];
-            bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
             bool syncReturn = trees && tree.TryGetProperty("syncReturn", out _);
             var selectors = trees && tree.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<bool[]>() : null;
             if (trees)
@@ -835,12 +838,13 @@ internal static class NativeComparison
                 }
                 if (trees && tree.TryGetProperty("repeatWrapper", out var repeat) && repeat.GetBoolean())
                     states[3] = states[1];
+                if (clipReturn) states[2] = states[0];
             }
             MotionClip Resolve(hkbClipGenerator node)
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || sharedOverlay || syncReturn ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
+                var pose = parallel || sharedOverlay || syncReturn || clipReturn ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
                 var clip = new MotionClip(index.ToString(), rig, new()
@@ -1692,7 +1696,7 @@ internal static class NativeComparison
                 if (test.TryGetProperty("traceModes", out var traceModes) && traceModes.GetBoolean())
                 {
                     var samples = player.ActiveControls.ToArray();
-                    var expected = row[row.GetArrayLength() - 2];
+                    var expected = row[row.GetArrayLength() - (durationInput ? 3 : 2)];
                     if (samples.Length != expected.GetArrayLength()) throw new InvalidDataException("Mode control count.");
                     for (int j = 0; j < samples.Length; j++)
                     {
@@ -2338,7 +2342,9 @@ internal static class NativeComparison
                     }
                     if (syncReturn)
                         check("65198 synchronized return", result.Pose.Local[0].Translation.X, row[14].GetSingle(), 0);
-                    string label = syncReturn ? "synchronized return" :
+                    if (clipReturn)
+                        check("65198 wrapped clip return", result.Pose.Local[0].Translation.X, row[14][6].GetSingle(), 0);
+                    string label = clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
                         cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
@@ -14949,6 +14955,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("syncReturns"), rig, Check);
+        Graphs(data.GetProperty("wrappedReturns"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("generatedLatches"), rig, Check);
         Graphs(data.GetProperty("modifierPayloads"), rig, Check);
@@ -16168,7 +16175,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1285 : 1263) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1289 : 1267) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

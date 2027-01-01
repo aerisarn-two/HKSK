@@ -163,6 +163,11 @@ remain unsupported (20,273 validated frames and 29,776 clock samples).
 Synchronized blender returns add BearProject locomotion. The 187
 completed runs include 128 with an immediate transition. Across all
 196 runs the probe validates 20,421 frames and 29,945 clock samples.
+Reusing a live clip wrapper adds DragonProject turn. It reaches both
+targets on frame 3 and retires the last effect on frame 21. Of 188
+completed runs, 129 selected an immediate transition. Two executions
+remain unsupported; six names are absent (20,482 validated frames and
+30,024 clock samples).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -6571,6 +6576,17 @@ the same sampled pose. The movement visitor keeps only the first entry,
 so its weights need not sum to one. `Reset` deactivates and reactivates
 the control; `Blend` rewinds it with pose echoes. This covers unbound
 direct clips, fixed independent effects and a zero return fraction.
+
+An independent return to the same **wrapped looping clip** through a
+selector or blender retains both its timer and control. Only the newest
+occurrence updates the wrapper; both effects consume its output. The
+durations can change independently. `wrappedReturns` compares 160 native
+schedules, including 16 returns triggered by a clip cue in the second
+pass. The checks cover 5,120 generated poses, 8,044 clocks and movement
+entries, 7,489 timer updates, 3,225 gate deliveries and 144 seeks.
+This path requires default re-entry, zero start fractions, an unbound
+clip and a wrapper without generation callbacks or a shared modifier list.
+
 After a global interruption through two distinct machine states, an
 independent default return to the original looping clip can overlap
 two fixed, possibly synchronized fades with both event streams enabled.
