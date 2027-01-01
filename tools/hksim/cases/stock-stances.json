@@ -1,0 +1,64 @@
+{
+  "tracePump": true,
+  "schedules": [
+    {
+      "name": "stance", "frames": 151,
+      "projects": [
+        "BearProject", "BoarProject", "ChaurusProject", "DeerProject", "DogProject",
+        "GoatProject", "HighlandCowProject", "HorkerProject", "HorseProject",
+        "MammothProject", "MudcrabProject", "SabreCatProject", "ScribProject",
+        "SkeeverProject", "WolfProject"
+      ],
+      "events": { "3": ["combatStanceStart"], "78": ["combatStanceStop"] }
+    },
+    {
+      "name": "stance-unequip", "frames": 151,
+      "projects": ["DwarvenSpiderCenturionProject", "FrostbiteSpiderProject"],
+      "events": { "3": ["combatStanceStart"], "78": ["unequip"] }
+    },
+    {
+      "name": "equip", "frames": 151,
+      "projects": [
+        "AtronachFlame", "AtronachFrostProject", "AtronachStormProject", "BallistaCenturion",
+        "BenthicLurkerProject", "ChaurusFlyer", "DraugrProject", "DraugrSkeletonProject",
+        "FalmerProject", "GiantProject", "HagravenProject", "IceWraithProject",
+        "SphereCenturion", "Spriggan", "SteamProject", "TrollProject", "VampireBruteProject",
+        "VampireLord", "WerewolfBeastProject", "WispProject"
+      ],
+      "events": { "3": ["weapEquip"], "78": ["weapUnequip"] }
+    },
+    {
+      "name": "equip-riekling", "frames": 151, "projects": ["RieklingProject"],
+      "events": { "3": ["weapEquip"], "78": ["weapUnEquip"] }
+    },
+    {
+      "name": "equip-unequip", "frames": 151, "projects": ["NetchProject", "WitchlightProject"],
+      "events": { "3": ["weapEquip"], "78": ["Unequip"] }
+    },
+    {
+      "name": "one-handed", "frames": 151,
+      "projects": ["DefaultMale", "DefaultFemale"],
+      "variables": { "i1stPerson": 0, "IsFirstPerson": 0 },
+      "variableFrames": { "3": { "iRightHandType": 1, "iLeftHandType": 0 } },
+      "events": { "3": ["WeapEquip"], "78": ["Unequip"] }
+    },
+    {
+      "name": "one-handed-first-person", "frames": 151, "projects": ["FirstPerson"],
+      "variables": { "i1stPerson": 1, "IsFirstPerson": 1 },
+      "variableFrames": { "3": { "iRightHandType": 1, "iLeftHandType": 0 } },
+      "events": { "3": ["WeapEquip"], "78": ["Unequip"] }
+    },
+    {
+      "name": "one-handed-creature", "frames": 151,
+      "projects": ["DraugrProject", "DraugrSkeletonProject", "FalmerProject"],
+      "variableFrames": { "3": { "iRightHandType": 1, "iLeftHandType": 0 } },
+      "events": { "3": ["weapEquip"], "78": ["weapUnequip"] }
+    },
+    {
+      "name": "switch-hands", "frames": 151, "projects": ["SphereCenturion"],
+      "variables": { "iRightHandType": 7, "iLeftHandType": 7 },
+      "variableFrames": { "36": { "iRightHandType": 0, "iLeftHandType": 0 } },
+      "events": { "3": ["weapEquip"], "78": ["weapUnequip"] }
+    }
+  ]
+}

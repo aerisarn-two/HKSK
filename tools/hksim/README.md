@@ -109,6 +109,12 @@ the run, set `"projects":["NetchProject"]` at the plan root; use
 `"ground":false` to omit the scene. The schedule's `events` maps
 zero-based frames to ordered lists of exact graph event names. `Notify`
 runs immediately before the corresponding 30 Hz wrapper update.
+Each schedule can restrict `projects` to a nonempty subset of the plan's
+projects. `variables` supplies scalar graph values before activation;
+`variableFrames` writes them before that frame's notifications. An invalid
+scheduled write stops at `Input`. With `"tracePump":true` at plan level,
+`passes` records the wrapper's queued deliveries by frame and one-based
+pass, with the same machine-local visits as immediate notifications.
 
 `frames` counts validated updates. On failure it is the first incomplete
 frame. `Resolve` means the requested symbol was absent; `Notify` and
@@ -119,7 +125,7 @@ Delivery alone can leave all machines unchanged. `changes` records the
 first published frame and subsequent changes of machine membership, state,
 active or pending targets, with clip clocks at those frames. `last` retains
 the last validated snapshot even on failure. Changes may also come from
-the graph itself. The probe does not set actor variables or run AI.
+the graph itself. The probe does not run inventory selection or AI.
 
 The initial four-schedule baseline (49 actors, 196 runs) completed 163,
 including 106 with a transition selected during an immediate delivery.
@@ -176,6 +182,21 @@ are `turnRight` on AtronachStormProject, SlaughterfishProject and
 WitchlightProject, `weaponDraw` on DragonProject, `weaponSheathe` on
 WitchlightProject and `staggerStart` on HorseProject. None of the 47
 completed weapon schedules selects an immediate transition.
+
+[Stock stance probes](cases/stock-stances.json) exercise actual transition
+inputs instead. The plan supplies graph words directly, including a
+SphereCenturion 7/7 → 0/0 hand change modeled on the HLE set inspector
+capture. The probe's frame numbers are test inputs, not recorded timings.
+DefaultMale and DefaultFemale receive `WeapEquip` and `Unequip` on frames
+3 and 78 with right/left types 1/0. `weaponDraw` and `weaponSheathe`
+appear in pass 1 on frames 20 and 107; `WeapEquip_Out` and `Unequip_Out`
+select the transitions on frames 46 and 138. Both finish on the idle path.
+
+The initial 47 schedules across 43 projects resolve all requested names.
+30 complete, 27 selecting both immediate transitions. Eleven stop during
+notification and six during a step. The 4,824 validated updates contain
+7,132 clock samples and 299 queued deliveries. These are execution probes;
+the native comparisons below test the underlying operations separately.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
