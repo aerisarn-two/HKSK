@@ -75,24 +75,47 @@ public sealed class GskCastTrace
     public bool AdjustedSpeed { get; internal set; }
 }
 
+/// <summary>Class-2 settings for quality-3 capsules against fixed boxes.
+/// The fixed sweep and both allowed penetrations are required for prediction.</summary>
+public sealed record SimpleSupports<T>(float Levels, float MaxVelocity, float AllowedPenetration,
+    Func<T,GskBody> Fixed) where T : class;
+
 public sealed partial class RigidAgents<T> where T : class
 {
     /// <summary>10D5280 for a standalone moving capsule. Process the
     /// current track in storage order, after all broadphase batches.</summary>
     public void ProcessFixedSupports(T handle, MotionSlot motion, float tolerance, GskDiscrete config,
-        ToiQueue queue, bool fast = false)
+        ToiQueue queue, bool fast = false, SimpleSupports<T>? simple = null)
     {
         CheckMotionLinks(handle);
         var track = tracks[bodies[handle].Island];
-        if (track.Count != links[handle].Count || track.Any(e => e.Route.Quality != CollisionClass.Discrete ||
+        if (track.Count != links[handle].Count || track.Any(e =>
+            e.Route.Quality != CollisionClass.Discrete && (simple == null || e.Route.Quality != CollisionClass.SimpleToi) ||
             e.Support?.Manager == null || !ReferenceEquals(e.First,handle)))
-            throw new NotSupportedException("Expected a single-body track of material-backed discrete fixed supports.");
-        if (track.Count == 0) return;
-        var first = GskBody.FromMotion(motion.Motion,motion.Settings.Radius,0);
-        var moving = new ToiMotion(motion.Settings.Type,motion.Motion,new(motion.Settings.InverseInertia,motion.InverseMass));
+            throw new NotSupportedException("Expected a single-body track of material-backed fixed supports and matching prediction settings.");
         foreach (var e in track)
-            ProcessCapsuleBox(e,first,default,config.Interval,tolerance,new(CollisionClass.Discrete,0,config.KeepDistance),
-                config.CreateDistance,config.CreateDistance4,CapsuleBoxManager(e,moving,fast),queue);
+            ProcessFixedSupport(e,motion,tolerance,config,queue,fast,e.Route.Quality == CollisionClass.SimpleToi ? simple : null);
+    }
+
+    /// <summary>10D6810 deferred class-1 recheck after SimpleToi freezes
+    /// the moving body. Pass the interval from Queue.ResponseInterval.</summary>
+    public void RecheckFixedSupport(RigidAgent<T> link, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, bool fast = false)
+    {
+        if (link.Route.Quality != CollisionClass.SimpleToi || motion.Motion.Frame.Sweep?.InverseDelta != 0 ||
+            queue != continuous || queue.ResponseInterval != config.Interval)
+            throw new InvalidOperationException("Expected the frozen simple contact and current response interval.");
+        ProcessFixedSupport(link,motion,tolerance,config,queue,fast,null);
+    }
+
+    private void ProcessFixedSupport(RigidAgent<T> link, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, bool fast, SimpleSupports<T>? simple)
+    {
+        var first = GskBody.FromMotion(motion.Motion,motion.Settings.Radius,simple?.AllowedPenetration ?? 0);
+        GskQuality quality = simple == null ? new(CollisionClass.Discrete,0,config.KeepDistance) :
+            new(CollisionClass.SimpleToi,simple.Levels,config.KeepDistance) { MaxVelocity = simple.MaxVelocity };
+        ProcessCapsuleBox(link,first,simple?.Fixed(link.Second) ?? default,config.Interval,tolerance,quality,
+            config.CreateDistance,config.CreateDistance4,CapsuleBoxManager(link,motion.Toi,fast),queue);
     }
 
     /// <summary>Bind the current motion to a material-backed class-1–6
