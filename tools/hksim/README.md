@@ -1487,8 +1487,17 @@ for cache flag `0x80`. Return the manager's point ID from `add`, or
 `65535` to reject it. Use the returned order for process callbacks:
 the persistent `GskContacts` order puts the matched or new feature
 first, whereas process output puts it last. Call `ClearGskContacts`
-on link destruction. This covers unwelded manifolds through three
+on link destruction. This covers unwelded manifolds through four
 points. Full four-point replacement remains unverified.
+
+For automatic class-1 capsule support against fixed boxes, register
+both materials, the moving `Body` index and its `MotionRadius`
+(motion +C0). Pass `GskDiscrete` to `RigidAgents.Process` with
+`[step.Start, step.CollisionEnd]` and the three dispatcher values.
+The shared manager handles ID reuse, process delay, constraint
+attachment, solver requests and destruction. The next positive step
+consumes these points. The continuous scheduler can run this discrete
+pair class without creating TOIs.
 
 `FinishCapsuleBox` is a shortcut for the first point on an empty
 link dispatched to `Manifold` or `SearchThenManifold`. For a simple
@@ -4670,6 +4679,7 @@ in memory for comparisons that use several groups together.
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
+| `10D5280`, `C2F410`, `B7D840`, `B889C0` | [Articulated capsule/box support](native_registration.py): 480 frames, 619 positive steps, 9,556 discrete slot-10 queries, 610 creations and 432 destructions. 4,101 points including one four-point manifold. Caches, point IDs, dense slots, histories, constraints and publication exact. Fixed boxes changed 438 local-pose frames vs capsule obstacles. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |

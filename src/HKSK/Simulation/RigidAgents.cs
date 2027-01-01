@@ -71,6 +71,8 @@ public readonly record struct RigidCollidable(object Island, uint Filter, byte Q
 {
     public byte Shape => Geometry.Kind;
     public bool Fixed { get; init; }
+    /// <summary>Motion +C0 for a timed capsule link, distinct from shape radius.</summary>
+    public float? MotionRadius { get; init; }
     public ushort ProcessDelay { get; init; }
     /// <summary>Set the skeleton body index on a moving sphere or capsule and
     /// provide both materials for automatic discovery.</summary>
@@ -439,15 +441,29 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
 
     /// <summary>C066E0. Process the dense track after all islands have
     /// moved their bounds. The next positive solve consumes the results.</summary>
-    public void Process(JointRagdoll island, float tolerance, bool fast = false)
+    public void Process(JointRagdoll island, float tolerance, bool fast = false, GskDiscrete? discrete = null)
     {
         if (!(tolerance >= 0 && float.IsFinite(tolerance))) throw new ArgumentOutOfRangeException(nameof(tolerance));
         Span<ProxyClosestPoint?> hits = stackalloc ProxyClosestPoint?[3];
+        Span<(ushort Id,ProxyClosestPoint Hit)> ordered = stackalloc (ushort,ProxyClosestPoint)[4];
         foreach (var e in tracks[island])
         {
             var patch = e.Support ?? throw new NotSupportedException("Unbound narrowphase entry.");
             var a = bodies[e.First];
             var b = bodies[e.Second];
+            int count = 0;
+            if (e.Route.Slot == 10)
+            {
+                if (discrete is not { } config || a.MotionRadius is not { } radius)
+                    throw new ArgumentException("Timed support needs the collision interval, quality values and motion radius.");
+                var moving = GskBody.FromMotion(island.Motions[patch.Body],radius,0);
+                var result = PredictCapsuleBox(e,moving,default,config.Interval,tolerance,new(1,0,config.KeepDistance));
+                var contacts = UpdateCapsuleBox(e,result.Path,tolerance,config.CreateDistance,config.CreateDistance4,
+                    point => AddPoint(island,e,point,fast),id => RemoveContact(island,e,id));
+                foreach (var contact in contacts) ordered[count++] = (contact.Id,contact.Point);
+                Publish(ordered[..count],patch,a,b);
+                continue;
+            }
             if (e.Route.Child == 36)
             {
                 var first = new ProxyCapsule(a.Geometry.Vertex0,a.Geometry.End,a.Geometry.Radius);
@@ -455,7 +471,6 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                 first.Contacts(a.Frame(),second,b.Frame(),tolerance,hits);
             }
             else hits[0] = b.Geometry.AgainstSphere(a.Frame().Translation,a.Geometry.Radius,b.Frame(),tolerance);
-            var manager = patch.Manager!;
             // C84CD0 visits all three features in order. A removal may
             // free an ID for a later feature in the same visit.
             for (int k = 0; k < e.Features.Length; k++)
@@ -466,57 +481,64 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                     if (id != ushort.MaxValue) RemovePoint(island,e,k);
                     continue;
                 }
-                if (id == ushort.MaxValue)
-                {
-                    if (manager.Points.Count == 0) Attach(island,e);
-                    e.Features[k] = (ushort)manager.Add(new(p.Position,p.Normal,p.Distance),
-                        island.ContactBody(patch.Body),patch.Partner is { } partner ? island.ContactBody(partner) : default,
-                        false,fast);
-                    if (manager.Points.Count == 0) Detach(island,e);
-                }
+                if (id == ushort.MaxValue) e.Features[k] = AddPoint(island,e,p,fast);
+                if (e.Features[k] != ushort.MaxValue) ordered[count++] = (e.Features[k],p);
             }
-            if (manager.Points.Count == 0) continue;
-            // B7D840 counts nonempty outputs only. A narrowphase miss
-            // preserves the countdown; destroying the agent discards it.
-            bool process = e.ProcessCountdown == 0;
-            ContactOutput[]? output = null;
-            if (process)
+            Publish(ordered[..count],patch,a,b);
+        }
+    }
+
+    private ushort AddPoint(JointRagdoll island, RigidAgent<T> e, ProxyClosestPoint p, bool fast)
+    {
+        var patch = e.Support!;
+        var manager = patch.Manager!;
+        if (manager.Points.Count == 0) Attach(island,e);
+        var id = manager.Add(new(p.Position,p.Normal,p.Distance),island.ContactBody(patch.Body),
+            patch.Partner is { } partner ? island.ContactBody(partner) : default,false,fast);
+        if (manager.Points.Count == 0) Detach(island,e);
+        return (ushort)id;
+    }
+
+    // B7D840 counts nonempty outputs only. Feature order, output order
+    // and manager slots need not coincide.
+    private static void Publish(ReadOnlySpan<(ushort Id,ProxyClosestPoint Hit)> ordered, RagdollPatch patch,
+        RigidCollidable a, RigidCollidable b)
+    {
+        var manager = patch.Manager!;
+        if (manager.Points.Count != ordered.Length) throw new InvalidDataException("Missing contact output.");
+        if (ordered.IsEmpty) return;
+        ContactOutput[]? output = null;
+        if (manager.ProcessCountdown == 0)
+        {
+            if (manager.Listeners is { } listeners)
             {
-                if (manager.Listeners is { } listeners)
-                {
-                    output = new ContactOutput[manager.Points.Count];
-                    int j = 0;
-                    for (int k = 0; k < e.Features.Length; k++)
-                    {
-                        ushort id = e.Features[k];
-                        if (id != ushort.MaxValue)
-                            output[j++] = new(manager.Points[manager.Slots[id]],hits[k]!.Value);
-                    }
-                    listeners.Process(output);
-                }
-                patch.RequestFullManifold = true;
-                manager.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
+                output = new ContactOutput[ordered.Length];
+                for (int j = 0; j < ordered.Length; j++)
+                    output[j] = new(manager.Points[manager.Slots[ordered[j].Id]],ordered[j].Hit);
+                listeners.Process(output);
             }
-            else manager.ProcessCountdown--;
-            // B7D9C8 copies geometry after listener edits, in output order.
-            int index = 0;
-            for (int k = 0; k < e.Features.Length; k++)
-            {
-                ushort id = e.Features[k];
-                if (id == ushort.MaxValue) continue;
-                var point = manager.Points[manager.Slots[id]];
-                var p = output == null ? hits[k]!.Value : output[index++].Hit;
-                point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
-            }
+            patch.RequestFullManifold = true;
+            manager.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
+        }
+        else manager.ProcessCountdown--;
+        for (int j = 0; j < ordered.Length; j++)
+        {
+            var point = manager.Points[manager.Slots[ordered[j].Id]];
+            var p = output == null ? ordered[j].Hit : output[j].Hit;
+            point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
         }
     }
 
     private void RemovePoint(JointRagdoll island, RigidAgent<T> e, int feature)
     {
-        var patch = e.Support!;
-        var manager = patch.Manager!;
-        manager.Remove(e.Features[feature]);
+        RemoveContact(island,e,e.Features[feature]);
         e.Features[feature] = ushort.MaxValue;
+    }
+
+    private void RemoveContact(JointRagdoll island, RigidAgent<T> e, int id)
+    {
+        var manager = e.Support!.Manager!;
+        manager.Remove(id);
         if (manager.Points.Count == 0) Detach(island,e);
     }
 
@@ -594,6 +616,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                 if (left != right) right?.MarkSplit();
             }
             lifetime?.Invoke(false,entry);
+            if (entry.Support != null && entry.GskContact != null)
+                entry.ClearGskContacts(id => RemoveContact((JointRagdoll)entry.Island,entry,id));
             for (int k = 0; k < entry.Features.Length; k++)
                 if (entry.Features[k] != ushort.MaxValue) RemovePoint((JointRagdoll)entry.Island,entry,k);
             Unlink(entry.First,entry.FirstIndex);
@@ -637,11 +661,12 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             else if ((first.Fixed || second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
                 first.Material is { } ma && second.Material is { } mb)
             {
+                bool timed = route.Slot == 10 && first.Shape == 5 && second is { Fixed: true, Shape: 4 };
                 if (first.Fixed || first.Island is not JointRagdoll island || first.Body is not { } body ||
-                    (uint)body >= island.Motions.Length || (first.Shape != 1 && route.Child != 36) ||
-                    route is not { Slot: 1, Quality: 1 } ||
+                    (uint)body >= island.Motions.Length || route.Quality != 1 ||
+                    !(timed || route.Slot == 1 && (first.Shape == 1 || route.Child == 36)) ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
-                    throw new NotSupportedException("Expected ordinary, unkeyed sphere or capsule-pair support.");
+                    throw new NotSupportedException("Expected discrete unkeyed sphere, capsule-pair or fixed box support.");
                 int? partner = null;
                 if (!second.Fixed)
                 {

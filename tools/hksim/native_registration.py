@@ -1238,6 +1238,8 @@ class LinkedRegistration(SweepRegistration):
         spec = self.specs[0]["sweep"]
         spec.update(continuous=continuous,filters=[],qualities=[],
                     matrix=get(table+0x26e0,"100B"))
+        if getattr(self,"gsk",False):
+            spec["gsk"] = get(table+0x2794,"3f")
         bodies = [h-36 for h in handles]
         tracks = [s+0x5098 for s in self.states]
         self.agent_tracks = tracks
@@ -1387,11 +1389,13 @@ class SphereRegistration(LinkedRegistration):
         put(fixed+0x170,"16f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0,*center,0)
         kind,vt,radius = ((1,0x19e7178,.375),(4,0x19e6e00,.0625),
                           (5,0x19e7248,.25))[(seed//2+j-8)%3]
-        if self.capsules:
+        if getattr(self,"gsk",False):
+            kind,vt,radius = 4,0x19e6e00,.0625
+        elif self.capsules:
             kind,vt,radius = 5,0x19e7248,.25
         put(shape,"Q16xI4xf",base+vt,kind,radius)
         put(shape+0x30,"3f4x3f",.3125,.25,.1875,-.3125,-.25,-.1875)
-        if self.capsules and h:
+        if kind == 5 and self.capsules and h:
             sign = 1 if h == 1 else -1
             put(shape+0x30,"3f4x3f",.125*sign,0,.3125*sign,-.125*sign,0,-.3125*sign)
         native.call(get(base+vt+56)[0]-base,shape,fixed+0x170,r9=p,xmm2=get(self.physics+0x2210,"f")[0]*.5)
@@ -1437,7 +1441,7 @@ class ClusterRegistration(SphereRegistration):
                 index = get(entry+0x3a,"H")[0]
                 assert get(get(other+0x110)[0]+8*index)[0] == constraint
                 n = get(atom+4,"H")[0]
-                assert 1 <= n <= (3 if self.capsules else 1)
+                assert 1 <= n <= (4 if getattr(self,"gsk",False) else 3 if self.capsules else 1)
                 attached[j,h] = entry
                 order.append([j,h])
                 self.patches[i].append((atom,n))
@@ -1464,8 +1468,8 @@ class ClusterRegistration(SphereRegistration):
             assert bool(n) == ((j,h) in attached)
             entry = get(mgr+0xd8)[0]
             assert entry == attached.get((j,h),0)
-            if get(get(agent+48)[0])[0] == self.native.base+0x1a1a570:
-                ids = get(get(agent+48)[0]+24,"3H")
+            if e[5]==10 or get(get(agent+48)[0])[0] == self.native.base+0x1a1a570:
+                ids = [get(agent+82+8*t,"H")[0] for t in range(n)] if e[5]==10 else get(get(agent+48)[0]+24,"3H")
                 table,length = get(mgr+0x40,"QI")
                 slots = get(table,f"{length}B")
                 active = [slots.index(t) for t in range(n)]
@@ -1475,6 +1479,9 @@ class ClusterRegistration(SphereRegistration):
                     geometry=[get(atom+48+32*t,"3f4x4f") for t in range(n)],properties=dict(
                     request=get(entry+0x22,"B")[0] if n else 0,ids=active,
                     points=[get(props+32*t,"2f11xB4xf") for t in range(n)])))
+                if e[5]==10:
+                    assert n==get(agent+78,"B")[0]
+                    contacts[-1].update(plane=get(agent+40,"f4x4f"),cache=get(agent+64,"4H4B"))
                 continue
             contacts.append(dict(id=get(get(agent+48)[0]+24,"H")[0],delay=get(mgr+0x22,"H")[0],
                 point=get(atom+48,"3f4x4f") if n else None,properties=dict(
@@ -1510,6 +1517,12 @@ class ContinuousLinksRegistration(LinkedRegistration):
 
 class ContinuousSupportRegistration(CapsuleRegistration):
     continuous_sweep = True
+
+
+class GskSupportRegistration(ContinuousSupportRegistration):
+    """Discrete quality within a continuous world, with the real slot-10
+    track, contact manager and constrained solver."""
+    gsk = True
 
 
 class SleepingSupportRegistration(SleepingRegistration,CapsuleRegistration):

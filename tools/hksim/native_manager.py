@@ -211,6 +211,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                 if config.get("continuousSweep"):
                                     from native_registration import ContinuousLinksRegistration, ContinuousSupportRegistration
                                     cls = ContinuousSupportRegistration if config.get("discovery") else ContinuousLinksRegistration
+                                    if config.get("gsk"):
+                                        from native_registration import GskSupportRegistration
+                                        cls = GskSupportRegistration
                                 elif config.get("discovery"):
                                     from native_registration import SphereRegistration, ClusterRegistration
                                     cls = ClusterRegistration if config.get("cluster") else SphereRegistration

@@ -9177,6 +9177,7 @@ internal static class NativeComparison
         }
         private readonly bool fast;
         private readonly float? tolerance;
+        private readonly GskDiscrete? gsk;
         public readonly int[][] Keys;
         public readonly bool Expanded;
         private readonly List<float[]> edits = [];
@@ -9263,6 +9264,8 @@ internal static class NativeComparison
             handles = new object[boxes.GetArrayLength()];
             Keys = new int[handles.Length][];
             Expanded = spec.TryGetProperty("expanded",out _);
+            if (spec.TryGetProperty("gsk",out var quality))
+                gsk = new(default,quality[0].GetSingle(),quality[1].GetSingle(),quality[2].GetSingle());
             if (spec.TryGetProperty("matrix",out var matrix))
             {
                 SkyrimCollisionFilter filter = new();
@@ -9332,6 +9335,7 @@ internal static class NativeComparison
                     { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].TryGetProperty("materials",out var materials)
                           ? materials[bone][3].GetUInt16() : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
                       Body = bone, Material = Material(j/4,bone), Reserved = reserved,
+                      MotionRadius = rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone][1].GetSingle(),
                       IncludeJointSlaves = rigs[j/4].TryGetProperty("jointSlaves",out _),
                       EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() :
                           rigs[j/4].TryGetProperty("sleep",out var sleep) ? sleep[bone].GetProperty("uid").GetUInt32() : 0 });
@@ -9393,6 +9397,20 @@ internal static class NativeComparison
             int Id(object body) => Array.IndexOf(handles,body);
             static int[] State(RigidAgent<object> e)
             {
+                if (e.GskCache is { } cache)
+                {
+                    var a = new HashSet<int>();
+                    var b = new HashSet<int>();
+                    foreach (var contact in e.GskContacts)
+                    {
+                        var f = contact.Features;
+                        int[] ids = [f.V0,f.V1,f.V2,f.V3];
+                        for (int k = 0; k < f.CountA+f.CountB; k++)
+                            (k < f.CountA ? a : b).Add(ids[k]);
+                    }
+                    return [cache.V0,cache.V1,cache.V2,cache.V3,cache.CountA,cache.CountB,0xf2,0,
+                        a.Count | b.Count<<8 | e.GskContacts.Count<<16];
+                }
                 if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
                 if (e.Route.Slot == 12) return new int[11];
                 return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
@@ -9537,7 +9555,8 @@ internal static class NativeComparison
                 var island = (JointRagdoll)owner;
                 int rig = Joined == null ? Array.IndexOf(islands,island) : Lead;
                 int Global(int body) => topology == null ? 4*rig+body : Id(topology.Active[i].Bodies[body]);
-                agents.Process(island,margin,fast);
+                agents.Process(island,margin,fast,gsk is { } config ?
+                    config with { Interval = new(step.Start,step.CollisionEnd) } : null);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
                     if (cluster[i].TryGetProperty("usage",out var usage))
@@ -9652,10 +9671,26 @@ internal static class NativeComparison
             }
             if (record.TryGetProperty("features",out var features))
             {
-                if (entry.FeatureIds.Length != 3 || features.GetArrayLength() != 3)
-                    throw new InvalidDataException("Capsule features.");
-                for (int k = 0; k < 3; k++)
-                    check("C84CD0 feature ID",entry.FeatureIds[k],features[k].GetUInt16(),0);
+                if (record.TryGetProperty("plane",out var plane))
+                {
+                    check("C2F410 live plane",entry.SeparatingTime!.Value,plane[0].GetSingle(),0);
+                    for (int k = 0; k < 4; k++)
+                        check("C2F410 live plane",entry.SeparatingNormal[k],plane[1+k].GetSingle(),0);
+                    var f = entry.GskCache!.Value;
+                    int[] ids = [f.V0,f.V1,f.V2,f.V3,f.CountA,f.CountB,0xf2,0];
+                    for (int k = 0; k < ids.Length; k++)
+                        check("C980D0 live cache",ids[k],record.GetProperty("cache")[k].GetInt32(),0);
+                    if (entry.GskContacts.Count != features.GetArrayLength()) throw new InvalidDataException("GSK points.");
+                    for (int k = 0; k < entry.GskContacts.Count; k++)
+                        check("C99170 live feature ID",entry.GskContacts[k].Id,features[k].GetUInt16(),0);
+                }
+                else
+                {
+                    if (entry.FeatureIds.Length != 3 || features.GetArrayLength() != 3)
+                        throw new InvalidDataException("Capsule features.");
+                    for (int k = 0; k < 3; k++)
+                        check("C84CD0 feature ID",entry.FeatureIds[k],features[k].GetUInt16(),0);
+                }
                 var points = record.GetProperty("geometry");
                 if (points.GetArrayLength() != manager.Points.Count) throw new InvalidDataException("Capsule slot count.");
                 for (int k = 0; k < manager.Points.Count; k++)
@@ -10474,7 +10509,7 @@ internal static class NativeComparison
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                             }
-                            bodySweep?.Update(pass, check);
+                            bodySweep?.Update(pass, check,step);
                             reports?.Drain(pass, check);
                         }
                     }
@@ -12573,6 +12608,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         RagdollManagerCases(data.GetProperty("continuousLinks"), Check);
         RagdollManagerCases(data.GetProperty("continuousSupport"), Check);
+        RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
@@ -13034,7 +13070,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1077 : 1055) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1080 : 1058) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
