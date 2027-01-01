@@ -136,6 +136,7 @@ class LiveRegistration:
     """One shared world. C6 is clear: no constraint drive or pose insertion."""
     powered = False
     motors = False
+    body_count = 3
     def __init__(self, native, wrappers, get, stack, seed):
         from native_capture import game_units
         from native_tracks import transform
@@ -191,7 +192,7 @@ class LiveRegistration:
             world, _, _, first, attached = links[i]
             k = step+self.seed+3*i
             put(w+0x238, "Q", self.world if world else 0)
-            put(w+0x8710, "QI", w+0x8800, 3)
+            put(w+0x8710, "QI", w+0x8800, self.body_count)
             put(w+0x861d, "B", k%3 != 0)
             put(w+0x8656, "B", k%5)
             put(w+0x8690, "Q", s+0x500 if k%7 else 0)
@@ -203,7 +204,7 @@ class LiveRegistration:
             if flags:
                 put(w+0x86c7, "5B", *flags)
             bodies = []
-            for j in range(3):
+            for j in range(self.body_count):
                 addr = s+0x1000+0x300*j
                 present = first if not j else self.powered or (k+j)%6 != 0
                 put(w+0x8800+8*j, "Q", addr if present else 0)
@@ -211,7 +212,7 @@ class LiveRegistration:
                     bodies.append(None)
                     continue
                 put(addr+0x10, "Q", self.physics if attached else 0)
-                t = transform(.015625*k+j, k*.11, j)
+                t = transform(.015625*k+j, k*.11, j%3)
                 put(addr+0x280, "12f", *t)
                 self.native.call(0xaa8260, addr+0x280, addr+0x170)
                 put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
@@ -287,7 +288,7 @@ class PassiveRegistration(LiveRegistration):
         for w, s in zip(wrappers, self.states):
             put(w+0x86c6, "B", 1)
             put(w+0x8614, "3hb", 0, 1, 2, 1)
-            for j in range(3):
+            for j in range(self.body_count):
                 put(s+0x1160+0x300*j, "B", 1)
             put(w+0x418, "QI", s+0x2000, 4)
             put(w+0x428, "Q", s+0x2100)
@@ -330,13 +331,16 @@ class MotorRegistration(PassiveRegistration):
         self.samples = []
         self.hinge = seed%2 if hinges else -1
         for w, s, spec in zip(wrappers, self.states, self.specs):
-            put(s+0x200, "4i", 0, -1, 1, 2)
-            put(w+0x8720, "QI", s+0x2800, 2)
+            mapping = [0, -1, 1, 2] if self.body_count == 3 else list(range(4))
+            put(s+0x200, "4i", *mapping)
+            # The forward mapper starts at +2800. Three pointers would
+            # overwrite its source skeleton at +2810.
+            put(w+0x8720, "QI", s+0x2c00, self.body_count-1)
             spec["axes"] = []
-            for j in range(2):
+            for j in range(self.body_count-1):
                 c = s+0x3000+j*0x500
                 data = c+0x100
-                put(s+0x2800+8*j, "Q", c)
+                put(s+0x2c00+8*j, "Q", c)
                 put(c+0x10, "QQ", self.physics, data)
                 put(c+0x28, "QQ", s+0x1300+j*0x300, s+0x1000+j*0x300)
                 hinge = j == self.hinge
@@ -386,4 +390,65 @@ class MotorRegistration(PassiveRegistration):
             return dict(enabled=get(c+0x1c2, "B")[0], friction=get(c+0x222, "B")[0],
                         settings=[get(c+0x318+64*k, "6f") for k in range(3)], target=get(c+0x1d0, "12f"))
         return dict(samples=self.samples.copy(),
-                    joints=[[joint(s+0x3000+j*0x500, j) for j in range(2)] for s in self.states])
+                    joints=[[joint(s+0x3000+j*0x500, j) for j in range(self.body_count-1)] for s in self.states])
+
+
+class RigidRegistration(MotorRegistration):
+    """Interleave real rigid and powered writers on four dynamic bodies."""
+    body_count = 4
+
+    def controls(self, p):
+        from native_ragdoll import decode
+        tracks, fractions = decode(self.get, p, 4)
+        return dict(active=self.get(p+0x38, "f")[0] > 0, tracks=tracks, fractions=fractions)
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, base, put = native.u, native.base, native.movement.put
+        for w, s in zip(wrappers, self.states):
+            c = s+0x4000
+            put(w+0x8698, "Q", c)
+            put(w+0x86c5, "B", 1)
+            put(c, "QIIQII", c+0x100, 0, 4, c+0x200, 0, 4)
+            put(c+0x20, "I4xQQ", 4, w+0x8800, s+0x100)
+            put(c+0x48, "Q8xQ", c+0x300, w+0x8700)
+            put(s+0x5032, "B", 4)
+            for j in range(4):
+                b = s+0x1000+j*0x300
+                put(b+0x130, "Q", s+0x5000)
+                put(b+0x150, "Q", base+0x19eb900)
+
+        def watch(u, at, size, _):
+            sample = self.samples[-1]
+            if at == base+0xbf1210:
+                sample["reset"] = True
+            elif at == base+0xac7f90:
+                sample["blend"] = True
+            else:
+                p = u.reg_read(x.UC_X86_REG_R8)
+                sample["targets"] = [get(p+48*j, "12f") for j in range(4)]
+        for r in (0xbf1210, 0xac7f90, 0xbf0fe0):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+
+    def prepare(self, step, links):
+        rows = super().prepare(step, links)
+        put = self.native.movement.put
+        for row, w, s in zip(rows, self.wrappers, self.states):
+            if not step:
+                # The first registered pass captures an existing physical pose.
+                put(w+0x86c7, "B", 1)
+                row["flags"][0] = 1
+            row["velocities"] = []
+            for j in range(4):
+                p = s+0x1230+j*0x300
+                put(p, "8f", .3*j, .2*step, -1, 0, self.seed*.01, -.4, .11*j, 0)
+                row["velocities"].append(self.get(p, "3f4x3f"))
+        return rows
+
+    def snapshot(self):
+        get = self.get
+        return dict(**super().snapshot(), rigid=[
+            dict(elapsed=get(w+0x86bc, "f")[0], pending=get(w+0x86c5, "B")[0],
+                 history=[get(s+0x4300+64*j, "3f4x4f3f4x3f") for j in range(4)],
+                 velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)])
+            for w, s in zip(self.wrappers, self.states)])

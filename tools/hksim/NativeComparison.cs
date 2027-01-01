@@ -4481,6 +4481,18 @@ internal static class NativeComparison
         bool powered = manager is { } driving && driving.TryGetProperty("powered", out _);
         if (powered)
             foreach (var state in machine.m_states)
+            {
+                if (manager!.Value.TryGetProperty("rigid", out var rigid) &&
+                    rigid[state.m_stateId].ValueKind != JsonValueKind.Null)
+                {
+                    var writer = DriveSample.Writer(rigid[state.m_stateId]);
+                    writer.m_enable = true;
+                    state.m_generator = new hkbModifierGenerator
+                    {
+                        m_name = $"rigid{state.m_stateId}", m_generator = state.m_generator, m_modifier = writer
+                    };
+                    continue;
+                }
                 state.m_generator = new hkbModifierGenerator
                 {
                     m_name = $"powered{state.m_stateId}", m_generator = state.m_generator,
@@ -4494,6 +4506,7 @@ internal static class NativeComparison
                             m_mode = manager!.Value.GetProperty("powered")[state.m_stateId].GetSByte() }
                     }
                 };
+            }
         if (feet)
             foreach (var state in machine.m_states)
             {
@@ -6987,6 +7000,14 @@ internal static class NativeComparison
                 static ModelMode Mode(JsonElement a) => new(a[0].GetInt16(), a[1].GetInt16(), a[2].GetInt16(), a[3].GetSByte());
                 void Controls(JsonElement expected, RagdollControls? actual, bool active)
                 {
+                    if (expected.ValueKind == JsonValueKind.Object)
+                    {
+                        if (expected.GetProperty("active").GetBoolean() != active ||
+                            actual == null && expected.GetProperty("fractions").EnumerateArray().Any(f => f.GetSingle() != 0))
+                            throw new InvalidDataException($"Live drive buffer {index}.");
+                        if (actual != null) DriveSample.Compare(actual, expected, check, wrapper: true);
+                        return;
+                    }
                     var f = actual?.Fractions ?? default;
                     if (expected[0].GetBoolean() != active || f.Powered != expected[1].GetSingle())
                         throw new InvalidDataException($"Powered buffer {index}: {active} {f} vs {expected}.");
@@ -7032,18 +7053,56 @@ internal static class NativeComparison
                     if (powered)
                     {
                         int i = graph.Index;
+                        var input = row.GetProperty("bodies")[i];
+                        HierarchyBody[] motions = [];
+                        if (input.TryGetProperty("velocities", out var speeds))
+                            motions = bodies[i].Bodies.Select((b, j) =>
+                            {
+                                var body = b!.Value;
+                                var sweep = body.Sweep!.Value;
+                                return new HierarchyBody(body.Current.Translation, sweep.LocalCenter,
+                                    new(sweep.End, sweep.To, SweepVector(speeds[j]), SweepVector(speeds[j], 3)));
+                            }).ToArray();
                         var drive = graph.Drive(t, dt, new(0, 1, 2, (sbyte)bodies[i].ModelMode), new(0, 1, 2, 1),
-                            motors?[i], recovery[i]);
+                            motors?[i], recovery[i], motions);
                         calls.Add((drive.Plan.Full ? 0xac6fb0 : 0xac8590, i));
                         VerifyPose(drive.Pose, i, "BCA840 powered input");
                         if (drive.Targets is { } targets)
                         {
                             var sample = post.GetProperty("motors").GetProperty("samples")[samples++];
+                            var gains = sample.GetProperty("gains").Deserialize<float[]>()!;
                             if (!targets.Animation.SequenceEqual(sample.GetProperty("animation").EnumerateArray().Select(Read)) ||
-                                !targets.Physics.SequenceEqual(sample.GetProperty("physics").EnumerateArray().Select(Read)) ||
-                                sample.GetProperty("gains").EnumerateArray().Any(g => g.GetSingle() != 1))
+                                !targets.Physics.SequenceEqual(sample.GetProperty(drive.Rigid?.Hierarchy != null ? "targets" : "physics")
+                                    .EnumerateArray().Select(Read)) ||
+                                !(drive.Rigid?.PoweredGains ?? [1,1,1,1]).SequenceEqual(gains))
                                 throw new InvalidDataException($"Physical target {index}:{i}.");
+                            if (drive.Rigid is { } rigid)
+                            {
+                                if (rigid.Reset != sample.TryGetProperty("reset", out _) ||
+                                    rigid.Blended != sample.TryGetProperty("blend", out _) ||
+                                    (rigid.Hierarchy != null) != sample.TryGetProperty("targets", out _))
+                                    throw new InvalidDataException($"Live rigid route {index}:{i}.");
+                                rigid.ApplyVelocities(motions);
+                            }
                             check("AC80AD live motors", targets.Update.Active, sample.GetProperty("active").GetInt32(), 0);
+                        }
+                        if (motions.Length > 0)
+                        {
+                            var expected = post.GetProperty("motors").GetProperty("rigid")[i];
+                            var controller = graph.RigidController;
+                            if ((controller?.ResetPending ?? true) != (expected.GetProperty("pending").GetInt32() != 0))
+                                throw new InvalidDataException($"Live rigid reset {index}:{i}.");
+                            check("AC807C live rigid clock", controller?.Elapsed ?? 0, expected.GetProperty("elapsed").GetSingle(), 0);
+                            for (int j = 0; j < motions.Length; j++)
+                            {
+                                var v = expected.GetProperty("velocities")[j];
+                                var motion = motions[j].Motion;
+                                var history = controller == null || controller.History.IsEmpty ? default : controller.History[j];
+                                if (history != ReadMotion(expected.GetProperty("history")[j], 0, 7) ||
+                                    motion.Linear != SweepVector(v) || motion.Angular != SweepVector(v, 3))
+                                    throw new InvalidDataException($"Live rigid motion {index}:{i}:{j}.");
+                                check("AC8055 live rigid velocity", motion.Linear.Y, v[1].GetSingle(), 0);
+                            }
                         }
                         if (graph.State != DriveState(post.GetProperty("pre")[i]) || drive.Step.Mode != Mode(post.GetProperty("modes")[i]))
                             throw new InvalidDataException($"Live drive {index}:{i}: {drive.Step}.");
@@ -9065,6 +9124,7 @@ internal static class NativeComparison
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
         RigidDriveCases(data.GetProperty("mixedDrive"), Check);
+        RagdollManagerCases(data.GetProperty("rigidLive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9496,7 +9556,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 838 : 816) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 840 : 818) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

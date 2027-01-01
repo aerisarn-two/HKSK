@@ -147,12 +147,13 @@ public sealed class MachinePlayer
     {
         if (node is hkbModifierGenerator { m_variableBindingSet: null,
             m_modifier: hkbFootIkControlsModifier { m_enable: true } or
+                hkbRigidBodyRagdollControlsModifier { m_enable: true, m_variableBindingSet: null, m_bones: null } or
                 hkbPoweredRagdollControlsModifier { m_enable: true, m_variableBindingSet: null } } writer)
             node = writer.m_generator;
         return node is hkbClipGenerator { m_variableBindingSet: null };
     }
 
-    /// <summary>BE03D0 input for a single unbound clip, optionally under a foot or powered writer.</summary>
+    /// <summary>BE03D0 input for a single unbound clip, optionally under a foot, rigid or powered writer.</summary>
     public ClipHorizon DirectHorizon => player.ActiveTransitions == 0 &&
         WrapperClip(MachineRuntime.Playback(Runtime.Current)) &&
         player.DestinationClock is { } clock ? clock.Horizon() :

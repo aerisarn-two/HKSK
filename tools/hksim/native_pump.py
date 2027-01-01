@@ -40,7 +40,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             extend_output(native, address, bones)
         if powered:
             from native_drive import extend_powered
-            extend_powered(native, address)
+            extend_powered(native, address, "rigid" in manager)
     passes, steps, events, discarded, updates = [], [], [], [], []
     deltas = []
     if manager:
@@ -110,7 +110,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
                     payloads=manager["payloads"] if manager else None,
                     foot_writers=(writers, (bones-1)//3) if writers else None,
-                    powered=(powered, manager.get("forces")) if powered else None, **options)
+                    powered=(powered, manager.get("forces"), manager.get("rigid")) if powered else None, **options)
         if fade:
             # graph_steps offsets non-marker trigger IDs by the clip index.
             route = (1, 3, 45, 45) if nested else (1, 45, 45, 45) if pairs else (1, 2, 3, 45)

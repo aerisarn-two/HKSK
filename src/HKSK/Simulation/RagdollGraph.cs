@@ -16,6 +16,7 @@ public sealed record RagdollPose(BoneTransform World, BoneTransform[] Locals, bo
 public sealed record RagdollDriveFrame(RagdollDrivePlan Plan, RagdollPreStep Step, RagdollPose Pose)
 {
     public MotorTargets? Targets { get; init; }
+    public RigidDriveStep? Rigid { get; init; }
 }
 
 /// <summary>BCAB40 publishes after the physics step, independently of the
@@ -31,6 +32,7 @@ public sealed class RagdollGraph
     public int Index { get; }
     public RagdollDriveState State { get; set; }
     public RagdollCapture? LastCapture { get; private set; }
+    public RagdollRigidDrive? RigidController { get; private set; }
 
     internal RagdollGraph(int index, GraphCadence cadence) => (Index, this.cadence) = (index, cadence);
 
@@ -50,16 +52,38 @@ public sealed class RagdollGraph
 
     /// <summary>BCA840 with initialized dynamic bodies. Supply motors and
     /// paired mappers for positive full steps with powered ragdoll joints.
+    /// For rigid writers also supply body motions in skeleton order on
+    /// every positive full step. Apply Rigid.ApplyVelocities before solving.
     /// Supply the driver mode before the first substep. Subsequent substeps
     /// use the mode selected by the preceding one.</summary>
     public RagdollDriveFrame Drive(float fraction, float delta, ModelMode mode, ModelMode fallback,
-        RagdollMotors? motors = null, RagdollRecovery? recovery = null)
+        RagdollMotors? motors = null, RagdollRecovery? recovery = null,
+        ReadOnlySpan<HierarchyBody> bodies = default)
     {
         var plan = cadence.DrivePlan(fraction);
         var pose = cadence.RagdollPose(fraction, plan);
         MotorTargets? targets = null;
+        RigidDriveStep? rigid = null;
         RagdollPreStep step;
-        if (plan.Full && delta > 0 && motors != null && recovery != null)
+        if (plan.Full && delta > 0 && (!bodies.IsEmpty || RigidController != null))
+        {
+            if (motors == null || recovery == null || bodies.IsEmpty)
+                throw new ArgumentException("Expected rigid drive bodies, motors and paired mappers.");
+            if (activeMode != null)
+                throw new NotSupportedException("Multiple rigid substeps per registration are not verified.");
+            var forward = recovery.Forward(motors);
+            var controller = RigidController ?? new RagdollRigidDrive(forward, motors);
+            if (!controller.Matches(forward, motors))
+                throw new NotSupportedException("Live replacement of rigid driver bindings is not verified.");
+            var animation = recovery.CompleteDrive(pose);
+            rigid = controller.Step(pose with { Locals = animation }, cadence.Character.Scale.X, delta,
+                bodies, LastCapture?.World);
+            RigidController = controller;
+            targets = new(animation, rigid.Physics, rigid.Motors);
+            step = new(rigid.State, plan.Controls.WorldFromModel ?? fallback, 0, true, false,
+                controller.ResetPending, null);
+        }
+        else if (plan.Full && delta > 0 && motors != null && recovery != null)
         {
             var f = plan.Controls.Fractions;
             if (f.Powered != 1 || f.Rigid != 0 || f.Keyframed != 0 || f.Targets != 0 ||
@@ -70,10 +94,14 @@ public sealed class RagdollGraph
             step = new(State with { Powered = true, Rigid = false, PreviousRigid = 0 },
                 plan.Controls.WorldFromModel ?? fallback, 0, true, false, true, null);
         }
-        else step = plan.Advance(State, activeMode ?? mode, fallback, 0, delta, true, cadence.Character, []);
+        else
+        {
+            step = plan.Advance(State, activeMode ?? mode, fallback, 0, delta, true, cadence.Character, []);
+            if (step.ResetRigid) RigidController?.Suspend();
+        }
         State = step.State;
         activeMode = step.Mode;
-        return new(plan, step, pose) { Targets = targets };
+        return new(plan, step, pose) { Targets = targets, Rigid = rigid };
     }
 
     /// <summary>AC8B80 with enabled drive. Supply fresh body snapshots and

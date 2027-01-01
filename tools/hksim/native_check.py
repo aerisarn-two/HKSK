@@ -1266,6 +1266,7 @@ def collect(native, args, output):
     result["rigidControllers"] = list(controllers(native))
     result["reactivate"] = list(hard_drive(native, rigid="reactivate"))
     result["mixedDrive"] = list(hard_drive(native, locked=True, rigid=True))
+    result["rigidLive"] = list(synced(native, ragdoll=True, managed=True, powered="rigid"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

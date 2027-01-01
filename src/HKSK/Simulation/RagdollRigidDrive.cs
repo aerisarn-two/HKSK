@@ -32,7 +32,17 @@ public sealed class RagdollRigidDrive
     private readonly RagdollHierarchy hierarchy;
     public float Elapsed { get; private set; }
     public bool ResetPending { get; private set; } = true;
+    public ReadOnlySpan<RigidMotion> History => hierarchy.History;
     private bool previous;
+
+    internal bool Matches(RagdollMapper mapper, RagdollMotors joints) =>
+        ReferenceEquals(forward, mapper) && ReferenceEquals(motors, joints);
+
+    internal void Suspend()
+    {
+        ResetPending = true;
+        previous = false;
+    }
 
     public RagdollRigidDrive(RagdollMapper forward, RagdollMotors motors)
     {

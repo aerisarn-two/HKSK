@@ -2168,7 +2168,7 @@ the manager, before the next animation frame:
   registered `TransformSink` before returning `Pose.Locals` for scene
   writeback. An empty prefix still sends the transform.
 
-For an enabled powered writer on a direct clip state:
+For an enabled powered or all-bone rigid writer on a direct clip state:
 
 * `GraphPublication.BufferedDrives` and `OlderDrives` expose independent
   copies of the prediction palettes. Reuse retains both. The wrapper
@@ -2178,10 +2178,16 @@ For an enabled powered writer on a direct clip state:
   an initialized driver with dynamic bodies. A zero
   step preserves the incoming mode. Positive `AC8590` takes track 7
   from the current buffer, using the fallback if the writer omitted it.
-  For positive full steps pass `motors` and `recovery` as well. This
-  requires powered coverage on every ragdoll bone, no other drives
+  For positive full steps pass `motors` and `recovery` as well. The
+  powered-only route requires coverage on every ragdoll bone
   and attached ragdoll or limited-hinge joints. `Targets` exposes the completed
   animation and the commanded local pose in physics units.
+* For rigid and powered states on one rig, also pass `bodies` on every
+  positive full step. Use one dynamic body per bone in skeleton order
+  and one step per registration. The graph retains `RigidController`
+  across publications. Apply `drive.Rigid.ApplyVelocities(bodies)`
+  before world integration. For an asynchronous capture the controller
+  still reads the actual body origin and end-of-sweep motion.
 * In `After`, use `graph.PublishDriven(bodies, recovery, out animation)`
   with one persistent `RagdollRecovery` per wrapper. `animation` is the
   temporary input to `AC8B80`; the returned pose includes insertion.
@@ -3880,6 +3886,7 @@ in memory for comparisons that use several groups together.
 | `BCA840`, `AC8590`, `BCAB40`, `AC8B80` | [Live powered writers](native_registration.py): 960 paired frames, 912 graph updates, 3,840 buffer checks, 293 passive and 211 zero-step full calls, 504 insertions, 429 scene writes, 1,109 written locals and 1,124 Actor placements exact. Of 75 empty late poses, 57 carried powered controls. |
 | `AC90E0`, `AC9310`, `B64C60`, `B65880` | [Hinge and ragdoll motors](native_motors.py): 576 updates, 2,883 active joint visits, 5,515 motor visits, 1,387 enables and 1,377 disables. All 6,912 joint states and 11,040 motor records exact. |
 | `AC6FB0`, `AC9350`, `BF07E0` | [Positive powered steps](native_registration.py): 429 full steps (218 interpolated, 67 empty prefixes), 75 passive steps, 1,716 physical locals, 3,840 joint bases and 11,520 motor records exact. Includes 42 still-enabled joints on the passive path. |
+| `BCF187`, `AC6FB0`, `AC8055`, `AC8B80` | [Live rigid writers](native_registration.py): 960 paired frames, 504 positive full steps, 345 hierarchy calls, 189 cache blends, 48 resets, 2,016 body motions and histories, 5,760 joint snapshots, 429 late scene writes and 1,124 Actor placements exact. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

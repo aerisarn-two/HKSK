@@ -198,7 +198,7 @@ public sealed class GraphCadence
 
     internal RagdollDrivePlan DrivePlan(float fraction)
     {
-        var drives = current?.Drives ?? throw new InvalidOperationException("Expected live powered controls.");
+        var drives = current?.Drives ?? throw new InvalidOperationException("Expected live ragdoll controls.");
         // Both output objects are allocated. Clearing the older pose
         // leaves an empty track table for BDA2C0, not a null pointer.
         return RagdollDrivePlan.Select(drives, older?.Drives ?? new("", drives.BoneCount),

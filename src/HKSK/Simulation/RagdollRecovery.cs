@@ -20,18 +20,30 @@ public sealed class RagdollRecovery(RagdollMapper mapper, RagdollMapper? animati
     public Vector2 Fractions { get; set; }
     public BoneTransform[]? Snapshot { get; private set; }
 
-    internal MotorTargets Drive(RagdollPose pose, float scale, RagdollMotors motors)
+    internal RagdollMapper Forward(RagdollMotors motors)
     {
         if (animationToRagdoll == null || animationToRagdoll.SourceCount != mapper.TargetCount ||
             animationToRagdoll.TargetCount != mapper.SourceCount || motors.BoneToBody.Length != mapper.SourceCount)
             throw new ArgumentException("Expected paired mappers and one body slot per ragdoll bone.");
+        return animationToRagdoll;
+    }
+
+    internal BoneTransform[] CompleteDrive(RagdollPose pose)
+    {
         var animation = mapper.Complete(pose.Locals);
-        var physics = animationToRagdoll.DriveLocals(animation, scale);
+        Snapshot = null;
+        return animation;
+    }
+
+    internal MotorTargets Drive(RagdollPose pose, float scale, RagdollMotors motors)
+    {
+        var forward = Forward(motors);
+        var animation = CompleteDrive(pose);
+        var physics = forward.DriveLocals(animation, scale);
         // AC78FE: powered-only coverage gives each assigned bone unit
         // gain, independently of the already blended palette values.
         var update = motors.Apply(pose.Controls!.Powered, Enumerable.Repeat(1f, physics.Length).ToArray());
         if (update.Active != 0) motors.Target(physics);
-        Snapshot = null;
         return new(animation, physics, update);
     }
 

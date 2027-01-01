@@ -8,7 +8,7 @@ from native_ragdoll import commands, sample
 from native_tracks import transform
 
 
-def wrap_powered(native, clips, modes, forces):
+def wrap_powered(native, clips, modes, forces, rigid=None):
     """Direct state writers, all four ragdoll bones."""
     put = native.movement.put
     states = []
@@ -21,19 +21,26 @@ def wrap_powered(native, clips, modes, forces):
         put(node, "Q", native.base+0x19de798)
         put(node+0x28, "B", 1)
         put(node+0x48, "QQ", control, clip)
-        put(control, "Q", native.base+0x19e17e8)
         put(control+0x28, "B", 1)
         put(control+0x42, "B5xB", 2, 1)
-        put(control+80, "5f", forces[i] if forces else 0, .3, 1, 2, .4)
-        put(control+120, "3hb", 0, 1, 2, mode)
+        if rigid and rigid[i]:
+            put(control, "Q", native.base+0x19e1948)
+            put(control+80, "13f", *rigid[i]["values"])
+        else:
+            put(control, "Q", native.base+0x19e17e8)
+            put(control+80, "5f", forces[i] if forces else 0, .3, 1, 2, .4)
+            put(control+120, "3hb", 0, 1, 2, mode)
         states.append(node)
     return states
 
 
-def extend_powered(native, address):
+def extend_powered(native, address, rigid=False):
     # Track descriptors from AD8310 for a four-bone powered palette.
     p, put = address+16, native.movement.put
     put(p, "I", 1536)
+    if rigid:
+        put(p+0x50, "4hfBB", 4, 0, 960, 64, 0, 2, 0)
+        put(p+0x60, "4hfBB", 1, 1, 1232, 4, 0, 0, 0)
     put(p+0x70, "4hfBB", 4, 0, 1280, 32, 0, 2, 0)
     put(p+0x80, "4hfBB", 1, 1, 1424, 8, 0, 0, 2)
 

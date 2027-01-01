@@ -471,9 +471,13 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                 config.update(registration=k, loop=False)
             if powered:
                 config.update(powered=[(k+i)%5 for i in range(4)])
-                if powered in ("motors", "hinges"):
+                if powered in ("motors", "hinges", "rigid"):
                     config.update(forces=[(0, 7.3, 21, 40)[(k+i)%4] for i in range(4)])
-                    config["hinges"] = powered == "hinges"
+                    config["hinges"] = powered in ("hinges", "rigid")
+                if powered == "rigid":
+                    config["rigid"] = [dict(kind="rigid", indices=None,
+                        values=[.17, .05*i, .4, .3, .11, 1.4, 1.8, .2, 1, .5, .03, .1, (.125, 0, .04, .5)[i]])
+                        if k%3 == 0 or (k+i)%2 == 0 else None for i in range(4)]
             elif feet or registration and k%4 >= 2:
                 from native_scene_foot import live_config
                 config.update(live_config(k, True), feet=k, boxes=True)
@@ -514,6 +518,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                             extra.update(powered=config["powered"])
                             if "forces" in config:
                                 extra.update(forces=config["forces"])
+                            if "rigid" in config:
+                                extra.update(rigid=config["rigid"])
                         extra.update(bodies=row["bodies"], post=row["post"])
                         slots.extend(i for addr, i in row["post"]["calls"] if addr == 0xac8b80 and sources & (1 << i))
                     assert [d["slot"] for d in deliveries] == slots
