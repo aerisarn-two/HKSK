@@ -22,6 +22,30 @@ public readonly record struct IslandUsage(int Peak, int Schema, int Results, int
 /// <summary>Serial B58080 output. The allocator checks PeakBytes.</summary>
 public readonly record struct IslandBudget<T>(int PeakBytes, int TotalBytes, RigidIsland<T>? Largest) where T : class;
 
+/// <summary>Island +31. Havok tests both bits of each field but writes
+/// the low bit when setting it. Preserve unrelated bits on every edit.</summary>
+[Flags]
+public enum IslandMaintenance : byte
+{
+    None = 0,
+    Split = 1, SplitMask = 3,
+    Grouped = 4, GroupMask = 12,
+    CompactActions = 16, ActionMask = 48
+}
+
+/// <summary>Island +32. List membership and requested activity can differ
+/// until the dirty list drains. Consolidation survives a change of list.</summary>
+[Flags]
+public enum IslandActivityFlags : byte
+{
+    None = 0,
+    Active = 1, ActiveMask = 3,
+    Requested = 4, RequestMask = 12,
+    Consolidate = 16, ConsolidateMask = 48,
+    Awake = Active | Requested,
+    StateMask = ActiveMask | RequestMask
+}
+
 /// <summary>One active (+40) or sleeping (+50) entry. Body order and world slot
 /// can change independently. A retired island has slot -1.</summary>
 public sealed class RigidIsland<T> where T : class
@@ -32,25 +56,32 @@ public sealed class RigidIsland<T> where T : class
     public object Key { get; internal set; }
     public int Slot { get; internal set; }
     public IslandUsage Usage { get; internal set; }
-    public byte Flags31 { get; internal set; }
-    public byte Flags32 { get; internal set; }
+    public IslandMaintenance Maintenance { get; internal set; }
+    public IslandActivityFlags Activity { get; internal set; }
+    public byte Flags31 => (byte)Maintenance;
+    public byte Flags32 => (byte)Activity;
     public byte Phase { get; internal set; }
     internal readonly List<object?> ActionSlots = [];
     public IReadOnlyList<object?> Actions => ActionSlots;
     public int ActionCapacity => ActionSlots.Capacity;
     public int DirtySlot { get; internal set; } = -1;
-    public bool Sleeping => Slot >= 0 && (Flags32&3) == 0;
+    public bool Sleeping => Slot >= 0 && (Activity & IslandActivityFlags.ActiveMask) == 0;
+    public bool ActiveRequested => (Activity & IslandActivityFlags.RequestMask) != 0;
+    public bool Grouped => (Maintenance & IslandMaintenance.GroupMask) != 0;
     public float SleepTime { get; internal set; }
-    internal void MarkSplit() => Flags31 = (byte)((Flags31&~2)|1);
+    internal void MarkSplit() => Maintenance = (Maintenance & ~IslandMaintenance.SplitMask) | IslandMaintenance.Split;
+    internal void SetGrouped(bool grouped) => Maintenance = (Maintenance & ~IslandMaintenance.GroupMask) |
+        (grouped ? IslandMaintenance.Grouped : IslandMaintenance.None);
 
-    internal RigidIsland(object key, int slot, List<T> members, IslandUsage usage, byte flags31, byte flags32)
+    internal RigidIsland(object key, int slot, List<T> members, IslandUsage usage,
+        IslandMaintenance maintenance, IslandActivityFlags activity)
     {
         Key = key;
         Slot = slot;
         Members = members;
         Usage = usage;
-        Flags31 = flags31;
-        Flags32 = flags32;
+        Maintenance = maintenance;
+        Activity = activity;
     }
 }
 
@@ -88,11 +119,12 @@ public sealed partial class RigidIslands<T> where T : class
     public int Capacity => pending.Capacity;
     public int Retained(T body) => references.GetValueOrDefault(body);
 
-    public RigidIsland<T> Add(object key, IEnumerable<T> bodies, IslandUsage usage, byte flags31 = 0, byte flags32 = 1,
+    public RigidIsland<T> Add(object key, IEnumerable<T> bodies, IslandUsage usage,
+        IslandMaintenance maintenance = IslandMaintenance.None, IslandActivityFlags activity = IslandActivityFlags.Active,
         IEnumerable<object?>? actions = null, byte phase = 0)
     {
         var members = bodies.ToList();
-        if ((flags32&3) == 0) throw new NotSupportedException("Expected an active island.");
+        if ((activity & IslandActivityFlags.ActiveMask) == 0) throw new NotSupportedException("Expected an active island.");
         if (key is JointRagdoll solver && (solver.Motions.Length != members.Count ||
             members.Where((body,i) => agents.Collidable(body).Body != i).Any()))
             throw new ArgumentException("Supply every skeleton body in order.");
@@ -106,12 +138,12 @@ public sealed partial class RigidIslands<T> where T : class
             if (!ReferenceEquals(registered.Island,key) || owners.ContainsKey(body) || registered.Fixed)
                 throw new ArgumentException("Expected a moving body registered on this island.");
         }
-        var island = new RigidIsland<T>(key,active.Count,members,usage,flags31,flags32) { Phase = phase };
+        var island = new RigidIsland<T>(key,active.Count,members,usage,maintenance,activity) { Phase = phase };
         if (actions != null)
         {
             island.ActionSlots.AddRange(actions);
             island.ActionSlots.Capacity = island.ActionSlots.Count;
-            if (island.ActionSlots.Contains(null) && (flags31&48) == 0)
+            if (island.ActionSlots.Contains(null) && (maintenance & IslandMaintenance.ActionMask) == 0)
                 throw new ArgumentException("Action holes require a pending compaction flag.");
         }
         agents.TrackUsage(island);
@@ -126,7 +158,7 @@ public sealed partial class RigidIslands<T> where T : class
     {
         if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island)
             throw new ArgumentException("Expected an active island in this world.");
-        if (minimum > 5 && (island.Flags32&12) != 0 && deactivationEnabled) RequestSleep(island);
+        if (minimum > 5 && island.ActiveRequested && deactivationEnabled) RequestSleep(island);
     }
 
     /// <summary>B61DA0. Defer the speed check until preparation.</summary>
@@ -135,7 +167,7 @@ public sealed partial class RigidIslands<T> where T : class
         if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island)
             throw new ArgumentException("Expected an active island in this world.");
         Mark(island);
-        island.Flags32 &= 0xf3;
+        island.Activity &= ~IslandActivityFlags.RequestMask;
     }
 
     /// <summary>B61EA0. Repeated requests keep the original dirty slot.</summary>
@@ -145,9 +177,9 @@ public sealed partial class RigidIslands<T> where T : class
         if (island.Slot < 0 || island.Slot >= list.Count || list[island.Slot] != island)
             throw new ArgumentException("Expected a live island in this world.");
         Mark(island);
-        if ((island.Flags32&12) == 0 && !island.Sleeping)
-            island.Flags32 = (byte)((island.Flags32&~32)|16);
-        island.Flags32 = (byte)((island.Flags32&~8)|4);
+        if (!island.ActiveRequested && !island.Sleeping)
+            island.Activity = (island.Activity & ~IslandActivityFlags.ConsolidateMask) | IslandActivityFlags.Consolidate;
+        island.Activity = (island.Activity & ~IslandActivityFlags.RequestMask) | IslandActivityFlags.Requested;
     }
 
     private void Mark(RigidIsland<T> island)
@@ -177,10 +209,15 @@ public sealed partial class RigidIslands<T> where T : class
             agents.Collidable(body).Fixed || owners.GetValueOrDefault(body) == island;
         foreach (var i in dirty)
         {
-            if (i == null || (i.Flags32&63) is 5 or 21) continue;
+            if (i == null) continue;
+            var state = i.Activity & IslandActivityFlags.StateMask;
+            var consolidation = i.Activity & IslandActivityFlags.ConsolidateMask;
+            bool valid = consolidation is IslandActivityFlags.None or IslandActivityFlags.Consolidate;
+            if (valid && state == IslandActivityFlags.Awake) continue;
             // B6095B leaves bit 4 set on a newly split child. Sleep,
             // veto and wake preserve it until a matching active request.
-            if ((i.Flags32&63) is not (1 or 4 or 17 or 20) || activity == null || Pending != 0 ||
+            if (!valid || state is not (IslandActivityFlags.Active or IslandActivityFlags.Requested) ||
+                activity == null || Pending != 0 ||
                 !joints && (i.Key is RagdollIsland ||
                     i.Members.Any(b => agents.Links(b).Any(e =>
                         agents.Collidable(e.Opposite(b)) is { Fixed: false } other && !ReferenceEquals(other.Island,i.Key)))))
@@ -197,15 +234,15 @@ public sealed partial class RigidIslands<T> where T : class
             cleanup?.Invoke(item);
             if (item == null) continue;
             item.DirtySlot = -1;
-            if ((item.Flags31&48) != 0)
+            if ((item.Maintenance & IslandMaintenance.ActionMask) != 0)
             {
                 item.ActionSlots.RemoveAll(a => a == null);
-                item.Flags31 &= 0xcf;
+                item.Maintenance &= ~IslandMaintenance.ActionMask;
             }
-            if ((item.Flags32&15) != 5) ChangeActivity(item,activity!.Value);
-            else if ((item.Flags32&48) != 0)
+            if ((item.Activity & IslandActivityFlags.StateMask) != IslandActivityFlags.Awake) ChangeActivity(item,activity!.Value);
+            else if ((item.Activity & IslandActivityFlags.ConsolidateMask) != 0)
             {
-                item.Flags32 &= 0xcf;
+                item.Activity &= ~IslandActivityFlags.ConsolidateMask;
                 Consolidate(item,false);
             }
         }
@@ -231,7 +268,7 @@ public sealed partial class RigidIslands<T> where T : class
                 throw new InvalidOperationException("Expected a physical sweep.");
             if (!wake && !body.CanSleep())
             {
-                island.Flags32 |= 4;
+                island.Activity |= IslandActivityFlags.Requested;
                 return;
             }
         }
@@ -242,7 +279,8 @@ public sealed partial class RigidIslands<T> where T : class
         source.RemoveAt(source.Count-1);
         island.Slot = target.Count;
         target.Add(island);
-        island.Flags32 = (byte)((island.Flags32&~3)|(wake ? 1 : 0));
+        island.Activity = (island.Activity & ~IslandActivityFlags.ActiveMask) |
+            (wake ? IslandActivityFlags.Active : IslandActivityFlags.None);
         if (!wake) island.SleepTime = step.Time;
         foreach (var body in records)
             if (wake) body.Wake(step.Selection);
@@ -265,10 +303,10 @@ public sealed partial class RigidIslands<T> where T : class
             int size = Math.Max(island.Members.Count+(wake ? 1 : 0),island.Usage.Constraints+(wake ? 3 : 0));
             Searching?.Invoke(island,size,wake);
             if (size >= MinimumIslandSize) break;
-            var other = active.FindLast(i => i != island && (i.Flags32&12) != 0 &&
+            var other = active.FindLast(i => i != island && i.ActiveRequested &&
                 Math.Max(i.Members.Count,i.Usage.Constraints)+size < MinimumIslandSize);
             if (other == null) break;
-            other.Flags31 = (byte)((other.Flags31&~8)|4);
+            other.SetGrouped(true);
             island = Merge(island,other,Consolidating);
             merged = true;
         }
@@ -322,7 +360,7 @@ public sealed partial class RigidIslands<T> where T : class
         {
             for (int j = 0; j < 2; j++)
             {
-                bool request = (island.Flags32&12) == 0;
+                bool request = !island.ActiveRequested;
                 if (request)
                 {
                     rig.ResetCounters(index,selection);
@@ -624,13 +662,13 @@ public sealed partial class RigidIslands<T> where T : class
         merging?.Invoke(a,b);
         if (a.Members.Count+b.Members.Count > ushort.MaxValue)
             throw new NotSupportedException("Island body index exceeds the verified range.");
-        bool requested = ((a.Flags32|b.Flags32)&12) != 0;
+        bool requested = a.ActiveRequested || b.ActiveRequested;
         // B5EF92 wakes only a mismatched endpoint. Its promotion can
         // change both list slots, but the survivor was already selected.
         if (a.Sleeping != b.Sleeping)
         {
             var sleeping = a.Sleeping ? a : b;
-            sleeping.Flags32 |= 4;
+            sleeping.Activity |= IslandActivityFlags.Requested;
             ChangeActivity(sleeping,activity!.Value,allowConsolidation:false);
         }
         agents.Absorb(a,b);
@@ -645,9 +683,13 @@ public sealed partial class RigidIslands<T> where T : class
             if (action != null) a.ActionSlots.Add(action);
         b.ActionSlots.Clear();
         a.Usage = a.Usage.Combine(b.Usage);
-        int flags = a.Flags31 | b.Flags31;
-        a.Flags31 = (byte)((a.Flags31&0xc0) | (flags&12) | ((flags&3) != 0 ? 1 : 0) | ((flags&48) != 0 ? 16 : 0));
-        a.Flags32 = (byte)((a.Flags32&~12) | (requested ? 4 : 0));
+        var flags = a.Maintenance | b.Maintenance;
+        a.Maintenance &= ~(IslandMaintenance.SplitMask | IslandMaintenance.ActionMask);
+        a.Maintenance |= flags & IslandMaintenance.GroupMask;
+        if ((flags & IslandMaintenance.SplitMask) != 0) a.Maintenance |= IslandMaintenance.Split;
+        if ((flags & IslandMaintenance.ActionMask) != 0) a.Maintenance |= IslandMaintenance.CompactActions;
+        a.Activity = (a.Activity & ~IslandActivityFlags.RequestMask) |
+            (requested ? IslandActivityFlags.Requested : IslandActivityFlags.None);
         if (b.DirtySlot >= 0)
         {
             Mark(a);

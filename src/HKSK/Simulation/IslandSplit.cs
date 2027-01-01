@@ -32,7 +32,7 @@ public sealed partial class RigidIslands<T>
         for (int j = active.Count-1; j >= 0; j--)
         {
             var island = active[j];
-            if ((island.Flags31&3) == 0) continue;
+            if ((island.Maintenance & IslandMaintenance.SplitMask) == 0) continue;
             RequireSplit(island,masters,activity);
             visit?.Invoke(island);
             CheckOrSplit(island,masters,entities,edge,moved,activity,remap,false);
@@ -62,7 +62,7 @@ public sealed partial class RigidIslands<T>
                     cancellation.ThrowIfCancellationRequested();
                     // B7C393 follows the current maximum, which may now
                     // be a child. Halve only on identical owner AND peak.
-                    while (MinimumIslandSize > 0 && (Largest().Flags31&12) != 0)
+                    while (MinimumIslandSize > 0 && Largest().Grouped)
                     {
                         cancellation.ThrowIfCancellationRequested();
                         var before = budget;
@@ -74,8 +74,7 @@ public sealed partial class RigidIslands<T>
                     if (probe(budget.PeakBytes)) continue;
                     if (!Inspect(true) && MinimumIslandSize > 0)
                     {
-                        var part = Largest();
-                        part.Flags31 = (byte)((part.Flags31&~8)|4);
+                        Largest().SetGrouped(true);
                         continue;
                     }
                     watchdog.Reduce(budget.PeakBytes,attempt);
@@ -110,7 +109,7 @@ public sealed partial class RigidIslands<T>
         bool joint = island.Key is JointRagdoll;
         if (MinimumIslandSize < 0 ||
             (joint && (masters != null || island.Actions.Count != 0 ||
-                activity == null && (MinimumIslandSize != 0 || (island.Flags31&12) != 0))) ||
+                activity == null && (MinimumIslandSize != 0 || island.Grouped))) ||
             agents.Track(island.Key).Any(e => e.PendingManager != null ||
                 (joint ? e.Support?.Partner == null : e.Support != null)))
             throw new NotSupportedException("Expected supplied topology or intact rigs with automatic dynamic contacts and grouping histories.");
@@ -184,19 +183,19 @@ public sealed partial class RigidIslands<T>
             }
             return parent[0] == -bodies.Length;
         }
-        if (!checkOnly) island.Flags31 &= 0xfc;
+        if (!checkOnly) island.Maintenance &= ~IslandMaintenance.SplitMask;
         bool connected = Connected();
         if (checkOnly) return connected;
         if (connected)
         {
-            island.Flags31 &= 0xf3;
+            island.SetGrouped(false);
             return true;
         }
 
         // C126F0 numbers components by first encounter. C12AA0 swaps
         // the first largest group with zero rather than sorting them.
         var groups = Enumerable.Range(0,bodies.Length).GroupBy(Root).Select(g => g.ToArray()).ToArray();
-        bool grouped = (island.Flags31&12) != 0;
+        bool grouped = island.Grouped;
         var combined = new bool[groups.Length];
         if (grouped || MinimumIslandSize != 0)
         {
@@ -230,14 +229,15 @@ public sealed partial class RigidIslands<T>
         {
             if (j != 0)
             {
-                var child = new RigidIsland<T>(rigs?[j] ?? new object(),active.Count,[],default,0,21)
+                var child = new RigidIsland<T>(rigs?[j] ?? new object(),active.Count,[],default,
+                    IslandMaintenance.None,IslandActivityFlags.Awake | IslandActivityFlags.Consolidate)
                     { Phase = unchecked((byte)(island.Phase+j-1)) };
                 active.Add(child);
                 parts[j] = child;
-                if ((island.Flags32&12) == 0) RequestSleep(child);
+                if (!island.ActiveRequested) RequestSleep(child);
             }
             var part = parts[j];
-            part.Flags31 = (byte)((part.Flags31&~12) | (combined[j] ? 4 : 0));
+            part.SetGrouped(combined[j]);
             foreach (int k in groups[j])
             {
                 part.Members.Add(bodies[k]);

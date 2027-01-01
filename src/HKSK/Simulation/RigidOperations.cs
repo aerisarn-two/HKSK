@@ -39,7 +39,7 @@ public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion
     public Func<T,bool>? InWorld { get; init; }
     /// <summary>For a fixed body, supply its island's requested activity
     /// bits and the opposite handles' current broadphase keys.</summary>
-    public byte FixedFlags32 { get; init; }
+    public IslandActivityFlags FixedActivity { get; init; }
     public Func<T,uint>? SortKey { get; init; }
     /// <summary>Share the publishing AxisSweep's Memory across placements.</summary>
     public CollisionMemory? Memory { get; init; }
@@ -92,7 +92,7 @@ public sealed partial class RigidIslands<T>
                 links = copy;
             }
         }
-        else if ((island!.Flags32&12) == 0 && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
+        else if (!island!.ActiveRequested && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
             collidable.Body == null || collidable.Shape != RigidShape.Capsule))
             throw new NotSupportedException("Inactive placement requires a capsule on an intact joint rig.");
         // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
@@ -115,7 +115,7 @@ public sealed partial class RigidIslands<T>
         services.Publish(body,BodyRefit.Create(motion,bounds,radius,services.Tolerance));
         // B4B240 tests requested activity, not the physical list slot.
         // An automatic activation does not suppress this write's notices.
-        if (((island?.Flags32 ?? services.FixedFlags32)&12) == 0)
+        if (((island?.Activity ?? services.FixedActivity) & IslandActivityFlags.RequestMask) == 0)
         {
             if (island != null && services.AutoWake is { } selection)
             {
@@ -166,7 +166,7 @@ public sealed partial class RigidIslands<T>
     /// bone order before any conversion. Untargeted slots keep their velocities.</summary>
     public void ApplyFreeDrive(RagdollHardDrive drive, IReadOnlyList<T> bodies, Func<T,RigidMotionState> state)
     {
-        if (drive.Changes.Length != 0 || bodies.Any(b => Owner(b).Sleeping || (Owner(b).Flags32&12) == 0 ||
+        if (drive.Changes.Length != 0 || bodies.Any(b => Owner(b).Sleeping || !Owner(b).ActiveRequested ||
             Owner(b).Usage.Constraints != 0 || agents.Links(b).Count != 0 ||
             state(b).Settings.Type is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED)))
             throw new NotSupportedException("Expected awake, unlinked boxes or keyframed bodies without constraints.");
@@ -188,7 +188,7 @@ public sealed partial class RigidIslands<T>
         RequireFree();
         foreach (var island in active)
         {
-            if ((island.Flags32&12) == 0)
+            if (!island.ActiveRequested)
                 throw new NotSupportedException("Free keyframe clearing requires always-active islands.");
             foreach (var handle in island.Bodies)
             {

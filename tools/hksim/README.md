@@ -1646,6 +1646,12 @@ endpoint immediately without a consolidation search, even if it is
 about to be retired. Two sleeping islands stay inactive. The comparison
 uses explicit queue offers between frames, without collision agents.
 
+`RigidIslands.Add` takes `IslandMaintenance` (+31) and `IslandActivityFlags`
+(+32). Use `IslandActivityFlags.Awake` for an active island with activity
+requested. `Active` alone describes list membership. `ActiveRequested`
+can change before `Sleeping` changes. Each field occupies two bits;
+`Flags31` and `Flags32` expose the packed bytes for trace comparison.
+
 Run `RigidIslands.SplitActive` before `Prepare` on each positive step
 when replaying `hkpDefaultWorldMaintenanceMgr` (`B6CE71` → `B80A80`).
 Pass world `+148`, ordered `IslandMaster` entries and stable action
@@ -3428,7 +3434,7 @@ capsule-pair link twice and invalidate the cached integer box.
 then publishes a one-body batch using the current keys even in a
 continuous world. Handle the optional flush after publication.
 
-For a fixed box with moving partners, supply `FixedFlags32` and
+For a fixed box with moving partners, supply `FixedActivity` and
 `SortKey` (normally `sweep.SortKey`). `C03870` sorts a **copy** of
 the links by the opposite unsigned broadphase key. Equal keys can swap.
 The original link slots and track stay intact. Fixed bodies with no

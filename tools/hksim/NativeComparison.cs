@@ -4314,7 +4314,7 @@ internal static class NativeComparison
             }
             else agents.Register(body,new(key,4,(BodyQuality)initial.GetProperty("quality").GetByte(),new(RigidShape.Sphere,.125f,default),
                     () => state.Current.Motion.Frame.Current));
-            var island = world.Add(key,[body],default,flags31:2,flags32:5);
+            var island = world.Add(key,[body],default,(IslandMaintenance)2,IslandActivityFlags.Awake);
             int step = 0;
             void Support(JsonElement expected)
             {
@@ -4702,7 +4702,7 @@ internal static class NativeComparison
                 var key = new object();
                 foreach (var b in bodies) agents.Register(b,new(key,4,BodyQuality.DebrisSimpleToi,
                     new(RigidShape.Sphere,.125f,default),() => b.Body.Motion.Frame.Current));
-                world.Add(key,bodies,default,flags32:5);
+                world.Add(key,bodies,default,activity:IslandActivityFlags.Awake);
                 selection = default;
                 driver = default;
                 if (frame.TryGetProperty("start",out var start))
@@ -7690,7 +7690,7 @@ internal static class NativeComparison
                 foreach (var b in members)
                     agents.Register(b,new(key,4,BodyQuality.Debris,new(RigidShape.Sphere,.125f,default),() => b.Motion.Frame.Current)
                         { EntityId = config[start++].GetProperty("uid").GetUInt32() });
-                islands.Add(world.Add(key,members,default,flags32:5));
+                islands.Add(world.Add(key,members,default,activity:IslandActivityFlags.Awake));
             }
             var clock = new PhysicsClock(0,0,scene.GetProperty("tolerance").GetSingle(),Epoch(scene));
             var queue = new ToiQueue(0,0);
@@ -7884,7 +7884,7 @@ internal static class NativeComparison
                     int kind = linked && islands.Count == 1 ? scene.GetProperty("kinds")[k].GetInt32() : 1;
                     agents.Register(members[k],new(key,0x10004,BodyQuality.Debris,Shape(kind),() => Matrix4x4.Identity));
                 }
-                islands.Add(world.Add(key,members,default,flags32:5));
+                islands.Add(world.Add(key,members,default,activity:IslandActivityFlags.Awake));
             }
             var item = islands[1];
             var handles = item.Bodies.ToList();
@@ -8026,7 +8026,8 @@ internal static class NativeComparison
             var actions = queries.Select(_ => new object()).ToArray();
             var u = scene.GetProperty("usage");
             var home = world.Add(key,bodies[..n],new(u[0].GetInt32(),u[1].GetInt32(),u[2].GetInt32(),
-                u[3].GetInt32(),u[4].GetInt32()),scene.GetProperty("flags").GetByte(),5,actions,scene.GetProperty("phase").GetByte());
+                u[3].GetInt32(),u[4].GetInt32()),(IslandMaintenance)scene.GetProperty("flags").GetByte(),
+                IslandActivityFlags.Awake,actions,scene.GetProperty("phase").GetByte());
             if (scene.GetProperty("pending").GetBoolean()) world.RequestSleep(home);
             agents.Dispatch([],scene.GetProperty("links").EnumerateArray()
                 .Select(p => new SweepPair<object>(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()])));
@@ -8229,7 +8230,7 @@ internal static class NativeComparison
                 }
                 registered.Add(world.Add(key,members,new(spec[1].GetInt32(),spec[2].GetInt32(),spec[3].GetInt32(),
                     spec[4].GetInt32(),scheduled ? spec[7].GetInt32() : members.Length-1),
-                    spec[5].GetByte(),spec[6].GetByte(),slots));
+                    (IslandMaintenance)spec[5].GetByte(),(IslandActivityFlags)spec[6].GetByte(),slots));
             }
             SweepPair<object> Pair(JsonElement p) => new(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()]);
             void Match(string label, JsonElement expected, params int[] actual)
@@ -8354,7 +8355,7 @@ internal static class NativeComparison
                 Match("B61BF3 dirty order",row.GetProperty("cleanup"),popped.ToArray());
                 Match("B58080 serial budget",expectedBudget,budget.PeakBytes,budget.TotalBytes,Id(budget.Largest));
                 if (world.Dirty.Count != 0 || registered.Any(i => i.DirtySlot != -1) ||
-                    world.Active.Any(i => (i.Flags31&48) != 0)) throw new InvalidDataException("Dirty cleanup.");
+                    world.Active.Any(i => (i.Maintenance & IslandMaintenance.ActionMask) != 0)) throw new InvalidDataException("Dirty cleanup.");
                 var calls = row.GetProperty("calls");
                 int called = 0;
                 world.DispatchActions(new(1,.125f,0,0,.125f),(i,a,_) =>
@@ -9369,7 +9370,7 @@ internal static class NativeComparison
                     { Fixed = i >= 7, EntityId = handles[i].EntityId, MotionRadius = moved ? .75f : null });
             }
             var world = new RigidIslands<object>(agents);
-            if (moved) world.Add(island,handles.Take(7).Select(b => b.Handle),default,flags32:5);
+            if (moved) world.Add(island,handles.Take(7).Select(b => b.Handle),default,activity:IslandActivityFlags.Awake);
             var track = agents.Track(island);
             foreach (var pair in scene.GetProperty("pairs").EnumerateArray())
             {
@@ -9469,7 +9470,7 @@ internal static class NativeComparison
                 {
                     Continuous = continuous ? queue : null,
                     InWorld = b => indices[b] != detached,
-                    FixedFlags32 = fixedMoves ? flags.GetByte() : (byte)0,
+                    FixedActivity = fixedMoves ? (IslandActivityFlags)flags.GetByte() : IslandActivityFlags.None,
                     SortKey = fixedMoves ? b => scene.GetProperty("keys")[indices[b]].GetUInt32() : null,
                     AutoWake = fixedMoves && scene.GetProperty("autoWake").GetBoolean() ? new PhysicsSelection() : null,
                     ActivationRequested = _ => throw new InvalidDataException("Fixed body requested activation."),
@@ -11120,7 +11121,8 @@ internal static class NativeComparison
                     Consolidating = grouped ? (a,b) => consolidation.AddRange([Driver(a),Driver(b)]) : null
                 };
                 for (int i = 0; i < islands.Length; i++)
-                    topology.Add(islands[i],handles[(4*i)..(4*i+4)],new(spec.TryGetProperty("separate",out _) ? 768 : 0,0x900,0,128,3),flags32:5);
+                    topology.Add(islands[i],handles[(4*i)..(4*i+4)],new(spec.TryGetProperty("separate",out _) ? 768 : 0,0x900,0,128,3),
+                        activity:IslandActivityFlags.Awake);
                 if (spec.TryGetProperty("autoWake",out var enabled))
                 {
                     autoWake = enabled.GetBoolean();
@@ -11951,7 +11953,7 @@ internal static class NativeComparison
                 for (int j = 0; j < members.Length; j++)
                     agents.Register(members[j] = new(),new(islands[i],4,BodyQuality.Debris,new(RigidShape.Sphere,.125f,default),() => Matrix4x4.Identity)
                         { Body = j, EntityId = rigs[i].GetProperty("sleep")[j].GetProperty("uid").GetUInt32() });
-                world.Add(islands[i],members,new(0,0x900,0,128,3),flags32:5);
+                world.Add(islands[i],members,new(0,0x900,0,128,3),activity:IslandActivityFlags.Awake);
             }
             roots = world.Active.Select(s => s.Bodies[0]).ToArray();
         }
