@@ -1198,9 +1198,19 @@ The instance path applies the final distance correction even on the
 last iteration. Three zero-threshold cases produced slightly negative
 fractions at the native collector. `Iterate` retains those values for
 comparison. `ProxyIntegration` still requires fractions in [0,1].
-This comparison covers the instance path, with matching geometric and
-reported normals. The separate static dispatch at `CC2120` has different
-termination rules.
+For dispatcher calls use `IterateStatic` (`CC2120`). Both routes use
+the same input units and expanded tolerance. Static casts emit fraction
+zero for an accepted initial gap within the threshold. During refinement
+they publish the sampled fraction, before the next correction. If the
+residual already meets the threshold, they skip the fraction-limit test.
+In 969 of 20,480 calls the collector received a fraction above its limit.
+These comparisons use matching geometric and reported normals.
+
+With a capsule against a box, use `ProxyClosestPoint.CapsuleBox` as the
+static callback. `CC2B00` starts each query with fresh support IDs,
+offsets the capsule core point by its radius and the remaining gap, then
+converts through box space. Rounding can differ even on the first query
+of a cast. The caching phantom calls `Iterate` with its persistent agent.
 
 For capsule targets, construct `ProxyCapsule` with local endpoints and
 radius, and supply absolute frames to the closest-point callback.
@@ -3286,6 +3296,7 @@ when `/tmp` is a RAM filesystem.
 | `C97D30`, `CC5310`, `CC8BE0`, `CC8500`, `CC5F90`, `C979E0` | [Capsule-box penetration](../../src/HKSK/Simulation/CapsuleBoxPenetration.cs): 828 seeds, 4,807 supports, 830 tetrahedra, 1,052 projections and 828 selected faces exact, including two restarts and 97 five-vertex reductions. |
 | `CC2EF0`, `CC1D30`, `CC29A0` | [Capsule-box casts](native_linear.py): 4,096 casts with separated cores, including 602 initial surface overlaps. All 7,872 closest queries, 1,302 intermediate cache changes, 917 initial and 2,697 swept contacts exact. |
 | `CC1D30`, `C97D30` | [Penetrating casts](native_linear.py): 4,096 casts starting with the capsule midpoint inside the box. One closest query each, 3,277 initial contacts and 2,688 zero-fraction swept contacts exact. |
+| `CC2120`, `C86DA0`, `C84590`, `C81FF0`, `CC2B00` | [Static casts](native_linear.py): 20,480 calls on the same inputs as the five instance groups. All 32,329 samples, 8,574 initial and 12,561 swept contacts exact. The emitted records differed from the instance route in 8,222 calls. |
 | `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
 | `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |

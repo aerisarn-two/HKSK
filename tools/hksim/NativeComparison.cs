@@ -6787,6 +6787,7 @@ internal static class NativeComparison
         CapsuleBoxContacts(data.GetProperty("tetrahedra"), Check);
         LinearCastCases(data.GetProperty("capsuleBoxCasts"), Check);
         LinearCastCases(data.GetProperty("coreCasts"), Check);
+        LinearCastCases(data.GetProperty("staticCasts"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7962,7 +7963,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 731 : 709) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 736 : 714) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8411,7 +8412,8 @@ internal static class NativeComparison
                 if (targetCapsule) b = Shape(second);
             }
             if (!targetCapsule) box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
-            CapsuleBoxAgent? agent = movingCapsule && !targetCapsule ? new(a, initial, box) : null;
+            bool dispatcher = row.TryGetProperty("static", out _);
+            CapsuleBoxAgent? agent = movingCapsule && !targetCapsule && !dispatcher ? new(a, initial, box) : null;
             ProxyLinearCast cast = new(initial,
                 new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
             int count = 0;
@@ -8427,6 +8429,7 @@ internal static class NativeComparison
                         agent.Cache != new CapsuleBoxFeatures(saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]))
                         throw new InvalidDataException($"Cast cache {index}:{count}: {agent.Cache} vs {row}");
                 }
+                else if (movingCapsule && !targetCapsule) value = ProxyClosestPoint.CapsuleBox(a, frame, box, range);
                 else if (movingCapsule)
                 {
                     value = a.Closest(frame, b, basis, range, out var pair);
@@ -8449,13 +8452,20 @@ internal static class NativeComparison
                     new(SweepVector(p), SweepVector(p, 3), p[6].GetSingle());
                 if (frame.Translation != SweepVector(target[0]) || value != expected)
                     throw new InvalidDataException($"Closest {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
-                check(agent != null ? "CC29A0 capsule-box closest" : movingCapsule ? "C84390 capsule closest" :
-                    targetCapsule ? "C81C70 sphere-capsule closest" :
-                    "C86A90 sphere-box closest", range, target[1].GetSingle(), 0);
+                string metric = (movingCapsule, targetCapsule) switch
+                {
+                    (true, false) => dispatcher ? "CC2B00 static capsule-box" : "CC29A0 capsule-box closest",
+                    (true, true) => dispatcher ? "C84590 static capsules" : "C84390 capsule closest",
+                    (false, true) => dispatcher ? "C81FF0 static sphere-capsule" : "C81C70 sphere-capsule closest",
+                    _ => dispatcher ? "C86DA0 static sphere-box" : "C86A90 sphere-box closest"
+                };
+                check(metric, range, target[1].GetSingle(), 0);
                 return value;
             }
-            var hit = cast.Iterate(0, new(default, default, default, 5), Sample,
-                F("epsilon"), row.GetProperty("iterations").GetInt32(), F("early"));
+            int budget = row.GetProperty("iterations").GetInt32();
+            ProxyBody body = new(default, default, default, 5);
+            var hit = dispatcher ? cast.IterateStatic(0, body, Sample, F("epsilon"), budget, F("early"))
+                : cast.Iterate(0, body, Sample, F("epsilon"), budget, F("early"));
             var emitted = row.GetProperty("emitted");
             int calls = 0;
             void Match(int kind, Vector3 position, Vector3 normal, float value)
@@ -8471,7 +8481,8 @@ internal static class NativeComparison
                 if (h.Hits.Fraction is { } f) Match(1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
             }
             if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast {index} sample count: {row}");
-            check(row.TryGetProperty("penetration", out _) ? "CC1D30 core cast" : "CC1D30 iterative cast",
+            check(dispatcher ? "CC2120 static cast" :
+                row.TryGetProperty("penetration", out _) ? "CC1D30 core cast" : "CC1D30 iterative cast",
                 calls, emitted.GetArrayLength(), 0);
             index++;
         }

@@ -364,6 +364,8 @@ class Native:
                            (0xcc1f62, 0xcc24f0), (0xc86b10, 0xaa7200),
                            (0xc844e1, 0xc948d0), (0xc9491a, 0xc01870),
                            (0xc81d69, 0xc01ac0),
+                           (0xc820ea, 0xc01ac0), (0xc846e1, 0xc948d0), (0xcc235f, 0xcc24f0),
+                           (0xcc2ba0, 0xc95760), (0xcc2c27, 0xc95a90), (0xcc2c49, 0xc968b0),
                            (0x104ab4e, 0xc2e590), (0x104d647, 0xc2e590), (0x104d653, 0xc7b460),
                            (0xc2e599, 0xb3c790), (0xc2e5ed, 0xc2e680), (0xc2e689, 0xc79460),
                            (0xc794a9, 0xb34770), (0xb3482a, 0xb35ed0), (0xc79aea, 0xcc2ef0),
@@ -1152,7 +1154,7 @@ def collect(native, args, output):
     result["stride"] = list(native_stride.stride(native))
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
     result["solidStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True))
-    from native_linear import linear_casts, capsule_box_seeds
+    from native_linear import linear_casts, capsule_box_seeds, static_casts
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
@@ -1162,6 +1164,7 @@ def collect(native, args, output):
     result["tetrahedra"] = list(capsule_box_seeds(native, contacts=True, ties=True))
     result["capsuleBoxCasts"] = list(linear_casts(native, "capsuleBox"))
     result["coreCasts"] = list(linear_casts(native, "capsuleBox", inside=True))
+    result["staticCasts"] = list(static_casts(native))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

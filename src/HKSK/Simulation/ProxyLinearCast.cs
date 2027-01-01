@@ -7,6 +7,28 @@ namespace HKSK.Simulation;
 /// separation, in Havok units. Normal points toward the moving shape.</summary>
 public readonly record struct ProxyClosestPoint(Vector3 Position, Vector3 Normal, float Distance)
 {
+    /// <summary>CC2B00. Static dispatch seeds a fresh simplex at every
+    /// sampled frame and transforms the contact through box space.</summary>
+    public static ProxyClosestPoint? CapsuleBox(ProxyCapsule capsule, Matrix4x4 frame, ProxyBox box, float tolerance)
+    {
+        var seed = new CapsuleBoxFeatures(CapsuleBoxCache.Create(capsule, frame, box));
+        var search = CapsuleBoxSearch.Select(capsule, frame, box, seed);
+        var f = search.Features;
+        var solution = f.Publish(capsule, frame, box, tolerance, search.PenetrationAxis);
+        if (solution.Hit is not { } hit) return null;
+        var relative = CapsuleBoxCache.Relative(frame, box.Frame);
+        var plane = solution.LocalPlane;
+        var axis = new Vector3(plane.X, plane.Y, plane.Z);
+        // C968B0 reconstructs a point on A's core. CC2C88 moves it
+        // to A's surface first, then across the signed gap to B.
+        var core = f.CountA == 1 ? (f.V0 == 0 ? capsule.Start : capsule.End) :
+            solution.Edge ?? (ProxyStep.Raised(relative, CapsuleBoxFeatures.Corner(box.HalfExtents, f.V2), 0)
+                + axis * plane.W);
+        var local = core - axis * capsule.Radius - axis * hit.Distance;
+        var target = MovementArbiter.Rotate(local - relative.Translation, Matrix4x4.Transpose(relative));
+        return hit with { Position = ProxyStep.Raised(box.Frame, target, 0) };
+    }
+
     /// <summary>C86A90. Sphere center in world space against an oriented
     /// box with inner half extents and a separate convex radius.</summary>
     public static ProxyClosestPoint? SphereBox(Vector3 center, float radius, ProxyBox box, float tolerance)
@@ -63,6 +85,16 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
     /// iteration threshold and budget and the collector's fraction limit.</summary>
     public ProxyCastHit? Iterate(int surfaceId, ProxyBody body, Func<Matrix4x4, float, ProxyClosestPoint?> closest,
         float threshold, int iterations, float fractionLimit = 1, int layer = 1)
+        => Cast(surfaceId, body, closest, threshold, iterations, fractionLimit, layer, false);
+
+    /// <summary>CC2120. Supply a stateless closest-point callback.
+    /// The swept fraction belongs to the sampled frame, before refinement.</summary>
+    public ProxyCastHit? IterateStatic(int surfaceId, ProxyBody body, Func<Matrix4x4, float, ProxyClosestPoint?> closest,
+        float threshold, int iterations, float fractionLimit = 1, int layer = 1)
+        => Cast(surfaceId, body, closest, threshold, iterations, fractionLimit, layer, true);
+
+    private ProxyCastHit? Cast(int surfaceId, ProxyBody body, Func<Matrix4x4, float, ProxyClosestPoint?> closest,
+        float threshold, int iterations, float fractionLimit, int layer, bool dispatcher)
     {
         if (iterations < 1 || !(threshold >= 0 && fractionLimit >= 0 && Tolerance >= 0 &&
             Length >= 0 && MaxExtraPenetration >= 0) || !float.IsFinite(threshold + Length + Tolerance + MaxExtraPenetration)
@@ -80,7 +112,12 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
         float fraction = gap <= 0 ? 0 : gap / (gap - end);
         if (gap <= threshold)
         {
-            if (fraction > fractionLimit) return start;
+            if (dispatcher)
+            {
+                if (gap > 0 && gap > (gap - end) * fractionLimit) return start;
+                fraction = 0;
+            }
+            else if (fraction > fractionLimit) return start;
         }
         else
         {
@@ -88,14 +125,21 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
             for (int i = 0; i < iterations; i++)
             {
                 frame.Translation = Frame.Translation + Path * fraction;
-                point = closest(frame, range) ??
+                if (closest(frame, range) is not { } sample)
+                {
+                    if (dispatcher) return start;
                     throw new NotSupportedException("Missing intermediate closest point in an instance cast.");
+                }
+                point = sample;
                 float closing = -Dot(Path, point.Normal);
                 if (closing <= 0 || fraction * closing + point.Distance > closing) return start;
+                if (dispatcher && point.Distance <= threshold) break;
                 // CC2056 refines even the last sample, including negative
                 // residual distances. The point belongs to the sampled frame.
-                fraction += point.Distance / closing;
-                if (fraction > fractionLimit) return start;
+                float refined = fraction + point.Distance / closing;
+                if (refined > fractionLimit) return start;
+                if (dispatcher && i == iterations-1) break;
+                fraction = refined;
                 if (point.Distance <= threshold) break;
             }
         }

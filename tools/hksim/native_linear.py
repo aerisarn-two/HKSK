@@ -239,8 +239,14 @@ def capsule_box_seeds(native, contacts=False, *, ties=False):
             yield row
 
 
-def linear_casts(native, pair="sphereBox", *, inside=False):
-    """Run the instance cast and capture each intermediate transform."""
+def static_casts(native):
+    for pair in ("sphereBox", "capsules", "sphereCapsule", "capsuleBox"):
+        yield from linear_casts(native, pair, static=True)
+    yield from linear_casts(native, "capsuleBox", static=True, inside=True)
+
+
+def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
+    """Run the instance or dispatcher cast and capture each intermediate transform."""
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1e50000
     agent, a, b, sphere, box, fa, fb, inputs, config, sweep, start = (
@@ -248,6 +254,9 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
     closest, table = {"sphereBox": (0xc86a90, 0x1a1a708), "capsules": (0xc84390, 0x1a1a570),
                       "sphereCapsule": (0xc81c70, 0x1a1a370), "capsuleBox": (0xcc29a0, 0x1a1ee58)}[pair]
     rng = random.Random(closest)
+    if static:
+        closest, slot = {"sphereBox": (0xc86da0, 35), "capsules": (0xc84590, 36),
+                         "sphereCapsule": (0xc81ff0, 31), "capsuleBox": (0xcc2b00, 27)}[pair]
     if inside and pair != "capsuleBox":
         raise ValueError("Core penetration requires a capsule and a box")
 
@@ -256,8 +265,8 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
 
     def watch(u, at, size, _):
         if at == base+closest:
-            body = u.reg_read(x.UC_X86_REG_RDX)
-            query = u.reg_read(x.UC_X86_REG_R9)
+            body = u.reg_read(x.UC_X86_REG_RCX if static else x.UC_X86_REG_RDX)
+            query = u.reg_read(x.UC_X86_REG_R8 if static else x.UC_X86_REG_R9)
             assert read(query+12, "I") == (1,)
             samples.append([read(read(body+16, "Q")[0]+48, "3f"), read(query+16, "f")[0], None])
         elif at == base+0xcc2a58:
@@ -268,7 +277,7 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
         elif at == base+0xc9491f:
             p = u.reg_read(x.UC_X86_REG_RSP)+0x50
             samples[-1].append((u.reg_read(x.UC_X86_REG_EAX), read(p, "3f4x3f4xf")))
-        elif at == base+0xc81d6e:
+        elif at in (base+0xc81d6e, base+0xc820ef):
             p = u.reg_read(x.UC_X86_REG_RSP)+0x20
             samples[-1].append((u.reg_read(x.UC_X86_REG_EAX), read(p, "3f")))
         else:
@@ -289,7 +298,11 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
             stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
             u.reg_write(x.UC_X86_REG_GS_BASE, arena+0xe00)
             put(arena+0xe10, "Q", 0x100000)
-        for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e, 0xcc2a58, 0xc97d30):
+        if static:
+            dispatch = dispatcher(native, stack)
+            put(inputs, "Q", dispatch)
+            assert read(dispatch+0xac0+40*slot, "QQ") == (base+closest, base+0xcc2120)
+        for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e, 0xc820ef, 0xcc2a58, 0xc97d30):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         put(agent, "Q", base+table)
         put(a, "Q8xQ", sphere, fa)
@@ -374,11 +387,11 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
                     geometry[key] = read(shape+48, "3f4x4f")
                 geometry["moving"] = tuple(v for j,v in enumerate(moving) if j%4 != 3)
             else:
-                put(sphere+32, "f", radius)
+                native.call(0xb3a8f0, sphere, xmm1=radius)
                 put(box+32, "f12x3f", convex, *half)
             put(fa, "16f", *moving, *world(local), 0)
             put(fb, "16f", *basis, *origin, 0)
-            if pair == "capsuleBox":
+            if pair == "capsuleBox" and not static:
                 native.call(0xcc2ef0, agent, a, b)
                 assert read(agent, "Q") == (base+table,)
             put(inputs+8, "I4xf", i//5%2, tolerance)
@@ -389,9 +402,14 @@ def linear_casts(native, pair="sphereBox", *, inside=False):
             for ptr, limit in ((start, 1e30), (sweep, early)):
                 put(ptr, "Qf", base+0x19568f0, limit)
                 put(ptr+48, "Q", 0)
-            put(native.stack+40, "QQ", sweep, start if collect else 0)
             samples, emitted = [], []
-            native.call(0xcc1d30, agent, a, b, inputs, limit=500000 if inside else 50000)
+            if static:
+                geometry["static"] = True
+                put(native.stack+40, "Q", start if collect else 0)
+                native.call(0xcc2120, a, b, inputs, sweep, limit=500000 if inside else 50000)
+            else:
+                put(native.stack+40, "QQ", sweep, start if collect else 0)
+                native.call(0xcc1d30, agent, a, b, inputs, limit=500000 if inside else 50000)
             if inside:
                 assert geometry["penetration"] and len(samples) == 1
             yield dict(frame=read(fb, "3f4x3f4x3f4x3f"), **geometry,
