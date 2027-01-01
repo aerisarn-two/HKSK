@@ -1519,6 +1519,7 @@ def collect(native, args, output):
     result["queuedDrive"] = list(hard_drive(native, locked=True, queued=True))
     result["motionConversions"] = list(conversions(native))
     result["liveConversions"] = list(hard_drive(native,locked=True,queued=True,live=True))
+    result["timedDrive"] = list(hard_drive(native,locked=True,queued=True,live=True,timed=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators
     result["accumulators"] = list(accumulators(native))
     result["solverSteps"] = list(accumulators(native, solve=True))

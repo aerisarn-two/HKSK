@@ -4470,13 +4470,15 @@ internal static class NativeComparison
         RigidAgents<RigidMotionState> agents = null!;
         RigidIslands<RigidMotionState> world = null!;
         PhysicsSelection selection = default;
+        PhysicsClock? clock = null;
+        RagdollDriveState driver = default;
         float time = 0;
         int index = 0;
-        foreach (var row in cases.EnumerateArray())
+        foreach (var frame in cases.EnumerateArray())
         {
-            if (row.TryGetProperty("initial",out var initial))
+            if (frame.TryGetProperty("initial",out var initial))
             {
-                var limits = row.GetProperty("limits");
+                var limits = frame.GetProperty("limits");
                 var settings = new FreeMotionSettings(3,.5f,.125f,.03125f,1,limits[0].GetSingle(),limits[1].GetSingle(),
                     .5f,new(.125f,.25f),new(.125f)) { InverseInertia = new(.125f,.75f,1.5f) };
                 bodies = initial.EnumerateArray().Select(m => new RigidMotionState(new(ReadFree(m),settings,.25f,0))).ToArray();
@@ -4486,16 +4488,72 @@ internal static class NativeComparison
                 foreach (var b in bodies) agents.Register(b,new(key,4,3,new(1,.125f,default),() => b.Body.Motion.Frame.Current));
                 world.Add(key,bodies,default,flags32:5);
                 selection = default;
-                time = row.GetProperty("times")[0].GetSingle();
+                driver = default;
+                if (frame.TryGetProperty("start",out var start))
+                    clock = new(start.GetSingle(),start.GetSingle(),frame.GetProperty("tolerance").GetSingle());
+                else time = frame.GetProperty("times")[0].GetSingle();
             }
-            float dt = row.GetProperty("dt").GetSingle();
+            if (clock == null)
+            {
+                float dt = frame.GetProperty("dt").GetSingle();
+                Run(frame,frame,new(1,dt,time,time,time+dt));
+                time += dt;
+                continue;
+            }
+            var timing = frame.GetProperty("timing");
+            int calls = 0, solves = 0;
+            foreach (var step in clock.Advance(timing.GetProperty("interval").GetSingle(),timing.GetProperty("fixed").GetSingle()))
+            {
+                var before = timing.GetProperty("before")[calls++];
+                check("BC9810 hard frame",step.Fraction,before[0].GetSingle(),0);
+                if (step.Delta != before[1].GetSingle() || step.Current != before[2].GetSingle() ||
+                    step.ListenerStart != before[3].GetSingle()) throw new InvalidDataException("Hard frame clock.");
+                if (step.Delta > 0) Run(frame,frame.GetProperty("passes")[solves++],step);
+                else
+                {
+                    var plan = new RagdollDrivePlan(true,false,false,DrivePose(frame,mapper.TargetCount).Controls!);
+                    driver = plan.Advance(driver,default,default,0,0,true,default,[]).State;
+                }
+            }
+            var flags = frame.GetProperty("flags");
+            if (driver != DriveState(flags)) throw new InvalidDataException("Hard frame driver state.");
+            check("AC6FB0 frame latch",driver.AllKeyframed ? 1 : 0,flags[4].GetInt32(),0);
+            var times = timing.GetProperty("times");
+            if (calls != timing.GetProperty("before").GetArrayLength() || solves != frame.GetProperty("passes").GetArrayLength() ||
+                clock.Current != times[0].GetSingle() || clock.Discrete != times[1].GetSingle() ||
+                clock.LastDelta != times[2].GetSingle() || clock.Marker != times[3].GetSingle())
+                throw new InvalidDataException("Driven marker.");
+            int Id(RigidMotionState b) => Array.IndexOf(bodies,b);
+            int setter = 0;
+            var clears = frame.GetProperty("clears");
+            world.FinishFreeFrame(b => b,b => frame.GetProperty("layers")[Id(b)].Deserialize<uint?>(),(b,angular) =>
+            {
+                var call = clears[setter++];
+                check("104B238 driven clear",Id(b),call[0].GetInt32(),0);
+                if (angular != (call[1].GetInt32()!=0)) throw new InvalidDataException("Driven clear order.");
+            });
+            if (setter != clears.GetArrayLength()) throw new InvalidDataException("Missing keyframe clears.");
+            for (int j = 0; j < bodies.Length; j++)
+            {
+                var expected = ReadFree(frame.GetProperty("final")[j]);
+                if (bodies[j].Body.Motion != expected) throw new InvalidDataException($"Frame-end motion {index}:{j}.");
+                check("104B296 driven velocity",bodies[j].Body.Motion.Linear.X,expected.Linear.X,0);
+            }
+        }
+
+        void Run(JsonElement frame,JsonElement row,PhysicsSubstep step)
+        {
+            var times = row.GetProperty("times");
+            if (step.Start != times[0].GetSingle() || step.End != times[1].GetSingle())
+                throw new InvalidDataException("Hard drive interval.");
             var sweeps = bodies.Select(b => b.Body.Motion.Frame.Sweep!.Value).ToArray();
-            var skip = Enumerable.Range(0,bodies.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray();
+            var skip = Enumerable.Range(0,bodies.Length).Select(i => i == frame.GetProperty("protected").GetInt32()).ToArray();
             var links = new RagdollLinks(bodies.Select(b => b.Settings.Type).ToArray(),skip,
-                row.GetProperty("mapping").Deserialize<int[]>()!,locks,[]);
-            int mask = row.GetProperty("mask").GetInt32();
-            var drive = RagdollHardDrive.Locked(mapper,DrivePose(row,mapper.TargetCount),row.GetProperty("scale").GetSingle(),
-                dt,sweeps,links,skip.Select((_,i) => (mask & (1<<i)) != 0).ToArray(),default);
+                frame.GetProperty("mapping").Deserialize<int[]>()!,locks,[]);
+            int mask = frame.GetProperty("mask").GetInt32();
+            var drive = RagdollHardDrive.Locked(mapper,DrivePose(frame,mapper.TargetCount),frame.GetProperty("scale").GetSingle(),
+                step.Delta,sweeps,links,skip.Select((_,i) => (mask & (1<<i)) != 0).ToArray(),clock == null ? default : driver);
+            driver = drive.State;
             CheckLocked(row,drive,index,bodies.Length,check,bodies.Select(agents.Quality).Select(q => (int)q).ToArray());
             CheckCommands(row,drive,index,bodies.Select(b => (b.Body.Motion.Linear,b.Body.Motion.Angular)).ToArray(),check);
             world.ApplyFreeDrive(drive,bodies,b => b);
@@ -4523,9 +4581,7 @@ internal static class NativeComparison
                 world.ApplyMotion(r,selection,services);
             }));
             if (at != drain.GetArrayLength()) throw new InvalidDataException("Missing live requests.");
-            var step = new PhysicsSubstep(1,dt,time,time,time+dt);
-            time = step.End;
-            world.IntegrateFree(step,ref selection,b => b.Body,b => b.Settings,new(.1f,-.125f,-9.81f),false,
+            world.AdvanceFree(step,ref selection,b => b.Body,b => b.Settings,new(.1f,-.125f,-9.81f),false,solved:
                 (_,n) => check("B84581 driven minimum",n,row.GetProperty("minimum").GetInt32(),0));
             var flags = row.GetProperty("selection");
             if (selection != new PhysicsSelection(flags[0].GetByte(),flags[1].GetByte(),flags[2].GetByte()))
@@ -14377,6 +14433,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("queuedDrive"), Check);
         ConversionCases(data.GetProperty("motionConversions"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
+        LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
@@ -14899,7 +14956,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1199 : 1177) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1203 : 1181) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

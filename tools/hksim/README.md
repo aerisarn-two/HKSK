@@ -3346,8 +3346,14 @@ the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
 Drain with `ApplyMotion` using the **preceding** selection. Then call
 `IntegrateFree` with `b => state(b).Body`, `b => state(b).Settings` and
 deactivation disabled. The same `IslandMotion` survives both conversions.
-Untargeted bodies retain velocity between substeps. This sequence stops
-before the outer frame's velocity clear.
+Untargeted bodies retain velocity between substeps. With `PhysicsClock`,
+use the listener delta for the hard drive and the rounded interval for
+`AdvanceFree`. Keep the returned driver state across callbacks. A zero
+callback with `+C4` clear updates the drive flags without writing bodies.
+After the last callback, **even on zero-only frames**, call
+`FinishFreeFrame` once. Supply the layer word resolved through body `+18`
+or null. Only keyframed bodies outside layers 8, 32 and 33 are eligible;
+linear and angular velocities are tested separately, in that order.
 
 After an external transform write to an awake primitive, call
 `ApplyMoved` directly or dispatch queued `Moved` requests to it. Supply
@@ -5158,6 +5164,7 @@ in memory for comparisons that use several groups together.
 | `AC79CF`, `B7FB7D`, `B7FE2C` | [Queued drive](native_motors.py): same 512 inputs through the native queue. All 884 dispatch arguments, qualities, reference counts and velocity pairs exact at handler entry. 239 motion requests already saw quality 9 and two retained references. Handlers supplied. |
 | `B4D436`, `B61450`, `B61891`, `B6140A` | [Motion conversions](native_motors.py): 1,152 requests, half queued. 336 box saves and 336 restores (126 restored quality 9), 80 missing saves, 953 refreshes and 553 empty broadphase queries. Checked live and saved motion, inverse properties, deactivation histories, references and notification order. Supplied heap and empty overlap results, no external listeners. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |
+| `AC7061`, `AC6FB0`, `104B173`, `104B238`, `104B27A` | [Clocked hard drives](native_motors.py): 512 frames with one supplied pose per frame, 669 positive callbacks, 161 zero-only frames, 1,371 hard writes and 444 queued operations. 556 frame-end clears including 96 on zero-only frames. The all-keyframed latch remained set on 131 frames without a four-command pass. Skipping the native clear scan changed 464 body-transform frames at identical clocks. Four always-active free bodies, no contacts or joints. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
 | `BF0BB0`, `BF0ED0`, `BF103C` | [Controller construction](native_rigid.py): 256 lifetimes, 191 compressed hierarchies, 51 repeated mappings, 1,888 initial motion records and first default velocity pairs exact. Native teardown released the instance reference and cleared all four arrays. |
 | `ACA320`, `AC96D0`, `BF4310`, `BF45A0`, `C03070` | [Reactivation](native_rigid.py): 384 calls, 240 zero-velocity placements, 96 restored-velocity placements, 1,344 refresh requests, 192 replacements and 1,536 exact body, sweep, velocity and controller-history records. |

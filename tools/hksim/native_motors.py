@@ -114,7 +114,7 @@ def conversions(native, cases=128):
             yield rows
 
 
-def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
+def hard_drive(native, locked=False, rigid=False, queued=False, live=False, timed=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
     from native_machine import STUB
@@ -128,7 +128,7 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
     bodies = [driver+0x3000+0x300*j for j in range(4)]
     joints = [driver+0x4000+0x300*j for j in range(3)]
 
-    def get(p, fmt):
+    def get(p, fmt="Q"):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
 
     def segment(start,end):
@@ -152,10 +152,55 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
         u.reg_write(x.UC_X86_REG_RCX,world)
         segment(0xb6e384,0xb6e3d7)
         segment(0xb6e57d,0xb6e5aa)
+        capture(step)
+
+    def capture(step):
         row.update(times=step[:2],minimum=u.reg_read(x.UC_X86_REG_EAX),selection=get(world+0x3e5,"3B"),
                    states=[motion_state(get,b+0x150) for b in bodies],
                    converted=[(*get(b+0x160,"B"),*get(b+0x4a,"B"),*get(b+0x220,"4f"),
                                *get(b+0x282,"H"),*get(b+0x280,"H")) for b in bodies])
+
+    def marker(u,at,size,_):
+        # Supply one sampled hard-drive pose for the entire frame. Redirect
+        # the pre-step listener, then drain before integration. On a zero
+        # callback AC7061 still runs but C4 is clear and no setters run.
+        nonlocal row
+        reg = u.reg_read
+        if at==base+0xbc9810:
+            dt = clock.visits[-1][1]
+            assert not get(world+0xf8,"I")[0]
+            row = dict(dt=dt,commands=[],operations=[],changes=[],drain=[])
+            if dt: frame["passes"].append(row)
+            else: row["before"] = [motion_state(get,b+0x150) for b in bodies]
+            put(world+0xf8,"I",1)
+            sp = reg(x.UC_X86_REG_RSP)-0x30
+            put(sp,"Q",after)
+            for r,value in ((x.UC_X86_REG_RSP,sp),(x.UC_X86_REG_RCX,driver),(x.UC_X86_REG_XMM1,bits(dt)),
+                            (x.UC_X86_REG_R8,setup),(x.UC_X86_REG_R9,output),(x.UC_X86_REG_RIP,base+0xac6fb0)):
+                u.reg_write(r,value)
+        elif at==after:
+            row.update(qualities=[get(b+0x4a,"B")[0] for b in bodies],
+                       velocities=[get(b+0x230,"3f4x3f") for b in bodies])
+            assert get(queue+8,"I")[0]==len(row["operations"])==get(world+0xf0,"I")[0]
+            if not row["dt"]:
+                assert not row["commands"] and not row["operations"] and not row["changes"]
+                assert row["before"]==[motion_state(get,b+0x150) for b in bodies]
+            put(world+0xf8,"I",0)
+            u.reg_write(x.UC_X86_REG_RSP,reg(x.UC_X86_REG_RSP)+0x28)
+            u.reg_write(x.UC_X86_REG_RCX,world)
+            u.reg_write(x.UC_X86_REG_RIP,base+0xb5c3e0)
+        elif at==base+0xb6e5aa:
+            assert not get(queue+8,"I")[0] and all(get(b+10,"H")[0]==2 for b in bodies)
+            capture(get(world+0x2b0,"4f"))
+        elif at==base+0x104b173:
+            for j,b in enumerate(bodies):
+                ref = world+0x5000+256*j
+                layer = frame["layers"][j]
+                put(b+24,"Q",ref if layer is not None else 0)
+                put(ref+16,"Q",ref+32)
+                put(ref+0x6c,"I",layer or 0)
+        else:
+            frame["clears"].append([bodies.index(reg(x.UC_X86_REG_RCX)),int(at==base+0x104b27a)])
 
     def watch(u, at, size, _):
         if queued and at in (base+0xaa2af0,base+0xaa2b50):
@@ -196,6 +241,11 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
         stack.enter_context(game_units(native))
         u.mem_map(driver, 0x5000)
         stack.callback(u.mem_unmap, driver, 0x5000)
+        if timed:
+            assert live
+            from native_registration import listener, WorldClock
+            registry,arena = stack.enter_context(listener(native))
+            wrapper,world = arena+0x10000,arena+0x20000
         if locked:
             stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
             u.reg_write(x.UC_X86_REG_GS_BASE, world+0x800)
@@ -230,6 +280,22 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
             put(island+0x60,"QI",indices,4)
             put(world+0x20,"4f",.1,-.125,-9.81,0)
             put(world+0x334,"ffHH",.125,.25,0x3e00,0x3e00)
+            if timed:
+                tls = arena+0x30000
+                u.reg_write(x.UC_X86_REG_GS_BASE,tls)
+                put(tls+16,"Q",0x100000)
+                put(tls+88,"Q",tls+256)
+                put(tls+256,"Q",tls+512)
+                put(tls+0x968,"I",23)
+                native.call(0x104fa60,wrapper,registry)
+                stack.callback(native.call,0xce0ed0,wrapper+0xc530)
+                clock = WorldClock(native,stack,wrapper,world,get,integrate=True)
+                clock.free_islands(stack,[island])
+                put(world+0xf8,"I",0)
+                after = world+0x5500
+                u.mem_write(after,b"\xc3")
+                for at in (after,*(base+r for r in (0xbc9810,0xb6e5aa,0x104b173,0x104b238,0x104b27a))):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,marker,begin=at,end=at))
         put(driver+0x80, "QQ", character, instance)
         put(character+0x50, "Q", setup)
         put(character+0x88, "Q", setup+0x80)
@@ -300,7 +366,8 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
                 put(local+48*j, "12f", *transform(i*.03+j, j*.16+i*.005, j))
             scale = (.5, 1, 1.25, 2)[i%4]
             put(setup+0xa0, "f", scale)
-            put(driver+0xc4, "8B", 0, 0, 1, 0, 0, 0, 0, 0)
+            if not timed or i%32==0:
+                put(driver+0xc4, "8B", 0, 0, 1, 0, 0, 0, 0, 0)
             table = world+(0xd00 if live else 256)
             put(driver+0x70, "QII", table, int(protected < 4), 7)
             u.mem_write(table, b"\xff"*128)
@@ -364,6 +431,24 @@ def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
                 put(b+0x1e0, "8f", *transform(0, .029*i, j%3)[4:8], .25, .1*j, .01, 0)
                 put(b+0x230, "8f", *([0]*8))
                 row["sweeps"].append(get(b+0x1c0, "3f20x7f"))
+            if timed:
+                if i%32==0:
+                    start = (0,33,1024,.125)[i//32%4]
+                    tolerance = (0,.0001,.00390625)[i//32%3]
+                    clock.start(i//32%2,start,start,tolerance)
+                    row.update(start=start,tolerance=tolerance)
+                frame = row
+                for key in ("commands","changes","operations","links","kinds","sweeps","dt"):
+                    del frame[key]
+                frame.update(passes=[],clears=[],layers=[(None,8,32,33,9,0x120,0x81)[(i+3*j)%7] for j in range(4)])
+                frame["timing"] = clock.run((.004,.03125,.055,.0078125)[i%4],(.016,1/60,.03125)[i//32%3])
+                frame["flags"] = get(driver+0xc7,"5B")
+                frame["final"] = [motion_state(get,b+0x150) for b in bodies]
+                for b in bodies: put(b+24,"Q",0)
+                cursor = get(STUB+32,"Q")[0]
+                assert len(frame["passes"])==len(frame["timing"]["steps"])
+                yield frame
+                continue
             native.call(0xac6fb0, driver, r8=setup, r9=output, xmm1=dt, limit=500000)
             if locked:
                 row["qualities"] = [get(b+0x4a, "B")[0] for b in bodies[:count]]

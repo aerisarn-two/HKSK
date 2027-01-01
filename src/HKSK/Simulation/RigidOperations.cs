@@ -128,6 +128,38 @@ public sealed partial class RigidIslands<T>
         }
     }
 
+    /// <summary>104B173 after the last callback, including frames without
+    /// integration. Supply the layer word resolved through body +18, not
+    /// the moving collidable's own filter. The observer sees linear (false)
+    /// and angular (true) setters in order, before their respective writes.</summary>
+    public void FinishFreeFrame(Func<T,RigidMotionState> state, Func<T,uint?> filter,
+        Action<T,bool>? clearing = null)
+    {
+        RequireFree();
+        foreach (var island in active)
+        {
+            if ((island.Flags32&12) == 0)
+                throw new NotSupportedException("Free keyframe clearing requires always-active islands.");
+            foreach (var handle in island.Bodies)
+            {
+                var slot = state(handle);
+                if (slot.Settings.Type != 4) continue;
+                var body = slot.Body;
+                var final = body.Motion.FinishFrame(4,filter(handle),out bool linear,out bool angular);
+                if (linear)
+                {
+                    clearing?.Invoke(handle,false);
+                    body.Motion = body.Motion with { Linear = final.Linear };
+                }
+                if (angular)
+                {
+                    clearing?.Invoke(handle,true);
+                    body.Motion = final;
+                }
+            }
+        }
+    }
+
     /// <summary>AC79CF writes the quality before B56FD0 queues operation 19.</summary>
     public void QueueKeyframeFilter(T body)
     {
