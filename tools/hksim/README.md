@@ -222,6 +222,10 @@ the interrupted equip transition (0.13333334 on frame 3, 0.33333334 on
 frame 9). It retires during unequip and starts at zero on frame 93.
 The plan now completes 40 runs, 37 with both immediate transitions
 (6,163 frames, 9,041 clocks and 379 queued deliveries).
+MudcrabProject adds a forced entry above two locomotion machines that
+share `Standing_MG`. Six controls contribute on frame 3, three on
+frame 14. The plan completes 41 runs, 38 with both immediate transitions
+(6,311 frames, 9,539 clocks and 383 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -726,6 +730,15 @@ the destination parent need not suppress this child. The fixture checks
 count and delta parent in native records, including 960 overlap frames.
 These cases use cuts or independent default-reentry effects with fixed
 or bound duration. Both parents keep their chosen state during overlap.
+
+`reparentEntries` adds an outer self transition with a forced entry and
+an independent blend in the machine beneath it. The shared child restarts
+once, with its previously published clock used to map the first delta.
+The return switches parents without the outer self transition. The
+120 schedules check both directions, including simultaneous child cuts:
+5,520 poses, 6,240 clocks, 18,500 deliveries, 22,080 machine writes and
+4,296 latch writes. All 1,440 overlapping frames retain the older delta
+parent and event mask. Delivery comparison walks the nested chain recursively.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;

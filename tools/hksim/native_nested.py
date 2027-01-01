@@ -43,6 +43,12 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if common == "reparentEntry":
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, GRAND, COMMON, COMMON+4096]
+        assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48+32)), 8)) == (2, 4)
+        for index in (2, 4):
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*index+32)), 8)) == (3, -1)
+        return
     if triple:
         assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, GRAND, COMMON]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
@@ -364,12 +370,18 @@ class ReparentJob(MachineWords):
         super().__init__(native, graph, spec["machineWords"])
         self.graph = graph
         put = native.movement.put
-        machine(native, COMMON, [states[1], states[5]], 96, 18, 80, False)
+        config = spec["reparent"]
+        self.parents = (CHILD, GRAND)
+        if "grand" in spec:
+            self.parents = (GRAND, COMMON+4096)
+            machine(native, COMMON+4096, [COMMON, states[2]], 95, 17, 84, False)
+            put(CHILD+0x458, "Q", COMMON+4096)
+            put(CHILD+0x4d0, "i", 3)
+        machine(native, COMMON, [states[1], states[5]], 96, config.get("trigger", 18), 80, False)
         wrappers = [COMMON, COMMON]
         word = arm_latches(native, graph, wrappers, 4)
         put(word, "I", 0)
         self.latch = Outputs(native, word, [], [], output_only=True)
-        config = spec["reparent"]
         nodes = [COMMON, *wrappers]
         self.paths = [nodes[j] for j in config["paths"]]
         if config["bound"]:
@@ -384,7 +396,7 @@ class ReparentJob(MachineWords):
             if any(config["paths"]):
                 self.latch.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers},
                                        {p+128: str(i) for i, p in enumerate(wrappers) if p in self.paths}, 2)
-        for parent, path in zip((CHILD, GRAND), self.paths):
+        for parent, path in zip(self.parents, self.paths):
             put(parent+0x258, "Q", path)
         if config["middle"]:
             put(0x139a20+52, "i", 3)
@@ -402,14 +414,17 @@ class ReparentJob(MachineWords):
         array, = struct.unpack("<Q", read(self.graph+0x98, 8))
         start, count = struct.unpack("<QI", read(array, 12))
         nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
-        parents = [i for i, owner in enumerate((CHILD, GRAND)) if owner in nodes]
+        parents = [i for i, owner in enumerate(self.parents) if owner in nodes]
         assert nodes.count(COMMON) == bool(parents)
         link = None
         if parents:
             record = start+144*nodes.index(COMMON)
             refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
-            edges = [self.paths[i] if self.paths[i] != COMMON else (CHILD, GRAND)[i] for i in parents]
-            assert refs == len(set(edges)) and nodes[parent] == edges[0]
+            edges = [self.paths[i] if self.paths[i] != COMMON else self.parents[i] for i in parents]
+            # The old parent supplies +78 even when the new parent
+            # is reached first. In the deep case state 22 is the return.
+            reverse = len(parents) == 2 and self.parents[0] == GRAND and read(CHILD+0x80, 1)[0] == 22
+            assert refs == len(set(edges)) and nodes[parent] == edges[int(reverse)]
             link = [refs, nodes[parent], muted]
         return [*super().snapshot(), struct.unpack("<f", read(self.pose.output+176, 4))[0],
                 link, self.latch.writes.copy(), len(self.latch.writes)-before]
@@ -1210,7 +1225,7 @@ def install(native, graph, states, spec, tracks):
     rewrap = "machineWrapper" in spec
     if "reparent" in spec:
         modifier = ReparentJob(native, graph, states, spec, tracks)
-        common, extra_arm = "reparent", 1
+        common, extra_arm = "reparentEntry" if deep else "reparent", 1
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
                 bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}) or rewrap and not deep,
@@ -1243,7 +1258,7 @@ def install(native, graph, states, spec, tracks):
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
     if common or third or extra_arm:
         probe.nodes.append(COMMON)
-    if common == "pair":
+    if common in ("pair", "reparentEntry"):
         probe.nodes.append(COMMON+4096)
     probe.linked = "link" in spec
     return probe
@@ -2558,6 +2573,32 @@ def reparented_machines(native):
             yield sample
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def reparent_entries(native):
+    """The outer self effect forces the new parent while both paths reach one child."""
+    native.u.mem_map(COMMON-16, 8192)
+    try:
+        for paths, mode, dt, seconds, trigger in itertools.product(
+                ([0, 0], [1, 1], [1, 2], [0, 1], [1, 0]), (1, 2, 3), (1/30, .0625), (.1875, .4), (2, 18)):
+            spec = dict(target=-1, guard=-1, event=2, seconds=seconds, childFade=True,
+                        wrapper=None, timers=None, self=32, missing=False,
+                        grand=dict(guard=-1, target=-1, event=16, fade=False),
+                        reparent=dict(paths=paths, trigger=trigger, middle=False, bound=False),
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 16: [2], 18: [18], 31: [3], 33: [18]}
+            frames = [(events.get(i, []), dt) for i in range(46)]
+            sample = graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3, .05],
+                                 seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec,
+                                 trace_modes=True, reentry=3)
+            overlap = [row[14] for row in sample["rows"] if all(row[14][0])]
+            assert {r[0][0][0] for r in overlap} == {22, 32}
+            assert all(r[5][3][2] == (mode == 2) for r in overlap)
+            yield sample
+    finally:
+        native.u.mem_unmap(COMMON-16, 8192)
 
 
 def shared_overlays(native):

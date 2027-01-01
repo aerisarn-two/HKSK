@@ -358,7 +358,7 @@ public sealed class MotionPlayer
     internal float MapBorrowedStep(float step)
     {
         var layer = layers[^1];
-        var clock = layer.Published(null);
+        var clock = layer.Nested?.Player.beforeRestart ?? layer.Published(null);
         float childStep = clock.ChildStep(clock, step);
         var mapped = layer.Modifiers?.MapStep(childStep, clock, layer.SeekClocks) ?? childStep;
         layer.SeekClocks = null;
@@ -975,7 +975,8 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             // ACE230 visits the shared machine through its owning destination.
-            if (layer.TransferredOut && i+1 < layers.Count && layers[i+1].Nested == layer.Nested) continue;
+            if (layer.TransferredOut && (layers.Count == 1 ||
+                i+1 < layers.Count && layers[i+1].Nested == layer.Nested)) continue;
             if (layer.Borrowed || layer.RepeatedBy != null || layer.Sync != null || layer.CarriedOverlay != null)
                 throw new NotSupportedException("Re-entry requires independent, unshared descendants.");
             foreach (var child in layer.Machines) child.Reenter(fade, null);
@@ -1056,7 +1057,9 @@ public sealed class MotionPlayer
     {
         MotionPlayer? Reuse(hkbGenerator saved)
         {
-            if (entry != null || below != null || IsActive(machine) || !CanTransfer(fade) ||
+            bool blend = layers.Count == 1 && fade is { Timing: Timing.Independent, StartFraction: 0,
+                Live: null, Reentry: Reentry.Blend };
+            if (entry != null || below != null || IsActive(machine) || !blend && !CanTransfer(fade) ||
                 layers.Any(l => !CanTransfer(l.Fade))) return null;
             var target = ActiveGenerators.Unwrap(saved);
             foreach (var parent in layers)

@@ -517,6 +517,7 @@ internal static class NativeComparison
             bool machineWrapper = nested && hierarchy.TryGetProperty("machineWrapper", out wrapConfig);
             JsonElement reparentConfig = default;
             bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
+            bool reparentEntry = reparent && hierarchy.TryGetProperty("grand", out _);
             bool reparentDuration = reparent && reparentConfig.GetProperty("bound").GetBoolean();
             bool transferDuration = reparentDuration || machineBridge && bridge.GetProperty("bound").GetBoolean();
             test.TryGetProperty("modifiers", out var spec);
@@ -1303,6 +1304,24 @@ internal static class NativeComparison
                     }
                     graph.m_selfTransitionMode = child.m_selfTransitionMode = machineWords.GetProperty("mode").GetSByte();
                 }
+                void ShareChild(hkbStateMachine first, hkbStateMachine second)
+                {
+                    int trigger = reparentEntry ? reparentConfig.GetProperty("trigger").GetInt32() : 18;
+                    var shared = Inner("common", 96, 80, trigger, false, nodes[1], nodes[5]);
+                    hkbModifierGenerator Latch(bool inverted) => new()
+                    {
+                        m_generator = shared, m_modifier = new BSIsActiveModifier
+                        {
+                            m_enable = true, m_bInvertActive0 = inverted, m_name = inverted ? "off" : "on",
+                            m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                                m_bindings = [new() { m_memberPath = "bIsActive0", m_variableIndex = 4, m_bitIndex = -1 }] }
+                        }
+                    };
+                    hkbGenerator[] paths = [shared, Latch(false), Latch(true)];
+                    var slots = reparentConfig.GetProperty("paths");
+                    first.m_states[0].m_generator = paths[slots[0].GetInt32()];
+                    second.m_states[0].m_generator = paths[slots[1].GetInt32()];
+                }
                 if (hierarchy.TryGetProperty("grand", out var grand))
                 {
                     var inner = Inner("grand", 97, 64, grand.GetProperty("event").GetInt32(),
@@ -1324,6 +1343,13 @@ internal static class NativeComparison
                         child.m_wildcardTransitions = null;
                     }
                     var into = child.m_states[1].m_transitions!.m_transitions[0];
+                    if (reparentEntry)
+                    {
+                        var next = Inner("next", 95, 84, 17, false, nodes[1], nodes[2]);
+                        ShareChild(inner, next);
+                        child.m_states[1].m_generator = next;
+                        into.m_eventId = 3;
+                    }
                     var away = child.m_states[0].m_transitions!.m_transitions[0];
                     into.m_toNestedStateId = grand.GetProperty("target").GetInt32();
                     if (into.m_toNestedStateId >= 0) into.m_flags = 8192;
@@ -1584,20 +1610,7 @@ internal static class NativeComparison
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                     if (reparent)
                     {
-                        var shared = Inner("common", 96, 80, 18, false, nodes[1], nodes[5]);
-                        hkbModifierGenerator Latch(bool inverted) => new()
-                        {
-                            m_generator = shared, m_modifier = new BSIsActiveModifier
-                            {
-                                m_enable = true, m_bInvertActive0 = inverted, m_name = inverted ? "off" : "on",
-                                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
-                                    m_bindings = [new() { m_memberPath = "bIsActive0", m_variableIndex = 4, m_bitIndex = -1 }] }
-                            }
-                        };
-                        hkbGenerator[] paths = [shared, Latch(false), Latch(true)];
-                        var slots = reparentConfig.GetProperty("paths");
-                        child.m_states[0].m_generator = paths[slots[0].GetInt32()];
-                        other.m_states[0].m_generator = paths[slots[1].GetInt32()];
+                        ShareChild(child, other);
                         if (reparentConfig.GetProperty("middle").GetBoolean())
                         {
                             leave.m_toStateId = 3;
@@ -1984,12 +1997,17 @@ internal static class NativeComparison
                     };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
-                        for (var c = e.Child; c is { } item; c = item.Sibling)
+                        static IEnumerable<(int, int)> Walk(ChildDispatch? head)
                         {
-                            for (var g = item.Child; g is { } grand; g = grand.Sibling)
-                                yield return (Level(grand.Machine), grand.LocalEventId);
-                            yield return (Level(item.Machine), item.LocalEventId);
+                            for (var c = head; c is { } item; c = item.Sibling)
+                            {
+                                if (item.Child != null)
+                                    foreach (var delivery in Walk(item.Child)) yield return delivery;
+                                yield return (Level(item.Machine), item.LocalEventId);
+                            }
                         }
+                        if (e.Child != null)
+                            foreach (var delivery in Walk(e.Child)) yield return delivery;
                         if (!e.SkippedRoot) yield return (0, e.EventId);
                     }
                     var deliveries = result.Before.Concat(result.After).SelectMany(Delivery);
@@ -1999,8 +2017,19 @@ internal static class NativeComparison
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
                     var second = siblings ? (child?.Machine == "sibling" ? child : null) :
                         parallel && !defaultTurn ? child?.Sibling : child?.Child;
-                    if (reparent && (!Matches(child?.Child, observed[0][2]) || child?.Sibling?.Child != null))
-                        throw new InvalidDataException($"Reparented machine step {i}: native {observed}, managed {child?.Child}.");
+                    if (reparent)
+                    {
+                        var owner = reparentEntry ? child?.Child : child;
+                        if (!Matches(owner?.Child, observed[0][2]) || owner?.Sibling?.Child != null)
+                            throw new InvalidDataException($"Reparented machine step {i}: native {observed}, managed {owner?.Child}.");
+                        if (reparentEntry)
+                        {
+                            var next = owner?.Machine == "next" ? owner : owner?.Sibling;
+                            second = owner?.Machine == "grand" ? owner : owner?.Sibling;
+                            if (!Matches(next, observed[0][3]))
+                                throw new InvalidDataException($"Reparented destination step {i}: native {observed}, managed {next}.");
+                        }
+                    }
                     if (sharedOverlay)
                     {
                         check("65198 shared overlay pose", result.Pose.Local[0].Translation.X, observed[5][0].GetSingle(), 0);
@@ -2043,7 +2072,8 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
+                    check(reparentEntry ? "ACE230 reparent entry" :
+                        hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
                         hierarchy.TryGetProperty("repeatClip", out _) ? "B1BB97 child clip reentry" :
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
@@ -15169,6 +15199,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineBridges"), rig, Check);
         Graphs(data.GetProperty("machineWrappers"), rig, Check);
         Graphs(data.GetProperty("reparents"), rig, Check);
+        Graphs(data.GetProperty("reparentEntries"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
@@ -16398,7 +16429,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1311 : 1289) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1312 : 1290) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
