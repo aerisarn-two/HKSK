@@ -8,15 +8,15 @@ using HKX2;
 internal static class RootProbe
 {
     private const int Frames = 30;
-    private const float Delta = 1f/30;
-    private const uint Seed = 0;
-    private static readonly float[] FootCloneScratch = [0,0,0,0];
+    internal const float Delta = 1f/30;
+    internal const uint Seed = 0;
+    internal static readonly float[] FootCloneScratch = [0,0,0,0];
     private enum Stage { Load, Activate, Step, Complete }
     private sealed record Root(string? File, string? Machine, int References, int Wildcards);
     private sealed record Attempt(Stage Stage, int Frames, int Clips, string? Initial,
         string? Error = null, string? Reason = null, Queries? Scene = null);
 
-    private sealed class Queries
+    internal sealed class Queries
     {
         private const uint Actor = (1u << 16) | (uint)CollisionLayer.Biped;
         private const uint Ground = (2u << 16) | (uint)CollisionLayer.Static;
@@ -57,6 +57,15 @@ internal static class RootProbe
                 return hit;
             });
         }
+    }
+
+    internal static void Validate(PoseFrame pose, int bones)
+    {
+        if (pose.Model.Length != bones || pose.Model.Any(m =>
+            !float.IsFinite(m.Translation.LengthSquared()) || !float.IsFinite(m.GetDeterminant())))
+            throw new InvalidDataException("Incomplete or nonfinite model pose.");
+        if (pose.Clocks.Any(c => !double.IsFinite(c.Local) || !double.IsFinite(c.Weight) || !double.IsFinite(c.Rate)))
+            throw new InvalidDataException("Nonfinite clip clock.");
     }
 
     public static object Run(string meshes, bool ground = false)
@@ -109,9 +118,7 @@ internal static class RootProbe
                 {
                     var frame = wrapper ? player.StepWrapper(Delta) : player.Step(Delta,[]);
                     if (queries != null) queries.LimbWrites += frame.Limbs.Count(l => l.WrotePose);
-                    if (frame.Pose.Model.Length != project.Rig.Count || frame.Pose.Model.Any(m =>
-                        !float.IsFinite(m.Translation.LengthSquared()) || !float.IsFinite(m.GetDeterminant())))
-                        throw new InvalidDataException("Incomplete or nonfinite model pose.");
+                    Validate(frame.Pose,project.Rig.Count);
                 }
                 return new(Stage.Complete,frames,clips.Count,initial,Scene: queries);
             }

@@ -97,6 +97,37 @@ DragonProject requires a foot caster. With `--ground` both routes complete
 without a scene stops at `FootIKModifier` (48 of 49). These are managed
 startup checks with a supplied surface, not a reconstruction of a game cell.
 
+### Stock event probes
+
+```sh
+dotnet "$sim" --probe-events /path/to/extracted/meshes cases/stock-events.json > events.json
+```
+
+Each project and schedule starts with a fresh Skyrim wrapper, seed 0,
+zeroed foot-control scratch and the ground fixture above. To restrict
+the run, set `"projects":["NetchProject"]` at the plan root; use
+`"ground":false` to omit the scene. The schedule's `events` maps
+zero-based frames to ordered lists of exact graph event names. `Notify`
+runs immediately before the corresponding 30 Hz wrapper update.
+
+`frames` counts validated updates. On failure it is the first incomplete
+frame. `Resolve` means the requested symbol was absent; `Notify` and
+`Step` distinguish a dispatch failure from an update, pump or generation
+failure. `notifications` records local machine visits in delivery order.
+`transition` means a visit selected a transition or a global fired.
+Delivery alone can leave all machines unchanged. `changes` records the
+first published frame and subsequent changes of machine membership, state,
+active or pending targets, with clip clocks at those frames. `last` retains
+the last validated snapshot even on failure. Changes may also come from
+the graph itself. The probe does not set actor variables or run AI.
+
+The initial four-schedule baseline (49 actors, 196 runs) completed 163,
+including 106 with a transition selected during an immediate delivery.
+Six stopped on absent symbols and 27 reached unsupported operations.
+The 17,699 validated frames included 25,134 clock samples. In particular,
+all 44 completed weapon schedules delivered the events without selecting
+an immediate transition. This is not a weapon action acceptance test.
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |

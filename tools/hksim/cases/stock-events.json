@@ -1,0 +1,8 @@
+{
+  "schedules": [
+    { "name": "locomotion", "frames": 151, "events": { "3": ["moveStart"], "78": ["moveStop"] } },
+    { "name": "turn", "frames": 64, "events": { "3": ["turnRight"], "32": ["turnStop"] } },
+    { "name": "weapon", "frames": 151, "events": { "3": ["weaponDraw"], "78": ["weaponSheathe"] } },
+    { "name": "stagger", "frames": 64, "events": { "3": ["staggerStart"], "32": ["staggerStop"] } }
+  ]
+}
