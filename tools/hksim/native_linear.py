@@ -192,7 +192,7 @@ def linear_casts(native, pair="sphereBox"):
     agent, a, b, sphere, box, fa, fb, inputs, config, sweep, start = (
         arena+j*256 for j in range(11))
     closest, table = {"sphereBox": (0xc86a90, 0x1a1a708), "capsules": (0xc84390, 0x1a1a570),
-                      "sphereCapsule": (0xc81c70, 0x1a1a370)}[pair]
+                      "sphereCapsule": (0xc81c70, 0x1a1a370), "capsuleBox": (0xcc29a0, 0x1a1ee58)}[pair]
     rng = random.Random(closest)
 
     def read(at, fmt):
@@ -204,6 +204,10 @@ def linear_casts(native, pair="sphereBox"):
             query = u.reg_read(x.UC_X86_REG_R9)
             assert read(query+12, "I") == (1,)
             samples.append([read(read(body+16, "Q")[0]+48, "3f"), read(query+16, "f")[0], None])
+        elif at == base+0xcc2a58:
+            samples[-1].append(read(agent+0x18, "4H4B"))
+        elif at == base+0xc97d30:
+            raise AssertionError("Unexpected core penetration in separated capsule-box cast")
         elif at == base+0xc9491f:
             p = u.reg_read(x.UC_X86_REG_RSP)+0x50
             samples[-1].append((u.reg_read(x.UC_X86_REG_EAX), read(p, "3f4x3f4xf")))
@@ -224,7 +228,7 @@ def linear_casts(native, pair="sphereBox"):
     with ExitStack() as stack:
         u.mem_map(arena, 4096)
         stack.callback(u.mem_unmap, arena, 4096)
-        for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e):
+        for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e, 0xcc2a58, 0xc97d30):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         put(agent, "Q", base+table)
         put(a, "Q8xQ", sphere, fa)
@@ -232,6 +236,7 @@ def linear_casts(native, pair="sphereBox"):
         put(box, "Q16xI", base+0x19e6e00, 4)
         put(inputs+0x78, "Q", config)
         identity = (1,0,0,0, 0,1,0,0, 0,0,1,0)
+        tilt = (1,0,0,0, 0,.8,.6,0, 0,-.6,.8,0)
         for i in range(4096):
             basis = (identity, (0,1,0,0, -1,0,0,0, 0,0,1,0),
                      (.6,.8,0,0, -.64,.48,.6,0, .48,-.36,.8,0))[i%3]
@@ -263,7 +268,26 @@ def linear_casts(native, pair="sphereBox"):
 
             geometry = dict(half=half, radius=radius, convex=convex)
             moving = identity
-            if pair != "sphereBox":
+            if pair == "capsuleBox":
+                # Keep the capsule axis outside the core box. Rounded
+                # surfaces may overlap at the start even in these cases.
+                moving = (identity, tilt, basis)[i//3%3]
+                axis = ((0,.5,0), (.375,0,.25), (0,0,.625), (.21,-.37,.65))[i//9%4]
+                put(arena+0xc00, "8f", *axis, 0, *(-v for v in axis), 0)
+                put(arena+0xc20, "4f", *half, 0)
+                native.call(0xb3b6e0, sphere, arena+0xc00, arena+0xc10, xmm3=radius)
+                native.call(0xb36fe0, box, arena+0xc20, xmm2=convex)
+                geometry["a"] = read(sphere+48, "3f4x4f")
+                geometry["moving"] = tuple(v for j,v in enumerate(moving) if j%4 != 3)
+                along = sum(axis[k]*moving[4*k+j]*basis[j] for k in range(3) for j in range(3))
+                gap = (.025, radius+convex, radius+convex+tolerance, .5, 1, 1.5)[i//36%6]
+                sign = 1 if i%2 else -1
+                local = (sign*(half[0]+abs(along)+gap), *local[1:])
+                if mode < 4:
+                    end = (-local[0], *local[1:])
+                elif mode < 8:
+                    end = (local[0]-sign*(extra, gap, gap*2, 1)[mode-4], 0, 0)
+            elif pair != "sphereBox":
                 # Coincident, parallel, antiparallel, near-parallel and
                 # crossed shafts, then oblique frames and endpoint contacts.
                 axis = ((0,.5,0), (0,-.5,0), (.5,0,0), (.0001,.5,0),
@@ -292,6 +316,9 @@ def linear_casts(native, pair="sphereBox"):
                 put(box+32, "f12x3f", convex, *half)
             put(fa, "16f", *moving, *world(local), 0)
             put(fb, "16f", *basis, *origin, 0)
+            if pair == "capsuleBox":
+                native.call(0xcc2ef0, agent, a, b)
+                assert read(agent, "Q") == (base+table,)
             put(inputs+8, "I4xf", i//5%2, tolerance)
             put(inputs+0x60, "3f", *(y-x for x, y in zip(world(local), world(end))))
             path = read(inputs+0x60, "3f")

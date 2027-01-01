@@ -1147,6 +1147,7 @@ def collect(native, args, output):
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))
     result["capsuleBoxContacts"] = list(capsule_box_seeds(native, contacts=True))
+    result["capsuleBoxCasts"] = list(linear_casts(native, "capsuleBox"))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

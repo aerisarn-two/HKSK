@@ -5,6 +5,34 @@ using static HKSK.Simulation.CapsuleBoxFeatures;
 
 namespace HKSK.Simulation;
 
+/// <summary>One persistent CC29A0 agent. Construct at overlap creation;
+/// retain through successive casts and discard on pair removal.</summary>
+public sealed class CapsuleBoxAgent
+{
+    private readonly ProxyCapsule capsule;
+    private readonly ProxyBox box;
+    public CapsuleBoxFeatures Cache { get; private set; }
+
+    public CapsuleBoxAgent(ProxyCapsule capsule, Matrix4x4 initialFrame, ProxyBox box)
+    {
+        this.capsule = capsule;
+        this.box = box;
+        Cache = new(Create(capsule, initialFrame, box));
+    }
+
+    /// <summary>Pass directly to ProxyLinearCast.Iterate. Rounded surfaces
+    /// may overlap; core penetration requires a separate solver.</summary>
+    public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance)
+    {
+        var search = CapsuleBoxSearch.Select(capsule, frame, box, Cache);
+        var features = search.Features ??
+            throw new NotSupportedException("Capsule-box core penetration requires C97D30.");
+        var solution = features.Publish(capsule, frame, box, tolerance);
+        if (search.Change) Cache = features.Store(Cache);
+        return solution.Hit;
+    }
+}
+
 /// <summary>One C95B84 pass. The transient support set may have five
 /// vertices, but at most four survive reduction. A failed reduction
 /// requests penetration resolution before any cache write.</summary>

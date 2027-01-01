@@ -6716,6 +6716,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
         CapsuleBoxContacts(data.GetProperty("capsuleBoxContacts"), Check);
+        LinearCastCases(data.GetProperty("capsuleBoxCasts"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7891,7 +7892,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 719 : 697) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 720 : 698) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8265,23 +8266,24 @@ internal static class NativeComparison
         {
             float F(string key) => row.GetProperty(key).GetSingle();
             var basis = CollisionFrame(row.GetProperty("frame"));
-            bool capsules = row.TryGetProperty("a", out var first);
-            bool targetCapsule = row.TryGetProperty("moving", out var moving);
+            bool movingCapsule = row.TryGetProperty("a", out var first);
+            bool targetCapsule = row.TryGetProperty("b", out var second);
             var samples = row.GetProperty("samples");
             var start = SweepVector(samples[0][0]);
             var path = SweepVector(row.GetProperty("path"));
             var initial = Matrix4x4.CreateTranslation(start);
             ProxyBox box = default;
             ProxyCapsule a = default, b = default;
-            if (targetCapsule)
+            if (row.TryGetProperty("moving", out var moving))
             {
                 var r = moving.Deserialize<float[]>()!;
                 initial = new(r[0],r[1],r[2],0, r[3],r[4],r[5],0, r[6],r[7],r[8],0, start.X,start.Y,start.Z,1);
                 static ProxyCapsule Shape(JsonElement s) => new(SweepVector(s), SweepVector(s, 3), s[6].GetSingle());
-                if (capsules) a = Shape(first);
-                b = Shape(row.GetProperty("b"));
+                if (movingCapsule) a = Shape(first);
+                if (targetCapsule) b = Shape(second);
             }
-            else box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            if (!targetCapsule) box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            CapsuleBoxAgent? agent = movingCapsule && !targetCapsule ? new(a, initial, box) : null;
             ProxyLinearCast cast = new(initial,
                 new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
             int count = 0;
@@ -8289,7 +8291,15 @@ internal static class NativeComparison
             {
                 var target = samples[count++];
                 ProxyClosestPoint? value;
-                if (capsules)
+                if (agent != null)
+                {
+                    value = agent.Closest(frame, range);
+                    var saved = target[3].Deserialize<int[]>()!;
+                    if (saved is not [_, _, _, _, _, _, 0xf2, 0] ||
+                        agent.Cache != new CapsuleBoxFeatures(saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]))
+                        throw new InvalidDataException($"Cast cache {index}:{count}: {agent.Cache} vs {row}");
+                }
+                else if (movingCapsule)
                 {
                     value = a.Closest(frame, b, basis, range, out var pair);
                     var segment = target[3][1];
@@ -8311,7 +8321,8 @@ internal static class NativeComparison
                     new(SweepVector(p), SweepVector(p, 3), p[6].GetSingle());
                 if (frame.Translation != SweepVector(target[0]) || value != expected)
                     throw new InvalidDataException($"Closest {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
-                check(capsules ? "C84390 capsule closest" : targetCapsule ? "C81C70 sphere-capsule closest" :
+                check(agent != null ? "CC29A0 capsule-box closest" : movingCapsule ? "C84390 capsule closest" :
+                    targetCapsule ? "C81C70 sphere-capsule closest" :
                     "C86A90 sphere-box closest", range, target[1].GetSingle(), 0);
                 return value;
             }
