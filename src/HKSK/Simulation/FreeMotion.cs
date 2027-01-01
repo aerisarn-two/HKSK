@@ -68,6 +68,14 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         ? new(Frame.Current.Translation, sweep.LocalCenter, new(sweep.End, sweep.To, Linear, Angular))
         : throw new InvalidOperationException("Expected an end-of-step body sweep.");
 
+    /// <summary>B80E42 adjusts only the time at the start of the sweep.
+    /// Called by the world for active bodies, before sleep decisions.</summary>
+    public FreeMotion Rebase(PhysicsRebase change)
+    {
+        var sweep = Frame.Sweep ?? throw new InvalidOperationException("Expected a physical sweep.");
+        return this with { Frame = Frame with { Sweep = sweep with { BaseTime = sweep.BaseTime + change.Offset } } };
+    }
+
     /// <summary>Returns the next motion and its contribution to the island
     /// minimum. A fixed body contributes int.MaxValue. Use the rounded solver
     /// interval, not the listener delta, for gravity and damping.</summary>

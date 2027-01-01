@@ -76,6 +76,9 @@ public sealed partial class RigidIslands<T> where T : class
     public Action<RigidIsland<T>,int,bool>? Searching { get; init; }
     /// <summary>Survivor and source before an automatic merge.</summary>
     public Action<RigidIsland<T>,RigidIsland<T>>? Consolidating { get; init; }
+    /// <summary>After the active sweep and agent time changes, before
+    /// preparing dirty islands. The observer must not change topology.</summary>
+    public Action<PhysicsRebase>? Rebased { get; init; }
     public RigidIsland<T> Owner(T body) => owners[body];
     public int Pending => pending.Count;
     public int Capacity => pending.Capacity;
@@ -334,7 +337,9 @@ public sealed partial class RigidIslands<T> where T : class
                     !ReferenceEquals(agents.Collidable(e.First).Island,i.Key) ||
                     !agents.Collidable(e.Second).Fixed && !ReferenceEquals(agents.Collidable(e.Second).Island,i.Key))))
             throw new NotSupportedException("Expected joint islands with fixed or internal contacts, no actions or pending merges.");
-        var budget = PrepareCore(null,JointActivity(step.Start,selection,changed),true);
+        var activity = JointActivity(step.Start,selection,changed);
+        if (step.Rebase is { } shift) Rebase(shift,activity.Motion);
+        var budget = PrepareCore(null,activity,true);
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
         {
@@ -344,6 +349,23 @@ public sealed partial class RigidIslands<T> where T : class
             AfterSolve(island,minimum,deactivationEnabled);
         }
         return budget;
+    }
+
+    // B80D60 visits the active array forward after split maintenance.
+    // A pending wake still belongs to the old epoch until B5EAE0.
+    private void Rebase(PhysicsRebase shift, Func<T,IslandMotion> motion)
+    {
+        foreach (var island in active)
+        {
+            for (int j = 0; j < island.Members.Count; j++)
+            {
+                var body = motion(island.Members[j]);
+                body.Motion = body.Motion.Rebase(shift);
+                if (island.Key is JointRagdoll rig) rig.StoreActivity(j,body);
+            }
+            agents.Warp(island.Key,shift.OldEnd,shift.NewEnd);
+        }
+        Rebased?.Invoke(shift);
     }
 
     private IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed)
@@ -366,6 +388,7 @@ public sealed partial class RigidIslands<T> where T : class
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
         RequireFree();
+        if (step.Rebase is { } shift) Rebase(shift,motion);
         var budget = Prepare(activity:new(step.Start,selection,motion,changed));
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)

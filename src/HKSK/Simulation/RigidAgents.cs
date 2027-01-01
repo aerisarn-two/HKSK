@@ -209,7 +209,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     /// <summary>Exact-size relocation: endpoint, master (true) or slave
     /// (false), previous and new entry capacities, in allocation order.</summary>
     public Action<T,bool,int,int>? Growth { get; init; }
-    /// <summary>B7F270 in track order, before the activation notification.
+    /// <summary>B7F270 in track order, on time rebase or before the wake notification.
     /// Observers must not change the dispatcher during the visit.</summary>
     public Action<RigidAgent<T>,float,float>? Warped { get; init; }
 

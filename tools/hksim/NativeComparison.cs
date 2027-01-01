@@ -7178,6 +7178,23 @@ internal static class NativeComparison
         }
     }
 
+    private static PhysicsEpoch? Epoch(JsonElement spec) => spec.TryGetProperty("epoch",out var e)
+        ? new(e[0].GetSingle(),e[1].GetSingle()) : null;
+
+    private static void CheckMaintenance(JsonElement pass, PhysicsSubstep step, float[]? bases,
+        Action<string,double,double,double> check)
+    {
+        if (!pass.TryGetProperty("maintained",out var expected)) return;
+        var times = expected.GetProperty("step");
+        if (step.Start != times[0].GetSingle() || step.End != times[1].GetSingle() ||
+            step.Duration != times[2].GetSingle() || step.InverseDuration != times[3].GetSingle())
+            throw new InvalidDataException("Maintenance interval.");
+        var sweeps = expected.GetProperty("bases");
+        if (bases == null || bases.Length != sweeps.GetArrayLength()) throw new InvalidDataException("Sweep snapshot.");
+        for (int i = 0; i < bases.Length; i++)
+            check("B80E4A maintained sweep",bases[i],sweeps[i].GetSingle(),0);
+    }
+
     private static void SleepWorldCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -7188,15 +7205,18 @@ internal static class NativeComparison
             int n = 0;
             List<(int,int,bool)> searches = [];
             List<(int,int,int)> merges = [];
+            var config = scene.GetProperty("settings");
+            var bodies = config.EnumerateArray().Select(c =>
+                new IslandMotion(ReadFree(c.GetProperty("initial")),c.GetProperty("radius").GetSingle())).ToArray();
+            float[]? bases = null;
+            float[] Times() => bodies.Select(b => b.Motion.Frame.Sweep!.Value.BaseTime).ToArray();
             var world = new RigidIslands<IslandMotion>(agents)
             {
+                Rebased = _ => bases = Times(),
                 MinimumIslandSize = scene.TryGetProperty("minimumSize",out var sizeLimit) ? sizeLimit.GetInt32() : 0,
                 Searching = (i,size,wake) => searches.Add((Id(i),size,wake)),
                 Consolidating = (a,b) => merges.Add((n,Id(a),Id(b)))
             };
-            var config = scene.GetProperty("settings");
-            var bodies = config.EnumerateArray().Select(c =>
-                new IslandMotion(ReadFree(c.GetProperty("initial")),c.GetProperty("radius").GetSingle())).ToArray();
             int start = 0;
             foreach (var size in scene.GetProperty("counts").EnumerateArray())
             {
@@ -7208,7 +7228,7 @@ internal static class NativeComparison
                         { EntityId = config[start++].GetProperty("uid").GetUInt32() });
                 islands.Add(world.Add(key,members,default,flags32:5));
             }
-            var clock = new PhysicsClock(0,0,scene.GetProperty("tolerance").GetSingle());
+            var clock = new PhysicsClock(0,0,scene.GetProperty("tolerance").GetSingle(),Epoch(scene));
             float fixedStep = scene.GetProperty("fixed").GetSingle();
             float limit = scene.GetProperty("limit").GetSingle();
             PhysicsSelection selection = default;
@@ -7254,6 +7274,7 @@ internal static class NativeComparison
                 {
                     if (step.Delta == 0) continue;
                     var pass = passes[n];
+                    bases = clock.Epoch != null && step.Rebase == null ? Times() : null;
                     var solves = pass.GetProperty("solves");
                     int count = 0;
                     var budget = world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,Changed,(i,minimum) =>
@@ -7262,6 +7283,7 @@ internal static class NativeComparison
                         if (Id(i) != solve[0].GetInt32()) throw new InvalidDataException($"Free order {index}:{n}.");
                         check("B6E5AA live minimum",minimum,solve[1].GetInt32(),0);
                     });
+                    CheckMaintenance(pass,step,bases,check);
                     var expected = pass.GetProperty("budget");
                     if (count != solves.GetArrayLength() ||
                         !world.Active.Select(Id).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
@@ -8437,12 +8459,15 @@ internal static class NativeComparison
         public JointRagdoll? Joined => topology?.Active.Count == 1 && topology.Inactive.Count == 0
             ? (JointRagdoll)topology.Active[0].Key : null;
         public int Lead => Joined == null ? -1 : Array.IndexOf(handles,topology!.Active[0].Bodies[0])/4;
-        private readonly List<(int A,int B,ushort[] Features,int Delay,ContactHistory[] History)> warped = [];
+        private readonly List<(int A,int B,ushort[] Features,int Delay,ContactHistory[] History,float Old,float New)> warped = [];
+        private float[]? bases;
+        private float[] Times() => islands.SelectMany(i => i.Motions.ToArray().Select(m => m.Frame.Sweep!.Value.BaseTime)).ToArray();
         private readonly List<int> searches = [], consolidation = [];
         public void Maintain(JsonElement pass, Action<string, double, double, double> check, PhysicsSelection? selection = null)
         {
             if (pass.TryGetProperty("maintenance",out var expected))
             {
+                if (pass.TryGetProperty("maintained",out _)) bases = Times();
                 var previous = Joined;
                 int visited = 0;
                 bool any = pass.TryGetProperty("checks",out var checks);
@@ -8595,8 +8620,8 @@ internal static class NativeComparison
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
                 {
-                    Warped = (entry,_,_) => warped.Add((Array.IndexOf(handles,entry.First),Array.IndexOf(handles,entry.Second),
-                        entry.FeatureIds.ToArray(),entry.ProcessCountdown,entry.Support!.Manager!.Points.Select(p => p.History).ToArray())),
+                    Warped = (entry,old,next) => warped.Add((Array.IndexOf(handles,entry.First),Array.IndexOf(handles,entry.Second),
+                        entry.FeatureIds.ToArray(),entry.ProcessCountdown,entry.Support!.Manager!.Points.Select(p => p.History).ToArray(),old,next)),
                     Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null,
                     Growth = rigs[0].TryGetProperty("reserved",out _) ? (body,master,old,next) =>
                         growth.Add([Array.IndexOf(handles,body),master ? 1 : 0,old,next]) : null
@@ -8654,6 +8679,7 @@ internal static class NativeComparison
                 bool grouped = spec.TryGetProperty("minimum",out var minimum);
                 topology = new(agents!)
                 {
+                    Rebased = _ => bases = Times(),
                     MinimumIslandSize = grouped ? minimum.GetInt32() : 0,
                     Searching = grouped ? (i,size,wake) => searches.AddRange([Driver(i),size,wake ? 1 : 0]) : null,
                     Consolidating = grouped ? (a,b) => consolidation.AddRange([Driver(a),Driver(b)]) : null
@@ -8669,8 +8695,13 @@ internal static class NativeComparison
             if (warped.Count != (hasWarps ? visits.GetArrayLength() : 0)) throw new InvalidDataException("Warped agents.");
             for (int k = 0; k < warped.Count; k++)
             {
-                var (a,b,features,delay,histories) = warped[k];
+                var (a,b,features,delay,histories,old,next) = warped[k];
                 var visit = visits[k];
+                if (visit.TryGetProperty("times",out var times))
+                {
+                    check("B7F270 live old time",old,times[0].GetSingle(),0);
+                    check("B7F270 live new time",next,times[1].GetSingle(),0);
+                }
                 var pair = visit.GetProperty("pair");
                 if (b != pair[1].GetInt32()) throw new InvalidDataException("Warped partner.");
                 check("C07140 live agent wake",a,pair[0].GetInt32(),0);
@@ -8692,6 +8723,7 @@ internal static class NativeComparison
         public void Update(JsonElement pass, Action<string, double, double, double> check,
             PhysicsSubstep step = default, LiveJointSleep? sleeping = null)
         {
+            CheckMaintenance(pass,step,bases,check);
             edits.Clear();
             growth.Clear();
             int j = 0, listeners = 0, merges = 0, lifetimes = 0;
@@ -9301,7 +9333,7 @@ internal static class NativeComparison
             {
                 if (physics) rigs = row.GetProperty("bodies");
                 clock = physics && post.TryGetProperty("clock", out var initial)
-                    ? new PhysicsClock(0, 0, initial.GetProperty("tolerance").GetSingle()) : null;
+                    ? new PhysicsClock(0, 0, initial.GetProperty("tolerance").GetSingle(),Epoch(rigs[0])) : null;
                 if (powered) recovery = rigs.EnumerateArray().Select(b =>
                     new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))
                     {
@@ -11837,6 +11869,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sleepingPair"), Check);
         RagdollManagerCases(data.GetProperty("sleepingSeparate"), Check);
         RagdollManagerCases(data.GetProperty("groupedRigs"), Check);
+        RagdollManagerCases(data.GetProperty("rebasedRigs"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
@@ -11857,6 +11890,7 @@ internal static class NativeComparison
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
         IslandSleepCases(data.GetProperty("agentWake"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
+        SleepWorldCases(data.GetProperty("rebasedWorld"), Check);
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
@@ -12312,7 +12346,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1034 : 1012) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1037 : 1015) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

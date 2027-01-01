@@ -2496,6 +2496,14 @@ Later listener fractions in the same frame can be zero because they
 still subtract the original frame time. Omit the epoch for a world
 without this maintenance routine.
 
+`AdvanceFree` and `AdvanceJoints` apply the change before dirty-list
+preparation. Complete any `SplitJoints` pass first. `B80E42` shifts
+the sweep base of every active body, then `B7F270` visits that island's
+agents with the old and new **solver endpoints**. Sleeping bodies retain
+their original times until wake. The `Rebased` observer runs after all
+active tracks. For individual motion records outside those world APIs
+apply `FreeMotion.Rebase` only to active sweeps.
+
 For an unconstrained island, keep a `FreeMotion` per body. On positive
 steps call `PhysicsSelection.Next()` once per world, then `Step` on
 each body with the shared selection, world gravity and decoded motion
@@ -2842,7 +2850,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `sleepingSeparate`, `groupedRigs`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
+`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `sleepingSeparate`, `groupedRigs`, `rebasedClocks`, `rebasedWorld`, `rebasedRigs`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `splitActivity`, `splitGrouping`, `splitConsolidation`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
@@ -4534,6 +4542,8 @@ in memory for comparisons that use several groups together.
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
 | `B80A30`, `B80A60`, `B80D60`, `B6CF8E` | [Rebased clocks](native_registration.py): 128 shifts across 2,048 frames, 3,484 listener calls and 3,062 solver and collision intervals. The endpoints differed in 32 intervals. All 44 subsequent listeners in the same frame received fraction zero. Three target/limit pairs, both simulation vtables, no pending impacts. |
+| `B80E42`, `B6E286`, `B838A0` | [Rebased free worlds](native_islands.py): 24 worlds, 1,152 frames, 192 shifts, 8,772 pre-preparation sweep bases, 116 sleeps, 97 wakes and 3,440 solves. |
+| `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

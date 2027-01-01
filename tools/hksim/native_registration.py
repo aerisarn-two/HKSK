@@ -134,6 +134,21 @@ class WorldClock:
                 continue
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, skip, begin=base+r, end=base+r))
 
+    def maintenance(self, stack, bodies, target, limit, record):
+        """Snapshot every sweep immediately after B80D60, before dirty
+        islands wake, sleep or consolidate. Include inactive bodies."""
+        native, get = self.native, self.get
+        manager = self.physics+0x2000
+        native.call(0xb80a30,manager)
+        native.movement.put(manager+16,"ff",target,limit)
+        def watch(u,at,size,_):
+            step = get(u.reg_read(x.UC_X86_REG_RBX),"4f")
+            assert step == get(self.physics+0x2b0,"4f")
+            times = [get(b+0x1bc,"f")[0] for b in bodies]
+            record(dict(step=step,bases=times))
+        at = native.base+0xb80b32
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
     def start(self, continuous, current, discrete, tolerance):
         put = self.native.movement.put
         put(self.sim, "Q", self.native.base+(0x1a96198 if continuous else 0x19f4930))
@@ -1926,6 +1941,22 @@ class GroupedRegistration(SleepingSeparateRegistration):
                 self.patches[b] = []
         for r in (0xc12900,0xb62160,0xb5ef36):
             stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
+class RebasedRegistration(GroupedRegistration):
+    """Short maintenance epochs exercise repeated shifts during live drives."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
+        epoch = (.0625,(.125,.1875,.25)[seed%3])
+        self.specs[0]["epoch"] = epoch
+        self.clock.maintenance(stack,bodies,*epoch,lambda row:self.passes[-1].update(maintained=row))
+        def watch(u,at,size,_):
+            def scalar(reg):
+                return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+            self.passes[-1]["warped"][-1]["times"] = [scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2)]
+        at = native.base+0xc07140
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class StorageRegistration(MixedRegistration):

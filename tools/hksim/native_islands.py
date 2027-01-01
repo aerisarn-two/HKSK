@@ -685,7 +685,7 @@ def sleep(native, cases=768, agents=False):
             yield row
 
 
-def sleep_world(native, cases=24, consolidate=False, migration=False):
+def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=False):
     """Serial B6E1B0 with three unconnected free islands. Let B838A0
     produce the inactivity minima. Offer wakes between animation frames."""
     from native_tracks import transform
@@ -715,6 +715,9 @@ def sleep_world(native, cases=24, consolidate=False, migration=False):
         islands = [w+0x3000+0x200*j for j in range(3)]
         bodies = [w+0x4000+0x400*j for j in range(6)]
         clock.free_islands(stack,islands)
+        if rebase:
+            epoch = (.0625,.1875)
+            clock.maintenance(stack,bodies,*epoch,lambda row:maintained.append(row))
 
         def ids(offset):
             arr,n = get(w+offset,"QI")
@@ -793,6 +796,7 @@ def sleep_world(native, cases=24, consolidate=False, migration=False):
             offers = 0
             for frame in range(48):
                 passes,changes,wake = [],[],[]
+                maintained = []
                 merges,searches,cancel = [],[],[]
                 if consolidate and frame == 0 and seed%3 == 0:
                     for i in (1,2):
@@ -828,6 +832,10 @@ def sleep_world(native, cases=24, consolidate=False, migration=False):
                 dt = (.004,.03125,.055,.0078125)[(frame+seed)%4]
                 timing = clock.run(dt,fixed)
                 assert len(passes) == len(timing["steps"])
+                if rebase:
+                    assert len(maintained) == len(passes)
+                    for p,m in zip(passes,maintained):
+                        p["maintained"] = m
                 live = ids(64)+ids(80)
                 rows.append(dict(interval=dt,wake=wake,changes=changes,passes=passes,dirty=ids(96),
                                  flags=[get(p+50,"B")[0] if i in live else -1 for i,p in enumerate(islands)],selection=get(w+0x3e5,"3B"),
@@ -845,4 +853,6 @@ def sleep_world(native, cases=24, consolidate=False, migration=False):
                          limit=get(base+0x19ba8c0+4*128,"f")[0],rows=rows)
             if consolidate:
                 group["minimumSize"] = get(w+0x124,"I")[0]
+            if rebase:
+                group["epoch"] = epoch
             yield group

@@ -180,7 +180,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     if config.get("sleeping"):
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
                         cls = SleepingRegistration
-                        if config.get("separate"):
+                        if config.get("rebased"):
+                            from native_registration import RebasedRegistration
+                            cls = RebasedRegistration
+                        elif config.get("separate"):
                             from native_registration import SleepingSeparateRegistration, GroupedRegistration
                             cls = GroupedRegistration if config.get("grouped") else SleepingSeparateRegistration
                         elif config.get("joined"):

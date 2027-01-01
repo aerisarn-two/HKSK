@@ -318,7 +318,7 @@ public sealed class JointRagdoll : RagdollIsland
 
     public override void Advance(PhysicsSubstep step, Vector3 gravity)
     {
-        if (motions.Any(m => m.Phase != 255))
+        if (step.Rebase != null || motions.Any(m => m.Phase != 255))
             throw new InvalidOperationException("Use AdvanceJoints with a persistent world selection.");
         Solve(step,gravity,default);
     }
