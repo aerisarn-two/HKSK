@@ -146,6 +146,8 @@ class Native:
                                             ("hkpSimulationIsland", 0x19f5e38, 3, 0xb7bd50),
                                             ("hkpSimulationIsland", 0x19f5e38, 4, 0xb7bd70),
                                             ("hkpSimulationIsland", 0x19f5e38, 5, 0xb7bd90),
+                                            ("hkpBallAndSocketConstraintData", 0x19f2a20, 11, 0xb65cc0),
+                                            ("hkpSimpleContactConstraintData", 0x19f6090, 11, 0xb8cf10),
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 18, 0xb8ced0),
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 19, 0xb8cf20),
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 20, 0xb8d030),
@@ -1461,6 +1463,7 @@ def collect(native, args, output):
     result["budgetCasts"] = list(toi_casts(native,416,integrated=True,clocked=True,full=True,managed=True,critical=True,budgets=True))
     from native_toi_frontier import frontier
     result["toiFrontier"] = list(frontier(native))
+    result["toiStreams"] = list(frontier(native,solve=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))

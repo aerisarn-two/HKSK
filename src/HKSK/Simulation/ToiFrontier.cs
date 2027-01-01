@@ -14,6 +14,10 @@ public readonly record struct ToiConstraint(int First, int Second, int Master, i
 /// and compile the constraints in the returned order before expanding.</summary>
 public readonly record struct ToiWave(int[] Added, int[] Constraints);
 
+/// <summary>10D9400 includes point and property pointers only for
+/// contact constraints. A socket still has a report, without a point.</summary>
+public readonly record struct ToiViolation(int Constraint, int? Point);
+
 public delegate void ToiExpansionCheck(int constraint, ReadOnlySpan<float> speeds, int slot);
 
 /// <summary>One 10D7A70 affected-body traversal. Use stable member,
@@ -167,13 +171,7 @@ public sealed class ToiFrontier
             int j = flags[c.First] == 16 ? c.Second : c.First;
             if ((flags[j]&4) == 0)
             {
-                var block = rows(k);
-                if (block.Count > speeds.Length) throw new NotSupportedException("Oversized TOI projection block.");
-                var values = speeds[..block.Count];
-                for (int r = 0; r < values.Length; r++)
-                    values[r] = block[r].ToiSpeed(velocities[c.First],velocities[c.Second]);
-                int slot = Violation(values,duration,c.Factor*c.AllowedPenetration);
-                AfterCheck?.Invoke(k,values,slot);
+                int slot = Project(k,c,rows(k),velocities,duration,speeds);
                 if (slot < 0) continue;
                 flags[j] |= 4;
                 next.Add(j);
@@ -181,6 +179,37 @@ public sealed class ToiFrontier
             Promote(i);
         }
         return next.ToArray();
+    }
+
+    private int Project(int k, ToiConstraint c, IReadOnlyList<LinearJacobian> block,
+        ReadOnlySpan<SolverVelocities> velocities, float duration, Span<float> speeds)
+    {
+        if (block.Count > speeds.Length) throw new NotSupportedException("Oversized TOI projection block.");
+        var values = speeds[..block.Count];
+        for (int r = 0; r < values.Length; r++)
+            values[r] = block[r].ToiSpeed(velocities[c.First],velocities[c.Second]);
+        int slot = Violation(values,duration,c.Factor*c.AllowedPenetration);
+        AfterCheck?.Invoke(k,values,slot);
+        return slot;
+    }
+
+    // 10D93CC stops at the first failure unless a report list was supplied.
+    internal bool CheckCritical(float duration, IReadOnlyList<ToiConstraint> constraints,
+        Func<int,IReadOnlyList<LinearJacobian>> rows, ReadOnlySpan<SolverVelocities> velocities,
+        List<ToiViolation>? reports)
+    {
+        Span<float> speeds = stackalloc float[256];
+        foreach (int k in order)
+        {
+            var c = constraints[k];
+            if (c.Priority != 5) continue;
+            var block = rows(k);
+            int slot = Project(k,c,block,velocities,duration,speeds);
+            if (slot < 0) continue;
+            if (reports == null) return false;
+            reports.Add(new(k,block[slot].Opcode >= 17 ? slot : null));
+        }
+        return true;
     }
 
     internal static int Violation(ReadOnlySpan<float> speeds, float duration, float worst)

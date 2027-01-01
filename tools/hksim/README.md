@@ -1986,6 +1986,18 @@ candidates' world velocities and saved axes before critical checks.
 This models traversal with supplied narrowphase and linear rows;
 `ResolveSupport` still handles a single fixed support.
 
+`ToiStreams` runs the three priority streams for a shared `SolverIsland`.
+Append one constraint at a time in compilation order, using socket rows
+5/6 or contact rows 17/19/21. `Solve(true)` starts at each stream's
+previous end. `Solve(false)` rewinds all three. Every nonempty visit
+starts at **scratch slot zero**, even when the schema cursor starts
+partway through the stream. Only newly allocated scratch is cleared.
+Use `FinishCritical` after the full sweeps. It reloads pending velocities
+before each priority-5 check, retries only the third stream, then collects
+all residual violations in partition order. A socket violation has no
+contact point. The caller supplies compiled rows and the member-to-slot
+mapping, and schedules expansion and full sweeps.
+
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
 stored events. `Add` is the strict variant. `AdvanceUntil` accepts a
@@ -4861,6 +4873,7 @@ in memory for comparisons that use several groups together.
 | `10D81E1`, `10D9310`, `1106E90`, `10D8A10`, `1107690` | [Critical casts](native_toi.py): 592 class-5/6 schedules including 80 variations of a failing pair. 720 solves, 3,019 passes, 890 checks and 1,154 projected speeds. 674 initial successes, 15 after one retry and 31 unresolved reports after four retries. Verified the selected point and property pointers, retained scratch, continued response and recollision. |
 | `10D966D`, `10D8D9F`, `B8A6F0`, `10D812E`, `10D94D0` | [Budget casts](native_toi.py): 416 schedules, 535 responses, 36 filtered queries and 14 further filtered constraints. 306 solves, 1,192 passes. 89 storage and 90 count refusals. Supplied limits, stream weights and alternate decisions; native checks and both fallbacks. 81 held sweeps (75 capacity, six critical) and 454 refits. Exact motion, manager state and marker checks. |
 | `10D8B10`, `10D95F0`, `10D9100`, `10D91B0`, `10D8690`, `10D9270` | [TOI frontier](native_toi_frontier.py): 256 eight-body topologies, 671 waves, 1,160 agent visits, 962 sampled neighbors, 2,448 constraints. 1,354 tests of supplied socket and normal rows, 1,611 projections, 631 selections, up to six waves. Agent and constraint order, flags, partitions, projected speeds and pending velocity reload exact. Narrowphase output and solver inputs supplied. |
+| `B8A470`, `B8A4EF`, `C1AB60`, `10D9310` | [Mixed TOI streams](native_toi_frontier.py): 256 topologies, 669 waves, 1,117 incremental stream visits, 1,440 rewound visits and 615 critical retries. Checked 43,334 scratch values, 3,199 critical projections and 270 ordered reports (112 contact points and 158 sockets). Supplied schemas and wave schedules, native solver and report dispatch. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |
