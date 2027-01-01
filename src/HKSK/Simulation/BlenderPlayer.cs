@@ -268,7 +268,7 @@ public sealed partial class BlenderPlayer
                     throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
                 return;
             }
-            if (Children.Length < (Matching != null || CandidateGroup || CreateOffset != null ? 1 : 2) || master < -1 || master >= Children.Length ||
+            if (Children.Length == 0 || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");

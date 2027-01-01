@@ -130,6 +130,10 @@ an immediate transition. This is not a weapon action acceptance test.
 Bound cyclic durations bring the total to 166 completed runs, adding the
 151-frame locomotion schedules for AtronachFlame, DraugrProject and
 DraugrSkeletonProject. All other results matched the baseline.
+Shared machine handoff and single-child blenders add NetchProject,
+MammothProject and SlaughterfishProject. Both immediate events selected a
+transition in each of the three runs (169 complete, 112 with an immediate
+transition, 18,587 validated frames and 26,535 clock samples overall).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -4815,6 +4819,14 @@ male character slot 16 → variant 6. This selects 27 of 99 bones; the
 one-element placeholder in the behavior would select none.
 `SneakMTIdle` drives movement. `MLh_Equip` still emits `Magic_Equip_Out`
 on rows 14 and 34. Dynamic mask entries and additive arms are unsupported.
+
+Keep a one-child `hkbBlenderGenerator` in the tree. A noncyclic parametric
+parent gives the child weight 1 even when its only key is 400 and the
+parameter is zero. A fixed parent still copies a bound `blendParameter`
+but uses the descriptor weight. `native_tree.single_children` checks
+independent and synchronized parents, standalone and nested, over 64
+schedules: 1,088 snapshots, 8,736 ordered operations, 1,216 movement
+entries and 2,816 valid locals.
 
 `BSCyclicBlendTransitionGenerator` accepts graph-local REAL bindings for
 `fBlendParameter` and `fTransitionDuration`, an unbound synchronized cyclic compass (flags 49,

@@ -91,7 +91,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             world.append([1]*n)
             selector_node(native, node, [nodes[child] for child in children])
             continue
-        world.append([1]*n if n == 4 else [.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
+        world.append([1]*n if n in (1, 4) else [.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [bound[-1-child] if child < 0 else nodes[child] for child in children],
                      flags[i], world[i])
         if masters:
@@ -549,6 +549,25 @@ def nested_deltas(native):
             masters = [-1, 0, -1]
         yield tree_steps(native, specs, groups, blends, controls[0], [(v, dt) for v in controls],
                          selectors=kinds, overlays=assets, subtract=subtract, masters=masters)
+
+
+def single_children(native):
+    """Keep the one-child parent in the update, generation and movement paths."""
+    sync, parametric = 1, 16
+    for nested, marked, dt, timing, (kind, key) in itertools.product(
+            (False, True), (False, True), (1/30, .0625), (0, sync),
+            ((parametric, 0), (parametric, 400), (0, .25), (0, 1))):
+        groups = [[0, -2], [1]] if nested else [[0]]
+        flags = [parametric | timing, kind | timing] if nested else [kind | timing]
+        keys = [[0, 1], [key]] if nested else [[key]]
+        specs = [(d, 1, [(0, .125), (1, d*.675)] if marked else []) for d in (1.2, 1.375)[:len(groups)]]
+        layout = [(False, [1, 3]), (False, [2, 0, 3, 1])][:len(groups)]
+        controls = []
+        for i, at in enumerate((-1, 0, 15, 400, 500, .25, 0, 1)):
+            parameters = [[0, .3, 1, .5, 0, 1, 1, 0][i], at] if nested else [at]
+            controls.append((parameters, [.75 if i < 5 else 1.25, 1.3][:len(groups)], [.125, .375][:len(groups)]))
+        yield tree_steps(native, specs, groups, flags, controls[0], [(v, dt) for v in controls*2],
+                         overlays=layout, keys=keys)
 
 
 def vectors(native):

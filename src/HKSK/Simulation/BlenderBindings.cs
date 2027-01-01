@@ -117,7 +117,9 @@ public sealed class BlenderBindings
         Masks = new float[]?[root.m_children.Count];
         clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
         bool parametric = ((BlenderFlags)root.m_flags & BlenderFlags.Parametric) != 0;
-        Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
+        // ADBA30 still copies blendParameter on a fixed-weight blender.
+        // Only the parametric resolver uses it to select descriptors.
+        Add(root, -1, "referencePoseWeightThreshold", "blendParameter");
         for (int i = 0; i < root.m_children.Count; i++)
         {
             var child = root.m_children[i];
