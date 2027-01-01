@@ -163,16 +163,30 @@ public sealed class ToiQueue
     }
 
     // 10D6EA0 scans backwards. The swapped tail has already been tested.
-    internal void Cancel(object handle, object? other = null)
+    internal void Cancel(object handle, object? other = null) =>
+        CancelWhere(h => ReferenceEquals(h,handle) || ReferenceEquals(h,other));
+
+    private void CancelWhere(Func<object,bool> selected)
     {
         for (int i = pending.Count-1; i >= 0; i--)
         {
             var e = pending[i];
-            if (!ReferenceEquals(handle,e.Pair.First.Handle) && !ReferenceEquals(handle,e.Pair.Second.Handle) &&
-                (other == null || !ReferenceEquals(other,e.Pair.First.Handle) && !ReferenceEquals(other,e.Pair.Second.Handle))) continue;
+            if (!selected(e.Pair.First.Handle) && !selected(e.Pair.Second.Handle)) continue;
             e.Pair.Listeners.RemoveToi(e);
             Remove(i);
         }
+    }
+
+    // Full response tests all selected island slots in a single scan.
+    internal void CancelSelected<T>(IReadOnlyList<T> selected) where T : class
+    {
+        if (selected.Count <= 2)
+        {
+            if (selected.Count != 0) Cancel(selected[0],selected.Count == 2 ? selected[1] : null);
+            return;
+        }
+        var handles = new HashSet<object>(selected,ReferenceEqualityComparer.Instance);
+        CancelWhere(handles.Contains);
     }
 
     /// <summary>10D59B0 after B6E8A0. Pass min(snapped marker, discrete)

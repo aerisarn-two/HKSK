@@ -74,7 +74,7 @@ public readonly record struct ToiCritical(float AllowedPenetration, float Levels
 public delegate void ToiVelocityCheck(float duration, ToiCritical critical, ReadOnlySpan<float> speeds,
     int slot, bool reporting);
 
-/// <summary>10D70C0 for a pair without additional
+/// <summary>10D70C0 for an impact without additional
 /// narrowphase agents. Supply primitive refit and post-solve broadphase
 /// services. Both moving endpoints must belong to the same island.</summary>
 public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<T,FreeMotion> write)
@@ -113,6 +113,19 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result) =>
         Resolve(hit,workspace,null,0,refit,bounds,recollide,out result);
 
+    /// <summary>Dynamic island with method-1 ball sockets and sufficient
+    /// workspace. Members start with the two ordered impact endpoints.</summary>
+    public bool ResolveSockets(ToiResolution hit, ToiWorkspace workspace, ToiSocketIsland island,
+        Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
+        out ToiImpact result)
+    {
+        ArgumentNullException.ThrowIfNull(island);
+        if (ImpactQuery != null || FreezeOnFailure != null || Microsteps < 1)
+            throw new NotSupportedException("Socket islands require no impact agents and the default failure decision.");
+        island.Validate<T>(hit.Contact.Pair,workspace,Resources);
+        return Resolve(hit,workspace,null,0,refit,bounds,recollide,out result,sockets:island);
+    }
+
     /// <summary>Single class-3–6 capsule link to a fixed box. Pass the
     /// link's persistent patch and the collision input +80 → +70 threshold.
     /// ImpactQuery must update the manifold at the sampled pose.</summary>
@@ -135,7 +148,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
 
     private bool Resolve(ToiResolution hit, ToiWorkspace workspace, RagdollPatch? patch, float threshold,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
-        out ToiImpact result, ToiCritical? critical = null)
+        out ToiImpact result, ToiCritical? critical = null, ToiSocketIsland? sockets = null)
     {
         var e = hit.Contact;
         if (e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
@@ -143,6 +156,8 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             throw new ArgumentException("Expected a full response with distinct endpoints and a positive interval.");
         var first = read(a);
         var second = read(b);
+        if (sockets != null && (first.Body.Type != 3 || second.Body.Type != 3))
+            throw new NotSupportedException("Expected two dynamic socket endpoints.");
         if (ImpactQuery != null && (first.Body.Type != 3 || second.Body.Type != 5))
             throw new NotSupportedException("Impact queries require a type-3 body against a fixed partner.");
         int slots = first.Body.Type == 5 || second.Body.Type == 5 ? 2 : 3;
@@ -220,6 +235,12 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
                         acc = SolveSupport(prepared,patch,threshold,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical,out freeze);
                 }
             }
+            Integrate(handle,prepared,settings,acc);
+        }
+        void Integrate(T handle, SolverMotion prepared, FreeMotionSettings settings, VelocityAccumulator acc)
+        {
+            var motion = prepared.Damped;
+            var sweep = motion.Frame.Sweep!.Value;
             var cut = sweep.Shorten(e.Time,out float fraction);
             if (freeze)
             {
@@ -240,13 +261,26 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             refit(handle,next);
             affected.Add(handle);
         }
-        Finish(a,left,first.Settings,ToiSelection.First);
-        Finish(b,right,second.Settings,ToiSelection.Second);
+        if (sockets != null && selected != ToiSelection.None)
+        {
+            var endpoints = new ToiEndpoint[sockets.Members.Count];
+            endpoints[0] = first with { Body = left };
+            endpoints[1] = second with { Body = right };
+            for (int j = 2; j < endpoints.Length; j++) endpoints[j] = read((T)sockets.Members[j].Handle);
+            sockets.Solve(endpoints,selected,step,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),Resources,
+                (j,m,acc) => Integrate((T)sockets.Members[j].Handle,m,endpoints[j].Settings,acc),
+                (j,m) => write((T)sockets.Members[j].Handle,m));
+        }
+        else
+        {
+            Finish(a,left,first.Settings,ToiSelection.First);
+            Finish(b,right,second.Settings,ToiSelection.Second);
+        }
         foreach (var handle in affected) Invalidate?.Invoke(handle);
         // Unlike the simple path the handled event goes first. A single
-        // reverse scan covers both endpoints, even if both were selected.
+        // reverse scan covers the entire affected set.
         e.Pair.Listeners.RemoveToi(e);
-        if (affected.Count != 0) queue.Cancel(affected[0],affected.Count == 2 ? affected[1] : null);
+        queue.CancelSelected(affected);
         // 10D8271/10D8337 clear the refit list, not the selection flags.
         if (freeze) affected.Clear();
         foreach (var handle in affected) ReferenceChanged?.Invoke(handle,true);

@@ -21,6 +21,21 @@ public readonly partial record struct AngularConstraint(VelocityAccumulator Firs
         FrameB = MovementArbiter.Append(FrameB, localB)
     };
 
+    /// <summary>Atom 3, C1F640. Unlike atom 2 this adds the translation
+    /// to the Z product before combining it with the other two axes.</summary>
+    public AngularConstraint LocalPivots(Vector3 localA, Vector3 localB)
+    {
+        static Matrix4x4 Apply(Matrix4x4 m, Vector3 p)
+        {
+            var x = new Vector3(m.M11,m.M12,m.M13);
+            var y = new Vector3(m.M21,m.M22,m.M23);
+            var z = new Vector3(m.M31,m.M32,m.M33);
+            m.Translation = (y*p.Y+x*p.X) + (z*p.Z+m.Translation);
+            return m;
+        }
+        return this with { FrameA = Apply(FrameA,localA), FrameB = Apply(FrameB,localB) };
+    }
+
     public static AngularConstraint Create(VelocityAccumulator first, VelocityAccumulator second,
         Matrix4x4 frameA, Matrix4x4 frameB, float duration, int steps, int microsteps,
         float tau, float damping, float limitGain)

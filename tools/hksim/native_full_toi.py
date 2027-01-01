@@ -1,5 +1,5 @@
 """10D70C0 with real default resources, impact selection and reintegration.
-Use primitive bodies with no attached constraints or agents. Supply the
+Use primitive bodies with optional ball sockets and no agents. Supply the
 TLS solver allocation and pair dispatch. Retain the same broadphase
 handles between independent impact inputs."""
 from contextlib import ExitStack
@@ -12,7 +12,7 @@ from native_tracks import transform
 from native_sweep import sweep
 
 
-def full(native, cases=1024, detach=False):
+def full(native, cases=1024, detach=False, sockets=False):
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -21,6 +21,8 @@ def full(native, cases=1024, detach=False):
     bodies = [w+0x1000+i*0x400 for i in range(4)]
     handles = [b+0x44 for b in bodies]+[w+0x16000+16*k for k in range(8)]
     island,inputs,records,buffer = w+0x2000,w+0x2400,w+0x3000,w+0x4000
+    table,instances,entries = w+0x18000,w+0x1b000,w+0x1c000
+    count = 3 if sockets else 2
     rng = random.Random(0x10d70c0)
     def vector(r):
         return [rng.uniform(-r,r) for _ in range(3)]
@@ -63,6 +65,26 @@ def full(native, cases=1024, detach=False):
             p,n = get(reg(x.UC_X86_REG_RBP)+0x1a0,"QI")
             row["selected"] = indices(p,n)
             row["impact"] = [get(body+0x230,"3f4x3f") for body in bodies[:2]]
+        elif at==base+0x10d8b10:
+            row["waves"].append(indices(*get(reg(x.UC_X86_REG_R9),"QI")))
+        elif at==base+0xb89f34:
+            end = get(reg(x.UC_X86_REG_RSP)+0x140)[0]
+            assert get(end-176,"B")[0]==1
+            row["compiled"].append([(reg(x.UC_X86_REG_RDI)-instances)//512,get(end-144,"36f")])
+        elif at==base+0xb8a470:
+            row["passes"].append(b)
+        elif at==base+0x10d81e1:
+            row["passes"].append(2)
+        elif at==base+0x1107690:
+            p,n = get(b,"QI")
+            for j in range(n):
+                record,point,props = get(p+24*j,"3Q")
+                assert not point and not props
+                row["reports"].append((record-instances)//512)
+        elif at==base+0x10d8459:
+            row["affected"] = indices(reg(x.UC_X86_REG_R9),get(reg(x.UC_X86_REG_RSP)+32,"I")[0])
+        elif at==base+0x10d8469:
+            row["flags"] = get(get(b)[0],"3B")
         elif at==base+0xb6c6b0:
             row["calls"].append("breach")
         elif at==base+0xb7f200:
@@ -101,7 +123,7 @@ def full(native, cases=1024, detach=False):
                 assert batch==row["bounds"]
                 row["calls"].append("query")
     with ExitStack() as stack:
-        for addr,size in ((w,0x18000),(base+0x3271000,4096)):
+        for addr,size in ((w,0x1d000 if sockets else 0x18000),(base+0x3271000,4096)):
             u.mem_map(addr,size)
             stack.callback(u.mem_unmap,addr,size)
         stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
@@ -121,6 +143,10 @@ def full(native, cases=1024, detach=False):
         put(stub+160,"Q",stub+3)
         if detach:
             for r in (0xaa2870,0xaa2890,0x10d76b3,0x10d7694):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if sockets:
+            put(inputs,"Q",table)
+            for r in (0x10d8b10,0xb89f34,0xb8a470,0x10d81e1,0x10d8459,0x10d8469,0x1107690):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for at in (stub,stub+1,stub+3,*(base+r for r in (0x10d7a70,0x10d7c69,0xb6c6b0,0xb7f200,
                    0xb7db50,0x10d4790,0x10d63d0,0xc0b130,0x10d4aca,0xc042b0,0xc04200,0x10d76f6))):
@@ -153,6 +179,7 @@ def full(native, cases=1024, detach=False):
         put(event+16,"3Q",*bodies[:2],mgr)
         for i in range(cases):
             kinds = ((3,3),(3,4),(3,5),(4,3),(5,3),(3,3),(3,3),(3,3))[i%8]
+            if sockets: kinds = (3,3,3)
             moving = [b for b,k in zip(bodies,kinds) if k!=5]
             put(island+0x60,"QI",island+0x100,len(moving))
             put(island+0x100,"Q"*len(moving),*moving)
@@ -187,7 +214,7 @@ def full(native, cases=1024, detach=False):
             if detach:
                 mask = i//8%4
                 row["detach"] = mask
-            for j,(b,kind) in enumerate(zip(bodies,(*kinds,3,5))):
+            for j,(b,kind) in enumerate(zip(bodies,(*kinds[:2],3,5))):
                 m,shape = b+0x150,b+0x300
                 put(b+8,"HH4xQ",0x300,2,w)
                 put(b+32,"Q",shape)
@@ -195,9 +222,9 @@ def full(native, cases=1024, detach=False):
                 put(shape,"Q16xI4xf",base+0x19e7178,1,.25)
                 put(b+0x50,"8I",*([0]*8))
                 put(b+0xfc,"H",moving.index(b) if b in moving else 0)
-                put(b+0x130,"Q4xI",island+0x200 if kind==5 else island if j<2 else island+0x300,j+1)
+                put(b+0x130,"Q4xI",island+0x200 if kind==5 else island if j<count else island+0x300,j+1)
                 put(m,"Q8xBB",base+{3:0x19eb900,4:0x19eb528,5:0x19eb738}[kind],kind,i%16)
-                if j>=2: continue
+                if j>=count: continue
                 q = transform(0,.1*(i%13+j),(i+j)%3)[4:8]
                 p = vector(1)
                 target = p if kind==5 else vector(1)
@@ -217,6 +244,41 @@ def full(native, cases=1024, detach=False):
                 row["bodies"].append(motion_state(get,m))
                 row["inverse"].append(get(m+0xd0,"4f"))
                 row["limits"].append([get(base+0x19ba8c0+4*k,"f")[0] for k in limits])
+            if sockets:
+                row.update(sockets=[],compiled=[],waves=[],passes=[],affected=[],reports=[],factorsOut=[.25,.125,.0625])
+                for j,f in enumerate(row["factorsOut"]): put(table+0x2784+64*(3+j),"f",f)
+                allowed = rng.choice((.01,.25,1,4,16))
+                for j,b in enumerate(moving):
+                    put(b+0x88,"f",allowed)
+                    put(b+0x100,"QHH",entries+256*j,0,3)
+                    put(b+0x110,"QII",entries+256*j+192,0,3)
+                row["allowed"] = get(moving[0]+0x88,"f")[0]
+                for k,(a,b) in enumerate([(0,1),(1,2),(2,0)][:2+i%2]):
+                    if rng.randrange(2): a,b = b,a
+                    owner = rng.randrange(2)
+                    priority = rng.randrange(3,6)
+                    master,slave = (moving[b],moving[a]) if owner else (moving[a],moving[b])
+                    rec = instances+512*k
+                    data,runtime = rec+128,rec+256
+                    native.call(0xb65b50,data)
+                    native.call(0xb65cd0,data,1)
+                    put(data+48,"3f4x3f",*vector(.25),*vector(.25))
+                    code = rng.choice((0,24,48,56))
+                    put(data+100,"B",code)
+                    limit = rng.choice((None,None,.25,2,16))
+                    if limit is not None: native.call(0xb65c50,data,xmm1=limit)
+                    ptr,n = get(master+0x100,"QH")
+                    entry = ptr+64*n
+                    put(master+0x108,"H",n+1)
+                    put(entry,"4QHBB3HB5xQ",rec,moving[a],moving[b],data+32,80,0,priority,176,3,3,owner,runtime)
+                    put(rec+24,"Q",data)
+                    put(rec+56,"B",priority)
+                    put(rec+96,"Q",entry)
+                    ptr,n = get(slave+0x110,"QI")
+                    put(ptr+8*n,"Q",rec)
+                    put(slave+0x118,"I",n+1)
+                    row["sockets"].append(dict(a=a,b=b,master=moving.index(master),priority=priority,
+                        anchors=get(data+48,"3f4x3f"),factor=get(base+0x19ba8c0+4*code,"f")[0],limit=limit))
             put(sim+64,"QII",records,6,0x80000006)
             for k,(a,b) in enumerate(((0,1),(2,3),(2,1),(0,2),(3,2))):
                 manager = w+0x15000+k*0x100
@@ -232,6 +294,6 @@ def full(native, cases=1024, detach=False):
             assert get(sim+104,"I")[0]==1 and get(sim+36,"f")[0]==(time if status else end)
             row["failed"] = bool(status)
             row["pending"] = [get(records+144*k+40,"I")[0] for k in range(get(sim+72,"I")[0])]
-            row["final"] = [motion_state(get,b+0x150) for b in bodies[:2]]
-            row["refit"] = [get(b+0x50,"3I4B3I3B") for b in bodies[:2]]
+            row["final"] = [motion_state(get,b+0x150) for b in bodies[:count]]
+            row["refit"] = [get(b+0x50,"3I4B3I3B") for b in bodies[:count]]
             yield row

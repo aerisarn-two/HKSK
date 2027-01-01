@@ -1998,6 +1998,20 @@ all residual violations in partition order. A socket violation has no
 contact point. The caller supplies compiled rows and the member-to-slot
 mapping, and schedules expansion and full sweeps.
 
+`FullToi.ResolveSockets` integrates that loop for type-3 bodies connected
+by method-1 ball sockets. Pass a `ToiSocketIsland` with the two ordered
+impact endpoints first, other members in stable slots and constraints in
+master storage order. Pivots are local to the bodies. Atom 3 combines the
+Z product with translation before adding X and Y; using a full atom-2
+transform instead changes the compiled Jacobians. Use decoded socket
+factors, dispatcher factors by priority and the smaller allowed penetration
+of each pair. The call requires enough workspace for the full topology,
+no additional collision agents and the default resource decisions.
+`ToiImpact.Selected` records the initial choice. `Selected` on the island
+observes each wave, including newly affected bodies after a full sweep.
+The refit batch contains all selected members in wave order. Unselected
+candidates recover their sweep endpoints and solved velocities.
+
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
 stored events. `Add` is the strict variant. `AdvanceUntil` accepts a
@@ -4874,6 +4888,7 @@ in memory for comparisons that use several groups together.
 | `10D966D`, `10D8D9F`, `B8A6F0`, `10D812E`, `10D94D0` | [Budget casts](native_toi.py): 416 schedules, 535 responses, 36 filtered queries and 14 further filtered constraints. 306 solves, 1,192 passes. 89 storage and 90 count refusals. Supplied limits, stream weights and alternate decisions; native checks and both fallbacks. 81 held sweeps (75 capacity, six critical) and 454 refits. Exact motion, manager state and marker checks. |
 | `10D8B10`, `10D95F0`, `10D9100`, `10D91B0`, `10D8690`, `10D9270` | [TOI frontier](native_toi_frontier.py): 256 eight-body topologies, 671 waves, 1,160 agent visits, 962 sampled neighbors, 2,448 constraints. 1,354 tests of supplied socket and normal rows, 1,611 projections, 631 selections, up to six waves. Agent and constraint order, flags, partitions, projected speeds and pending velocity reload exact. Narrowphase output and solver inputs supplied. |
 | `B8A470`, `B8A4EF`, `C1AB60`, `10D9310` | [Mixed TOI streams](native_toi_frontier.py): 256 topologies, 669 waves, 1,117 incremental stream visits, 1,440 rewound visits and 615 critical retries. Checked 43,334 scratch values, 3,199 critical projections and 270 ordered reports (112 contact points and 158 sockets). Supplied schemas and wave schedules, native solver and report dispatch. |
+| `10D4310`, `B65B50`, `B89F2F`, `C1F640`, `10D8459` | [Socket islands](native_full_toi.py): 512 three-body chains and triangles, 137 breaches, 442 initial selections, 687 waves, 864 compiled sockets and 900 reintegrations. Six schedules select more bodies after a full sweep. 580 critical retries and 189 unresolved reports. Exact rows, selection order, reports, motion, cancellation, refits and broadphase pairs. Supplied topology and allocation, no attached agents. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

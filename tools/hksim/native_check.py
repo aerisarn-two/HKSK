@@ -731,6 +731,7 @@ class Native:
                            (0x10d8c13, 0x10d95f0), (0x10d962e, 0xc03870),
                            (0x10d8c84, 0x10d7820), (0x10d7982, 0xc05d80), (0x10d79cb, 0x10d5be0),
                            (0x10d7eb9, 0xb8a6f0), (0x10d7f31, 0xb89cb0), (0xb89ee3, 0xb8d310),
+                           (0xb65bad, 0xaa4190), (0xb89f2f, 0xc1f070), (0x10d7f14, 0xb89660),
                            (0xb89f22, 0xc243c0), (0x10d807c, 0xb8a470), (0x10d8144, 0xb8a470),
                            (0xb8a4fe, 0xc1ab60),
                            (0x10d817e, 0x10d9270), (0x10d81a4, 0x10d9310), (0x10d81e1, 0xc1ab60),
@@ -1448,6 +1449,7 @@ def collect(native, args, output):
     from native_full_toi import full
     result["fullToi"] = list(full(native))
     result["detachedToi"] = list(full(native,512,detach=True))
+    result["socketToi"] = list(full(native,512,sockets=True))
     result["toiLimits"] = list(toi_limits(native))
     from native_toi import frames as toi_frames
     result["toiFrames"] = list(toi_frames(native))
