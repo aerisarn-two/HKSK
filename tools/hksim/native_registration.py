@@ -597,6 +597,7 @@ class RigidRegistration(MotorRegistration):
 
 class ReleaseRegistration(RigidRegistration):
     """Keep A0, A8 and the physical cache alive across full-pose graph cuts."""
+    joined = False
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         from native_machine import STUB
@@ -610,6 +611,8 @@ class ReleaseRegistration(RigidRegistration):
 
         def watch(u, at, size, _):
             op, body = get(u.reg_read(x.UC_X86_REG_RDX), "B7xQ")
+            if self.joined and op == 13:
+                return
             assert op == 23 and u.reg_read(x.UC_X86_REG_RCX) == self.physics
             self.refresh.append(next((i,j) for i,s in enumerate(self.states) for j in range(4)
                                      if body == s+0x1000+0x300*j))
@@ -700,8 +703,7 @@ class FreeRegistration(TimedRegistration):
         put(self.physics+0x20, "4f", .125, -.25, -9.81, 0)
         for island, w in zip(islands, wrappers):
             put(island+0x60, "QI", w+0x8800, 4)
-        def watch(u, at, size, _):
-            i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
+        def capture(i):
             s = self.states[i]
             solved = dict(slot=i,
                 bodies=[get(s+0x1170+0x300*j, "36f") for j in range(4)],
@@ -716,6 +718,14 @@ class FreeRegistration(TimedRegistration):
                         history=[get(p+48+32*(get(p+6, "H")[0]+j), "2f16xf") for j in range(count)])
                         for p, count in self.patches[i]]
             self.passes[-1].setdefault("solved", []).append(solved)
+        def watch(u, at, size, _):
+            p = u.reg_read(x.UC_X86_REG_RBX)
+            if self.joined:
+                self.passes[-1].setdefault("solveSizes",[]).append(get(p+0x68,"I")[0])
+                if get(p+0x68,"I")[0] == 8:
+                    assert p == islands[0]
+                    capture(1)
+            capture(islands.index(p))
         at = native.base+(0xb6e63e if self.constrained else 0xb6e5aa)
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
@@ -785,7 +795,9 @@ class JointRegistration(FreeRegistration):
         def storage(u, at, size, _):
             island = u.reg_read(x.UC_X86_REG_R9)
             assert island-0x5000 in self.states
-            if getattr(self,"capsules",False):
+            if self.joined:
+                put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x6000, 0x5000)
+            elif getattr(self,"capsules",False):
                 put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x7000, 0x3000)
             else:
                 put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
@@ -1013,8 +1025,9 @@ class SweepRegistration(RefitRegistration):
         def watch(u, at, size, _):
             if at == base+0xc0b130:
                 ptr = u.reg_read(x.UC_X86_REG_RDX)
-                batch = [handles.index(h) for h in get(ptr, "4Q")]
-                assert u.reg_read(x.UC_X86_REG_R9D) == 4
+                count = u.reg_read(x.UC_X86_REG_R9D)
+                assert count == 4 or self.joined and count == 8
+                batch = [handles.index(h) for h in get(ptr, f"{count}Q")]
                 self.passes[-1].setdefault("sweep", []).append(dict(batch=batch,added=[],removed=[]))
                 return
             row = self.passes[-1]["sweep"][-1]
@@ -1100,8 +1113,11 @@ class LinkedRegistration(SweepRegistration):
             row = self.passes[-1]
             reg = u.reg_read
             if at == base+0xb5eea0:
-                row.setdefault("merges",[]).append([handles.index(reg(r)+0x44) for r in
+                key = "drained" if self.joined and not get(world+0xf8,"I")[0] else "merges"
+                row.setdefault(key,[]).append([handles.index(reg(r)+0x44) for r in
                     (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
+                if self.joined:
+                    return
             elif at == base+0xb6e021:
                 i = tracks.index(reg(x.UC_X86_REG_RBP)+0x98)
                 if self.obstacles != 1:
@@ -1238,6 +1254,9 @@ class ClusterRegistration(SphereRegistration):
         get, s = self.get, self.states[i]
         track = s+0x5098
         bodies = [s+0x1000+0x300*j for j in range(4)]
+        if self.joined and get(s+0x5068,"I")[0] == 8:
+            assert i == 0
+            bodies.extend(self.states[1]+0x1000+0x300*j for j in range(4))
         partners = bodies if self.internal_contacts else [self.obstacle(s,h) for h in range(self.obstacles)]
         order, reverse, attached = [], [], {}
         self.patches[i] = []
@@ -1247,7 +1266,7 @@ class ClusterRegistration(SphereRegistration):
                 entry = entries+64*k
                 constraint, owner, other, atom = get(entry,"4Q")
                 assert owner == body and get(constraint+0x60)[0] == entry
-                if j and constraint == s+0x3000+0x500*(j-1):
+                if j%4 and constraint == self.states[i+j//4]+0x3000+0x500*(j%4-1):
                     assert get(entry+0x30)[0] == constraint+0x400
                     order.append([j,-1])
                     continue
@@ -1260,7 +1279,7 @@ class ClusterRegistration(SphereRegistration):
                 attached[j,h] = entry
                 order.append([j,h])
                 self.patches[i].append((atom,n))
-        assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3
+        assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3*(len(bodies)//4)
         for h,other in enumerate(partners):
             ptr,count = get(other+0x110,"QI")
             joints = self.specs[i].get("jointSlaves",[[]]*len(partners))[h]
@@ -1268,7 +1287,7 @@ class ClusterRegistration(SphereRegistration):
                 c = get(ptr+8*k)[0]
                 assert c == s+0x3000+0x500*(child-1) and get(get(c+0x60)[0]+0x3a,"H")[0] == k
             contacts = [bodies.index(get(get(ptr+8*k)[0]+0x28)[0]) for k in range(len(joints),count)]
-            assert sorted(contacts) == [j for j in range(4) if (j,h) in attached]
+            assert sorted(contacts) == [j for j in range(len(bodies)) if (j,h) in attached]
             reverse.append([*[-j for j in joints],*contacts])
         contacts = []
         for k,e in enumerate(row["agents"][i]):
@@ -1457,7 +1476,8 @@ class ImpactRegistration(CapsuleRegistration):
                 acc = get(reg(x.UC_X86_REG_RSP)+48)[0]
                 args = get(reg(x.UC_X86_REG_R8),"6f")
                 assert args[1] > .3 and args[3] < -threshold and args[4:] == (0,0)
-                impacts.append(dict(body=((reg(x.UC_X86_REG_R9)&65535)-0x1000)//0x300,
+                body = reg(x.UC_X86_REG_R9)
+                impacts.append(dict(body=get(body+0xfc,"H")[0] if self.joined else ((body&65535)-0x1000)//0x300,
                     point=get(ptr,"3f4x4f"),args=args[:4],initial=get(acc+16,"3f4x3f4x4f12f3f")))
             elif at == base+0xc27e45:
                 impacts[-1]["sliding"] = True
@@ -1503,6 +1523,50 @@ class InternalRegistration(ImpactRegistration):
                 spec["entities"].append(uid)
             for j,c in enumerate(spec["constraints"]):
                 c["parentId"] = spec["entities"][get(s+0x102+2*j,"h")[0]]
+
+
+class JoinedRegistration(InternalRegistration):
+    """Two active rigs. Only inter-rig pairs pass the filter. Service
+    operation 13 at B6DF68 before running the live capsule agents."""
+    joined = True
+
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put, world, u, base = native.movement.put,self.physics,native.u,native.base
+        self.specs[0]["sweep"]["joined"] = True
+        for layer in (4,5):
+            native.call(0x107cb70,world+0x7000,layer,1<<(9-layer))
+        queue = world+0x6000
+        put(world+0xe8,"Q",queue)
+        put(queue,"QIIQQII",queue+0x100,0,0x80000001,world,queue+0x200,0,0x80000010)
+        stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+        put(base+0x325a808,"Q",world+0x6800)
+        for i,s in enumerate(self.states):
+            p = s+0x5000
+            put(p+8,"H",0xffff)
+            put(p+0x2c,"HH",i,0xffff)
+            put(p+0x32,"B",5)
+            put(p+0x54,"I",0x80000000)
+            put(p+0x6c,"I",0x80000004)
+            put(p+0x78,"HB5xQII",960,1,p+0x200,0,0x80000001)
+            for j in range(4):
+                b = s+0x1000+j*0x300
+                put(b+0xfc,"H",j)
+                put(b+0x11c,"I",4)
+                if j:
+                    put(s+0x3000+0x500*(j-1)+0x10,"Q",p)
+
+        def watch(u,at,size,_):
+            # The drive fixture holds an outer lock to observe operation
+            # 23. Supply the unlocked world at discrete collision entry.
+            if at == base+0xb6de30:
+                assert get(world+0xf8,"I")[0] == 1
+                put(world+0xf8,"I",0)
+            else:
+                assert not any(get(world+0xf0,"3I"))
+                put(world+0xf8,"I",1)
+        for r in (0xb6de30,0xb6e19a):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
 class MixedRegistration(InternalRegistration):

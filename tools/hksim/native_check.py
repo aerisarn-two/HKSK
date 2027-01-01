@@ -638,6 +638,7 @@ class Native:
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
                            (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
+                           (0xb6df68, 0xb5c3e0), (0xb6e12c, 0xb5c3e0),
                            (0xb6d8f7, 0xc04200), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
                            (0xb5448e, 0xb35320), (0xb7b50b, 0xc07010), (0xb7ed9c, 0xb5eea0),
                            (0xb5eecf, 0xb5c280), (0xb7f6bb, 0xaa26b0), (0xb7f6e8, 0xaa3780),
@@ -1400,6 +1401,7 @@ def collect(native, args, output):
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
     from native_islands import merges
     result["islandMerges"] = list(merges(native))
+    result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))

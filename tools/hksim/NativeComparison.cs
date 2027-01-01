@@ -7941,6 +7941,8 @@ internal static class NativeComparison
         private readonly object[] handles;
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
+        private readonly RigidIslands<object>? topology;
+        public JointRagdoll? Joined => topology?.Active.Count == 1 ? (JointRagdoll)topology.Active[0].Key : null;
         private readonly bool fast;
         private readonly float? tolerance;
         public readonly int[][] Keys;
@@ -8022,6 +8024,7 @@ internal static class NativeComparison
             this.islands = islands;
             respond = spec.TryGetProperty("responses",out _);
             internalContacts = spec.TryGetProperty("internal",out _);
+            bool join = spec.TryGetProperty("joined",out _);
             sweep = NewSweep<object>(spec);
             var boxes = spec.GetProperty("initial");
             handles = new object[boxes.GetArrayLength()];
@@ -8033,8 +8036,8 @@ internal static class NativeComparison
                 {
                     fast = immediate.GetBoolean();
                     tolerance = rigs[0].GetProperty("refit").GetProperty("tolerance").GetSingle();
-                    filter.SetLayer(4,1UL << (internalContacts ? 4 : 6));
-                    filter.SetLayer(5,1UL << (internalContacts ? 5 : 7));
+                    filter.SetLayer(4,1UL << (join ? 5 : internalContacts ? 4 : 6));
+                    filter.SetLayer(5,1UL << (join ? 4 : internalContacts ? 5 : 7));
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
                 {
@@ -8088,6 +8091,12 @@ internal static class NativeComparison
                       IncludeJointSlaves = rigs[j/4].TryGetProperty("jointSlaves",out _),
                       EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() : 0 });
             }
+            if (join)
+            {
+                topology = new(agents!);
+                for (int i = 0; i < islands.Length; i++)
+                    topology.Add(islands[i],handles[(4*i)..(4*i+4)],new(0,0x900,0,128,3),flags32:5);
+            }
         }
 
         public void Update(JsonElement pass, Action<string, double, double, double> check)
@@ -8108,10 +8117,13 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{label}: {string.Join(',',actual)} vs {expected}.");
                 check(label,actual[0],expected[0].GetInt32(),0);
             }
+            int batchIndex = 0;
             foreach (var row in pass.GetProperty("sweep").EnumerateArray())
             {
                 List<SweepPair<object>> added = [], removed = [];
                 var batch = row.GetProperty("batch");
+                if (topology != null)
+                    Match("B6DF23 active body batch",batch,topology.Active[batchIndex++].Bodies.Select(Id).ToArray());
                 for (int k = 0; k < batch.GetArrayLength(); k++, j++)
                 {
                     if (batch[k].GetInt32() != j) throw new InvalidDataException("Body sweep order.");
@@ -8136,13 +8148,26 @@ internal static class NativeComparison
                 agents?.Dispatch(removed,added,
                     (add,p) => Match("B7B480 entity listeners",pass.GetProperty("listeners")[listeners++],
                         add ? 1 : 0,Id(p.Moving),Id(p.Other)),
-                    p => Match("B5EEA0 merge requests",pass.GetProperty("merges")[merges++],Id(p.Moving),Id(p.Other)),
+                    p =>
+                    {
+                        Match("B5EEA0 merge requests",pass.GetProperty("merges")[merges++],Id(p.Moving),Id(p.Other));
+                        topology?.Queue(p);
+                    },
                     (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
                         [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
             }
             if (j != 4*islands.Length) throw new InvalidDataException("Missing body sweep.");
             if (agents == null) return;
             int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
+            if (topology != null)
+            {
+                int drained = 0;
+                SweepPair<object> current = default;
+                topology.Drain(visit:p => current = p, merging:(a,b) =>
+                    Match("B6DF68 live merge",pass.GetProperty("drained")[drained++],Id(current.Moving),Id(current.Other)));
+                if (drained != Count("drained") || topology.Active.Count != Count("agents"))
+                    throw new InvalidDataException("Live island drain.");
+            }
             if (responses.Count != Count("responses")) throw new InvalidDataException("Response count.");
             for (int k = 0; k < responses.Count; k++)
             {
@@ -8155,9 +8180,10 @@ internal static class NativeComparison
             responses.Clear();
             if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
                 throw new InvalidDataException("Missing entity callbacks.");
-            for (int i = 0; i < islands.Length; i++)
+            for (int i = 0; i < (topology?.Active.Count ?? islands.Length); i++)
             {
-                var track = agents.Track(islands[i]);
+                var owner = topology?.Active[i].Key ?? islands[i];
+                var track = agents.Track(owner);
                 var expected = pass.GetProperty("agents")[i];
                 if (track.Count != expected.GetArrayLength()) throw new InvalidDataException("Agent count.");
                 for (int k = 0; k < track.Count; k++)
@@ -8169,7 +8195,7 @@ internal static class NativeComparison
                         e.Route.Command,e.Route.Slot,e.Route.Quality);
                 }
                 if (tolerance is not { } margin) continue;
-                var island = (JointRagdoll)islands[i];
+                var island = (JointRagdoll)owner;
                 agents.Process(island,margin,fast);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
@@ -8539,11 +8565,12 @@ internal static class NativeComparison
             void CheckIsland(int i, JsonElement expected)
             {
                 var island = islands![i];
+                var owner = i == 0 ? bodySweep?.Joined ?? island : island;
                 if (expected.TryGetProperty("responseImpacts",out var count))
                     check("B8D62F edited impacts",((JointRagdoll)island).Impacts.Count,count.GetInt32(),0);
                 if (expected.TryGetProperty("impacts",out var impacts))
                 {
-                    var records = ((JointRagdoll)island).Impacts;
+                    var records = ((JointRagdoll)owner).Impacts;
                     if (records.Count != impacts.GetArrayLength()) throw new InvalidDataException($"Impact count {index}:{i}.");
                     for (int k = 0; k < records.Count; k++)
                     {
@@ -8555,7 +8582,7 @@ internal static class NativeComparison
                 }
                 if (expected.TryGetProperty("slot", out _) && expected.TryGetProperty("patches", out var patches))
                 {
-                    var actual = ((JointRagdoll)island).Patches;
+                    var actual = ((JointRagdoll)owner).Patches;
                     if (actual.Length != patches.GetArrayLength()) throw new InvalidDataException("Live manifold count.");
                     for (int j = 0; j < actual.Length; j++)
                     {
@@ -8913,6 +8940,16 @@ internal static class NativeComparison
                             var solved = pass.GetProperty("solved");
                             if (solved.GetArrayLength() != islands.Length)
                                 throw new InvalidDataException($"Missing islands {index}:{j}.");
+                            var joined = bodySweep?.Joined;
+                            if (pass.TryGetProperty("solveSizes",out var sizes))
+                            {
+                                if (sizes.GetArrayLength() != (joined == null ? islands.Length : 1))
+                                    throw new InvalidDataException("Live island solve count.");
+                                for (int k = 0; k < sizes.GetArrayLength(); k++)
+                                    check("B889C0 joined body count",(joined ?? islands[islands.Length-1-k]).Motions.Length,
+                                        sizes[k].GetInt32(),0);
+                            }
+                            joined?.Advance(step,SweepVector(rigs[0].GetProperty("gravity")));
                             for (int i = islands.Length-1; i >= 0; i--)
                             {
                                 var expected = solved[islands.Length-1-i];
@@ -8921,7 +8958,7 @@ internal static class NativeComparison
                                     PlacePatches((JointRagdoll)islands[i], patches);
                                 var requests = callbacks == null ? default : pass.GetProperty("callbacks")[islands.Length-1-i];
                                 callbacks?.Request((JointRagdoll)islands[i], rigs[i], requests);
-                                islands[i].Advance(step, SweepVector(rigs[i].GetProperty("gravity")));
+                                if (joined == null) islands[i].Advance(step, SweepVector(rigs[i].GetProperty("gravity")));
                                 callbacks?.Check((JointRagdoll)islands[i], motors![i], rigs[i], requests, step.Duration, check);
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
@@ -11004,6 +11041,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
+        RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
@@ -11449,7 +11487,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 966 : 944) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 969 : 947) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

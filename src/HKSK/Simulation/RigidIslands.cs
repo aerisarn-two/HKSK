@@ -13,7 +13,8 @@ public sealed class RigidIsland<T> where T : class
 {
     internal readonly List<T> Members;
     public IReadOnlyList<T> Bodies => Members;
-    public object Key { get; }
+    /// <summary>Current track key. Two skeletal keys become one combined solver.</summary>
+    public object Key { get; internal set; }
     public int Slot { get; internal set; }
     public IslandUsage Usage { get; internal set; }
     public byte Flags31 { get; internal set; }
@@ -32,8 +33,8 @@ public sealed class RigidIsland<T> where T : class
 
 /// <summary>Serial operation 13 for active, unsuspended islands with
 /// type-2 agent tracks. Register complete body lists before dispatch.
-/// Tracks and solver accounting migrate here; JointRagdoll instances
-/// with local skeleton indices require a separate combined solver.</summary>
+/// For two contact-free JointRagdoll instances keep driving the original
+/// rigs; advance the solver at the surviving Key after the merge.</summary>
 public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
 {
     private readonly List<RigidIsland<T>> active = [];
@@ -49,8 +50,10 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     public RigidIsland<T> Add(object key, IEnumerable<T> bodies, IslandUsage usage, byte flags31 = 0, byte flags32 = 1)
     {
         var members = bodies.ToList();
-        if (key is JointRagdoll || (flags32&3) == 0)
-            throw new NotSupportedException("Expected an active island without a skeleton-local solver.");
+        if ((flags32&3) == 0) throw new NotSupportedException("Expected an active island.");
+        if (key is JointRagdoll solver && (solver.Motions.Length != members.Count ||
+            members.Where((body,i) => agents.Collidable(body).Body != i).Any()))
+            throw new ArgumentException("Supply every skeleton body in order.");
         if (members.Count == 0 || members.Count > ushort.MaxValue || active.Count >= ushort.MaxValue ||
             active.Any(i => ReferenceEquals(i.Key,key)) || members.Distinct(ReferenceEqualityComparer.Instance).Count() != members.Count)
             throw new ArgumentException("Expected a distinct island with a nonempty body list.");
@@ -133,7 +136,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     {
         if (a.Members.Count+b.Members.Count > ushort.MaxValue)
             throw new NotSupportedException("Island body index exceeds the verified range.");
-        agents.Absorb(a.Key,b.Key,b.Members);
+        agents.Absorb(a,b);
         foreach (var body in b.Members) owners[body] = a;
         a.Members.AddRange(b.Members);
         b.Members.Clear();

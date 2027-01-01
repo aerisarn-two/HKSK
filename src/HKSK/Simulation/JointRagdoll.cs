@@ -36,6 +36,9 @@ public sealed class JointRagdoll : RagdollIsland
 {
     private readonly JointSolver solver;
     private readonly JointSettings[] joints;
+    private readonly int[] children;
+    private readonly int[] parentJoint;
+    private readonly JointRagdoll[]? rigs;
     private readonly MotorConstraint[] constraints;
     private readonly float[] inverseMass;
     private int[] entries = [];
@@ -53,8 +56,7 @@ public sealed class JointRagdoll : RagdollIsland
     public ReadOnlySpan<(int Body, RagdollPatch? Contact)> Masters => masters;
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
-    internal int[] JointChildren(int body) => Enumerable.Range(1,joints.Length)
-        .Where(child => joints[child-1].Parent == body).ToArray();
+    internal int[] JointChildren(int body) => children.Where(child => joints[parentJoint[child]].Parent == body).ToArray();
     internal ContactBody ContactBody(int index)
     {
         var m = motions[index];
@@ -77,6 +79,8 @@ public sealed class JointRagdoll : RagdollIsland
             throw new ArgumentException("Expected positive iteration counts and correction.");
         this.solver = solver;
         this.joints = joints.ToArray();
+        children = Enumerable.Range(1,n-1).ToArray();
+        parentJoint = Enumerable.Range(-1,n).ToArray();
         this.inverseMass = inverseMass.ToArray();
         constraints = new MotorConstraint[n-1];
         for (int j = 0; j < joints.Length; j++)
@@ -103,17 +107,47 @@ public sealed class JointRagdoll : RagdollIsland
         damping = Enumerable.Repeat(solver.Class, n+1).ToArray();
     }
 
+    // B5F030 appends bodies, not another joint between the two roots.
+    // The graph drivers still address each rig from zero. Keep the motor
+    // objects and runtime arrays shared with those drivers.
+    internal static JointRagdoll Join(JointRagdoll a, JointRagdoll b)
+    {
+        if (a.rigs != null || b.rigs != null || a.solver != b.solver ||
+            a.Reports != b.Reports || a.patches.Length != 0 || b.patches.Length != 0)
+            throw new NotSupportedException("Expected two independent, contact-free skeletons with common solver settings.");
+        return new(a,b);
+    }
+
+    private JointRagdoll(JointRagdoll a, JointRagdoll b)
+        : base([..a.settings,..b.settings],[..a.motions,..b.motions],3)
+    {
+        rigs = [a,b];
+        solver = a.solver;
+        Reports = a.Reports;
+        int offset = a.motions.Length;
+        inverseMass = [..a.inverseMass,..b.inverseMass];
+        constraints = [..a.constraints,..b.constraints];
+        joints = [..a.joints,..b.joints.Select(j => j with { Parent = j.Parent+offset })];
+        children = [..a.children,..b.children.Select(child => child+offset)];
+        parentJoint = [..a.parentJoint,..b.parentJoint.Select(j => j < 0 ? -1 : j+a.joints.Length)];
+        SetPatches([]);
+        prepared = new SolverMotion[motions.Length];
+        accumulators = new VelocityAccumulator[motions.Length+1];
+        accumulators[0] = VelocityAccumulator.Fixed;
+        damping = Enumerable.Repeat(solver.Class,motions.Length+1).ToArray();
+    }
+
     private void SetPatches(RagdollPatch[] next)
     {
         patches = next;
         int n = joints.Length;
-        int Body(int j) => j < n ? j+1 : patches[j-n].Body;
+        int Body(int j) => j < n ? children[j] : patches[j-n].Body;
         int Rank(int j)
         {
             if (j < n) return 1;
             var p = patches[j-n];
-            if (p.Body == 0 || p.ObstacleId is not { } uid) return 2;
-            var joint = joints[p.Body-1];
+            if (parentJoint[p.Body] < 0 || p.ObstacleId is not { } uid) return 2;
+            var joint = joints[parentJoint[p.Body]];
             if (joint.Priority != p.Priority) return joint.Priority > p.Priority ? 0 : 2;
             return joint.ConstraintId == uint.MaxValue && uid < joint.ParentEntityId ? 0 : 2;
         }
@@ -164,7 +198,7 @@ public sealed class JointRagdoll : RagdollIsland
         var config = joints[j];
         if (!c.Attached || c.Friction == c.Enabled)
             throw new NotSupportedException("Expected attached joints with complementary motor and friction flags.");
-        int a = j+2, b = config.Parent+1;
+        int a = children[j]+1, b = config.Parent+1;
         var parent = motions[b-1].Frame.Current;
         var joint = AngularConstraint.Create(accumulators[a], accumulators[b], motions[a-1].Frame.Current, parent,
             duration, solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain)
@@ -212,6 +246,11 @@ public sealed class JointRagdoll : RagdollIsland
 
     public override void Advance(PhysicsSubstep step, Vector3 gravity)
     {
+        if (rigs != null)
+        {
+            rigs[0].motions.CopyTo(motions,0);
+            rigs[1].motions.CopyTo(motions,rigs[0].motions.Length);
+        }
         // A persistent manager can grow without another attachment.
         EnsureStorage();
         for (int i = 0; i < motions.Length; i++)
@@ -293,6 +332,16 @@ public sealed class JointRagdoll : RagdollIsland
         {
             motions[i] = prepared[i].WriteBack(settings[i], step, default, island.States[i+1]).Next;
             bodies[i] = motions[i].Body;
+        }
+        if (rigs != null)
+        {
+            int offset = 0;
+            foreach (var rig in rigs)
+            {
+                Array.Copy(motions,offset,rig.motions,0,rig.motions.Length);
+                Array.Copy(bodies,offset,rig.bodies,0,rig.bodies.Length);
+                offset += rig.motions.Length;
+            }
         }
         if (breaches != null) Reports!.Breach(breaches);
     }

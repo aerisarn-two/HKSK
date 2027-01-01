@@ -136,7 +136,8 @@ public sealed class RigidAgent<T> where T : class
     public object Island { get; internal set; }
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
-    public RagdollPatch? Support { get; internal init; }
+    public RagdollPatch? Support { get; internal set; }
+    internal ContactManifold? PendingManager { get; set; }
     public ushort ProcessCountdown => Support?.Manager?.ProcessCountdown ?? 0;
     public int FirstIndex { get; internal set; }
     public int SecondIndex { get; internal set; }
@@ -223,16 +224,56 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
 
     // C05AA0: fill the partial 960-byte sector from the other track's
     // tail. Only then append whole sectors in their original order.
-    internal void Absorb(object survivor, object retired, IReadOnlyList<T> moved)
+    internal void Absorb(RigidIsland<T> a, RigidIsland<T> b)
     {
+        var survivor = a.Key;
+        var retired = b.Key;
         var target = tracks[survivor];
         var source = tracks[retired];
+        JointRagdoll? joined = null;
+        if (survivor is JointRagdoll || retired is JointRagdoll)
+        {
+            bool Joins(RigidAgent<T> e)
+            {
+                var left = bodies[e.First].Island;
+                var right = bodies[e.Second].Island;
+                return e.PendingManager != null && ((left == survivor && right == retired) ||
+                    (left == retired && right == survivor));
+            }
+            if (survivor is not JointRagdoll first || retired is not JointRagdoll second ||
+                !target.All(Joins) || !source.All(Joins))
+                throw new NotSupportedException("Expected only pending inter-rig agents on the joining tracks.");
+            joined = JointRagdoll.Join(first,second);
+        }
         int remaining = source.Count;
         while (target.Count%6 != 0 && remaining > 0) Append(source[--remaining]);
         for (int i = 0; i < remaining; i++) Append(source[i]);
         source.Clear();
         tracks.Remove(retired);
-        foreach (var handle in moved) bodies[handle] = bodies[handle] with { Island = survivor };
+        if (joined == null)
+        {
+            foreach (var handle in b.Bodies) bodies[handle] = bodies[handle] with { Island = survivor };
+            return;
+        }
+        tracks.Remove(survivor);
+        tracks.Add(joined,target);
+        a.Key = joined;
+        foreach (var handle in a.Bodies) bodies[handle] = bodies[handle] with { Island = joined };
+        foreach (var handle in b.Bodies)
+        {
+            bodies[handle] = bodies[handle] with { Island = joined, Body = bodies[handle].Body+a.Bodies.Count };
+            var children = constraints[handle].Children;
+            for (int j = 0; j < children.Length; j++) children[j] += a.Bodies.Count;
+        }
+        foreach (var e in target)
+        {
+            e.Island = joined;
+            var firstBody = bodies[e.First];
+            var secondBody = bodies[e.Second];
+            e.Support = new(firstBody.Body!.Value,1,e.PendingManager!)
+                { ObstacleId = secondBody.EntityId, Partner = secondBody.Body };
+            e.PendingManager = null;
+        }
 
         void Append(RigidAgent<T> entry)
         {
@@ -446,7 +487,16 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                 (first,second) = (second,first);
             }
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
+            ContactManifold? pending = null;
             if (support != null) support.Manager!.Restart();
+            else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&
+                first.Island is JointRagdoll && second.Island is JointRagdoll &&
+                first.Material is { } left && second.Material is { } right)
+            {
+                if (route is not { Slot: 1, Quality: 1, Child: 36 } || left.KeyCount != 0 || right.KeyCount != 0)
+                    throw new NotSupportedException("Expected ordinary unkeyed capsules across islands.");
+                pending = new(left,right) { Listeners = Listeners?.Invoke(a,b) };
+            }
             else if ((first.Fixed || second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
                 first.Material is { } ma && second.Material is { } mb)
             {
@@ -471,6 +521,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             {
                 FirstIndex = links[a].Count, SecondIndex = links[b].Count, TrackIndex = track.Count,
                 Support = support,
+                PendingManager = pending,
                 InitialSupport = route.Slot == 10 ? RigidSupport.Seed(bodies[a],bodies[b]) : null
             };
             links[a].Add(entry);
