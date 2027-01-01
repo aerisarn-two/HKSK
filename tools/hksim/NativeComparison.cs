@@ -6623,6 +6623,42 @@ internal static class NativeComparison
         }
     }
 
+    private static void WorldClockCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var group in cases.EnumerateArray())
+        {
+            var clock = new PhysicsClock(group.GetProperty("current").GetSingle(),
+                group.GetProperty("discrete").GetSingle(), group.GetProperty("tolerance").GetSingle());
+            foreach (var row in group.GetProperty("rows").EnumerateArray())
+            {
+                var steps = clock.Advance(row.GetProperty("interval").GetSingle(), row.GetProperty("fixed").GetSingle());
+                var calls = row.GetProperty("before");
+                var solves = row.GetProperty("steps");
+                if (steps.Length != calls.GetArrayLength() || steps.Count(s => s.Delta > 0) != solves.GetArrayLength())
+                    throw new InvalidDataException($"World callback count: {row}.");
+                for (int i = 0; i < steps.Length; i++)
+                {
+                    var s = steps[i];
+                    Compare("104B01B listener timing", calls[i], s.Fraction, s.Delta, s.Current, s.Start);
+                    if (s.Delta > 0)
+                        Compare("B6CE7C solver timing", solves[i], s.Start, s.End, s.Duration, s.InverseDuration);
+                }
+                Compare("B6E8A0 world clocks", row.GetProperty("times"), clock.Current, clock.Discrete,
+                    clock.LastDelta, clock.Marker);
+            }
+        }
+
+        void Compare(string name, JsonElement values, params float[] actual)
+        {
+            for (int i = 0; i < actual.Length; i++)
+            {
+                float expected = values[i].GetSingle();
+                if (actual[i] != expected) throw new InvalidDataException($"{name}[{i}]: {actual[i]} vs {expected}.");
+                check(name, actual[i], expected, 0);
+            }
+        }
+    }
+
     private static void RagdollRegistrationCases(JsonElement cases, Action<string, double, double, double> check)
     {
         // Distinct wrapper identities with equal values.
@@ -9155,6 +9191,7 @@ internal static class NativeComparison
         RagdollInsertionCases(data.GetProperty("ragdollInsertion"), Check);
         RagdollInsertionCases(data.GetProperty("ragdollAlignment"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
+        WorldClockCases(data.GetProperty("worldClocks"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -9603,7 +9640,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 843 : 821) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 846 : 824) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

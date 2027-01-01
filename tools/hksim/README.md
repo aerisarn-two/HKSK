@@ -2148,6 +2148,17 @@ not the actor. Two details affect callback counts:
   differential drives the two world loops and clear explicitly with
   empty wrapper outputs, supplied heap blocks and a single thread.
 
+For serial world timing keep a `PhysicsClock(current, discrete, tolerance)`
+per world. Pass the frame interval (`+20D1748`) and fixed step (`+20D1750`)
+to `Advance`. Call `Before` for every returned entry. When `Delta` is
+positive, integrate over `[Start, End]` before the next callback. The
+listener gets the fixed delta even when the solver sees a different
+`Duration` due to float rounding. When the discrete clock has already
+reached the marker, the listener still receives `(1, 0)`. Call `After`
+once at `clock.Current`. The marker snaps to the discrete time only
+**inside** the tolerance. Fractions use the original rounded endpoint.
+This models successful serial steps without time-of-impact interruptions.
+
 For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
 from the previous physical drive. Set `GraphInput.Physics` to a
 `GraphPhysicsInput` with a shared `RagdollStepListener<RagdollGraph>`,
@@ -3890,6 +3901,7 @@ in memory for comparisons that use several groups together.
 | `BCC98D`, `BCCC1F`, `BCCC5A`, `BCCCB7`, `BCCD0C` | [Ragdoll and quadruped IK](native_scene_foot.py): 960 frames, 1,222 updates, 970 solves, 164 ungrounded events. Of 960 suppressed outputs, 422 skipped both driver calls, 151 reset and 387 processed track 11. All 376 positive solves in that last group changed character locals without a scene write. Exact 17,822 buffered and 24,960 persistent locals. |
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
+| `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

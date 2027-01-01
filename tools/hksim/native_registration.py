@@ -64,6 +64,93 @@ def dispatch(native, world, start, end, delta=.03125):
     assert u.reg_read(x.UC_X86_REG_RIP) == base+end
 
 
+class WorldClock:
+    """104AF64 through the end of pre-step dispatch, serial, no islands.
+    Supply lock services, broadphase maintenance and the island solver."""
+    def __init__(self, native, stack, world, physics, get):
+        u, base, put = native.u, native.base, native.movement.put
+        self.native, self.get, self.world, self.physics = native, get, world, physics
+        self.sim = physics+0x1000
+        self.visits, self.steps = [], []
+        u.mem_map(base+0x3271000, 4096)
+        stack.callback(u.mem_unmap, base+0x3271000, 4096)
+        for r in (0x20d1748, 0x20d1750):
+            stack.callback(u.mem_write, base+r, bytes(u.mem_read(base+r, 4)))
+        put(physics+0x10, "Q", self.sim)
+        put(physics+0x70, "Q", physics+0x2000)
+        put(physics+0xc8, "Q", physics+0x2200)
+        put(physics+0x288, "Q", physics+0x2400)
+        put(self.sim+24, "Q", physics)
+        put(physics+0x2000, "Q", physics+0x2100)
+        put(physics+0x2120, "Q", physics+0x2800)
+        u.mem_write(physics+0x2800, b"\x31\xc0\xc3")
+
+        def watch(u, at, size, _):
+            if at == base+0xbc9810:
+                def scalar(reg):
+                    return struct.unpack("<f", struct.pack("<I", u.reg_read(reg) & 0xffffffff))[0]
+                self.visits.append((scalar(x.UC_X86_REG_XMM1), scalar(x.UC_X86_REG_XMM2),
+                                    *get(self.sim+0x24, "ff")))
+            else:
+                if at == base+0xb6e1b0:
+                    self.steps.append(get(u.reg_read(x.UC_X86_REG_RDX), "4f"))
+                u.reg_write(x.UC_X86_REG_RIP, physics+0x2800)
+        for r in (0xaa2af0, 0xaa2b50, 0xb6e1b0, 0xbc9810):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+
+    def start(self, continuous, current, discrete, tolerance):
+        put = self.native.movement.put
+        put(self.sim, "Q", self.native.base+(0x1a96198 if continuous else 0x19f4930))
+        put(self.sim+0x24, "5f", current, discrete, 0, -1, tolerance)
+
+    def run(self, interval, fixed):
+        u, base, put = self.native.u, self.native.base, self.native.movement.put
+        put(base+0x20d1748, "f", interval)
+        put(base+0x20d1750, "f", fixed)
+        self.visits.clear()
+        self.steps.clear()
+        for reg, value in ((x.UC_X86_REG_R14, self.world), (x.UC_X86_REG_R13, self.physics),
+                           (x.UC_X86_REG_R12, 1), (x.UC_X86_REG_RBP, 0),
+                           (x.UC_X86_REG_RSP, self.native.stack-0x208),
+                           (x.UC_X86_REG_XMM8, bits(1)), (x.UC_X86_REG_XMM7, 0)):
+            u.reg_write(reg, value)
+        u.emu_start(base+0x104af64, base+0x104b173, count=2000000)
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x104b173
+        assert self.get(self.physics+0x130, "I") == (0,)
+        return dict(interval=interval, fixed=fixed, before=self.visits.copy(), steps=self.steps.copy(),
+                    times=self.get(self.sim+0x24, "4f"))
+
+
+def world_clocks(native):
+    u, put = native.u, native.movement.put
+    def get(at, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    with listener(native) as (registry, arena), ExitStack() as stack:
+        world, physics = arena+0x10000, arena+0x20000
+        tls = arena+0x30000
+        stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+        put(tls+0x10, "Q", 0x100000)
+        put(tls+0x58, "Q", tls+0x100)
+        put(tls+0x100, "Q", tls+0x200)
+        put(tls+0x968, "I", 23)
+        native.call(0x104fa60, world, registry)
+        clock = WorldClock(native, stack, world, physics, get)
+        for i in range(128):
+            fixed = (.016, 1/60, .015625, .03125)[i%4]
+            start = (0, .00390625, 16, 1024)[i//4%4]
+            lead = (0, .00390625, .015625, .0234375)[i//16%4]
+            tolerance = (0, .0001, .00390625, .0078125)[(i+i//4)%4]
+            clock.start(i >= 64, start, start+lead, tolerance)
+            rows = []
+            for frame in range(16):
+                dt = (.00390625, .0078125, fixed, fixed*2, .03125, .047, .0625, .012)[(frame+i)%8]
+                rows.append(clock.run(dt, fixed))
+            yield dict(current=start, discrete=start+lead, tolerance=tolerance, continuous=i >= 64, rows=rows)
+        native.call(0xce0ed0, world+0xc530)
+
+
 def registrations(native):
     """Run both world dispatch loops. Wrappers have no generated output."""
     u, base, put = native.u, native.base, native.movement.put
