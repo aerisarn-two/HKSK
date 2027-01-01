@@ -201,6 +201,11 @@ Repeated machine choices add both FalmerProject schedules. The ready
 selector starts `1HM_TurnRight` on frame 61 and adds `1HM_Idle` on 62.
 Both immediate notifications select transitions (32 complete, 29 with
 both transitions).
+WispProject adds a third simultaneous machine with smoothed weights and
+long masks. `Mouth OpenClose`, `Snarl Combat Idle` and `CombatIdle_H2H`
+are all active on frame 28. The stance plan now completes 33 runs, 30
+with both immediate transitions, with 5,127 validated frames, 7,590
+clock samples and 315 queued deliveries overall.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -653,6 +658,15 @@ disjoint descendants, or the second machine can start in a state that
 wraps the first machine in a character turn. In the latter case the
 shared machine has a single clock and update. The second machine can
 cut away from this wrapper while the first continues playing.
+
+Independent fixed descriptors can also use `SmoothWeights` and more
+than two machine arms. `fixedTriples` checks 128 schedules, 3,072 poses,
+8,456 clocks and movement entries, 16,032 deliveries, 8,976 machine
+updates and 64 forced entries into the third machine. `B01DF0` consumes
+only the prefix of a bone mask covered by the pose. `longMasks` compares
+40 native outputs before and after trimming, including the 72/72/68
+weights from Wisp's `CombatStateBlend` on a 52-bone input. The comparison
+includes single-child, additive, subtraction and reference-threshold cases.
 
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record

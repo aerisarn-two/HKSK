@@ -464,6 +464,7 @@ internal static class NativeComparison
             bool bridgeDuration = machineBridge && bridge.GetProperty("bound").GetBoolean();
             bool reverseBridge = machineBridge && bridge.GetProperty("reverse").GetBoolean();
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
+            bool triple = parallel && hierarchy.GetProperty("parallel").TryGetProperty("triple", out _);
             int? turnSlot = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("turnSlot", out var turnIndex)
                 ? turnIndex.GetInt32() : null;
             bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
@@ -1251,7 +1252,14 @@ internal static class NativeComparison
                             blend.m_children[0].m_weight = 1;
                             blend.m_children[0].m_worldFromModelWeight = mixedBlend ? config.GetProperty("world").GetSingle() : 0;
                             blend.m_children[1].m_generator = mixedBlend ? nodes[3] : other;
-                            for (int j = 0; j < 2; j++)
+                            if (triple)
+                            {
+                                blend.m_children[2].m_generator = Inner("common", 96, 68, 17, false, nodes[5], nodes[5]);
+                                blend.m_children[0].m_worldFromModelWeight = 1;
+                                for (int j = 0; j < 3; j++)
+                                    blend.m_children[j].m_weight = config.GetProperty("triple")[j].GetSingle();
+                            }
+                            for (int j = 0; j < blend.m_children.Count; j++)
                                 blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
                         }
                     }
@@ -1379,7 +1387,7 @@ internal static class NativeComparison
                         }
                     }
                     else if (!weightedMachine) owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
-                    graph.m_states[2].m_generator = unwrap ? owner : nodes[directional ? 0 : parallel ? 5 : 3];
+                    graph.m_states[2].m_generator = unwrap ? owner : nodes[directional || triple ? 0 : parallel ? 5 : 3];
                     if (machineBridge)
                     {
                         if (reverseBridge)
@@ -1831,7 +1839,8 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Bridge timer step {i}: native {timer}, managed {JsonSerializer.Serialize(result.Timers)}.");
                             check("B18FA0 direct machine timer", result.Timers.Length, timer[0].GetArrayLength(), 0);
                         }
-                        if (parallel) check(choices != null ? "65198 selector choices" : machineBridge ? "65198 direct machine transfer" :
+                        if (parallel) check(triple ? "65198 fixed machine triples" :
+                            choices != null ? "65198 selector choices" : machineBridge ? "65198 direct machine transfer" :
                             hands != null ? "65198 machine selector pose" :
                             directional ? "65198 directional machine pose" :
                             unwrap ? "65198 unwrapped machine pose" :
@@ -1892,7 +1901,7 @@ internal static class NativeComparison
                     {
                         var live = child;
                         // State 3 is the oldest source, then 1, then 2.
-                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : new[] { 2, 1, 3 })
+                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : triple ? new[] { 1, 2, 3 } : new[] { 2, 1, 3 })
                         {
                             if (observed[0][level-1].ValueKind == JsonValueKind.Null) continue;
                             if (live == null || Level(live.Machine) != level || !Matches(live, observed[0][level-1])) return false;
@@ -1908,7 +1917,7 @@ internal static class NativeComparison
                                 if (!live.TryAdd(Level(n.Machine), n)) return false;
                         return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
                     }
-                    bool multiple = wrappedGlobals || directional || choices == "nested";
+                    bool multiple = wrappedGlobals || directional || triple || choices == "nested";
                     if ((multiple ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
                         (!multiple && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonPair ? !MatchPair() : commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
@@ -1927,6 +1936,7 @@ internal static class NativeComparison
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         choices != null ? "58510 selector choices" :
+                        triple ? "58510 fixed machine triples" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
@@ -15004,6 +15014,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("clipHandoffs"), rig, Check);
         Graphs(data.GetProperty("selectedLadders"), rig, Check);
         Graphs(data.GetProperty("selectorChoices"), rig, Check);
+        Graphs(data.GetProperty("fixedTriples"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
@@ -16012,19 +16023,22 @@ internal static class NativeComparison
         }
         foreach (var row in data.GetProperty("weights").EnumerateArray())
         {
-            int flags = row.GetProperty("flags").GetInt32(), master = row.GetProperty("master").GetInt32();
+            var flags = (BlenderFlags)row.GetProperty("flags").GetInt32();
+            int master = row.GetProperty("master").GetInt32();
             float[] keys = row.GetProperty("keys").Deserialize<float[]>()!;
-            var w = (flags & 16) == 0 ? keys.Select(k => GeneratorBlend.Weight(k, (flags & 4) != 0)).ToArray()
+            bool cyclic = (flags & BlenderFlags.Cyclic) != 0;
+            var w = (flags & BlenderFlags.Parametric) == 0
+                ? keys.Select(k => GeneratorBlend.Weight(k, (flags & BlenderFlags.SmoothWeights) != 0)).ToArray()
                 : GeneratorBlend.Parametric(keys, row.GetProperty("at").GetSingle(),
-                    (flags & 32) == 0 ? null : -1, (flags & 32) == 0 ? null : 1);
+                    cyclic ? -1 : null, cyclic ? 1 : null);
             for (int i = 0; i < w.Length; i++)
             {
                 Check("60040 weights", w[i], row.GetProperty("values")[i].GetSingle());
-                bool active = w[i] != 0 || master == i || (flags & 8) != 0;
+                bool active = w[i] != 0 || master == i || (flags & BlenderFlags.KeepActive) != 0;
                 Check("59534 active", active ? 1 : 0, row.GetProperty("active")[i].GetInt32());
             }
         }
-        foreach (var row in data.GetProperty("blends").EnumerateArray())
+        foreach (var row in data.GetProperty("blends").EnumerateArray().Concat(data.GetProperty("longMasks").EnumerateArray()))
         {
             var children = row.GetProperty("children").EnumerateArray().Select(c => new BlendChild(
                 Pose(c.GetProperty("tracks"), c.GetProperty("additive").GetBoolean()), c.GetProperty("weight").GetSingle(),
@@ -16032,7 +16046,8 @@ internal static class NativeComparison
             var reference = row.GetProperty("reference").EnumerateArray().Select(Read).ToArray();
             var pose = GeneratorBlend.Generate(children, reference, row.GetProperty("threshold").GetSingle(),
                 row.GetProperty("subtract").GetBoolean());
-            Compare("59528 " + row.GetProperty("types").GetString(), pose, row.GetProperty("result"));
+            Compare("59528 " + (row.TryGetProperty("types", out var types) ? types.GetString() : "long mask"),
+                pose, row.GetProperty("result"));
         }
         void ExactLocals(string name, GeneratorPose pose, JsonElement result)
         {
@@ -16248,7 +16263,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1296 : 1274) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1301 : 1279) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

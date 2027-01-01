@@ -119,7 +119,7 @@ class Tracks:
 
     def output(self, address, values=None, additive=False):
         n = self.count
-        assert n <= 50 or (values is None and (address == 0x13b000 or 0x1040000 <= address < 0x1050000))
+        assert n <= 52 or (values is None and (address == 0x13b000 or 0x1040000 <= address < 0x1050000))
         p = address + 16
         self.put(address, "QQ", p, 0)
         self.put(p, "II", 160 + n*48 + 16, 3)
@@ -406,9 +406,13 @@ class Tracks:
             self.put(desc + 0x40, "ff", child["weight"], child.get("world", 1))
             mask = child.get("mask", [])
             if mask:
+                # Keep long masks out of the following descriptor. Each
+                # synthetic input has a private 4 KiB output page.
+                weights = data + 0xe00 if len(mask) > 60 else desc + 0x90
+                assert len(mask) <= 128
                 self.put(desc + 0x38, "Q", desc + 0x50)
-                self.put(desc + 0x80, "QII", desc + 0x90, len(mask), len(mask))
-                self.put(desc + 0x90, f"{len(mask)}f", *mask)
+                self.put(desc + 0x80, "QII", weights, len(mask), len(mask))
+                self.put(weights, f"{len(mask)}f", *mask)
         self.output(OUTPUT)
         self.native.call(0xb01df0, NODE, CONTEXT, INPUTS, OUTPUT)
         return self.result()
@@ -545,6 +549,27 @@ def root_flags(native):
         yield dict(source=source, layers=[dict(dest=dest, result=result, **options)], stack=stack)
 
 
+def long_masks(native):
+    """Compare B01DF0 with and without saved weights beyond the pose."""
+    for n, types, threshold in itertools.product((1, 4, 31, 32, 52), ("N", "NNN", "NA", "NS"), (0, .85)):
+        ref = [transform(.4, -.4, i % 3) for i in range(n)]
+        children = []
+        for i, t in enumerate(types):
+            mask = [[0, .25, 1, .75][(i+j) % 4] for j in range(68 if i == 2 else 72)]
+            if n == 52 and types == "NNN":
+                # Wisp CombatStateBlend: two facial layers and the body.
+                mask = [int(j in (46, 47, 65) if i == 0 else j in (48, 67) if i == 1 else
+                            j < 65 and not 45 <= j <= 48) for j in range(len(mask))]
+            tracks = [transform(.25*i + .01*j, .13*i-.025*j, (i+j) % 3) for j in range(n+2)]
+            children.append(dict(weight=1 if types == "NNN" else .625, world=1, additive=t == "A",
+                                 mask=mask, tracks=tracks))
+        subtract = types.endswith("S")
+        result = Tracks(native, ref).blender(children, threshold, subtract=subtract)
+        trimmed = [dict(c, mask=c["mask"][:n]) for c in children]
+        assert result == Tracks(native, ref).blender(trimmed, threshold, subtract=subtract), (n, types, threshold)
+        yield dict(children=children, threshold=threshold, subtract=subtract, reference=ref, result=result)
+
+
 def track_vectors(native):
     weights, blends, transitions = [], [], []
     for flags in (0, 4, 8, 16, 20, 48, 56):
@@ -641,7 +666,8 @@ def track_vectors(native):
                   for flags in (0, 1, 2, 4) for offset in (-.05, 0, .1, .6))
     masks = [Tracks(native, [IDENTITY]).event_mask(mode, project, same)
              for mode in range(4) for project in range(4) for same in (False, True)]
-    return dict(weights=weights, blends=blends, transitions=transitions, clips=clips, caches=caches,
+    return dict(weights=weights, blends=blends, longMasks=list(long_masks(native)),
+                transitions=transitions, clips=clips, caches=caches,
                 stacks=stacks, eventMasks=masks, rootFlags=list(root_flags(native)), offsets=list(offset_vectors(native)),
                 reentries=reentries,
                 clocks=clocks, collections=collections,

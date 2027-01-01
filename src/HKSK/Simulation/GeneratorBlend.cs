@@ -137,8 +137,16 @@ public static class GeneratorBlend
         if (n == 0 || active.Length == 0 || !(threshold >= 0 && float.IsFinite(threshold)) ||
             active.Any(c => c.Pose.Local.Length != n || c.Pose.Valid is { } bits && bits.Length != n ||
                 !(c.Weight >= 0 && c.Weight <= 1 && c.WorldWeight >= 0 && c.WorldWeight <= 1) ||
-                c.Mask is { } mask && (mask.Length > n || mask.Any(w => !(w >= 0 && w <= 1)))))
+                c.Mask is { } mask && !ValidMask(mask, n)))
             throw new ArgumentException("Invalid active pose, weight or mask.");
+        // B01DF0 only consumes the pose-width prefix. Some saved masks
+        // still describe bones outside the character's current skeleton.
+        static bool ValidMask(float[] mask, int count)
+        {
+            for (int i = 0; i < Math.Min(count, mask.Length); i++)
+                if (!(mask[i] >= 0 && mask[i] <= 1)) return false;
+            return true;
+        }
         if (subtractLast && (active.Length < 2 || active[^1].Pose.Additive ||
             active.Count(c => !c.Pose.Additive) < 2))
             throw new ArgumentException("Subtraction needs an active normal base and final normal child.");

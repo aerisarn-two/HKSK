@@ -12,7 +12,7 @@ COMMON = 0x962010
 
 
 def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False, extra_arm=False, transfer=False, pairs=False, directions=(), choices=None):
+                third=False, extra_arm=False, transfer=False, pairs=False, directions=(), choices=None, triple=False):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -43,6 +43,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if triple:
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, GRAND, COMMON]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
+        return
     if choices:
         order = [SM, CHILD, GRAND] + ([COMMON] if choices == "nested" else [])
         assert [ptr(descriptors+48*i) for i in range(count)] == order
@@ -782,6 +786,10 @@ def install(native, graph, states, spec, tracks):
                     put(pair+384+64, "f", 1)
                     put(descriptor+64, "ff", 0, 1)
                     put(descriptor+128+48, "Q", pair)
+                elif "triple" in config:
+                    machine(native, COMMON, [states[5]]*2, 96, 17, 68, False)
+                    for j, node in enumerate((CHILD, GRAND, COMMON)):
+                        put(descriptor+128*j+48, "Q8xff", node, config["triple"][j], 1)
                 elif not mixed:
                     put(descriptor+128+48, "Q", GRAND)
                 elif "latch" in config:
@@ -824,7 +832,7 @@ def install(native, graph, states, spec, tracks):
                     put(0x13be50, "f", config["first"])
                     put(0x13bf50, "f", config["second"])
             separate_exit = "ladders" in config and not config.get("ladderExit")
-            destination = states[0] if directions or separate_exit or "choices" in config else states[5]
+            destination = states[0] if directions or separate_exit or "choices" in config or "triple" in config else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
                 # tree. The blend itself still owns the input binding.
@@ -1046,10 +1054,11 @@ def install(native, graph, states, spec, tracks):
         if wild["clone"]:
             targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
+    triple = "triple" in spec.get("parallel", {})
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
                 bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
-                deep and spec["grand"].get("pairs", False), directions, spec.get("parallel", {}).get("choices"))
+                deep and spec["grand"].get("pairs", False), directions, spec.get("parallel", {}).get("choices"), triple)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
@@ -1060,7 +1069,7 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
-    if spec.get("parallel", {}).get("choices") == "nested":
+    if triple or spec.get("parallel", {}).get("choices") == "nested":
         probe.nodes.append(COMMON)
     if "deferState" in spec:
         probe.deferred = (SM, CHILD) if spec["deferState"] == "root" else (CHILD, GRAND)
@@ -1842,6 +1851,31 @@ def selector_choices(native):
     try:
         for layout in ("direct", "masked", "mixed", "nested"):
             yield from selected_machines(native, choices=layout)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
+def fixed_triples(native):
+    """Three independent machine arms with smoothed or linear descriptor weights."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for flags, weights, dt, seconds, mode, forced, simultaneous in itertools.product(
+                (0, 4), ([1, 1, 1], [.25, .625, .875]), (1/30, .0625), (0, .1875), (1, 2, 3),
+                (False, True), (False, True)):
+            if not seconds and mode != 1:
+                continue
+            tree = dict(groups=[[1, 3, 5]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+            config = dict(master=-1, event=2 if simultaneous else 16, fade=bool(seconds),
+                          masks=[.25, .75, .5] if forced else [0, 1, 1], triple=weights)
+            spec = dict(target=32 if forced else -1, guard=32 if forced else 22, event=4,
+                        seconds=seconds, childFade=bool(seconds), wrapper=None, timers=None, arm=True,
+                        parallel=config, machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 3: [2], 5: [16], 12: [2], 13: [4]}
+            frames = [(events.get(i, []), dt, []) for i in range(24)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
 

@@ -87,7 +87,8 @@ public static class ActiveGenerators
     // Independent descriptor edges preserve their own step, mask and
     // world weight. A nested state lookup visits them in saved order.
     private static bool IndependentSlots(hkbBlenderGenerator b) =>
-        b.GetType() == typeof(hkbBlenderGenerator) && b.m_flags == 0 &&
+        b.GetType() == typeof(hkbBlenderGenerator) &&
+        (BlenderFlags)b.m_flags is BlenderFlags.None or BlenderFlags.SmoothWeights &&
         b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild;
 
     private static bool FixedSlot(hkbBlenderGeneratorChild c) => c.m_weight > 0 &&
