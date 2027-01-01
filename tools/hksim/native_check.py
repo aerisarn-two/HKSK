@@ -1439,6 +1439,7 @@ def collect(native, args, output):
     result["islandSplits"] = list(splits(native))
     result["splitActivity"] = list(splits(native,activity=True))
     result["splitGrouping"] = list(splits(native,cases=1152,grouping=True))
+    result["splitConsolidation"] = list(splits(native,activity=True,consolidate=True))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
     result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))

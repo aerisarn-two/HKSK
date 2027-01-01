@@ -1552,6 +1552,14 @@ scan charges `max(1, masterCount)` per body. It continues only while
 strictly below the minimum. The largest group exchange uses actual
 body counts. If regrouping leaves just one group, no tracks move.
 
+`splitConsolidation` follows separation through three preparations
+with minima 4–11. Supply the live constraint counts, action lists,
+stable entity IDs and internal or fixed agent links. `B62160` uses
+the larger of body and constraint counts for an existing candidate.
+Reacquire owners after each preparation: even a child still waiting
+in the dirty list can be absorbed. This covers structural migration
+with supplied masters, not consolidation of live skeletal solvers.
+
 `joinedIslands` extends this path through two live graph drivers.
 Register each `JointRagdoll` as its own key, in skeleton
 order, with common solver settings, type-3 bodies and ordinary unkeyed
@@ -2808,7 +2816,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `splitActivity`, `splitGrouping`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `splitActivity`, `splitGrouping`, `splitConsolidation`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4551,6 +4559,7 @@ in memory for comparisons that use several groups together.
 | `B80A80`, `B60870`, `B5F3D0`, `B7BE60` | [Island separation](native_islands.py): 256 worlds, 236 visits, 195 splits, 3,414 ordered unions, 1,122 action queries and 2,062 track copies. All 712 resulting slots, 3,298 body indices and 3,365 agent records exact. |
 | `B6095B`, `B61CBB`, `B5EAE0` | [Split activity](native_islands.py): 256 worlds, 456 new children, 67 cancellations, 2,107 speed checks, 439 sleeps and wakes, 1,172 agent visits and 9,894 motion records. All children retained the native bit-4 lifecycle across three preparations. |
 | `B5F630`, `B5F9C0`, `B5FDE0`, `C12900` | [Split grouping](native_islands.py): 1,152 worlds, 1,063 visits, 878 remaps of 4,596 components, 499 remaps combining components, 715 actual splits, 3,663 final slots and 14,955 bodies across nine thresholds and all four grouping flag combinations. |
+| `B61D30`, `B5ECA0`, `B5F233` | [Consolidation after separation](native_islands.py): 256 worlds, 1,834 searches, 574 absorptions and 113 dirty holes. Verified 2,366 slot snapshots including 1,638 action entries, 6,681 master entries and 9,582 agent records. |
 | `B6CE71`, `B5FF62`, `B6011A`, `B889C0` | [Live separation](native_registration.py): 166 checks, 26 splits, 33 joins including 13 in the same interval as a split. 364 four-body and 437 eight-body solves, 7,322 agent visits, 6,993 point histories and 93 impacts exact. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
 | `B6DF68`, `C066E0`, `B889C0`, `B860F0` | [Live inter-rig collisions](native_registration.py): 79 requests, 12 merges, 24 four-body and 607 eight-body solves, 7,272 capsule visits, 5,867 solved point histories and 141 impacts exact. Clearing only the collision masks reproduces the joint-only control. Enabling collisions changes 447 of 480 poses, 150 world tracks, 157 transform events and 85 Actor transforms at identical times. |

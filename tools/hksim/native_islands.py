@@ -241,7 +241,7 @@ def merges(native, cases=128, scheduling=False):
             yield dict(islands=specs,initial=initial,rounds=rounds)
 
 
-def splits(native, cases=256, activity=False, grouping=False):
+def splits(native, cases=256, activity=False, grouping=False, consolidate=False):
     """B80A80 maintenance with no time rebase. Supply unkeyed type-2
     agents, master entries and action entity queries, not a component map."""
     u,base,put = native.u,native.base,native.movement.put
@@ -275,6 +275,15 @@ def splits(native, cases=256, activity=False, grouping=False):
             warped.append(links.index([bodies.index(a-32) for a in get(e+24,"QQ")]))
         elif at == base+0xb869f4:
             tests.append(bodies.index(u.reg_read(x.UC_X86_REG_R9)))
+        elif at == base+0xb62160:
+            caller = get(u.reg_read(x.UC_X86_REG_RSP))[0]-base
+            searches.append([active.index(u.reg_read(x.UC_X86_REG_R9)),u.reg_read(x.UC_X86_REG_R8D),
+                             int(caller in (0xb5ec88,0xb5ecd1))])
+        elif at == base+0xb5ef36:
+            merges.append([active.index(u.reg_read(reg)) for reg in (x.UC_X86_REG_RBX,x.UC_X86_REG_RDI)])
+        elif at == base+0xb61bf3:
+            part = u.reg_read(x.UC_X86_REG_RDI)
+            cleanup.append(active.index(part) if part else -1)
         else:
             moves.append(at-base)
 
@@ -291,6 +300,10 @@ def splits(native, cases=256, activity=False, grouping=False):
             assert not activity
             at = base+0xc12900
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        if consolidate:
+            assert activity
+            for r in (0xb62160,0xb5ef36,0xb61bf3):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         if activity:
             from native_linear import dispatcher
             from native_rigid import motion_state
@@ -313,6 +326,12 @@ def splits(native, cases=256, activity=False, grouping=False):
             enabled = seed%17 != 0
             put(w+0x148,"B",enabled)
             native.call(0xb7ba70,p,w)
+            if consolidate:
+                # Below the B5FDEA packing boundary; the later B62160
+                # search can still merge several disconnected components.
+                minimum = 4+seed%8 if enabled else 0
+                put(w+0x124,"I",minimum)
+                put(p+8,"H",65535)
             put(fixed+0x2c,"H",65535)
             put(callback-8,"Q",callback)
             u.mem_write(callback,b"\xc3")
@@ -343,7 +362,7 @@ def splits(native, cases=256, activity=False, grouping=False):
                 put(b+0x160,"B",5 if j==n else 3)
             links,masters,queries = [],[],[]
             group = [rng.randrange(1+seed%6) for _ in range(n)]
-            if grouping and seed%5 == 0:
+            if (grouping or consolidate) and seed%5 == 0:
                 group = list(range(n))
             if seed%7 == 0:
                 group = [1]+[0]*(n-1)
@@ -361,6 +380,8 @@ def splits(native, cases=256, activity=False, grouping=False):
                 if rng.randrange(3):
                     links.append([j,n])
                 if rng.randrange(4)==0:
+                    masters.append([j,n])
+                if consolidate and (j+seed)%3 == 0 and not any(m[0]==j and m[1]==n for m in masters):
                     masters.append([j,n])
                 if grouping:
                     packed = []
@@ -413,8 +434,7 @@ def splits(native, cases=256, activity=False, grouping=False):
             ptr,count = get(w+64,"QI")
             active = get(ptr,f"{count}Q")
             assert active[0] == p and visits in ([],[p])
-            result = []
-            for slot,island in enumerate(active):
+            def snapshot(slot,island):
                 assert get(island+44,"H")[0] == slot
                 ptr,count = get(island+96,"QI")
                 members = [bodies.index(b) for b in get(ptr,f"{count}Q")]
@@ -438,8 +458,8 @@ def splits(native, cases=256, activity=False, grouping=False):
                         assert get(get(a+0x70)[0]+16*x1,"QQ") == (e,b)
                         assert get(get(b+0x70)[0]+16*x2,"QQ") == (e,a)
                         track.append(links.index([bodies.index(a-32),bodies.index(b-32)]))
-                result.append(dict(bodies=members,actions=owned,track=track,
-                                   usage=get(island+16,"4I8xI4xBBB")))
+                return dict(bodies=members,actions=owned,track=track,usage=get(island+16,"4I8xI4xBBB"))
+            result = [snapshot(slot,island) for slot,island in enumerate(active)]
             ptr,count = get(w+96,"QI")
             dirty = [active.index(i) for i in get(ptr,f"{count}Q")]
             row = dict(n=n,enabled=enabled,flags=flags,phase=phase,pending=pending,usage=usage,
@@ -448,6 +468,8 @@ def splits(native, cases=256, activity=False, grouping=False):
             if grouping:
                 row.update(threshold=threshold,deactivation=deactivation,selection=selection,
                            counters=counters,remap=remap)
+            if consolidate:
+                row["minimum"] = minimum
             if activity:
                 # The real B6095B requests are still pending. Give every
                 # body a valid sweep, with occasional vetoes and UID ties.
@@ -474,18 +496,23 @@ def splits(native, cases=256, activity=False, grouping=False):
                     return [active.index(a) for a in get(ptr,f"{count}Q")]
                 for k in range(3):
                     changes,tests,warped = [],[],[]
+                    searches,merges,cleanup = [],[],[]
                     put(w+0x2b0,"f",.5+k)
                     offers = ([j for j in dirty if (seed+j)%11 == 0] if not k else
-                              ids(80)[::-1] if k == 1 else list(range(len(active))))
+                              ids(80)[::-1] if k == 1 else sorted(ids(64)))
                     for j in offers:
                         native.call(0xb61ea0,w,active[j])
                     native.call(0xb58080,w,w+0xc00,limit=500000)
                     assert not ids(96)
                     peak,total,largest = get(w+0xc00,"IIQ")
                     row["passes"].append(dict(offers=offers,changes=changes,tests=tests,warped=warped,
-                        active=ids(64),inactive=ids(80),flags=[get(part+50,"B")[0] for part in active],
+                        active=ids(64),inactive=ids(80),flags=[get(part+50,"B")[0] if j in ids(64)+ids(80) else -1
+                                                            for j,part in enumerate(active)],
                         budget=[peak,total,active.index(largest) if largest else -1],
                         states=[motion_state(get,b+0x150) for b in bodies[:n]]))
+                    if consolidate:
+                        slots = [snapshot(slot,active[j]) for off in (64,80) for slot,j in enumerate(ids(off))]
+                        row["passes"][-1].update(searches=searches,merges=merges,cleanup=cleanup,slots=slots)
             yield row
 
 

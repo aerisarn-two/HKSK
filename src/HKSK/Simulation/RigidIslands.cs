@@ -69,8 +69,8 @@ public sealed partial class RigidIslands<T> where T : class
     public IReadOnlyList<RigidIsland<T>> Inactive => inactive;
     public IReadOnlyList<RigidIsland<T>?> Dirty => dirty;
     /// <summary>World +124 when +148 enables consolidation, otherwise zero.
-    /// Split grouping uses master counts. Automatic consolidation during
-    /// preparation is supported for free islands only.</summary>
+    /// Split grouping uses master counts. Preparation can consolidate
+    /// supplied topology, including fixed and internal agent links.</summary>
     public int MinimumIslandSize { get; init; }
     /// <summary>B62160 observer: current island, requested size, wake path.</summary>
     public Action<RigidIsland<T>,int,bool>? Searching { get; init; }
@@ -161,7 +161,13 @@ public sealed partial class RigidIslands<T> where T : class
 
     private IslandBudget<T> PrepareCore(Action<RigidIsland<T>?>? cleanup, IslandActivity<T>? activity, bool joints)
     {
-        if (MinimumIslandSize > 0 && dirty.Count > 0) RequireFree();
+        if (MinimumIslandSize > 0 && dirty.Count > 0 && (pending.Count != 0 ||
+            active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
+                agents.Track(i.Key).Any(e => e.Support != null || e.PendingManager != null ||
+                    !Internal(i,e.First) || !Internal(i,e.Second)))))
+            throw new NotSupportedException("Consolidation requires supplied topology and fixed or internal partners.");
+        bool Internal(RigidIsland<T> island,T body) =>
+            agents.Collidable(body).Fixed || owners.GetValueOrDefault(body) == island;
         foreach (var i in dirty)
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;

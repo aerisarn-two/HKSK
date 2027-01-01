@@ -7450,6 +7450,7 @@ internal static class NativeComparison
             List<RigidAgent<object>> warped = [];
             bool activity = scene.TryGetProperty("initial",out var initial);
             bool grouping = scene.TryGetProperty("threshold",out var threshold);
+            bool consolidate = scene.TryGetProperty("minimum",out var minimum);
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false)
             {
                 Warped = (entry,oldTime,newTime) =>
@@ -7458,7 +7459,15 @@ internal static class NativeComparison
                     warped.Add(entry);
                 }
             };
-            var world = new RigidIslands<object>(agents) { MinimumIslandSize = grouping ? threshold.GetInt32() : 0 };
+            RigidIsland<object>[] parts = [];
+            List<int> searches = [], merges = [], cleanup = [];
+            int Id(RigidIsland<object>? part) => part == null ? -1 : Array.IndexOf(parts,part);
+            var world = new RigidIslands<object>(agents)
+            {
+                MinimumIslandSize = grouping ? threshold.GetInt32() : consolidate ? minimum.GetInt32() : 0,
+                Searching = (i,size,wake) => searches.AddRange([Id(i),size,wake ? 1 : 0]),
+                Consolidating = (a,b) => merges.AddRange([Id(a),Id(b)])
+            };
             var key = new object();
             int n = scene.GetProperty("n").GetInt32();
             var bodies = Enumerable.Range(0,n+1).Select(_ => new object()).ToArray();
@@ -7519,9 +7528,8 @@ internal static class NativeComparison
             var active = scene.GetProperty("active");
             if (world.Active.Count != active.GetArrayLength() || world.Active[0] != home)
                 throw new InvalidDataException($"Split count {seed}.");
-            foreach (var part in world.Active)
+            void MatchPart(RigidIsland<object> part,JsonElement expected)
             {
-                var expected = active[part.Slot];
                 var usage = part.Usage;
                 Match("C12AA0 split bodies",part.Bodies.Select(b => Array.IndexOf(bodies,b)),expected.GetProperty("bodies"));
                 Match("B6014C split usage",[usage.Peak,usage.Schema,usage.Results,usage.Scratch,usage.Constraints,
@@ -7538,18 +7546,22 @@ internal static class NativeComparison
                         agents.Links(e.Second)[e.SecondIndex] != e) throw new InvalidDataException($"Split link {seed}.");
                 }
             }
+            foreach (var part in world.Active) MatchPart(part,active[part.Slot]);
             if (!activity) continue;
-            var parts = world.Active.ToArray();
+            parts = world.Active.ToArray();
             var motions = initial.EnumerateArray().Select(s => new IslandMotion(ReadFree(s.GetProperty("state")),1)).ToArray();
             float time = .5f;
             foreach (var pass in scene.GetProperty("passes").EnumerateArray())
             {
                 warped.Clear();
+                searches.Clear();
+                merges.Clear();
+                cleanup.Clear();
                 List<int> tests = [];
                 int notified = 0;
                 var changes = pass.GetProperty("changes");
                 foreach (var id in pass.GetProperty("offers").EnumerateArray()) world.RequestActive(parts[id.GetInt32()]);
-                var budget = world.Prepare(activity:new(time,new(2,1,9),body =>
+                var budget = world.Prepare(i => cleanup.Add(Id(i)),new(time,new(2,1,9),body =>
                 {
                     int id = Array.IndexOf(bodies,body);
                     if (!world.Owner(body).Sleeping) tests.Add(id);
@@ -7557,7 +7569,27 @@ internal static class NativeComparison
                 },i => Match("B6BC60 split notifications",[Array.IndexOf(parts,i),i.Flags32,i.Slot],changes[notified++])));
                 if (notified != changes.GetArrayLength() || world.Dirty.Count != 0 || parts.Any(p => p.DirtySlot != -1))
                     throw new InvalidDataException("Split dirty list.");
-                Match("B61CBB split activity",parts.Select(p => (int)p.Flags32),pass.GetProperty("flags"));
+                Match("B61CBB split activity",parts.Select(p => p.Slot < 0 ? -1 : (int)p.Flags32),pass.GetProperty("flags"));
+                if (consolidate)
+                {
+                    void Sequence(string label,List<int> actual,string field)
+                    {
+                        int index = 0;
+                        foreach (var item in pass.GetProperty(field).EnumerateArray())
+                        {
+                            int count = item.GetArrayLength();
+                            Match(label,actual.GetRange(index,count),item);
+                            index += count;
+                        }
+                        if (index != actual.Count) throw new InvalidDataException($"Extra {field} in {seed}.");
+                    }
+                    Sequence("B62160 split searches",searches,"searches");
+                    Sequence("B5EF36 split consolidation",merges,"merges");
+                    Match("B61BF3 split cleanup",cleanup,pass.GetProperty("cleanup"));
+                    int slot = 0;
+                    foreach (var part in world.Active.Concat(world.Inactive))
+                        MatchPart(part,pass.GetProperty("slots")[slot++]);
+                }
                 Match("B869F4 split speed tests",tests,pass.GetProperty("tests"));
                 Match("C07140 split wake",warped.Select(e => Array.IndexOf(original,e)),pass.GetProperty("warped"));
                 Match("B5EB5D split active",world.Active.Select(i => Array.IndexOf(parts,i)),pass.GetProperty("active"));
@@ -11753,6 +11785,7 @@ internal static class NativeComparison
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
         IslandSplitCases(data.GetProperty("splitActivity"), Check);
         IslandSplitCases(data.GetProperty("splitGrouping"), Check);
+        IslandSplitCases(data.GetProperty("splitConsolidation"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -12202,7 +12235,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1025 : 1003) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1028 : 1006) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
