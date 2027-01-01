@@ -724,8 +724,7 @@ class FreeRegistration(TimedRegistration):
             if self.joined:
                 self.passes[-1].setdefault("solveSizes",[]).append(get(p+0x68,"I")[0])
                 if get(p+0x68,"I")[0] == 8:
-                    assert p == islands[0]
-                    capture(1)
+                    capture(1-islands.index(p))
             capture(islands.index(p))
         at = native.base+(0xb6e63e if self.constrained else 0xb6e5aa)
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
@@ -1355,9 +1354,10 @@ class ClusterRegistration(SphereRegistration):
         track = island+0x98
         bodies = [s+0x1000+0x300*j for j in range(4)]
         if self.joined and get(island+0x68,"I")[0] == 8:
-            assert i == 0
-            self.patches[1] = []
-            bodies.extend(self.states[1]+0x1000+0x300*j for j in range(4))
+            self.patches[1-i] = []
+            bodies.extend(self.states[1-i]+0x1000+0x300*j for j in range(4))
+            assert tuple(bodies) == get(get(island+96)[0],"8Q")
+        global_ids = [(4*i+j)%8 for j in range(len(bodies))]
         partners = bodies if self.internal_contacts else [self.obstacle(s,h) for h in range(self.obstacles)]
         order, reverse, attached = [], [], {}
         self.patches[i] = []
@@ -1367,7 +1367,7 @@ class ClusterRegistration(SphereRegistration):
                 entry = entries+64*k
                 constraint, owner, other, atom = get(entry,"4Q")
                 assert owner == body and get(constraint+0x60)[0] == entry
-                if j%4 and constraint == self.states[i+j//4]+0x3000+0x500*(j%4-1):
+                if j%4 and constraint == self.states[global_ids[j]//4]+0x3000+0x500*(j%4-1):
                     assert get(entry+0x30)[0] == constraint+0x400
                     order.append([j,-1])
                     continue
@@ -1399,7 +1399,7 @@ class ClusterRegistration(SphereRegistration):
             n = get(atom+4,"H")[0]
             j = bodies.index(get(mgr+0xa0)[0])
             h = partners.index(get(mgr+0xa8)[0])
-            assert e[0] == 4*i+j and e[1] == (4*i+h if self.internal_contacts else 8+2*h+i)
+            assert e[0] == global_ids[j] and e[1] == (global_ids[h] if self.internal_contacts else 8+2*h+i)
             assert bool(n) == ((j,h) in attached)
             entry = get(mgr+0xd8)[0]
             assert entry == attached.get((j,h),0)
@@ -1421,7 +1421,7 @@ class ClusterRegistration(SphereRegistration):
                 points=[get(atom+80,"2f11xB4xf")] if n else [])))
         if "materials" in self.specs[i]:
             for record,e in zip(contacts,row["agents"][-1]):
-                entry = attached.get((e[0]-4*i,e[1]-4*i))
+                entry = attached.get((global_ids.index(e[0]),global_ids.index(e[1])))
                 if entry:
                     atom = get(entry+24)[0]
                     n,capacity = get(atom+4,"HH")
@@ -1758,7 +1758,7 @@ class WarmRegistration(JoinedMixedRegistration):
 
         def watch(u,at,size,_):
             row = self.passes[-1]
-            island = self.states[0]+0x5000
+            island = get(self.states[0]+0x1130)[0]
             if "drained" not in row or u.reg_read(x.UC_X86_REG_RDX) != island+0x98:
                 return
             # After C05AA0, before any agent can refresh its points.
@@ -1823,21 +1823,30 @@ class SeparateRegistration(WarmRegistration):
             if at == base+0xb5ff62:
                 row["split"] = True
                 return
-            ptr,n = get(world+64,"QI")
-            active = get(ptr,f"{n}Q")
-            assert active[0] == self.states[0]+0x5000
-            self.solver_islands[:] = active
-            self.agent_tracks[:] = [p+0x98 for p in active]
+            # Keep hook indices relative to the original graph drivers.
+            # Active order and even the first rig of a joined pair can
+            # change after a sleep, wake or subsequent absorption.
+            parts = []
+            for offset in (64,80):
+                ptr,n = get(world+offset,"QI")
+                for slot,p in enumerate(get(ptr,f"{n}Q")):
+                    assert get(p+44,"H")[0] == slot
+                    parts.append(p)
+            self.solver_islands[:] = [None,None]
+            self.agent_tracks[:] = [None,None]
             row["maintenance"] = []
             if "split" in row:
-                assert n == 2
+                assert len(parts) == 2
                 self.patches = [[],[]]
-            for i,p in enumerate(active):
+            for p in parts:
                 ptr,count = get(p+96,"QI")
-                assert count == 8//n and get(p+44,"H")[0] == i
+                i = self.states.index(get(ptr)[0]-0x1000)
+                assert count == 8//len(parts) and self.solver_islands[i] is None
+                self.solver_islands[i] = p
+                self.agent_tracks[i] = p+0x98
                 row["maintenance"].append(get(p+16,"4I8xI4xBBB"))
                 for j,b in enumerate(get(ptr,f"{count}Q")):
-                    assert b == self.states[i+j//4]+0x1000+0x300*(j%4)
+                    assert b == self.states[(i+j//4)%2]+0x1000+0x300*(j%4)
                     assert get(b+0x130)[0] == p and get(b+0xfc,"H")[0] == j
                     if "split" not in row:
                         continue
@@ -1848,8 +1857,15 @@ class SeparateRegistration(WarmRegistration):
                         assert a == b and get(c+16)[0] == get(other+0x130)[0] == p and get(c+96)[0] == entry
                         if get(atom,"H")[0] == 25:
                             self.patches[i].append((atom,get(atom+4,"H")[0]))
+            if isinstance(self,SleepingRegistration):
+                row["owners"] = [self.island_ids(64),self.island_ids(80)]
         for r in (0xb608c0,0xb5ff62,0xb6ce74):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
+class SleepingSeparateRegistration(SleepingSupportRegistration,SeparateRegistration):
+    """Run maintenance and deactivation together, including reversed joins."""
+    sleep_before_merge = False
 
 
 class StorageRegistration(MixedRegistration):

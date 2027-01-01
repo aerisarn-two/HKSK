@@ -8414,8 +8414,9 @@ internal static class NativeComparison
         public RigidIslands<object>? World => topology;
         public JointRagdoll? Joined => topology?.Active.Count == 1 && topology.Inactive.Count == 0
             ? (JointRagdoll)topology.Active[0].Key : null;
+        public int Lead => Joined == null ? -1 : Array.IndexOf(handles,topology!.Active[0].Bodies[0])/4;
         private readonly List<(int A,int B,ushort[] Features,int Delay,ContactHistory[] History)> warped = [];
-        public void Prepare(JsonElement pass, Action<string, double, double, double> check)
+        public void Maintain(JsonElement pass, Action<string, double, double, double> check)
         {
             if (pass.TryGetProperty("maintenance",out var expected))
             {
@@ -8424,19 +8425,31 @@ internal static class NativeComparison
                 bool any = pass.TryGetProperty("checks",out var checks);
                 topology!.SplitActive(true,visit:i =>
                     check("B608C0 live split visit",i.Slot,checks[visited++].GetInt32(),0));
-                if (visited != (any ? checks.GetArrayLength() : 0) || topology.Active.Count != expected.GetArrayLength())
+                if (visited != (any ? checks.GetArrayLength() : 0) ||
+                    topology.Active.Count+topology.Inactive.Count != expected.GetArrayLength())
                     throw new InvalidDataException("Island maintenance traversal.");
                 check("B5FF62 live separation",previous != null && Joined == null ? 1 : 0,pass.TryGetProperty("split",out _) ? 1 : 0,0);
-                foreach (var part in topology.Active)
+                int Driver(RigidIsland<object> part) => Array.IndexOf(handles,part.Bodies[0])/4;
+                if (pass.TryGetProperty("owners",out var owners) &&
+                    (!topology.Active.Select(Driver).SequenceEqual(owners[0].Deserialize<int[]>()!) ||
+                     !topology.Inactive.Select(Driver).SequenceEqual(owners[1].Deserialize<int[]>()!)))
+                    throw new InvalidDataException("Maintenance owner order.");
+                int slot = 0;
+                foreach (var part in topology.Active.Concat(topology.Inactive))
                 {
                     var u = part.Usage;
                     int[] actual = [u.Peak,u.Schema,u.Results,u.Scratch,u.Constraints,part.Phase,part.Flags31,part.Flags32];
                     for (int j = 0; j < actual.Length; j++)
-                        check("B6CE74 maintained islands",actual[j],expected[part.Slot][j].GetInt32(),0);
+                        check("B6CE74 maintained islands",actual[j],expected[slot][j].GetInt32(),0);
+                    slot++;
                     if (part.Bodies.Any(b => topology.Owner(b) != part) ||
-                        Joined == null && part.Key != islands[part.Slot]) throw new InvalidDataException("Separated rig ownership.");
+                        part.Bodies.Count == 4 && part.Key != islands[Driver(part)]) throw new InvalidDataException("Separated rig ownership.");
                 }
             }
+        }
+        public void Prepare(JsonElement pass, Action<string, double, double, double> check)
+        {
+            Maintain(pass,check);
             var budget = pass.GetProperty("budget");
             var estimate = topology!.Prepare();
             check("B6E286 live peak bytes",estimate.PeakBytes,budget[0].GetInt32(),0);
@@ -8763,7 +8776,8 @@ internal static class NativeComparison
                 }
                 if (tolerance is not { } margin) continue;
                 var island = (JointRagdoll)owner;
-                int rig = Joined == null ? Array.IndexOf(islands,island) : 0;
+                int rig = Joined == null ? Array.IndexOf(islands,island) : Lead;
+                int Global(int body) => topology == null ? 4*rig+body : Id(topology.Active[i].Bodies[body]);
                 agents.Process(island,margin,fast);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
@@ -8793,16 +8807,20 @@ internal static class NativeComparison
                             if (contact != null)
                             {
                                 var e = track.Single(e => e.Support == contact);
-                                if (Id(e.First) != 4*rig+body) throw new InvalidDataException("Master owner.");
-                                h = internalContacts ? Id(e.Second)-4*rig : (Id(e.Second)-8-rig)/islands.Length;
+                                if (Id(e.First) != Global(body)) throw new InvalidDataException("Master owner.");
                                 if (internalContacts)
-                                    check("B828AE moving slave",contact.Partner!.Value,h,0);
+                                {
+                                    h = contact.Partner!.Value;
+                                    if (Global(h) != Id(e.Second)) throw new InvalidDataException("Slave owner.");
+                                    check("B828AE moving slave",h,order[k][1].GetInt32(),0);
+                                }
+                                else h = (Id(e.Second)-8-rig)/islands.Length;
                             }
                             Match("B82A45 joint and contact order",order[k],body,h);
                         }
                         for (int h = 0; h < reverse.GetArrayLength(); h++)
                         {
-                            var endpoint = handles[internalContacts ? 4*rig+h : 8+islands.Length*h+rig];
+                            var endpoint = handles[internalContacts ? Global(h) : 8+islands.Length*h+rig];
                             var children = agents.JointSlaves(endpoint);
                             var list = agents.Constraints(endpoint);
                             check("B82C85 slave count",children.Length+list.Count,reverse[h].GetArrayLength(),0);
@@ -8812,7 +8830,7 @@ internal static class NativeComparison
                             {
                                 int slot = children.Length+k;
                                 if (list[k].ConstraintIndex != slot) throw new InvalidDataException("Slave index.");
-                                check("B82D80 slave order",Id(list[k].First),4*rig+reverse[h][slot].GetInt32(),0);
+                                check("B82D80 slave order",Id(list[k].First),Global(reverse[h][slot].GetInt32()),0);
                             }
                         }
                     }
@@ -9070,7 +9088,6 @@ internal static class NativeComparison
     {
         private readonly RigidIslands<object> world;
         private PhysicsSelection selection;
-        private readonly List<RigidIsland<object>> slots = [];
         private readonly JointRagdoll[] drivers;
         private readonly object[] roots;
         private readonly List<(int,int)> offers = [], requests = [];
@@ -9085,8 +9102,7 @@ internal static class NativeComparison
             if (sweep?.World is { } registered)
             {
                 world = registered;
-                slots.AddRange(world.Active);
-                roots = slots.Select(s => s.Bodies[0]).ToArray();
+                roots = world.Active.Select(s => s.Bodies[0]).ToArray();
                 return;
             }
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
@@ -9097,14 +9113,17 @@ internal static class NativeComparison
                 for (int j = 0; j < members.Length; j++)
                     agents.Register(members[j] = new(),new(islands[i],4,2,new(1,.125f,default),() => Matrix4x4.Identity)
                         { Body = j, EntityId = rigs[i].GetProperty("sleep")[j].GetProperty("uid").GetUInt32() });
-                slots.Add(world.Add(islands[i],members,new(0,0x900,0,128,3),flags32:5));
+                world.Add(islands[i],members,new(0,0x900,0,128,3),flags32:5);
             }
-            roots = slots.Select(s => s.Bodies[0]).ToArray();
+            roots = world.Active.Select(s => s.Bodies[0]).ToArray();
         }
+
+        private int Driver(RigidIsland<object>? island) =>
+            island == null ? -1 : Array.IndexOf(roots,island.Bodies[0]);
 
         public void Wake(JsonElement frame)
         {
-            foreach (var i in frame.GetProperty("wake").EnumerateArray()) world.RequestActive(slots[i.GetInt32()]);
+            foreach (var i in frame.GetProperty("wake").EnumerateArray()) world.RequestActive(world.Owner(roots[i.GetInt32()]));
         }
 
         public void Apply(int i,RagdollDriveFrame drive) => world.ApplyDrive(world.Owner(roots[i]),drivers[i],drive,selection,(body,requested) =>
@@ -9135,20 +9154,20 @@ internal static class NativeComparison
             var budget = world.AdvanceJoints(step,ref selection,gravity,true,i =>
             {
                 var call = events[visits++];
-                if (slots.IndexOf(i) != call[1].GetInt32()) throw new InvalidDataException("Joint notification slot.");
+                if (Driver(i) != call[1].GetInt32()) throw new InvalidDataException("Joint notification slot.");
                 check("B6BC60 joint activity",i.Sleeping ? 0xb6bc60 : 0xb6b930,call[0].GetInt32(),0);
             },(i,minimum) =>
             {
                 if (grouped && sizes[groups++].GetInt32() != i.Bodies.Count)
                     throw new InvalidDataException("Sleeping solver size.");
+                int slot = Driver(i);
                 if (i.Bodies.Count == 8)
                 {
                     var second = expected[solves++];
-                    if (second.GetProperty("slot").GetInt32() != 1) throw new InvalidDataException("Combined readback.");
-                    verify(1,second);
+                    if (second.GetProperty("slot").GetInt32() != 1-slot) throw new InvalidDataException("Combined readback.");
+                    verify(1-slot,second);
                 }
                 var solved = expected[solves++];
-                int slot = slots.IndexOf(i);
                 if (slot != solved.GetProperty("slot").GetInt32()) throw new InvalidDataException("Joint solve order.");
                 check("B6E63E joint minimum",minimum,solved.GetProperty("minimum").GetInt32(),0);
                 verify(slot,solved);
@@ -9156,9 +9175,9 @@ internal static class NativeComparison
             var bytes = pass.GetProperty("budget");
             if (visits != (notified ? events.GetArrayLength() : 0) || solves != expected.GetArrayLength() ||
                 grouped && groups != sizes.GetArrayLength() ||
-                !world.Active.Select(i => slots.IndexOf(i)).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
-                !world.Inactive.Select(i => slots.IndexOf(i)).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
-                budget.TotalBytes != bytes[1].GetInt32() || slots.IndexOf(budget.Largest!) != bytes[2].GetInt32())
+                !world.Active.Select(Driver).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
+                !world.Inactive.Select(Driver).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
+                budget.TotalBytes != bytes[1].GetInt32() || Driver(budget.Largest) != bytes[2].GetInt32())
                 throw new InvalidDataException("Joint activity budget.");
             check("B6E286 joint budget",budget.PeakBytes,bytes[0].GetInt32(),0);
         }
@@ -9172,7 +9191,7 @@ internal static class NativeComparison
             {
                 var item = events[count++];
                 if (i.Sleeping || item[0].GetInt32() != 0xb6b930) throw new InvalidDataException("Collision wake state.");
-                check("B5EF92 collision wake",slots.IndexOf(i),item[1].GetInt32(),0);
+                check("B5EF92 collision wake",Driver(i),item[1].GetInt32(),0);
             },visit,merge);
             if (count != (called ? events.GetArrayLength() : 0)) throw new InvalidDataException("Collision wake count.");
         }
@@ -9181,10 +9200,10 @@ internal static class NativeComparison
         {
             var bits = frame.GetProperty("selection");
             if (selection != new PhysicsSelection(bits[0].GetByte(),bits[1].GetByte(),bits[2].GetByte()) ||
-                !world.Dirty.Select(i => slots.IndexOf(i!)).SequenceEqual(frame.GetProperty("dirty").Deserialize<int[]>()!) ||
+                !world.Dirty.Select(Driver).SequenceEqual(frame.GetProperty("dirty").Deserialize<int[]>()!) ||
                 !roots.Select(b => (int)world.Owner(b).Flags32).SequenceEqual(frame.GetProperty("flags").Deserialize<int[]>()!))
                 throw new InvalidDataException($"Joint activity {index}.");
-            for (int i = 0; i < slots.Count; i++)
+            for (int i = 0; i < drivers.Length; i++)
             {
                 var motions = drivers[i].Motions;
                 for (int j = 0; j < motions.Length; j++)
@@ -9283,7 +9302,7 @@ internal static class NativeComparison
             void CheckIsland(int i, JsonElement expected)
             {
                 var island = islands![i];
-                var owner = i == 0 ? bodySweep?.Joined ?? island : island;
+                var owner = bodySweep?.Lead == i ? bodySweep.Joined! : island;
                 if (expected.TryGetProperty("responseImpacts",out var count))
                     check("B8D62F edited impacts",((JointRagdoll)island).Impacts.Count,count.GetInt32(),0);
                 if (expected.TryGetProperty("impacts",out var impacts))
@@ -9657,6 +9676,7 @@ internal static class NativeComparison
                         listener.Before(physicsWorld, step.Fraction, step.Delta, Before);
                         if (sleeping != null)
                         {
+                            if (step.Delta > 0) bodySweep?.Maintain(pass,check);
                             sleeping.Step(step,pass,CheckIsland);
                             if (step.Delta > 0) bodySweep?.Update(pass,check,step,sleeping);
                             for (int i = 0; i < islands!.Length; i++)
@@ -11760,6 +11780,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sleepingInternal"), Check);
         RagdollManagerCases(data.GetProperty("sleepingBridge"), Check);
         RagdollManagerCases(data.GetProperty("sleepingPair"), Check);
+        RagdollManagerCases(data.GetProperty("sleepingSeparate"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);

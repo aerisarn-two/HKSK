@@ -1409,6 +1409,7 @@ def collect(native, args, output):
     result["sleepingInternal"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingInternal"))
     result["sleepingBridge"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingBridge"))
     result["sleepingPair"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingPair"))
+    result["sleepingSeparate"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingSeparate"))
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))
