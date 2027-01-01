@@ -329,6 +329,15 @@ public sealed partial class RigidIslands<T> where T : class
     public IslandBudget<T> AdvanceJoints(PhysicsSubstep step, ref PhysicsSelection selection, Vector3 gravity,
         bool deactivationEnabled, Action<RigidIsland<T>>? changed = null, Action<RigidIsland<T>,int>? solved = null)
     {
+        RequireJoints(step,deactivationEnabled);
+        if (step.Rebase is { } shift) RebaseJoints(shift);
+        var budget = PrepareCore(null,JointActivity(step.Start,selection,changed),true);
+        SolveJoints(step,ref selection,gravity,deactivationEnabled,solved);
+        return budget;
+    }
+
+    private void RequireJoints(PhysicsSubstep step, bool deactivationEnabled)
+    {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
         if (pending.Count != 0 || MinimumIslandSize < 0 ||
             MinimumIslandSize > 0 && (!deactivationEnabled ||
@@ -339,9 +348,38 @@ public sealed partial class RigidIslands<T> where T : class
                     !ReferenceEquals(agents.Collidable(e.First).Island,i.Key) ||
                     !agents.Collidable(e.Second).Fixed && !ReferenceEquals(agents.Collidable(e.Second).Island,i.Key))))
             throw new NotSupportedException("Expected joint islands with fixed or internal contacts, no actions or pending merges.");
-        var activity = JointActivity(step.Start,selection,changed);
-        if (step.Rebase is { } shift) Rebase(shift,activity.Motion);
-        var budget = PrepareCore(null,activity,true);
+    }
+
+    /// <summary>ContinuousPass.Rebase after split maintenance. Apply the
+    /// shift once, including when the first budget request is refused.</summary>
+    public void RebaseJoints(PhysicsRebase shift)
+    {
+        if (active.Any(i => i.Key is not JointRagdoll))
+            throw new NotSupportedException("Expected articulated islands.");
+        Rebase(shift,JointMotion);
+    }
+
+    /// <summary>SolverMemory.Prepare phase of AdvanceJoints. May change
+    /// island ownership and activity even if admission is refused.</summary>
+    public IslandBudget<T> PrepareJoints(PhysicsSubstep step, PhysicsSelection selection,
+        bool deactivationEnabled, Action<RigidIsland<T>>? changed = null)
+    {
+        RequireJoints(step,deactivationEnabled);
+        return PrepareCore(null,JointActivity(step.Start,selection,changed),true);
+    }
+
+    /// <summary>ContinuousPass.Integrate after an admitted PrepareJoints.
+    /// The selection advances once even when all islands sleep.</summary>
+    public void IntegrateJoints(PhysicsSubstep step, ref PhysicsSelection selection, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>,int>? solved = null)
+    {
+        RequireJoints(step,deactivationEnabled);
+        SolveJoints(step,ref selection,gravity,deactivationEnabled,solved);
+    }
+
+    private void SolveJoints(PhysicsSubstep step, ref PhysicsSelection selection, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>,int>? solved)
+    {
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
         {
@@ -350,7 +388,6 @@ public sealed partial class RigidIslands<T> where T : class
             solved?.Invoke(island,minimum);
             AfterSolve(island,minimum,deactivationEnabled);
         }
-        return budget;
     }
 
     // B80D60 visits the active array forward after split maintenance.
@@ -370,15 +407,14 @@ public sealed partial class RigidIslands<T> where T : class
         Rebased?.Invoke(shift);
     }
 
-    private IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed)
+    private IslandMotion JointMotion(T handle)
     {
-        IslandMotion Motion(T handle)
-        {
-            var rig = (JointRagdoll)owners[handle].Key;
-            return rig.Activity(agents.Collidable(handle).Body!.Value);
-        }
-        return new(time,selection,Motion,changed);
+        var rig = (JointRagdoll)owners[handle].Key;
+        return rig.Activity(agents.Collidable(handle).Body!.Value);
     }
+
+    private IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed)
+        => new(time,selection,JointMotion,changed);
 
     /// <summary>B6E1B0 for isolated free type-3 bodies. Pass each positive
     /// substep and retain selection across calls, even if all islands sleep.

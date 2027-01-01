@@ -1552,6 +1552,43 @@ class SleepingSupportRegistration(SleepingRegistration,CapsuleRegistration):
         super().cluster(i,row)
         row["cluster"][-1]["usage"] = self.get(self.solver_islands[i]+16,"4I8xI5xBB")
 
+    def short_epochs(self,stack,seed):
+        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
+        epoch = (.0625,(.125,.1875,.25)[seed%3])
+        self.specs[0]["epoch"] = epoch
+        self.clock.maintenance(stack,bodies,*epoch,lambda row:self.passes[-1].update(maintained=row))
+        def watch(u,at,size,_):
+            def scalar(reg):
+                return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+            self.passes[-1]["warped"][-1]["times"] = [scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2)]
+        at = self.native.base+0xc07140
+        stack.callback(self.native.u.hook_del,self.native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class PressureRegistration(SleepingSupportRegistration):
+    """Keep live drives, capsule contacts and both articulated solvers
+    through status-1 retries. Only refuse solver memory (+38)."""
+    continuous_sweep = True
+
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        self.short_epochs(stack,seed)
+        self.specs[0]["pressure"] = seed
+        attempts = 0
+        def watch(u,at,size,_):
+            nonlocal attempts
+            if get(u.reg_read(x.UC_X86_REG_RSP))[0]!=native.base+0xb6e299:
+                return
+            attempts += 1
+            row = self.passes[-1]
+            peak = u.reg_read(x.UC_X86_REG_EDX)
+            assert peak==row["budget"][0]
+            ok = peak==0 or (seed+attempts)%9>=2
+            row.update(admit=ok,status=get(self.clock.sim+56,"I")[0])
+            if not ok: u.reg_write(x.UC_X86_REG_RIP,self.physics+0x2800)
+        at = self.physics+0x2810
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
 
 class ListenerRegistration(CapsuleRegistration):
     """Mutable hkpContactListener callbacks during actual agent visits."""
@@ -1985,16 +2022,7 @@ class RebasedRegistration(GroupedRegistration):
     """Short maintenance epochs exercise repeated shifts during live drives."""
     def __init__(self,native,wrappers,get,stack,seed,hinges):
         super().__init__(native,wrappers,get,stack,seed,hinges)
-        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
-        epoch = (.0625,(.125,.1875,.25)[seed%3])
-        self.specs[0]["epoch"] = epoch
-        self.clock.maintenance(stack,bodies,*epoch,lambda row:self.passes[-1].update(maintained=row))
-        def watch(u,at,size,_):
-            def scalar(reg):
-                return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
-            self.passes[-1]["warped"][-1]["times"] = [scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2)]
-        at = native.base+0xc07140
-        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        self.short_epochs(stack,seed)
 
 
 class StorageRegistration(MixedRegistration):

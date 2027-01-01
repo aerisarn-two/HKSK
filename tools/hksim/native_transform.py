@@ -463,7 +463,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         rebased = powered == "rebased"
         grouped = rebased or powered == "grouped"
-        sleeping = grouped or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate")
+        pressure = powered == "pressure"
+        sleeping = grouped or pressure or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate")
         reports = powered == "reports"
         moving = powered == "moving"
         limited = moving or powered == "limited"
@@ -479,8 +480,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         responses = powered == "responses"
         edits = responses or powered == "edits"
         gsk = powered == "gskSupport"
-        continuous_sweep = gsk or powered in ("continuousLinks","continuousSupport")
-        capsules = gsk or impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
+        continuous_sweep = gsk or pressure or powered in ("continuousLinks","continuousSupport")
+        capsules = gsk or pressure or impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
         articulated = capsules or powered == "articulated"
         cluster = articulated or powered == "cluster"
         discover = cluster or powered == "discovery"
@@ -518,6 +519,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["sleepingPair"] = sleeping_pair
                         config["grouped"] = grouped
                         config["rebased"] = rebased
+                        if pressure: config["pressure"] = True
                         config["reports"] = reports
                         config["patches"] = patches
                         config["callbacks"] = callbacks

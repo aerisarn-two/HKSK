@@ -1520,6 +1520,7 @@ def collect(native, args, output):
     result["freeLive"] = list(synced(native, ragdoll=True, managed=True, powered="free"))
     result["jointLive"] = list(synced(native, ragdoll=True, managed=True, powered="joint"))
     result["sleepingLive"] = list(synced(native, ragdoll=True, managed=True, powered="sleeping"))
+    result["pressureRigs"] = list(synced(native, ragdoll=True, managed=True, powered="pressure"))
     result["sleepingSupport"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingSupport"))
     result["sleepingInternal"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingInternal"))
     result["sleepingBridge"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingBridge"))

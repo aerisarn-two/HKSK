@@ -10202,9 +10202,9 @@ internal static class NativeComparison
         private readonly List<int> searches = [], consolidation = [];
         public void Maintain(JsonElement pass, Action<string, double, double, double> check, PhysicsSelection? selection = null)
         {
+            if (pass.TryGetProperty("maintained",out _)) bases = Times();
             if (pass.TryGetProperty("maintenance",out var expected))
             {
-                if (pass.TryGetProperty("maintained",out _)) bases = Times();
                 var previous = Joined;
                 int visited = 0;
                 bool any = pass.TryGetProperty("checks",out var checks);
@@ -10432,6 +10432,14 @@ internal static class NativeComparison
             }
         }
 
+        public void Refused(JsonElement pass, PhysicsSubstep step, Action<string,double,double,double> check)
+        {
+            CheckMaintenance(pass,step,bases,check);
+            CheckWarps(pass,check);
+            if (pass.GetProperty("solved").GetArrayLength() != 0 || pass.TryGetProperty("sweep",out _) ||
+                pass.TryGetProperty("agents",out _)) throw new InvalidDataException("Collision after solver refusal.");
+        }
+
         private void CheckWarps(JsonElement pass, Action<string, double, double, double> check)
         {
             bool hasWarps = pass.TryGetProperty("warped",out var visits);
@@ -10609,8 +10617,6 @@ internal static class NativeComparison
             if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
                 throw new InvalidDataException("Missing entity callbacks.");
             int queries = 0;
-            if (Expanded && islands.Sum(i => agents.Track(i).Count) != Count("queries"))
-                throw new InvalidDataException("Continuous agent query count.");
             for (int i = 0; i < (topology?.Active.Count ?? islands.Length); i++)
             {
                 var owner = topology?.Active[i].Key ?? islands[i];
@@ -10712,6 +10718,7 @@ internal static class NativeComparison
                 }
                 CheckContact(track.Single(),record,check);
             }
+            if (Expanded && queries != Count("queries")) throw new InvalidDataException("Continuous agent query count.");
             if (growth.Count != Count("growth")) throw new InvalidDataException("Constraint allocation count.");
             for (int k = 0; k < growth.Count; k++)
                 Match(growth[k][1] == 1 ? "C01FC0 master growth" : "B82C75 slave growth",pass.GetProperty("growth")[k],growth[k]);
@@ -11004,7 +11011,7 @@ internal static class NativeComparison
             if (requested) requests.Add((i,body));
         });
 
-        public void Step(PhysicsSubstep step,JsonElement pass,Action<int,JsonElement> verify)
+        public void CheckDrive(JsonElement pass)
         {
             void Match(string label,List<(int,int)> list,JsonElement rows)
             {
@@ -11018,17 +11025,36 @@ internal static class NativeComparison
             }
             Match("B4AFF0 joint setters",offers,pass.GetProperty("offers"));
             Match("B4B03B joint activation",requests,pass.GetProperty("requests"));
-            if (step.Delta == 0) return;
-            int visits = 0, solves = 0, groups = 0;
-            bool grouped = pass.TryGetProperty("solveSizes",out var sizes);
-            var expected = pass.GetProperty("solved");
+        }
+
+        public void Rebase(PhysicsRebase shift) => world.RebaseJoints(shift);
+
+        public int Prepare(PhysicsSubstep step,JsonElement pass)
+        {
+            int visits = 0;
             bool notified = pass.TryGetProperty("activity",out var events);
-            var budget = world.AdvanceJoints(step,ref selection,gravity,true,i =>
+            var budget = world.PrepareJoints(step,selection,true,i =>
             {
                 var call = events[visits++];
                 if (Driver(i) != call[1].GetInt32()) throw new InvalidDataException("Joint notification slot.");
                 check("B6BC60 joint activity",i.Sleeping ? 0xb6bc60 : 0xb6b930,call[0].GetInt32(),0);
-            },(i,minimum) =>
+            });
+            var bytes = pass.GetProperty("budget");
+            if (visits != (notified ? events.GetArrayLength() : 0) ||
+                !world.Active.Select(Driver).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
+                !world.Inactive.Select(Driver).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
+                budget.TotalBytes != bytes[1].GetInt32() || Driver(budget.Largest) != bytes[2].GetInt32())
+                throw new InvalidDataException("Joint activity budget.");
+            check("B6E286 joint budget",budget.PeakBytes,bytes[0].GetInt32(),0);
+            return budget.PeakBytes;
+        }
+
+        public void Integrate(PhysicsSubstep step,JsonElement pass,Action<int,JsonElement> verify)
+        {
+            int solves = 0, groups = 0;
+            bool grouped = pass.TryGetProperty("solveSizes",out var sizes);
+            var expected = pass.GetProperty("solved");
+            world.IntegrateJoints(step,ref selection,gravity,true,(i,minimum) =>
             {
                 if (grouped && sizes[groups++].GetInt32() != i.Bodies.Count)
                     throw new InvalidDataException("Sleeping solver size.");
@@ -11044,14 +11070,8 @@ internal static class NativeComparison
                 check("B6E63E joint minimum",minimum,solved.GetProperty("minimum").GetInt32(),0);
                 verify(slot,solved);
             });
-            var bytes = pass.GetProperty("budget");
-            if (visits != (notified ? events.GetArrayLength() : 0) || solves != expected.GetArrayLength() ||
-                grouped && groups != sizes.GetArrayLength() ||
-                !world.Active.Select(Driver).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
-                !world.Inactive.Select(Driver).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
-                budget.TotalBytes != bytes[1].GetInt32() || Driver(budget.Largest) != bytes[2].GetInt32())
-                throw new InvalidDataException("Joint activity budget.");
-            check("B6E286 joint budget",budget.PeakBytes,bytes[0].GetInt32(),0);
+            if (solves != expected.GetArrayLength() || grouped && groups != sizes.GetArrayLength())
+                throw new InvalidDataException("Joint solve count.");
         }
 
         public void Drain(PhysicsSubstep step,JsonElement pass,Action<SweepPair<object>> visit,
@@ -11100,6 +11120,8 @@ internal static class NativeComparison
         LiveContactCallbacks? callbacks = null;
         LiveBodySweep? bodySweep = null;
         LiveJointSleep? sleeping = null;
+        ToiQueue? pressureQueue = null;
+        int pressureSeed = 0, attempts = 0;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -11145,6 +11167,13 @@ internal static class NativeComparison
                     ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
                 bodySweep = islands != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep,rigs,islands,check) : null;
                 sleeping = islands != null && rigs[0].TryGetProperty("sleep",out _) ? new(rigs,islands,bodySweep,check) : null;
+                pressureQueue = null;
+                if (sleeping != null && rigs[0].TryGetProperty("pressure",out var pressure))
+                {
+                    pressureQueue = new(0,0);
+                    pressureSeed = pressure.GetInt32();
+                    attempts = 0;
+                }
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -11534,33 +11563,84 @@ internal static class NativeComparison
                         }
                     }
                     sleeping?.Wake(post.GetProperty("sleep"));
-                    var steps = clock.Advance(timing.GetProperty("interval").GetSingle(), timing.GetProperty("fixed").GetSingle());
                     var passes = post.GetProperty("passes");
-                    if (steps.Length != passes.GetArrayLength() || clock.Current != timing.GetProperty("times")[0].GetSingle())
-                        throw new InvalidDataException($"Live clock {index}.");
-                    for (int j = 0; j < steps.Length; j++)
+                    int visit = 0;
+                    void Drive(float fraction,float delta)
                     {
+                        int j = visit++;
                         pass = passes[j];
-                        var step = steps[j];
                         var call = timing.GetProperty("before")[j];
-                        if (step.Fraction != call[0].GetSingle() || step.Delta != call[1].GetSingle())
+                        if (fraction != call[0].GetSingle() || delta != call[1].GetSingle())
                             throw new InvalidDataException($"Live substep {index}:{j}.");
-                        check("104B01B live substeps", step.Fraction, call[0].GetSingle(), 0);
-                        listener.Before(physicsWorld, step.Fraction, step.Delta, Before);
+                        if (pressureQueue != null && (call[2].GetSingle() != clock.Current || call[3].GetSingle() != clock.Discrete))
+                            throw new InvalidDataException($"Pre-drive clock {index}:{j}.");
+                        check("104B01B live substeps",fraction,call[0].GetSingle(),0);
+                        listener.Before(physicsWorld,fraction,delta,Before);
+                        sleeping?.CheckDrive(pass);
+                        if (sleeping != null && delta > 0) bodySweep?.Maintain(pass,check,sleeping.Selection);
+                    }
+                    void Snapshot()
+                    {
+                        for (int i = 0; i < islands!.Length; i++)
+                            bodies[i] = islands[i].Snapshot(bodies[i],bodies[i].WorldTime);
+                    }
+                    float interval = timing.GetProperty("interval").GetSingle(), fixedStep = timing.GetProperty("fixed").GetSingle();
+                    if (pressureQueue != null)
+                    {
+                        PhysicsSubstep current = default;
+                        int Prepare(PhysicsSubstep step)
+                        {
+                            current = step;
+                            return sleeping!.Prepare(step,pass);
+                        }
+                        bool Available(int peak)
+                        {
+                            attempts++;
+                            bool ok = peak == 0 || (pressureSeed+attempts)%9 >= 2;
+                            check("B6E295 rig admission",ok ? 1 : 0,pass.GetProperty("admit").GetBoolean() ? 1 : 0,0);
+                            check("B6E295 rig admission",(int)pressureQueue.Status,pass.GetProperty("status").GetInt32(),0);
+                            if (!ok)
+                            {
+                                bodySweep!.Refused(pass,current,check);
+                                Snapshot();
+                            }
+                            return ok;
+                        }
+                        bool Collide(ToiInterval window)
+                        {
+                            if (window.Start != current.Start || window.End != current.CollisionEnd)
+                                throw new InvalidDataException("Rig collision interval.");
+                            bodySweep!.Update(pass,check,current,sleeping);
+                            Snapshot();
+                            return true;
+                        }
+                        clock.AdvanceContinuous(interval,fixedStep,new(pressureQueue,0,Drive,
+                            step => sleeping!.Integrate(step,pass,CheckIsland),Collide,
+                            _ => throw new InvalidDataException(),() => throw new InvalidDataException())
+                        {
+                            Memory = new(Prepare,Available), Rebase = sleeping!.Rebase
+                        });
+                    }
+                    else foreach (var step in clock.Advance(interval,fixedStep))
+                    {
+                        Drive(step.Fraction,step.Delta);
                         if (sleeping != null)
                         {
-                            if (step.Delta > 0) bodySweep?.Maintain(pass,check,sleeping.Selection);
-                            sleeping.Step(step,pass,CheckIsland);
-                            if (step.Delta > 0) bodySweep?.Update(pass,check,step,sleeping);
-                            for (int i = 0; i < islands!.Length; i++)
-                                bodies[i] = islands[i].Snapshot(bodies[i],bodies[i].WorldTime);
+                            if (step.Delta > 0)
+                            {
+                                if (step.Rebase is { } shift) sleeping.Rebase(shift);
+                                sleeping.Prepare(step,pass);
+                                sleeping.Integrate(step,pass,CheckIsland);
+                                bodySweep?.Update(pass,check,step,sleeping);
+                            }
+                            Snapshot();
                             continue;
                         }
                         if (islands != null && step.Delta > 0)
                         {
                             var solved = pass.GetProperty("solved");
                             if (solved.GetArrayLength() != islands.Length)
-                                throw new InvalidDataException($"Missing islands {index}:{j}.");
+                                throw new InvalidDataException($"Missing islands {index}:{visit-1}.");
                             if (pass.TryGetProperty("budget",out _)) bodySweep!.Prepare(pass,check);
                             var joined = bodySweep?.Joined;
                             if (pass.TryGetProperty("solveSizes",out var sizes))
@@ -11589,6 +11669,11 @@ internal static class NativeComparison
                             reports?.Drain(pass, check);
                         }
                     }
+                    var times = timing.GetProperty("times");
+                    if (visit != passes.GetArrayLength() || clock.Current != times[0].GetSingle() ||
+                        clock.Discrete != times[1].GetSingle() || clock.LastDelta != times[2].GetSingle() ||
+                        clock.Marker != times[3].GetSingle())
+                        throw new InvalidDataException($"Live clock {index}.");
                     sleeping?.Finish(post.GetProperty("sleep"),index);
                     if (changes.ValueKind != JsonValueKind.Undefined)
                         for (int i = 0; i < islands!.Length; i++)
@@ -13676,6 +13761,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("freeLive"), Check);
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
         RagdollManagerCases(data.GetProperty("sleepingLive"), Check);
+        RagdollManagerCases(data.GetProperty("pressureRigs"), Check);
         RagdollManagerCases(data.GetProperty("sleepingSupport"), Check);
         RagdollManagerCases(data.GetProperty("sleepingInternal"), Check);
         RagdollManagerCases(data.GetProperty("sleepingBridge"), Check);
@@ -14163,7 +14249,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1157 : 1135) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1158 : 1136) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
