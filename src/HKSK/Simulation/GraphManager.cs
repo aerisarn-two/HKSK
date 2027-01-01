@@ -181,7 +181,7 @@ public sealed class GraphManager
         {
             if (inputs[i].Character is { } input) cadence[i].Character = input;
             var player = graphs[i].Player;
-            plans[i] = cadence[i].Schedule(inputs[i].Frame, player.Deadline());
+            plans[i] = cadence[i].Schedule(inputs[i].Frame, player.Deadline(), inputs[i].SuppressEvents);
         }
         List<MovementTypeVisit> visits = [];
         for (int i = 0; i < graphs.Length; i++)
@@ -215,7 +215,7 @@ public sealed class GraphManager
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character,
                 updates[i]?.FinalFootTrack, graphs[i].SceneFeet);
-            inputs[i].TransformSink?.Invoke(publications[i].Output.World);
+            if (publications[i].Output is { } output) inputs[i].TransformSink?.Invoke(output.World);
         }
         return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };
     }

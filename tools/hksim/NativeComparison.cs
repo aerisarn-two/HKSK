@@ -4449,7 +4449,7 @@ internal static class NativeComparison
             if (row.TryGetProperty("input", out var input))
             {
                 Track(p.DriverInput, input);
-                if (p.DriverInput == null || p.Output.Interpolated != row.GetProperty("interpolated").GetBoolean() ||
+                if (p.DriverInput == null || p.Output?.Interpolated != row.GetProperty("interpolated").GetBoolean() ||
                     (p.FootResult != null) != (input[0].GetSingle() > 0) ||
                     (p.FootResult?.World ?? p.Feet?.World) != Read(row.GetProperty("world")))
                     throw new InvalidDataException($"Live driver world {index}:{i} {p.FootResult} vs {row}.");
@@ -4608,7 +4608,7 @@ internal static class NativeComparison
                     check("BCF360 delivery", result.Deliveries[j].Recipient, sent[j].Recipient, 0);
                 for (int i = 0; i < bindings.Length; i++)
                 {
-                    var p = result.Publications[i].Output;
+                    var p = result.Publications[i].Output ?? throw new InvalidDataException("Missing manager publication.");
                     if (live != null) live[i].Verify(result, index, i, check);
                     else if (row.TryGetProperty("feet", out var feet))
                     {
@@ -4737,7 +4737,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Wrapper pass {index}:{j}: {string.Join(",", ids)} vs {batches[j]}.");
                     for (int k = 0; k < ids.Length; k++) check("BCCF52 delivery", ids[k], batches[j][k].GetInt32(), 0);
                 }
-                var actual = p.Output.Pose.Local[0];
+                var actual = p.Output!.Pose.Local[0];
                 var expected = Read(row.GetProperty("pose"));
                 if (fading)
                 {
@@ -4873,7 +4873,7 @@ internal static class NativeComparison
             Match("BCF4F0 buffer", calls, row.GetProperty("flags")[1].GetInt32());
             Match("BCF4F0 buffer", p.Buffer, Get("buffer"));
             Match("BCC2C0 bones", p.Requested, Get("request"));
-            Match("BCC2C0 bones", p.Output.Pose.Local.Length, Get("count"));
+            Match("BCC2C0 bones", p.Output!.Pose.Local.Length, Get("count"));
             Match("BCF090 offsets", p.Offsets.X, row.GetProperty("offsets")[0].GetSingle());
             Match("BCF090 offsets", p.Offsets.Y, row.GetProperty("offsets")[1].GetSingle());
             Match("BCC95C weights", p.Output.Weights.X, row.GetProperty("weights")[0].GetSingle());
@@ -5320,7 +5320,7 @@ internal static class NativeComparison
                         if (frame == null) return;
                         for (int i = 0; i < words.Length; i++)
                         {
-                            var output = frame.Graphs.Publications[i].Output;
+                            var output = frame.Graphs.Publications[i].Output ?? throw new InvalidDataException("Missing actor publication.");
                             if (live != null)
                             {
                                 live[i].Verify(frame.Graphs, index, i, check);
@@ -6091,22 +6091,33 @@ internal static class NativeComparison
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphManager manager = null!;
+        BoneTransform[][] locals = [];
         NpcJobState job = default;
         QuadrupedProxy proxy = null!;
         Vector3 position = default;
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
+            bool gated = row.TryGetProperty("gates", out var gates);
             if (row.TryGetProperty("references", out _))
             {
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
-                    WrapperPlayer(false, .35f, row, i), [])).ToArray());
+                    WrapperPlayer(false, .35f, row, i), [])
+                    { BoneLevels = gated ? [new(300*300, 3), new(675*675, 2, false)] : [] }).ToArray());
+                if (gated) locals = [new BoneTransform[4], new BoneTransform[4]];
                 job = new(new(.125f,.25f,1.5f), new(-.4f,.1f), default, new(new(-.5f,.25f,.75f), new(.125f,-.2f,.4f)));
                 proxy = StrideProxy(row) with { Tilt = new(job.Tilt.X,job.Tilt.Y,0) };
                 position = new(12,21,33);
             }
             int selected = row.GetProperty("selected").GetInt32(), seen = 0;
             int mask = row.GetProperty("ragdolls").GetInt32();
+            RagdollAttachment Attachment(int i)
+            {
+                if (!gated) return new(false, true, (mask & (1 << i)) != 0, false, false);
+                var g = gates[i].Deserialize<bool[]>()!;
+                return new(g[0], g[1], g[2], g[3], g[4]);
+            }
+            RagdollAttachment[] links = [Attachment(0), Attachment(1)];
             int sources = row.GetProperty("sources").GetInt32();
             var deliveries = row.GetProperty("deliveries");
             uint flags = row.GetProperty("flags").GetUInt32();
@@ -6117,8 +6128,8 @@ internal static class NativeComparison
                 var delivery = deliveries[seen++];
                 if (slot != delivery.GetProperty("slot").GetInt32() || world.Event != ReadNode(delivery.GetProperty("event")).Rigid)
                     throw new InvalidDataException($"Live ragdoll event {index}:{slot}.");
-                var graphs = new RagdollWrapper?[] { new(manager.Character(0), (mask & 1) != 0),
-                    new(manager.Character(1), (mask & 2) != 0) };
+                var graphs = new RagdollWrapper?[] { new(manager.Character(0), links[0].HasRagdoll),
+                    new(manager.Character(1), links[1].HasRagdoll) };
                 var placement = RagdollPlacement.Receive(job, position, world.Event, graphs, selected,
                     new(Life: row.GetProperty("life").GetInt32()), proxy, flags, row.GetProperty("blocked").GetBoolean());
                 if (delivery.TryGetProperty("read", out var read) != placement.Source.HasValue ||
@@ -6136,16 +6147,56 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Live ragdoll placement {index}:{slot}: {job}, {position} vs {delivery}");
                 check("6B1F8F live placement", position.Z, V("actor",3).Z, 0);
             }
-            GraphInput Input(int i) => ManagerInput(row, i) with
+            GraphInput Input(int i)
             {
-                TransformSink = (sources & (1 << i)) != 0 ? world => Receive(i, world) : null
-            };
+                var input = ManagerInput(row, i);
+                return input with
+                {
+                    Frame = input.Frame with { Ragdoll = links[i] },
+                    TransformSink = (sources & (1 << i)) != 0 ? world => Receive(i, world) : null
+                };
+            }
             var frame = manager.Step(selected, Input(0), Input(1));
             if (seen != deliveries.GetArrayLength() ||
                 !frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
                     .SequenceEqual(row.GetProperty("updates").Deserialize<float[]>()!) ||
-                !frame.Publications.Select(p => p.Output.World.Character).SequenceEqual(row.GetProperty("worlds").EnumerateArray().Select(Read)))
+                !Enumerable.Range(0, 2).Select(manager.Character).SequenceEqual(row.GetProperty("worlds").EnumerateArray().Select(Read)))
                 throw new InvalidDataException($"Ragdoll manager publication {index}.");
+            if (gated)
+            {
+                List<int> registrations = [];
+                List<(int, int)> writes = [];
+                int events = 0;
+                for (int i = 0; i < 2; i++)
+                {
+                    var p = frame.Publications[i];
+                    var roots = row.GetProperty("roots")[i];
+                    if (p.RegisterRagdoll) registrations.Add(i);
+                    if (p.Output is { } output)
+                    {
+                        if (output.World.Event != ReadNode(row.GetProperty("events")[events++]).Rigid)
+                            throw new InvalidDataException($"Ragdoll transform {index}:{i}.");
+                        output.Pose.Local.CopyTo(locals[i], 0);
+                        if (output.Pose.Local.Length > 0) writes.Add((i, output.Pose.Local.Length));
+                    }
+                    int[] reset = p.RegisterRagdoll ? [0,0,9,0,0] : [1,1,9,1,1];
+                    if (!reset.SequenceEqual(row.GetProperty("resets")[i].Deserialize<int[]>()!) ||
+                        p.Requested != row.GetProperty("requested")[i].GetInt32() ||
+                        (p.Output?.Pose.Local.Length ?? p.Requested) != row.GetProperty("counts")[i].GetInt32() ||
+                        p.Weights != new Vector2(row.GetProperty("weights")[i].Deserialize<float[]>()!) ||
+                        p.BufferedRoot != (Read(roots[0]), Read(roots[1])) ||
+                        !p.BufferedLocals.ToArray().SequenceEqual(row.GetProperty("bufferLocals")[i].EnumerateArray().Select(Read)) ||
+                        !locals[i].SequenceEqual(row.GetProperty("locals")[i].EnumerateArray().Select(Read)))
+                        throw new InvalidDataException($"Ragdoll buffers {index}:{i}: {p} vs {row}.");
+                    check("BCC98D ragdoll weights", p.Weights.X, row.GetProperty("weights")[i][0].GetSingle(), 0);
+                }
+                if (events != row.GetProperty("events").GetArrayLength() ||
+                    !registrations.SequenceEqual(row.GetProperty("registration").Deserialize<int[]>()!) ||
+                    !writes.SequenceEqual(row.GetProperty("writes").EnumerateArray().Select(w => (w[0].GetInt32(), w[1].GetInt32()))))
+                    throw new InvalidDataException($"Ragdoll dispatch {index}.");
+                check("BCF196 ragdoll registration", registrations.Count, row.GetProperty("registration").GetArrayLength(), 0);
+                check("BCF512 scene writes", writes.Count, row.GetProperty("writes").GetArrayLength(), 0);
+            }
             check("BCF480 live subscribers", seen, deliveries.GetArrayLength(), 0);
             index++;
         }
@@ -8096,6 +8147,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("embeddedActors"), Check);
         RagdollEventCases(data.GetProperty("ragdollEvents"), Check);
         RagdollManagerCases(data.GetProperty("ragdollManager"), Check);
+        RagdollManagerCases(data.GetProperty("ragdollGates"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8527,7 +8579,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 779 : 757) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 782 : 760) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

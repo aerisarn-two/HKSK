@@ -71,8 +71,8 @@ public readonly record struct SyncedMotion(Vector3 Translation, Vector3 Rotation
             throw new ArgumentException("Supply one transform subscription per graph.", nameof(sources));
         var result = this;
         for (int i = 0; i < sources.Length; i++)
-            if (sources[i])
-                result = result.Receive(frame.Publications[i].Output.World.Event, actorAngles, state, noSim, blocked);
+            if (sources[i] && frame.Publications[i].Output is { } output)
+                result = result.Receive(output.World.Event, actorAngles, state, noSim, blocked);
         return result;
     }
 

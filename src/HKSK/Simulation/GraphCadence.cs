@@ -18,7 +18,10 @@ public readonly record struct BoneLod(float DistanceSquared, int Count, bool Foo
 public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float Radius, float Scale = 1,
     int BoneLimit = ushort.MaxValue, bool Force = false, bool AllowPrediction = true,
     bool UseDistance = true, bool PredictionDisabled = false, Vector3? RootOffset = null,
-    bool WrapperFlag = false, bool? SceneFootEnabled = null);
+    bool WrapperFlag = false, bool? SceneFootEnabled = null)
+{
+    public RagdollAttachment Ragdoll { get; init; }
+}
 
 /// <summary>Wrapper +249 and the two driver calls. TimedDelta is null
 /// when AD4280 was skipped. Null World means AD41C0 resets the driver;
@@ -32,10 +35,15 @@ public readonly record struct SceneFootPass(bool Flag, float? TimedDelta, BoneTr
     public float? Track12Fraction { get; init; }
 }
 
-/// <summary>Null Update means reuse; zero means generate with zero elapsed time.</summary>
+/// <summary>Null Update means reuse; zero means generate with zero elapsed time.
+/// Null Output means BCAE00 suppressed both scene publication and transform.</summary>
 public sealed record GraphPublication(float? Update, int Requested, int Buffer, Vector2 Offsets,
-    PosePublication Output)
+    PosePublication? Output)
 {
+    public Vector2 Weights { get; init; } = Output?.Weights ?? default;
+    /// <summary>BCF187 resets driver C7/C8 and CA/CB before requesting
+    /// registration with BD9AD0 and 104FA60. No cached drive pose (+90).</summary>
+    public bool RegisterRagdoll { get; init; }
     /// <summary>Current buffer tracks before interpolation. Reused frames
     /// keep these even when their published world and motion change.</summary>
     public (BoneTransform World, BoneTransform Extracted) BufferedRoot { get; init; }
@@ -83,10 +91,10 @@ public sealed class GraphCadence
     }
 
     internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, Buffered? Previous,
-        SceneFootPass? Feet);
+        SceneFootPass? Feet, bool Suppressed, bool RegisterRagdoll);
     internal BoneTransform Character { get; set; }
 
-    internal Plan Schedule(GraphFrame frame, float deadline)
+    internal Plan Schedule(GraphFrame frame, float deadline, bool muted = false)
     {
         if (!(frame.Delta > 0 && float.IsFinite(frame.Delta)) || !float.IsFinite(deadline) ||
             !(frame.Scale > 0 && float.IsFinite(frame.Scale)) || !(frame.Radius >= 0 && float.IsFinite(frame.Radius)) ||
@@ -94,6 +102,9 @@ public sealed class GraphCadence
             frame.RootOffset is { } root && !float.IsFinite(Dot(root, root)) ||
             frame.EyeOffset is { } eye && !float.IsFinite(Dot(eye, eye)))
             throw new ArgumentException("Invalid animation update data.");
+        bool suppressed = frame.Ragdoll.SuppressesPublication;
+        if (suppressed && frame.SceneFootEnabled.HasValue)
+            throw new NotSupportedException("Scene foot dispatch with an attached ragdoll is not verified.");
         var (count, footIk) = Request(frame);
         // BCEDFB copies +2E first. Only the enabled branch at BCF2FF
         // records scene time (also on reuse) and masks +249 with LOD.
@@ -123,7 +134,7 @@ public sealed class GraphCadence
                 if (high <= 0) times = new(0, float.MinValue);
             }
         }
-        return new(update, count, times, previous, feet);
+        return new(update, count, times, previous, feet, suppressed, suppressed && !muted);
     }
 
     private static FootControlTrack? Copy(FootControlTrack? track) =>
@@ -132,21 +143,21 @@ public sealed class GraphCadence
     internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input,
         FootControlTrack? track = null, SceneFootBinding? scene = null)
     {
-        var (update, count, times, previous, feet) = plan;
+        var (update, count, times, previous, feet, suppressed, register) = plan;
         if (update.HasValue != (generated != null) || generated != null && generated.Local.Length != count)
             throw new InvalidDataException("Generated pose does not match the scheduled request.");
         var output = generated == null ? current : new Buffered(generated, Copy(track));
         if (output == null) throw new InvalidOperationException("Missing graph output.");
         var next = output.Pose;
-        var result = PosePublication.Publish(input, previous?.Pose ?? next, next, times, count,
+        var result = suppressed ? null : PosePublication.Publish(input, previous?.Pose ?? next, next, times, count,
             weights, olderEnabled: previous != null);
         // BCCA33 replaces the interpolated world's temporary copy with
         // the input character frame. BCCC0A copies the current output as-is.
-        if (feet is { Flag: true, TimedDelta: not null } pass && result.Pose.Local.Length > 0)
+        if (feet is { Flag: true, TimedDelta: not null } pass && result is { Pose.Local.Length: > 0 })
             feet = pass with { World = result.Interpolated ? input : next.World };
         FootControlTrack? driverInput = null;
         FootFrame? solve = null;
-        if (scene != null && feet is { } dispatch)
+        if (scene != null && feet is { } dispatch && result != null)
         {
             // Twelve-track storage with no active writer has fraction zero,
             // unlike an output whose track table ends before index 11.
@@ -161,10 +172,12 @@ public sealed class GraphCadence
         current = output;
         if (update.HasValue) buffer ^= 1;
         offsets = times;
-        weights = result.Weights;
-        Character = result.World.Character;
+        if (result == null) PosePublication.AdvanceWeights(times, count, ref weights, previous != null);
+        else weights = result.Weights;
+        Character = result?.World.Character ?? input;
         return new(update, count, buffer, times, result)
         {
+            Weights = weights, RegisterRagdoll = register,
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
             BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
         };

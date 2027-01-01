@@ -3,6 +3,16 @@ using HKFBX.Model;
 
 namespace HKSK.Simulation;
 
+/// <summary>Pointer presence during one wrapper update. The instance's body
+/// array must be readable even when its first element is null. BCAE00 tests
+/// the first body's world for presence, not identity with the wrapper world.</summary>
+public readonly record struct RagdollAttachment(bool WrapperWorld, bool Driver, bool Instance,
+    bool FirstBody, bool BodyWorld)
+{
+    public bool HasRagdoll => Driver && Instance;
+    public bool SuppressesPublication => WrapperWorld && HasRagdoll && FirstBody && BodyWorld;
+}
+
 /// <summary>One non-null manager slot at transform-event delivery. HasRagdoll
 /// is BD3660 (ragdoll driver +88), independent of BCAE00's publication gate.</summary>
 public readonly record struct RagdollWrapper(BoneTransform Character, bool HasRagdoll);

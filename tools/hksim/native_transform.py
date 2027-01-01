@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False, scheduled=False, ordinary=False, physical=None, ragdoll=False):
+           prepared=False, scheduled=False, ordinary=False, physical=None, ragdoll=False, gates=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -127,7 +127,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
         hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x687c20, end=base+0x687c20))
     try:
         if ragdoll and managed:
-            yield from ragdoll_manager(native, actor, process, middle, high, stubs)
+            yield from ragdoll_manager(native, actor, process, middle, high, stubs, gates)
             return
         if ragdoll:
             yield from ragdoll_events(native, actor, process, middle, high, event, stubs)
@@ -433,7 +433,7 @@ def ragdoll_events(native, actor, process, middle, high, event, stubs):
                        previous=get(p+0x70, "3f"), contacts=get(p+0x28, "I")[0], fall=get(c+0x240, "ff"))
 
 
-def ragdoll_manager(native, actor, process, middle, high, stubs):
+def ragdoll_manager(native, actor, process, middle, high, stubs, gates):
     """Observe the selected character inside each live transform subscriber."""
     from contextlib import closing
     from native_manager import references, schedule
@@ -463,6 +463,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs):
             config = dict(actor=actor, middle=middle, first=k%2, mask=k%4, mute=False, jobs=bool(k%2),
                           shared=False, limits=[100, 100], payloads=None, references=references(4+k%12),
                           carry=bool(k & 2), loop=bool(k & 1))
+            if gates:
+                config.update(bones=4, mute=True)
             put(actor+0x48, "6f", .125, .25, 1.5, 12, 21, 33)
             put(high+0x418, "6f", -.5, .25, .75, .125, -.2, .4)
             put(c+0x24c, "ff", -.4, .1)
@@ -473,14 +475,25 @@ def ragdoll_manager(native, actor, process, middle, high, stubs):
                     deliveries = []
                     sources = config["sources"] = (step+k)%4 if step%5 == 0 else 3
                     ragdolls = config["ragdolls"] = (step//3+k)%4
+                    if gates:
+                        # Exercise each missing link separately and keep the
+                        # complete chain across both updates and buffer reuse.
+                        links = [[j != (step//2+3*i+k) % 10 for j in range(5)] for i in range(2)]
+                        config["gates"] = links
+                        ragdolls = config["ragdolls"] = sum(1 << i for i, g in enumerate(links) if g[1] and g[2])
                     life, blocked = (3 if step%7 else 0), step%5 == 2
                     put(actor+0xc8, "I", life << 21)
                     put(process+0x137, "B", blocked)
                     flags = get(c+0x218, "I")[0] & ~0x20000 | ((step%3 == 2) << 17)
                     put(c+0x218, "I", flags)
                     row = next(frames)
-                    assert [d["slot"] for d in deliveries] == [i for i in range(2) if sources & (1 << i)]
                     extra = dict(references=config["references"]) if not step else {}
+                    if gates:
+                        extra.update(bones=4, gates=links, **{key: row[key] for key in
+                            ("limit", "distance", "force", "eye", "registration", "writes", "weights", "resets",
+                             "counts", "requested", "locals", "bufferLocals", "roots", "events")})
+                    assert [d["slot"] for d in deliveries] == [i for i in range(2) if sources & (1 << i)
+                                                               and not (gates and all(links[i]))]
                     yield dict(**extra, sources=sources, ragdolls=ragdolls, life=life, blocked=blocked,
                                flags=flags, deliveries=deliveries, **{key: row[key] for key in
                                ("inputs", "selected", "mask", "muted", "worlds", "updates")})

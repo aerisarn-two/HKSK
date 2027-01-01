@@ -589,6 +589,9 @@ class Native:
                            (0x67c813, 0x7023c0), (0x67c83f, 0x7024d0), (0x67c906, 0x6c2d40),
                            (0x67c929, 0x120e4f0), (0x67c968, 0x120e560), (0x67d0e2, 0x15a8050),
                            (0xbcc81a, 0xbcae00), (0xbccd1e, 0xbcb640), (0xbcb73a, 0x2fbdf0),
+                           (0xbcf13d, 0xbcae00), (0xbcf187, 0xac6f60), (0xbcf196, 0xbd9ad0),
+                           (0xbcf1a9, 0x104fa60), (0xbcf512, 0xbcae00), (0xbcb5e3, 0xbcae00),
+                           (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xbcb814, 0xaa8420), (0xbcb858, 0x551c60), (0xbcbd0b, 0xbda400),
                            (0xbcc9a8, 0xbd72c0), (0xbcc9d1, 0xbccd60), (0xbccded, 0xaed200),
                            (0xbcf2ff, 0xad4280), (0xbccab6, 0xad2300), (0xbccac4, 0xad41c0),
@@ -1163,6 +1166,7 @@ def collect(native, args, output):
     result["selection"] = list(synced(native, selection=True))
     result["ragdollEvents"] = list(synced(native, ragdoll=True))
     result["ragdollManager"] = list(synced(native, ragdoll=True, managed=True))
+    result["ragdollGates"] = list(synced(native, ragdoll=True, managed=True, gates=True))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

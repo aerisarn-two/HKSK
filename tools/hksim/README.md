@@ -2086,7 +2086,24 @@ the supplied generator with graph seconds and a nonnegative bone count;
 return a fresh absolute dense output and keep its arrays immutable.
 An update of `null` reuses both buffers. An update of `0` still calls
 the generator and swaps buffers. Consume `Output.World.Event` on every
-publication, including reuse.
+publication, including reuse, when `Output` is non-null.
+
+Set `GraphFrame.Ragdoll` from the live pointer chain. `BD3660` only needs
+the driver and instance. `BCAE00` additionally requires a wrapper world,
+the first body in the instance's array, and a world on that body. The
+world pointers need not match. With all five links present:
+
+* `BCEDB0` still schedules updates and `BCF480` can generate new prediction
+  buffers. `GraphPublication.Weights` advances on positive requests. No
+  `BDA400` transform or `BDFA20` scene write occurs. `Output` is null;
+  keep the incoming character and use `BufferedRoot` and `BufferedLocals`
+  to inspect generation. Both `TransformSink` and `SyncedMotion.Receive`
+  skip the absent event.
+* `GraphInput.SuppressEvents` (`+243`) skips the `AC6F60` driver reset
+  and the registration calls but does not restore scene publication.
+  `RegisterRagdoll` reports the unmuted request, including on reuse.
+  The fixture has no cached ragdoll pose (`driver +90`), supplies the
+  registration services and does not simulate their physics callbacks.
 
 * `BE03D0` reads raw control time `+10`, even with a trimmed head or
   enforced duration. It divides speed by enforced duration before
@@ -3602,6 +3619,7 @@ when `/tmp` is a RAM filesystem.
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `6B1D94`, `6B7C40`, `555F30`, `BD3660`, `6B1E70`, `6B1F55` | [Ragdoll event placement](native_transform.py): 1,024 deliveries, 1,361 predicates, 443 actor writes (93 with blocked delta storage), 380 proxy placements, 4,713 ordered cache entries. 132 selected characters lacked the triggering pointer; 11 null selections used identity. |
 | `BC0680` → `BCF480` → `BDA400` → `6B1E70` | [Live placement order](native_transform.py): 24 paired schedules, 960 frames, 1,320 graph updates, 1,728 subscribed events and 1,122 placements. Exact selected frames, process deltas, tilt, proxy and actor positions at each delivery. |
+| `BCF13D`, `AC6F60`, `BCC98D`, `BCCCB7`, `BCCD11`, `BCF512` | [Attached ragdoll gates](native_manager.py): 1,920 wrapper passes, 846 updates, 960 suppressed outputs, 256 registrations, 713 scene writes, 860 subscribed deliveries. 226 absolute placements read a suppressed wrapper. All 4,596 buffered and 7,680 persistent locals exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

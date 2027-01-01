@@ -86,7 +86,8 @@ public static class SceneBones
     /// originally requested count after interpolation or output reuse.</summary>
     public static void WriteScene(this GraphPublication publication, ReadOnlySpan<int> targets, Span<SceneLocal> scene)
     {
-        var locals = publication.Output.Pose.Local;
+        if (publication.Output is not { } output) return;
+        var locals = output.Pose.Local;
         Write(locals, targets, scene, locals.Length);
     }
 }

@@ -101,12 +101,21 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
         slot, = [data+32*k for k in range(count) if get(data+32*k+8, "i")[0] == transition]
         put(slot, "f", .125)
     trace, sent, jobs_seen, requested = [], [], [], []
+    registration, writes = [], []
 
     def observe(u, at, size, _):
         r = at-base
         rcx = u.reg_read(x.UC_X86_REG_RCX)
         rdx = u.reg_read(x.UC_X86_REG_RDX)
-        if r == 0xce09f0:
+        if r == 0xbd9ad0:
+            assert rcx == base+0x20c5b40
+            registration.append(wrappers.index(rdx))
+        elif r == 0x104fa60:
+            assert rdx == base+0x20c5b40 and rcx == wrappers[registration[-1]]+0x7400
+        elif r == 0xbdfa20:
+            writes.append([wrappers.index(rdx-0x160), u.reg_read(x.UC_X86_REG_R8)])
+            return
+        elif r == 0xce09f0:
             assert u.reg_read(x.UC_X86_REG_R8) == 32
             put(get(rdx+8)[0]+8, "QI", storage, 32)
             u.reg_write(x.UC_X86_REG_RAX, 1)
@@ -135,10 +144,11 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             return
         u.reg_write(x.UC_X86_REG_RIP, stub)
 
+    ragdoll_hooks = (0xbd9ad0, 0x104fa60, 0xbdfa20) if config.get("gates") else ()
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=a, end=a) for a in
              [stub+32, *(base+r for r in (0xce09f0, 0xce11f0, 0xeb1100, 0xeb0f90,
                                           0xbf9330, 0xc41730, 0xacd1d0,
-                                          0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480))]]
+                                          0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480, *ragdoll_hooks))]]
     probe = feedback = notify = actions = movt = feet = None
     try:
         if "writers" in config:
@@ -165,7 +175,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             probe = ChannelProbe(native, scratch+0x38000, manager, wrappers, frame, config["channels"])
         for step in range(40):
             strings = []
-            for seq in (passes, steps, events, updates, trace, sent, jobs_seen, requested):
+            for seq in (passes, steps, events, updates, trace, sent, jobs_seen, requested, registration, writes):
                 seq.clear()
             selected = (config["first"]+step//7) % (2 if "ragdolls" in config else 3)
             mask = (step//4+config["mask"]) % 4
@@ -179,10 +189,22 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             for i, w in enumerate(wrappers):
                 if "ragdolls" in config:
                     # Supplied ragdoll driver and instance, independent of
-                    # the live machine at +208. No world at +238.
+                    # the live machine at +208.
                     put(w, "Q", base+0x1a07d78)
                     put(w+0xf0, "Q", w+0x7800)
                     put(w+0x7888, "Q", w+0x7900 if config["ragdolls"] & (1 << i) else 0)
+                    if config.get("gates"):
+                        world, driver, instance, body, attached = config["gates"][i]
+                        put(w+0x238, "Q", w+0x7400 if world else 0)
+                        put(w+0x7400, "Q", w+0x7500)
+                        put(w+0x7640, "Q", stub+48)
+                        u.mem_write(stub+48, b"\x31\xc0\xc3")
+                        put(w+0xf0, "Q", w+0x7800 if driver else 0)
+                        put(w+0x7888, "Q", w+0x7900 if instance else 0)
+                        put(w+0x7910, "QI", w+0x7a00, 1)
+                        put(w+0x7a00, "Q", w+0x7b00 if body else 0)
+                        put(w+0x7b10, "Q", w+0x7c00 if attached else 0)
+                        put(w+0x78c7, "5B", 1, 1, 9, 1, 1)
                 if "actor" in config:
                     put(w+0x10, "Q8xI", w+0x5b00, (config["sources"] >> i) & 1)
                     put(w+0x5b00, "Q", config["actor"]+0xd0)
@@ -259,7 +281,13 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 assert get(manager+8, "I") == (17,)
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
-            assert len(events) == 2
+            if config.get("gates"):
+                extra.update(registration=registration.copy(), writes=writes.copy(),
+                             weights=[get(w+0x230, "ff") for w in wrappers],
+                             resets=[get(w+0x78c7, "5B") for w in wrappers])
+                assert len(events) == 2-sum(map(all, config["gates"]))
+            else:
+                assert len(events) == 2
             if fade:
                 if fade.get("nested"):
                     extra["children"] = [child_state(get, d) for d in (0, shift)]

@@ -1229,11 +1229,11 @@ public sealed class SimulationTests
         Assert.Equal(3, start.Requested);
         var moved = id with { Translation = Vector3.UnitX };
         var hidden = graph.Step(next.Apply(scene), float.MaxValue, (_, _) => new(moved, moved, []));
-        Assert.Empty(hidden.Output.Pose.Local);
+        Assert.Empty(hidden.Output!.Pose.Local);
         Assert.Equal(Vector3.UnitX, hidden.Output.World.Event.Translation);
         var outside = graph.Step(next.Apply(scene with { RootOffset = new(0, 0, 2.01f) }),
             float.MaxValue, (_, _) => new(moved, id, [id]));
-        Assert.Single(outside.Output.Pose.Local);
+        Assert.Single(outside.Output!.Pose.Local);
     }
 
     [Fact]
@@ -1250,7 +1250,7 @@ public sealed class SimulationTests
         var reused = graph.Step(frame, float.MaxValue, (_, _) => throw new InvalidOperationException());
         Assert.Null(reused.Update);
         Assert.Equal(predicted.Buffer, reused.Buffer);
-        Assert.InRange(reused.Output.World.Event.Translation.X, .99999f, 1.00001f);
+        Assert.InRange(reused.Output!.World.Event.Translation.X, .99999f, 1.00001f);
         var forced = graph.Step(frame with { Force = true }, float.MaxValue, (_, _) => At(11));
         Assert.Equal(0f, forced.Update);
         Assert.NotEqual(reused.Buffer, forced.Buffer);
