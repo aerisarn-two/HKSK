@@ -15,18 +15,20 @@ public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 E
     public (Vector3 Linear, Vector3 Angular) Keyframe(Vector3 origin, Quaternion rotation, float inverseStep)
     {
         var linear = (Rotate(LocalCenter, rotation) + origin - End) * inverseStep;
-        Vector3 u = new(To.X, To.Y, To.Z), v = new(rotation.X, rotation.Y, rotation.Z);
-        Quaternion q = new(Cross(u, v) - u * rotation.W + v * To.W,
-            (To.X*rotation.X + To.Z*rotation.Z) + (To.Y*rotation.Y + To.W*rotation.W));
-        float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
-        q = square == 0 ? default : q * ReciprocalRoot(square);
+        return (linear, Angular(To, rotation, inverseStep));
+    }
+
+    internal static Vector3 Angular(Quaternion from, Quaternion rotation, float inverseStep)
+    {
+        Vector3 u = new(from.X, from.Y, from.Z), v = new(rotation.X, rotation.Y, rotation.Z);
+        var q = MotionClip.Unit(new(Cross(u, v) - u * rotation.W + v * from.W, MotionClip.Dot4(from, rotation)));
         Vector3 axis = new(q.X, q.Y, q.Z);
-        square = Dot(axis, axis);
-        if (MathF.Sqrt(square) <= 1.1920928955078125e-7f) return (linear, Vector3.Zero);
+        float square = Dot(axis, axis);
+        if (MathF.Sqrt(square) <= 1.1920928955078125e-7f) return Vector3.Zero;
         axis *= ReciprocalRoot(square);
         if (q.W < 0) axis = -axis;
         float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(q.W), 1));
-        return (linear, axis * (angle * inverseStep));
+        return axis * (angle * inverseStep);
     }
 
     /// <summary>C02200 extrapolates outside the step without changing quaternion signs.</summary>

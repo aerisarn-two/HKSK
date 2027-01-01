@@ -3636,6 +3636,72 @@ internal static class NativeComparison
         }
     }
 
+    private static void ReactivationCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        RagdollMapper mapper = null!;
+        BoneTransform[] reference = [];
+        RagdollActivation driver = null!;
+        object[] instances = [new(), new()];
+        RagdollStart start = null!;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            BoneTransform[] Pose(string key) => row.GetProperty(key).EnumerateArray().Select(Read).ToArray();
+            if (row.TryGetProperty("mapper", out var spec))
+            {
+                mapper = ReadMapper(spec);
+                reference = Pose("reference");
+            }
+            if (row.GetProperty("step").GetInt32() == 0) driver = new();
+            List<int> calls = [];
+            var sweeps = row.GetProperty("initial").EnumerateArray().Select(b =>
+                new SweptBody(default, b[0].GetSingle(), default, 0, default, default, SweepVector(b, 1))).ToArray();
+            bool active = row.GetProperty("active").GetBoolean();
+            if (active)
+            {
+                var previous = driver.Controller;
+                var release = row.GetProperty("saved").GetBoolean()
+                    ? new RagdollRelease(Read(row.GetProperty("prior")), Pose("previous")) : null;
+                start = driver.Initialize(instances[row.GetProperty("identity").GetInt32()], mapper,
+                    new(Read(row.GetProperty("root")), Pose("locals"), false), reference, Pose("current"),
+                    row.GetProperty("scale").GetSingle(), row.GetProperty("dt").GetSingle(), sweeps, release);
+                if (!start.Mapped.SequenceEqual(Pose("mapped")) || (start.Previous != null) != row.TryGetProperty("from", out _) ||
+                    start.Previous != null && !start.Previous.SequenceEqual(Pose("from")))
+                    throw new InvalidDataException($"Activation mapping {index}.");
+                if (start.Previous == null) calls.Add(0xbf4310);
+                if (start.Created)
+                {
+                    if (previous != null) calls.Add(0xbf0ed0);
+                    calls.Add(0xbf0bb0);
+                }
+            }
+            int owner = Array.IndexOf(instances, driver.Instance);
+            if (owner != row.GetProperty("owner").GetInt32() || row.GetProperty("refs")[owner].GetInt32() != 3 ||
+                row.GetProperty("refs")[1-owner].GetInt32() != 2 || !calls.SequenceEqual(row.GetProperty("calls").Deserialize<int[]>()!) ||
+                !Enumerable.Range(0, active ? sweeps.Length : 0).SequenceEqual(row.GetProperty("refresh").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Activation lifetime {index}.");
+            check("ACA320 controller lifetime", owner, row.GetProperty("owner").GetInt32(), 0);
+            for (int j = 0; j < sweeps.Length; j++)
+            {
+                var frame = ReadBody(row.GetProperty("frames")[j])!.Value;
+                var expected = start.Frames[j];
+                if (!active) expected = expected with { Sweep = expected.Sweep!.Value with { BaseTime = sweeps[j].BaseTime } };
+                if (frame != expected)
+                    throw new InvalidDataException($"Activation frame {index}:{j}: {expected} vs {frame}.");
+                var v = row.GetProperty("velocities")[j];
+                var motion = start.Bodies[j].Motion;
+                if (motion.Linear != SweepVector(v) || motion.Angular != SweepVector(v, 3))
+                    throw new InvalidDataException($"Activation velocity {index}:{j}: {motion.Linear} {motion.Angular} vs {v}.");
+                if (driver.Controller!.History[j] != ReadMotion(row.GetProperty("history")[j], 0, 7))
+                    throw new InvalidDataException($"Activation history {index}:{j}.");
+                check("C03070 body placement", expected.Current.M41, frame.Current.M41, 0);
+                if (active) check(start.Previous == null ? "BF4310 reset speed" : "BF45A0 restored speed",
+                    motion.Angular.X, v[3].GetSingle(), 0);
+            }
+            index++;
+        }
+    }
+
     private static void RigidControllerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -8956,6 +9022,7 @@ internal static class NativeComparison
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
+        ReactivationCases(data.GetProperty("reactivate"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9387,7 +9454,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 832 : 810) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 836 : 814) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

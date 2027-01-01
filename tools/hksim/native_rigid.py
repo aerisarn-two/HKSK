@@ -6,6 +6,95 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def reactivate(native, driver, instance, character, setup, world, output, bodies, spec, get, stack):
+    """ACA320 with attached bodies, live and saved animation and controller replacement."""
+    from native_machine import STUB
+    from native_ragdoll import commands, sample
+    u, base, put = native.u, native.base, native.movement.put
+    context, current, previous, other = (world+j for j in (0x300, 0x400, 0x500, 0x600))
+    put(context, "Q", character)
+    put(context+0x38, "Q", world)
+    put(character+0x90, "Q", current)
+    put(world+0xf8, "I", 1)
+    put(instance+8, "HH", 0x50, 2)
+    u.mem_write(other, bytes(u.mem_read(instance, 0x50)))
+    for p in (base+0x325a808, STUB+32, 0x121090):
+        stack.callback(u.mem_write, p, bytes(u.mem_read(p, 8)))
+    put(base+0x325a808, "Q", world+0x700)
+    put(0x121090, "Q", STUB+8)
+    p = output+16
+    u.mem_write(p, sample(native, 4, [commands(4, 0)[1]], raw=True))
+    root, local = [p+get(p+20+j*16, "h")[0] for j in (0, 2)]
+
+    def watch(u, at, size, _):
+        if at == base+0xb5c280:
+            op, b = get(u.reg_read(x.UC_X86_REG_RDX), "B7xQ")
+            assert op == 23 and u.reg_read(x.UC_X86_REG_RCX) == world
+            row["refresh"].append(bodies.index(b))
+            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+        elif at == base+0xac9965:
+            row["mapped"] = [get(u.reg_read(x.UC_X86_REG_R15)+48*j, "12f") for j in range(4)]
+        elif at == base+0xbf45a0:
+            row["from"] = [get(u.reg_read(x.UC_X86_REG_RDX)+48*j, "12f") for j in range(4)]
+        else:
+            row["calls"].append(at-base)
+
+    for r in (0xb5c280, 0xac9965, 0xbf45a0, 0xbf4310, 0xbf0bb0, 0xbf0ed0):
+        stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+    for i in range(384):
+        step = i%8
+        if not step:
+            put(STUB+32, "Q", native.machine_scratch)
+            put(driver+0x98, "Q", 0)
+        active = step != 5
+        saved = bool((i//3)%2)
+        dt = (.03125, 0, -.125, .016, .02)[i%5]
+        scale = (.5, 1, 1.25, 2)[i%4]
+        identity = int(step in (2, 3, 5, 6))
+        put(driver+0x88, "Q", (instance, other)[identity])
+        put(driver+0xc4, "B", active)
+        put(driver+0xa8, "QI", previous if saved else 0, 3)
+        put(driver+0x20, "12f", *transform(.23*i, -.13*i, (i+1)%3))
+        put(setup+0xa0, "f", scale)
+        put(root, "12f", *transform(.12*i, .05*i, i%3))
+        prefix = (i//2)%4
+        put(p+0x32, "h", prefix)
+        for j in range(3):
+            put(local+48*j, "12f", *transform(.03*i+j, -.01*i, j))
+            put(current+48*j, "12f", *transform(.17*i-j, -.035*i, j))
+            put(previous+48*j, "12f", *transform(.3*j, .021*i, (j+1)%3))
+        row = dict(step=step, active=active, identity=identity, dt=dt, scale=scale, saved=saved,
+                   root=get(root, "12f"), prior=get(driver+0x20, "12f"),
+                   locals=[get(local+48*j, "12f") for j in range(prefix)],
+                   current=[get(current+48*j, "12f") for j in range(3)],
+                   previous=[get(previous+48*j, "12f") for j in range(3)],
+                   calls=[], refresh=[], initial=[])
+        if not i:
+            reference = get(get(setup+0x20, "Q")[0]+0x38, "Q")[0]
+            row.update(mapper=spec, reference=[get(reference+48*j, "12f") for j in range(3)])
+        for j, b in enumerate(bodies):
+            put(b+16, "Q", world)
+            put(b+0x130, "Q", world)
+            put(b+0x150, "Q", base+0x19eb900)
+            put(b+0x160, "B", 1)
+            put(b+0x1bc, "f", i*.1+j)
+            put(b+0x1f0, "4f", .1*j, .125, -.25, 0)
+            row["initial"].append(get(b+0x1bc, "f48x3f"))
+        native.call(0xaca320, driver, context, output, xmm3=dt, limit=500000)
+        controller = get(driver+0x98, "Q")[0]
+        assert get(driver+0xc4, "B")[0] == 0
+        row.update(owner=(instance, other).index(get(controller+0x58, "Q")[0]),
+                   refs=[get(a+10, "H")[0] for a in (instance, other)],
+                   history=[get(get(controller+0x48, "Q")[0]+64*j, "3f4x4f3f4x3f") for j in range(4)],
+                   frames=[get(b+0x170, "36f") for b in bodies],
+                   velocities=[get(b+0x230, "3f4x3f") for b in bodies])
+        if step == 7:
+            native.call(0xbf0ed0, controller)
+            assert row["calls"].pop() == 0xbf0ed0
+            assert all(get(a+10, "H")[0] == 2 for a in (instance, other))
+        yield row
+
+
 def controllers(native):
     """BF0BB0 constructor, first default step and BF0ED0 teardown."""
     from native_machine import STUB

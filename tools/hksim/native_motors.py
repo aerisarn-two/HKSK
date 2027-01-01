@@ -90,6 +90,10 @@ def hard_drive(native, locked=False, rigid=False):
                 put(indices+0x2a8+16*j, "B", value)
         put(output, "Q", output+16)
         put(world+0x32, "B", 4)
+        if rigid == "reactivate":
+            from native_rigid import reactivate
+            yield from reactivate(native, driver, instance, character, setup, world, output, bodies, spec, get, stack)
+            return
         if rigid:
             from native_rigid import drive
             yield from drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack)
