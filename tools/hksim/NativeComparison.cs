@@ -3823,8 +3823,33 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Solver damping {index}.");
                 var final = row.GetProperty("final");
                 var sums = row.GetProperty("sums");
-                var (next, inactive) = input.WriteBack(settings, step, selection,
-                    new(SweepVector(final), SweepVector(final, 3), SweepVector(sums), SweepVector(sums, 3)));
+                SolverVelocities ReadVelocity(JsonElement r) =>
+                    new(SweepVector(r), SweepVector(r, 3), SweepVector(r, 6), SweepVector(r, 9));
+                SolverVelocities velocities = new(SweepVector(final), SweepVector(final, 3), SweepVector(sums), SweepVector(sums, 3));
+                if (group.TryGetProperty("solver", out var solver))
+                {
+                    var loop = new SolverIteration(solver.GetProperty("steps").GetInt32(), SweepVector(solver.GetProperty("gravity")),
+                        solver.GetProperty("threshold").GetSingle(), solver.GetProperty("scale").GetSingle(),
+                        solver.GetProperty("inverse").GetSingle());
+                    var body = input.Accumulator!.Value;
+                    var d = solver.GetProperty("classes")[body.DeactivationClass ?? 0];
+                    SolverDamping damping = new(d[0].GetSingle(), d[1].GetSingle(), d[2].GetSingle(), d[3].GetSingle());
+                    var state = loop.Begin(body, out var orientation);
+                    var q = row.GetProperty("orientation");
+                    if (orientation != new Quaternion(SweepVector(q), q[3].GetSingle()))
+                        throw new InvalidDataException($"Core orientation {index}: {orientation} vs {q}.");
+                    check("C1365B core orientation", orientation.W, q[3].GetSingle(), 0);
+                    for (int k = 0; k < loop.Steps; k++)
+                    {
+                        state = loop.End(body, damping, k, state);
+                        var observed = ReadVelocity(row.GetProperty("iterations")[k]);
+                        if (state != observed) throw new InvalidDataException($"Solver step {index}:{k}: {state} vs {observed}.");
+                        check("C16884 solver iteration", state.SumLinear.Z, observed.SumLinear.Z, 0);
+                    }
+                    if (state != velocities) throw new InvalidDataException($"Solver output {index}.");
+                    velocities = state;
+                }
+                var (next, inactive) = input.WriteBack(settings, step, selection, velocities);
                 var expected = ReadFree(row.GetProperty("result"));
                 if (next != expected) throw new InvalidDataException($"Writeback {index} type {settings.Type}: {next} vs {expected}.");
                 check("B860F0 solver writeback", next.Angular.Y, expected.Angular.Y, 0);
@@ -9453,6 +9478,7 @@ internal static class NativeComparison
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
         FreeMotionCases(data.GetProperty("freeWorld"), Check);
         AccumulatorCases(data.GetProperty("accumulators"), Check);
+        AccumulatorCases(data.GetProperty("solverSteps"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9892,7 +9918,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 861 : 839) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 863 : 841) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

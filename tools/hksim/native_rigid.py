@@ -13,8 +13,9 @@ def motion_state(get, m):
                           *get(m+18+j*2, "H")) for j in range(2)])
 
 
-def accumulators(native):
-    """Run the B889C0 accumulator boundaries with supplied solver results."""
+def accumulators(native, solve=False):
+    """Run the B889C0 boundaries with supplied velocities or the real
+    C12E20 iteration loop and an empty constraint stream."""
     import math
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
@@ -36,6 +37,15 @@ def accumulators(native):
     with ExitStack() as stack:
         u.mem_map(arena, 0x4000)
         stack.callback(u.mem_unmap, arena, 0x4000)
+        if solve:
+            u.mem_map(base+0x3271000, 4096)
+            stack.callback(u.mem_unmap, base+0x3271000, 4096)
+            def observe(u, at, size, _):
+                for j, row in enumerate(rows):
+                    a = output+128*(j+1)
+                    row["iterations"].append(get(a+16, "3f4x3f20x3f4x3f"))
+            at = base+0xc16884
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
         for i in range(384):
             count = 1+i%8
             start, dt = (i%32)*.0625, (.015625, .03125, .0625)[i%3]
@@ -47,6 +57,8 @@ def accumulators(native):
             for j in range(count):
                 k = i*13+7*j
                 kind = (i//8+j)%8
+                if solve:
+                    kind = (2, 3, 4, 5, 6, 7)[(i//8+j)%6]
                 m = arena+0x1150+0x300*j
                 put(table+8*j, "Q", m-0x150)
                 put(m-0x58, "I", 128*(j+1) if i%2 else 0)
@@ -65,6 +77,9 @@ def accumulators(native):
                 native.call(0xaa3f40, m+0x20, m+0x90)
                 put(m+0xd0, "4f", .5+.07*(k%13), .7, 2.75, .3)
                 put(m+0xe0, "8f", .17*k, .5, -j, 0, -.33*j, .1*k, .2, 0)
+                if solve:
+                    speed = (0, .03125, .25, 1, 4, 21, 1e6)[k%7]
+                    put(m+0xe0, "8f", speed, .04*j, -.3*speed, 0, .5*speed, -speed, .01*j, 0)
                 factors = ((0, .125, 2, 128)[k%4], .25*(k%6), (0, .5, 1, 1.25)[k%4], .5*(k%5-1))
                 linear, angular = (31*k+7)%256, (47*k+5)%256
                 put(m+0xc0, "f3H3B", .75, *(bits(v)>>16 for v in factors[:3]), linear, angular, j%5)
@@ -80,24 +95,50 @@ def accumulators(native):
             put(rbp+0x830, "QI", table, count)
             segment(0xb88c35, 0xb88d04)
             assert get(output+128*(count+1), "B") == (3,)
+            fixed = record(output)
             for j, row in enumerate(rows):
                 m, a = arena+0x1150+0x300*j, output+128*(j+1)
                 assert get(m-0x58, "I") == (128*(j+1),)
                 if row["kind"] == 1:
                     assert u.mem_read(a, 128) == b"\x3d"*128
                 row.update(acc=record(a), damped=get(m+0xe0, "3f4x3f"))
+                if solve:
+                    row["iterations"] = []
+                    continue
                 k = i*13+7*j
                 # Final velocities and separate sweep sums are independent.
                 speed = (0, .5, 2, 13, 70, 1e6)[k%6]
                 put(a+16, "8f", .7*j, -i, .75, 0, -j, .7, i*.25, 0)
                 put(a+64, "8f", -speed, j, .3, 0, .25, speed*2, -.12*k, 0)
+            extra = {}
+            if solve:
+                n = (1, 2, 3, 4, 7, 8)[(i+i//8)%6]
+                put(info, "f", (0, .25, 1, 2)[i%4])
+                put(info+16, "4f", .125*dt/n, 0, -9.81*dt/n, 0)
+                put(info+48, "4f", *[(.5, 1, 1.25)[i//4%3]]*4)
+                put(info+64, "4f", *[(1, 2, .8)[i//5%3]]*4)
+                put(info+0x114, "IIff", n, 1+i%3, 1/(1+i%3), 1/n)
+                for j in range(5):
+                    put(info+0x64+28*j, "4f", .25*j, .5, .25+.125*j, .03125*j)
+                put(rbp-0x80, "Q", arena+0xb00)
+                put(rsp+0x50, "Q", arena+0xa00)
+                segment(0xb8918f, 0xb891b2)
+                assert u.reg_read(x.UC_X86_REG_EAX) == 1
+                assert all(len(r["iterations"]) == n for r in rows)
+                extra["solver"] = dict(steps=n, gravity=get(info+16, "3f"), threshold=get(info, "f")[0],
+                    scale=get(info+48, "f")[0], inverse=get(info+64, "f")[0],
+                    classes=[get(info+0x64+28*j, "4f") for j in range(5)])
+            for j, row in enumerate(rows):
+                a = output+128*(j+1)
                 row.update(final=get(a+16, "3f4x3f"), sums=get(a+64, "3f4x3f"))
+                if solve:
+                    row["orientation"] = get(a+96, "4f")
             u.reg_write(x.UC_X86_REG_R13, count)
             segment(0xb89247, 0xb89275)
             for j, row in enumerate(rows):
                 row["result"] = motion_state(get, arena+0x1150+0x300*j)
             yield dict(start=start, dt=dt, flags=flags, rows=rows,
-                       minimum=u.reg_read(x.UC_X86_REG_EAX), fixed=record(output))
+                       minimum=u.reg_read(x.UC_X86_REG_EAX), fixed=fixed, **extra)
 
 
 def free_motion(native, thin=False, timed=False):
