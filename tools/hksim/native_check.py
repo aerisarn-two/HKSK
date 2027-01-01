@@ -1378,6 +1378,7 @@ def collect(native, args, output):
     from native_manifold import lifetimes, coefficients, capsule_features, impact_limits
     result["impactLimits"] = list(impact_limits(native))
     result["impactModifiers"] = list(impact_limits(native,modifiers=True))
+    result["impactPairs"] = list(impact_limits(native,dynamic=True))
     result["capsuleFeatures"] = list(capsule_features(native))
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))

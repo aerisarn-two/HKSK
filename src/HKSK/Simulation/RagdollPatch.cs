@@ -1,3 +1,4 @@
+using System.Numerics;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
@@ -130,7 +131,7 @@ public sealed class RagdollPatch
             if (!fresh[j].HasValue && !RequestFullManifold) continue;
             var point = Points[j];
             float? speed = fresh[j].HasValue
-                ? Dot(body.Linear + Cross(body.Angular, point.Position - accumulator.Center), point.Normal) : null;
+                ? SeparatingSpeed(point,body.Linear,body.Angular,accumulator.Center) : null;
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
             if (Manager?.Listeners is { } listeners)
             {
@@ -165,13 +166,24 @@ public sealed class RagdollPatch
         pending = RequestFullManifold = false;
     }
 
+    /// <summary>B53110 reads world velocities from the bodies and centers
+    /// from the accumulators, before any impact modifiers.</summary>
+    public static float SeparatingSpeed(ContactNormal point, Vector3 linear, Vector3 angular, Vector3 center,
+        Vector3 otherLinear = default, Vector3 otherAngular = default, Vector3 otherCenter = default)
+    {
+        var first = linear + Cross(angular,point.Position-center);
+        var second = otherLinear + Cross(otherAngular,point.Position-otherCenter);
+        return Dot(first-second,point.Normal);
+    }
+
     /// <summary>B8D310 for one fresh point, after separating velocity
     /// observers and before schema compilation. Apply any returned impact
     /// to the body and accumulator before processing the next point.
     /// Breach observers run immediately, independently of solver export.</summary>
     public static ContactHistory InitializePoint(VelocityAccumulator accumulator, ContactNormal point,
         ContactHistory previous, float speed, float iterationDuration, byte restitution, float? threshold,
-        out ContactImpact? impact, List<Action<ContactImpact>?>? breaches = null, ImpactModifiers? modifiers = null)
+        out ContactImpact? impact, List<Action<ContactImpact>?>? breaches = null, ImpactModifiers? modifiers = null,
+        VelocityAccumulator? partner = null)
     {
         impact = null;
         if (point.Disabled || modifiers is { Ignored: true }) return default;
@@ -181,14 +193,15 @@ public sealed class RagdollPatch
                 throw new NotSupportedException("High restitution requires an impact threshold.");
             if (speed < -threshold)
             {
-                var response = ContactImpact.Solve(accumulator,point,speed,restitution,modifiers);
+                var response = ContactImpact.SolvePair(accumulator,partner ?? VelocityAccumulator.Fixed,
+                    point,speed,restitution,modifiers);
                 impact = response;
                 if (response.Breached && breaches != null) JointReports.Notify(breaches,response);
                 // B8D668 clears impulse and offset, preserving the old error.
                 return new(new(0,previous.Result.Error),0);
             }
         }
-        return OrdinaryResponse(point,speed,accumulator.Inverse.W,iterationDuration,restitution);
+        return OrdinaryResponse(point,speed,accumulator.Inverse.W + (partner?.Inverse.W ?? 0),iterationDuration,restitution);
     }
 
     /// <summary>B8D671 before C243C0 updates the offset. The fixed

@@ -10,12 +10,17 @@ namespace HKSK.Simulation;
 public enum ImpactAtom { Soft = 26, Mass = 27, Surface = 29, Ignore = 30, Center = 31 }
 public readonly record struct ImpactModifier(ImpactAtom Atom, Vector4 Value)
 {
-    internal Vector3 Offset(Vector3 normal, Matrix4x4 frame)
+    /// <summary>Second body's factors or center shift. Omit for identity.</summary>
+    public Vector4? Second { get; init; }
+    internal Vector3 SurfaceVelocity(Vector3 normal)
     {
         Vector3 v = new(Value.X,Value.Y,Value.Z);
         // B708F7 multiplies the dot by the supplied velocity, not by the normal.
-        return Atom == ImpactAtom.Surface ? v - v*RagdollMapper.Dot(normal,v) : Rotate(v,frame);
+        return v - v*RagdollMapper.Dot(normal,v);
     }
+
+    internal Vector3 CenterOffset(bool second, Matrix4x4 frame) =>
+        Rotate((second ? Second.GetValueOrDefault() : Value).AsVector3(),frame);
 
     internal Matrix4x4 ScaleInertia(Matrix4x4 inertia, Matrix4x4 frame)
     {
@@ -35,8 +40,11 @@ public readonly record struct ImpactModifier(ImpactAtom Atom, Vector4 Value)
 /// This describes the immediate response only, not the later schema.</summary>
 public sealed record ImpactModifiers(Matrix4x4 BodyFrame, params ImpactModifier[] Chain)
 {
+    public Matrix4x4 SecondFrame { get; init; } = Matrix4x4.Identity;
     internal bool Ignored => Chain is [{ Atom: ImpactAtom.Ignore }, ..];
 }
+
+public readonly record struct ImpactVelocity(Vector3 Linear, Vector3 Angular, Vector3 CoreAngular);
 
 /// <summary>B8AC70 response before constraint compilation. Impulse is in
 /// contact coordinates (normal, two tangents). Angular is in world axes,
@@ -49,77 +57,128 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
     public bool Breached { get; init; }
     /// <summary>Residual linear velocity written to accumulator zero,
     /// not to the fixed body, after unwinding the modifier chain.</summary>
-    public Vector3 FixedLinear { get; init; }
+    public Vector3 FixedLinear => Second.Linear;
+    public ImpactVelocity Second { get; init; }
+
+    // C27690 forms the three angular Jacobians and their inertia products
+    // separately for each side, then adds their contributions in body order.
+    private readonly record struct Side(Vector3 X, Vector3 Y, Vector3 Z, Vector3 Dx, Vector3 Dy, Vector3 Dz,
+        Vector3 Linear, Vector3 Omega, Vector3 Saved, float InverseMass)
+    {
+        public Vector3 Project(Vector3 w) => new(Dot(w,X),Dot(w,Y),Dot(w,Z));
+        public Vector3 Change(Vector3 impulse) => (Dx*impulse.X+Dy*impulse.Y)+Dz*impulse.Z;
+
+        public static Side Prepare(VelocityAccumulator a, ContactNormal point, Vector3 u, Vector3 v,
+            ImpactModifiers? modifiers, bool second)
+        {
+            var arm = point.Position-a.Center;
+            var world = Matrix4x4.Transpose(a.WorldToCore);
+            var omega = Rotate(a.Angular,world);
+            var inverse = a.Inverse;
+            var scaled = Matrix4x4.CreateScale(inverse.X,inverse.Y,inverse.Z);
+            var inertia = Append(Append(world,scaled),a.WorldToCore);
+            var linear = a.Linear;
+            Vector3 saved = default;
+            if (modifiers != null)
+            {
+                var frame = second ? modifiers.SecondFrame : modifiers.BodyFrame;
+                foreach (var m in modifiers.Chain)
+                {
+                    switch (m.Atom)
+                    {
+                        case ImpactAtom.Soft:
+                            // B704C9 uses one global snapshot, even for nested soft atoms.
+                            saved = linear;
+                            break;
+                        case ImpactAtom.Mass:
+                            if (second && m.Second == null) break;
+                            var scale = second ? m with { Value = m.Second!.Value } : m;
+                            inertia = scale.ScaleInertia(inertia,frame);
+                            inverse.W *= scale.Value.W;
+                            break;
+                        case ImpactAtom.Surface:
+                            if (second) linear += m.SurfaceVelocity(point.Normal);
+                            break;
+                        case ImpactAtom.Ignore:
+                            // B8D564 tests only the chain head.
+                            break;
+                        case ImpactAtom.Center:
+                            var offset = m.CenterOffset(second,frame);
+                            arm -= offset;
+                            linear -= Cross(offset,omega);
+                            break;
+                        default: throw new NotSupportedException($"Unknown impact atom {m.Atom}.");
+                    }
+                }
+            }
+            var x = Cross(arm,point.Normal);
+            var y = Cross(arm,u);
+            var z = Cross(arm,v);
+            return new(x,y,z,Rotate(x,inertia),Rotate(y,inertia),Rotate(z,inertia),linear,omega,saved,inverse.W);
+        }
+
+        public ImpactVelocity Finish(Vector3 linear, Vector3 angular, Vector3 normal, Matrix4x4 basis,
+            ImpactModifiers? modifiers, bool second)
+        {
+            // B8D110 unwinds in reverse, after the impulse has been recorded.
+            if (modifiers != null)
+            {
+                var frame = second ? modifiers.SecondFrame : modifiers.BodyFrame;
+                for (int i = modifiers.Chain.Length-1; i >= 0; i--)
+                {
+                    var m = modifiers.Chain[i];
+                    switch (m.Atom)
+                    {
+                        case ImpactAtom.Soft:
+                            float f = m.Value.X;
+                            linear = Saved*(1-f) + linear*f;
+                            angular = Omega*(1-f) + angular*f;
+                            break;
+                        case ImpactAtom.Surface:
+                            if (second) linear -= m.SurfaceVelocity(normal);
+                            break;
+                        case ImpactAtom.Center:
+                            var offset = m.CenterOffset(second,frame);
+                            linear += Cross(offset,angular);
+                            break;
+                    }
+                }
+            }
+            return new(linear,angular,Rotate(angular,basis));
+        }
+    }
 
     /// <summary>C27690 and C27CE0 for a dynamic accumulator against
     /// a stationary fixed body. Use the decoded
     /// properties byte for ImpulseLimit; zero code means null.</summary>
     public static ContactImpact Solve(VelocityAccumulator a, ContactNormal point, float speed, byte restitution,
-        ImpactModifiers? modifiers = null)
+        ImpactModifiers? modifiers = null) => SolvePair(a,VelocityAccumulator.Fixed,point,speed,restitution,modifiers);
+
+    /// <summary>Apply opposite impulses to two dynamic accumulators or
+    /// to a dynamic first body and the fixed accumulator.</summary>
+    public static ContactImpact SolvePair(VelocityAccumulator a, VelocityAccumulator b, ContactNormal point,
+        float speed, byte restitution, ImpactModifiers? modifiers = null)
     {
-        if (a.Type != 0 || point.Disabled || modifiers is { Ignored: true } || point.ImpulseLimit is <= 0 ||
+        if (a.Type != 0 || b.Type != 0 && b != VelocityAccumulator.Fixed ||
+            point.Disabled || modifiers is { Ignored: true } || point.ImpulseLimit is <= 0 ||
             !(speed < 0 && point.Coefficient >= 0) || restitution <= 38)
             throw new ArgumentException("Expected a high-restitution impact on a dynamic body.");
+        if (modifiers?.Chain.Length > 16) throw new NotSupportedException("External modifier stack.");
         var n = point.Normal;
         var u = ProxyCapsule.Perpendicular(n);
         u *= ReciprocalRoot(Dot(u,u));
         var v = Cross(n,u);
-        var arm = point.Position-a.Center;
-        var basis = a.WorldToCore;
-        var world = Matrix4x4.Transpose(basis);
-        var omega = Rotate(a.Angular,world);
-        var inverse = a.Inverse;
-        // AAADD0 then AAAE50: form the world inverse inertia before
-        // multiplying by the three angular Jacobians.
-        var scaled = Matrix4x4.CreateScale(inverse.X,inverse.Y,inverse.Z);
-        var inertia = Append(Append(world,scaled),basis);
-        var linear = a.Linear;
-        Vector3 fixedLinear = default, saved = default, savedFixed = default;
-        if (modifiers != null)
-        {
-            if (modifiers.Chain.Length > 16) throw new NotSupportedException("External modifier stack.");
-            foreach (var m in modifiers.Chain)
-            {
-                switch (m.Atom)
-                {
-                    case ImpactAtom.Soft:
-                        // B704C9 uses one global snapshot, even for nested soft atoms.
-                        saved = linear;
-                        savedFixed = fixedLinear;
-                        break;
-                    case ImpactAtom.Mass:
-                        inertia = m.ScaleInertia(inertia,modifiers.BodyFrame);
-                        inverse.W *= m.Value.W;
-                        break;
-                    case ImpactAtom.Surface:
-                        fixedLinear += m.Offset(n,modifiers.BodyFrame);
-                        break;
-                    case ImpactAtom.Ignore:
-                        // B8D564 tests only the chain head.
-                        break;
-                    case ImpactAtom.Center:
-                        var offset = m.Offset(n,modifiers.BodyFrame);
-                        arm -= offset;
-                        linear -= Cross(offset,omega);
-                        break;
-                    default: throw new NotSupportedException($"Unknown impact atom {m.Atom}.");
-                }
-            }
-        }
-        var x = Cross(arm,n);
-        var y = Cross(arm,u);
-        var z = Cross(arm,v);
-        var dx = Rotate(x,inertia);
-        var dy = Rotate(y,inertia);
-        var dz = Rotate(z,inertia);
-        Vector3 Project(Vector3 w) => new(Dot(w,x),Dot(w,y),Dot(w,z));
-        var col0 = Project(dx) + new Vector3(inverse.W,0,0);
-        var col1 = Project(dy) + new Vector3(0,inverse.W,0);
-        var col2 = Project(dz) + new Vector3(0,0,inverse.W);
+        var first = Side.Prepare(a,point,u,v,modifiers,false);
+        var second = Side.Prepare(b,point,u,v,modifiers,true);
+        float mass = first.InverseMass + second.InverseMass;
+        var col0 = new Vector3(mass,0,0) + first.Project(first.Dx) + second.Project(second.Dx);
+        var col1 = new Vector3(0,mass,0) + first.Project(first.Dy) + second.Project(second.Dy);
+        var col2 = new Vector3(0,0,mass) + first.Project(first.Dz) + second.Project(second.Dz);
         var adj = Cross(col1,col2);
         float invDet = 1f/MathF.Max(1e-33f,Dot(col0,adj));
-        var delta = linear - fixedLinear;
-        var relative = Project(omega) + new Vector3(Dot(n,delta),Dot(u,delta),Dot(v,delta));
+        var delta = first.Linear - second.Linear;
+        var relative = first.Project(first.Omega) - second.Project(second.Omega) +
+            new Vector3(Dot(n,delta),Dot(u,delta),Dot(v,delta));
         float approach = -MathF.Min(relative.X,speed);
         float bounce = approach*(restitution*(1f/128));
         var rhs = new Vector3(approach+bounce,-relative.Y,-relative.Z);
@@ -168,31 +227,11 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
             }
             impulse = new(normal,t,s);
         }
-        linear += ((n*impulse.X+u*impulse.Y)+v*impulse.Z)*inverse.W;
-        var angular = omega + ((dx*impulse.X+dy*impulse.Y)+dz*impulse.Z);
-        // B8D110 unwinds in reverse, after the impulse has been recorded.
-        if (modifiers != null)
-        {
-            for (int i = modifiers.Chain.Length-1; i >= 0; i--)
-            {
-                var m = modifiers.Chain[i];
-                switch (m.Atom)
-                {
-                    case ImpactAtom.Soft:
-                        float f = m.Value.X;
-                        linear = saved*(1-f) + linear*f;
-                        angular = omega*(1-f) + angular*f;
-                        fixedLinear = savedFixed*(1-f) + fixedLinear*f;
-                        break;
-                    case ImpactAtom.Surface:
-                        fixedLinear -= m.Offset(n,modifiers.BodyFrame);
-                        break;
-                    case ImpactAtom.Center:
-                        linear += Cross(m.Offset(n,modifiers.BodyFrame),angular);
-                        break;
-                }
-            }
-        }
-        return new(impulse,sliding,linear,angular,Rotate(angular,basis)) { Breached = breached, FixedLinear = fixedLinear };
+        var force = (n*impulse.X+u*impulse.Y)+v*impulse.Z;
+        var left = first.Finish(first.Linear+force*first.InverseMass,first.Omega+first.Change(impulse),
+            n,a.WorldToCore,modifiers,false);
+        var right = second.Finish(second.Linear-force*second.InverseMass,second.Omega-second.Change(impulse),
+            n,b.WorldToCore,modifiers,true);
+        return new(impulse,sliding,left.Linear,left.Angular,left.CoreAngular) { Breached = breached, Second = right };
     }
 }

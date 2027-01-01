@@ -8,9 +8,11 @@ from unicorn import x86_const as x
 from native_movement import bits
 
 
-def impact_limits(native, *, modifiers=False):
+def impact_limits(native, *, modifiers=False, dynamic=False):
     """B8D310 through the immediate B6C6B0 report, before C243C0.
-    A fresh point against fixed accumulator zero, optional modifier chain."""
+    One fresh point, optional modifier chain and moving second body."""
+    if dynamic:
+        modifiers = True
     u, put, base = native.u, native.movement.put, native.base
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -49,7 +51,7 @@ def impact_limits(native, *, modifiers=False):
         put(listeners+64,"Q",listeners+80)
         put(listeners+88,"Q",stub)
         u.mem_write(stub,b"\xc3")
-        for body,slot,kind in ((first,acc,3),(fixed,zero,5)):
+        for body,slot,kind in ((first,acc,3),(fixed,zero,3 if dynamic else 5)):
             put(body+0x10,"Q",world)
             put(body+0x160,"B",kind)
             put(slot+0x40,"12f",1,0,0,0,0,1,0,0,0,0,1,0)
@@ -90,11 +92,13 @@ def impact_limits(native, *, modifiers=False):
                 kinds = ((26,),(27,),(29,),(31,),(26,27,29,31),(31,29,27,26),
                          (29,31,26),(31,26,29),(26,31,27),(27,26,31),(29,26,31,27),(27,29),
                          (30,26),(26,30,31),(26,31,26),(29,26,29,26))[(i+i//16)%16]
+                if dynamic and i%5 == 0:
+                    kinds = ()
                 basis = (1,0,0,0,0,.8,-.6,0,0,.6,.8,0) if i%3 else (1,0,0,0,0,1,0,0,0,0,1,0)
                 put(acc+64,"12f",*basis)
                 result.update(chain=[],frame=get(first+0x170,"12f"),basis=get(acc+64,"12f"))
                 ptr = arena+0xc00
-                put(constraint+32,"Q",ptr)
+                put(constraint+32,"Q",ptr if kinds else 0)
                 for j,kind in enumerate(kinds):
                     put(ptr,"H22xQ",kind,ptr+0x60 if j+1<len(kinds) else atom)
                     if kind == 26:
@@ -105,15 +109,32 @@ def impact_limits(native, *, modifiers=False):
                     else:
                         put(ptr+48,"8f",*vector(.5),0,*vector(.5),0)
                     result["chain"].append([kind,*get(ptr+48,"4f")])
+                    if dynamic and kind in (27,31):
+                        if kind == 27:
+                            put(ptr+64,"4f",1.25,.25,1.5,.75)
+                        result["chain"][-1].extend(get(ptr+64,"4f"))
                     ptr += 0x60
                 put(zero+16,"8f",*([0]*8))
                 if i%5:
                     put(point+16,"3f",0,.6,.8)
                 result["normal"] = get(point+16,"3f")
+            if dynamic:
+                # Body angular velocities feed B53110. B8AC70 reads the
+                # separately supplied accumulator orientations and velocities.
+                other,spin,center = vector(7),vector(2),vector(.75)
+                mass = (.25,.375,1,1.125)[i%4]
+                put(fixed+0x22c,"f3f4x3f",mass,*other,*spin)
+                put(zero+16,"3f4x3f4x4f",*other,*spin,1.75,.625,1,mass)
+                put(zero+64,"12f",.8,0,.6,0,0,1,0,0,-.6,0,.8,0)
+                put(zero+112,"3f",*center)
+                result.update(second=get(zero+16,"3f4x3f4x4f12f3f"),secondFrame=get(fixed+0x170,"12f"))
             native.call(0xb8d310,data,query,atom,2)
             assert get(entry+0x22,"B")[0] == 0 and not get(props+19,"B")[0]
             result.update(history=get(props,"2f16xf"),velocity=get(acc+16,"3f4x3f"))
-            if modifiers:
+            if dynamic:
+                result.update(body=get(first+0x230,"3f4x3f"),otherBody=get(fixed+0x230,"3f4x3f"),
+                    otherVelocity=get(zero+16,"3f4x3f"))
+            elif modifiers:
                 assert get(zero+32,"3f") == (0,)*3
                 result["fixed"] = get(zero+16,"3f")
                 result["body"] = get(first+0x230,"3f4x3f")

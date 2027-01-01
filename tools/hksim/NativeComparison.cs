@@ -7442,21 +7442,24 @@ internal static class NativeComparison
             var linear = SweepVector(initial);
             var angular = SweepVector(initial,3);
             var cap = codes[2].GetByte();
+            bool moving = row.TryGetProperty("second",out var other);
+            VelocityAccumulator b = moving ? new(0,0,0,SweepVector(other),SweepVector(other,3),
+                new(SweepVector(other,6),other[9].GetSingle()),BodyBasis(other,10),SweepVector(other,22))
+                : VelocityAccumulator.Fixed;
             ImpactModifiers? modifiers = row.TryGetProperty("chain",out var chain) ?
                 new(BodyBasis(row.GetProperty("frame")),chain.EnumerateArray().Select(m =>
-                    new ImpactModifier((ImpactAtom)m[0].GetInt32(),new(SweepVector(m,1),m[4].GetSingle()))).ToArray()) : null;
+                    new ImpactModifier((ImpactAtom)m[0].GetInt32(),new(SweepVector(m,1),m[4].GetSingle()))
+                    {
+                        Second = m.GetArrayLength() == 9 ? new(SweepVector(m,5),m[8].GetSingle()) : null
+                    }).ToArray()) { SecondFrame = moving ? BodyBasis(row.GetProperty("secondFrame")) : Matrix4x4.Identity } : null;
             Vector3 normal = modifiers == null ? Vector3.UnitZ : SweepVector(row.GetProperty("normal"));
             ContactNormal point = new(position,normal,-.125f,ImpulseLimit:cap == 0 ? null : HavokByte.Decode(cap),
                 Coefficient:HavokByte.Decode(codes[0].GetByte()));
             var basis = modifiers == null ? Matrix4x4.Identity : BodyBasis(row.GetProperty("basis"));
             VelocityAccumulator a = new(0,0,0,linear,angular,new(1,1.25f,2,.5f),basis,default);
-            // Vector3.Cross can fuse a multiply-subtract. B53110 rounds each product.
-            Vector3 cross = new(angular.Y*position.Z-angular.Z*position.Y,
-                angular.Z*position.X-angular.X*position.Z,angular.X*position.Y-angular.Y*position.X);
-            var projected = (linear+cross)*normal;
-            float speed = projected.X+projected.Y+projected.Z;
+            float speed = RagdollPatch.SeparatingSpeed(point,linear,angular,a.Center,b.Linear,b.Angular,b.Center);
             var history = RagdollPatch.InitializePoint(a,point,new(new(.25f,.375f),-.5f),
-                speed,.0078125f,codes[1].GetByte(),1,out var impact,observers,modifiers);
+                speed,.0078125f,codes[1].GetByte(),1,out var impact,observers,modifiers,b);
             var h = row.GetProperty("history");
             var v = row.GetProperty("velocity");
             if (!reports.SequenceEqual(row.GetProperty("reports").EnumerateArray().Select(i => i.GetInt32())) ||
@@ -7469,12 +7472,16 @@ internal static class NativeComparison
             check("B8D663 immediate reports",reports.Count,row.GetProperty("reports").GetArrayLength(),0);
             if (modifiers != null)
             {
-                var residual = impact?.FixedLinear ?? default;
                 var body = row.GetProperty("body");
-                if (residual != SweepVector(row.GetProperty("fixed")) ||
-                    (impact?.Linear ?? linear) != SweepVector(body) || (impact?.Angular ?? angular) != SweepVector(body,3))
-                    throw new InvalidDataException($"Unwind {impact}, fixed {residual} vs {row}.");
-                check("B8D110 modifier unwind",residual.X,row.GetProperty("fixed")[0].GetSingle(),0);
+                if ((impact?.Linear ?? linear) != SweepVector(body) || (impact?.Angular ?? angular) != SweepVector(body,3))
+                    throw new InvalidDataException($"Unwind {impact} vs {row}.");
+                var right = impact?.Second ?? new(b.Linear,b.Angular,b.Angular);
+                var velocity = row.GetProperty(moving ? "otherVelocity" : "fixed");
+                if (right.Linear != SweepVector(velocity) || moving && (right.CoreAngular != SweepVector(velocity,3) ||
+                    right.Linear != SweepVector(row.GetProperty("otherBody")) ||
+                    right.Angular != SweepVector(row.GetProperty("otherBody"),3)))
+                    throw new InvalidDataException($"Partner {right} vs {row}.");
+                check(moving ? "B8AFE9 moving partner" : "B8D110 modifier unwind",right.Linear.X,velocity[0].GetSingle(),0);
             }
         }
     }
@@ -10857,6 +10864,7 @@ internal static class NativeComparison
         ImpactCases(data.GetProperty("impactSupport"), Check);
         ImpactLimitCases(data.GetProperty("impactLimits"), Check);
         ImpactLimitCases(data.GetProperty("impactModifiers"), Check);
+        ImpactLimitCases(data.GetProperty("impactPairs"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
@@ -11289,7 +11297,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 949 : 927) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 950 : 928) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
