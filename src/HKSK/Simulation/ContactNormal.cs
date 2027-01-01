@@ -2,10 +2,10 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-/// <summary>Atom 25 independent point. Use a null limit for byte code
+/// <summary>Atom 25 point. Use a null limit for byte code
 /// zero. Supply the world-space point and normal in body order.</summary>
 public readonly record struct ContactNormal(Vector3 Position, Vector3 Normal, float Distance,
-    bool Disabled = false, float? ImpulseLimit = null);
+    bool Disabled = false, float? ImpulseLimit = null, float Coefficient = 0);
 
 /// <summary>Contact properties +0/+4 and the persistent offset at +18.</summary>
 public readonly record struct ContactHistory(AngularResult Result, float Offset);
@@ -57,14 +57,22 @@ public readonly partial record struct AngularConstraint
             throw new NotSupportedException("Paired contacts with impulse limits are not verified.");
         var a = Contact(first, ref firstHistory);
         var b = Contact(second, ref secondHistory) with { Linear = second.Normal };
+        return Couple(a, b, 21);
+    }
+
+    private ContactPair Couple(LinearJacobian a, LinearJacobian b, byte op)
+    {
         var n = a.Linear * b.Linear;
         var u = a.First * b.First * new Vector3(First.Inverse.X, First.Inverse.Y, First.Inverse.Z);
         var v = a.Second * b.Second * new Vector3(Second.Inverse.X, Second.Inverse.Y, Second.Inverse.Z);
         var w = (u+v) + (n*First.Inverse.W + n*Second.Inverse.W);
-        float cross = (w.X+w.Y+w.Z) * .99f;
+        float cross = w.X+w.Y+w.Z;
+        if (op == 21) cross *= .99f;
         float factor = Damping / (a.Limit*b.Limit - cross*cross);
-        return new(a with { Opcode = 21, Linear = Packed(a.Linear, 21), Limit = factor*b.Limit },
-            b with { Opcode = 21, Limit = factor*a.Limit }, -(factor*cross));
+        // C24F87 writes schema 23 before C25142 promotes it to 24.
+        var axis = op == 24 ? Packed(a.Linear, 23) : a.Linear;
+        return new(a with { Opcode = op, Linear = Packed(axis, op), Limit = factor*b.Limit },
+            b with { Opcode = op, Limit = factor*a.Limit }, -(factor*cross));
     }
 
     /// <summary>C243C0 with default recovery constants, without paired

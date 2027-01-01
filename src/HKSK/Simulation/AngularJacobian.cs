@@ -2,9 +2,13 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-/// <summary>Solver scratch for one angular row. Keep this across all
+/// <summary>Solver scratch for one active row. Keep this across all
 /// passes and iterations of the same solve.</summary>
-public readonly record struct AngularImpulse(float Total, float Fraction = 1, float Offset = 0);
+public readonly record struct AngularImpulse(float Total, float Fraction = 1, float Offset = 0)
+{
+    /// <summary>Additional totals for a friction block. Total holds the first tangent.</summary>
+    public Vector2 TangentAndSpin { get; init; }
+}
 
 /// <summary>Decoded C12E20 single-axis rows. Use the actual stored first
 /// axis: its low byte carries the schema opcode. Extra fields are in

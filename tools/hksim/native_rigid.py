@@ -103,14 +103,19 @@ def ragdoll_atoms(native, get, data, runtime, motors, seed):
                 limits=[get(data+i, "3f") for i in (0x134, 0x148, 0x15c)], stabilize=bool(seed%3))
 
 
-def contact_atoms(native, get, atom, seed, paired):
-    """Atom 25 with supplied properties and no friction."""
+def contact_atoms(native, get, atom, seed, mode):
+    """Atom 25 with supplied points, properties and manifold history."""
     put = native.movement.put
+    friction = mode == "friction"
+    paired = mode == "paired" or (friction and seed%3 == 1)
     count = 2+seed%4 if paired else 1+seed%5
     capacity = min(5, count+seed//5%2)
     stride = (32, 40, 48)[seed//3%3]
     length = 48+capacity*(32+stride)
     put(atom, "4H2xB", 25, length, count, capacity, stride)
+    if friction:
+        put(atom+16, "HHf", 4 if seed%3 else 0, seed//3%3, .125*(1+seed%5))
+        put(atom+32, "4f", 2, .015*(seed%7-3), -.03, .04)
     points = []
     for j in range(count):
         k = seed*7+j
@@ -120,29 +125,43 @@ def contact_atoms(native, get, atom, seed, paired):
         if paired and (j%2 and seed%3 or seed%7 == 0):
             normal = points[-1]["point"][3:6] if j else (0,0,1)
         distance = (-.2, -.03125, 0, .002, .1, .5)[k%6]
-        put(point, "8f", .05*(k%13-6), .25*j, -.3, 0, *normal, distance)
+        if friction and seed%7 == 3:
+            normal = (0, 0, (-1)**j)
+        flat = friction and seed%13 == 0
+        put(point, "8f", 0 if flat else .05*(k%13-6), 0 if flat else .25*j, -.3, 0, *normal, distance)
         code = (0, 0, 1, 24, 53, 95)[k//3%6]
-        put(props, "2f", .1*(k%7), .13*(k%9-4))
+        impulse = .1*(k%7)
+        if friction and count == 1 and seed%4:
+            impulse = (0.25, 2, 100)[seed%4-1]
+        put(props, "2f", impulse, .13*(k%9-4))
         flags = 8 if k%11 == 0 else 0
         if paired:
             code = 0
             if j%2:
                 flags |= 2
         put(props+18, "BB", code, flags)
+        if friction:
+            coefficient = (0, 2, 24, 55, 75, 120)[k%6]
+            put(props+16, "B", coefficient)
         put(props+24, "f", (0, -.01, -.125, -.75, .02)[k//4%5])
         points.append(dict(point=get(point, "3f4x4f"), prior=get(props, "2f16xf"),
                            disabled=bool(k%11 == 0), limit=get(native.base+0x19ba8c0+4*code, "f")[0] if code else None))
+        if friction:
+            points[-1]["coefficient"] = get(native.base+0x19ba8c0+4*coefficient, "f")[0]
     if paired:
         for j, p in enumerate(points):
             p["paired"] = bool(j%2)
-    return length, dict(points=points, capacity=capacity, stride=stride)
+    config = dict(points=points, capacity=capacity, stride=stride)
+    if friction:
+        config["manifold"] = get(atom+16, "HHf8x4f")
+    return length, config
 
 
 def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed, mode):
     """Execute both priority traversals and the C1F070/C243C0 atom compilers."""
     u, put = native.u, native.movement.put
     ragdoll = mode == "ragdoll"
-    contact = mode in ("contact", "paired")
+    contact = mode in ("contact", "paired", "friction")
     hinge, socket = mode in ("hinge", "socket", "ragdoll"), mode in ("socket", "ragdoll")
     table, query = arena+0x300, arena+0x4500
     island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
@@ -157,7 +176,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     segment(0xb6e3db, 0xb6e4ce)
     u.reg_write(x.UC_X86_REG_RSP, rsp)
     inputs = []
-    for j in range(1+seed%(3 if ragdoll else 5)):
+    for j in range(1+seed%(3 if ragdoll else 4 if mode == "friction" else 5)):
         owner = 1+(seed//5+j*3)%count
         other = (owner+1)%(count+1)
         first, second = (owner, other) if (seed+j)%2 else (other, owner)
@@ -186,7 +205,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                 local.append(get(p, "16f" if socket else "12f"))
             cursor += 144
         if contact:
-            length, config = contact_atoms(native, get, atom, seed+19*j, mode == "paired")
+            length, config = contact_atoms(native, get, atom, seed+19*j, mode)
             slots = 0
         elif hinge:
             length, slots = 0xd8, 5
@@ -245,6 +264,14 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
         cursor += 32
         rows = []
         while (op := get(cursor, "B")[0]) not in (0, 1):
+            if op in (23, 24):
+                offset, nr = (96, 3) if op == 23 else (128, 4)
+                assert get(cursor+offset+(8 if op == 23 else 16), "Q")[0] == arena+0x5010+512*index
+                rows.append(dict(op=op, friction=get(cursor, "24f"), spin=get(cursor+96, "8f") if op == 24 else None,
+                    gains=get(cursor+offset, f"{nr-1}f"), initial=get(results, f"{nr}f")))
+                cursor += 112 if op == 23 else 160
+                results += 4*nr
+                continue
             if op == 21:
                 for k in range(2):
                     rows.append(dict(op=op, linear=get(cursor+48*k, "12f"), initial=get(results+4*k, "f")))
@@ -281,7 +308,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    contact = angular in ("contact", "paired")
+    contact = angular in ("contact", "paired", "friction")
     socket = angular in ("socket", "ragdoll") or contact
     atoms = angular in ("atoms", "hinge") or socket
     if atoms:
@@ -417,6 +444,9 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                             put(info+0x50, "f", (.5, .99, 1, 2)[i%4])
                             extra["exportScale"] = get(info+0x50, "f")[0]
                         put(info+0x54, "f", .31+.09*(i%4))
+                        if angular == "friction":
+                            put(info+0x58, "ff", (.5, .99, 1, 2)[i//3%4], (0, .1, .6, 1)[i%4])
+                            extra["friction"] = get(info+0x58, "ff")
                         put(info+0x10c, "ff", dt/n, n/dt)
                         put(rbp-0x80, "Q", scratch)
                         put(rsp+0x50, "Q", stream)
@@ -451,6 +481,8 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                         if contact:
                             p = arena+0x5030+j*512+32*entry["capacity"]
                             entry["runtime"] = [get(p+k*entry["stride"], "2f16xf") for k in range(len(entry["points"]))]
+                            if angular == "friction":
+                                entry["solved"] = get(arena+0x5010+j*512, "HHf8x4f")
                         elif angular == "ragdoll":
                             entry["saved"] = get(arena+0x6060+256*j, "3Bx4f")
                         elif angular in ("hinge", "socket"):

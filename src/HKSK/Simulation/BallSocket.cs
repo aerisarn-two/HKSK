@@ -4,7 +4,7 @@ using static HKSK.Simulation.RagdollMapper;
 namespace HKSK.Simulation;
 
 /// <summary>Ball-socket or contact normal. The last scalar stores the
-/// denominator (5/17), impulse cap (6/19) or coupled diagonal (21).</summary>
+/// denominator (5/17), impulse cap (6/19) or coupled diagonal (21/23/24).</summary>
 public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float Rhs, Vector3 First,
     float Mass, Vector3 Second, float Limit)
 {
@@ -94,11 +94,7 @@ public readonly partial record struct AngularConstraint
 
     private LinearJacobian LinearRow(Vector3 a, Vector3 b, Vector3 axis, float rhs, float? limit, bool contact)
     {
-        const float epsilon = 1.1920928955078125e-7f;
-        var x = MovementArbiter.Rotate(Cross(a, axis), First.WorldToCore);
-        var y = MovementArbiter.Rotate(Cross(axis, b), Second.WorldToCore);
-        var w = Weighted(x, First.Inverse) + Weighted(y, Second.Inverse);
-        float inverse = (w.X+w.Z) + (w.Y+(First.Inverse.W+Second.Inverse.W)) + epsilon;
+        var row = RawLinear(a,b,axis,rhs);
         byte op = (contact, limit.HasValue) switch
         {
             (false, false) => 5, (false, true) => 6,
@@ -106,6 +102,16 @@ public readonly partial record struct AngularConstraint
         };
         // C246D1 re-packs the previously encoded normal, including its epsilon.
         if (op == 19) axis = Packed(axis, 17);
-        return new(op, Packed(axis, op), rhs, x, Damping / inverse, y, limit ?? inverse);
+        return row with { Opcode = op, Linear = Packed(axis, op), Limit = limit ?? row.Limit };
+    }
+
+    private LinearJacobian RawLinear(Vector3 a, Vector3 b, Vector3 axis, float rhs)
+    {
+        const float epsilon = 1.1920928955078125e-7f;
+        var x = MovementArbiter.Rotate(Cross(a, axis), First.WorldToCore);
+        var y = MovementArbiter.Rotate(Cross(axis, b), Second.WorldToCore);
+        var w = Weighted(x, First.Inverse) + Weighted(y, Second.Inverse);
+        float inverse = (w.X+w.Z) + (w.Y+(First.Inverse.W+Second.Inverse.W)) + epsilon;
+        return new(0, axis, rhs, x, Damping / inverse, y, inverse);
     }
 }
