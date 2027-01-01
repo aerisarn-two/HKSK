@@ -462,7 +462,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         reports = powered == "reports"
-        limited = powered == "limited"
+        moving = powered == "moving"
+        limited = moving or powered == "limited"
         callbacks = limited or powered == "callbacks"
         impacts = powered == "impacts"
         responses = powered == "responses"
@@ -505,6 +506,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["patches"] = patches
                         config["callbacks"] = callbacks
                         config["limited"] = limited
+                        config["moving"] = moving
                         config["changing"] = changing
                         config["growing"] = growing
                         config["refit"] = refit

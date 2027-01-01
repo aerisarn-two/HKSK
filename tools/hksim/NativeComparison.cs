@@ -7713,7 +7713,7 @@ internal static class NativeComparison
         }
         public ContactObservers Observers() => new()
         {
-            World = world, Body = { n => calls.Add((2,n)) }, Fixed = { n => calls.Add((3,n)) }
+            World = world, Body = { n => calls.Add((2,n)) }, Partner = { n => calls.Add((3,n)) }
         };
 
         public void Request(JointRagdoll island, JsonElement rig, JsonElement input)
@@ -7747,6 +7747,24 @@ internal static class NativeComparison
             {
                 threshold = rig.GetProperty("solver").GetProperty("impact").GetSingle();
                 check("B8AC70 limited impacts",island.Impacts.Count,input.TryGetProperty("impacts",out var count) ? count.GetInt32() : 0,0);
+                if (island.Patches[0].Partner.HasValue && island.Impacts.Count != 0)
+                {
+                    var pairs = input.GetProperty("pairs");
+                    if (pairs.GetArrayLength() != island.Impacts.Count) throw new InvalidDataException("Moving impact count.");
+                    for (int j = 0; j < island.Impacts.Count; j++)
+                    {
+                        var hit = island.Impacts[j].Response;
+                        Compare(pairs[j][0],new(hit.Linear,hit.Angular,hit.CoreAngular));
+                        Compare(pairs[j][1],hit.Second);
+                    }
+                    void Compare(JsonElement r, ImpactVelocity v)
+                    {
+                        if (v.Linear != SweepVector(r) || v.Angular != SweepVector(r,3) ||
+                            v.Linear != SweepVector(r,6) || v.CoreAngular != SweepVector(r,9))
+                            throw new InvalidDataException($"Moving impact velocity {v} vs {r}.");
+                        check("B8B03A live impact bodies",v.Angular.X,r[3].GetSingle(),0);
+                    }
+                }
                 var records = input.TryGetProperty("breaches",out var groups) ? groups.EnumerateArray().ToArray() : [];
                 if (batches.Count != records.Length) throw new InvalidDataException("Breach callback count.");
                 for (int i = 0; i < batches.Count; i++)
@@ -7786,6 +7804,8 @@ internal static class NativeComparison
                 {
                     var point = rig.GetProperty("patches")[h].GetProperty("points")[j];
                     float inverse = rig.GetProperty("inertia")[notice.Patch.Body][3].GetSingle();
+                    if (notice.Patch.Partner is { } partner)
+                        inverse += rig.GetProperty("inertia")[partner][3].GetSingle();
                     byte code = point.GetProperty("restitution").GetByte();
                     before[h][j] = code > 38 && speed < -threshold
                         ? new(new(0,before[h][j].Result.Error),0)
@@ -7825,6 +7845,7 @@ internal static class NativeComparison
             ReadManifold(patch.GetProperty("manifold")), points.Select(p => p.GetProperty("paired").GetBoolean()).ToArray())
             {
                 Observers = callbacks?.Observers(),
+                Partner = patch.TryGetProperty("partner",out var partner) ? partner.GetInt32() : null,
                 PropertiesAddress = patch.TryGetProperty("properties",out var address) ? address.GetUInt64() : null
             };
     }
@@ -10845,6 +10866,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
         RagdollManagerCases(data.GetProperty("limitedSupport"), Check);
+        RagdollManagerCases(data.GetProperty("movingContacts"), Check);
         CoefficientCases(data.GetProperty("contactCoefficients"), Check);
         CapsuleFeatureCases(data.GetProperty("capsuleFeatures"), Check);
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
@@ -11297,7 +11319,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 950 : 928) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 951 : 929) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

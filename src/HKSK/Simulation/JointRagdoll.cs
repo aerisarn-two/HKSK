@@ -27,7 +27,7 @@ public readonly record struct JointSettings(int Parent, int Priority, Vector3 Ch
 }
 
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
-/// body, position motors, method-1 sockets and optional fixed support
+/// body, position motors, method-1 sockets and optional contact
 /// patches. Supplied patches follow the joint; automatically discovered
 /// patches use the native insertion keys. Sleeping is disabled.
 /// Share the same motors with RagdollGraph.Drive: toggles clear the
@@ -90,7 +90,8 @@ public sealed class JointRagdoll : RagdollIsland
             constraints[j] = c;
         }
         var initialPatches = patches.ToArray();
-        if (initialPatches.Any(p => p.Body >= n || p.ObstacleId.HasValue) ||
+        if (initialPatches.Any(p => p.Body >= n || p.ObstacleId.HasValue ||
+                p.Partner is { } b && (b < 0 || b >= n || b == p.Body)) ||
             initialPatches.Distinct().Count() != patches.Length)
             throw new ArgumentException("Expected distinct patches on bodies in this island.");
         SetPatches(initialPatches);
@@ -226,9 +227,10 @@ public sealed class JointRagdoll : RagdollIsland
             if (j >= joints.Length)
             {
                 var patch = patches[j-joints.Length];
-                ref var motion = ref prepared[patch.Body];
-                patch.Prepare(ref motion, step.Duration * (1f / solver.Steps),solver.ImpactThreshold,impacts,Reports);
-                accumulators[patch.Body+1] = motion.Accumulator!.Value;
+                patch.Prepare(prepared, step.Duration * (1f / solver.Steps),solver.ImpactThreshold,impacts,Reports);
+                accumulators[patch.Body+1] = prepared[patch.Body].Accumulator!.Value;
+                if (patch.Partner is { } partner)
+                    accumulators[partner+1] = prepared[partner].Accumulator!.Value;
             }
             if (Priority(j) < 4) Emit(j);
         }
@@ -242,8 +244,9 @@ public sealed class JointRagdoll : RagdollIsland
             }
             var patch = patches[j-joints.Length];
             if (patch.Points.Length == 0) return;
-            var query = AngularConstraint.Create(accumulators[patch.Body+1], accumulators[0],
-                motions[patch.Body].Frame.Current, Matrix4x4.Identity, step.Duration,
+            var secondFrame = patch.Partner is { } partner ? motions[partner].Frame.Current : Matrix4x4.Identity;
+            var query = AngularConstraint.Create(accumulators[patch.Body+1], accumulators[patch.PartnerSlot],
+                motions[patch.Body].Frame.Current, secondFrame, step.Duration,
                 solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain);
             int length = patch.Compile(rows.AsSpan(count), query, solver);
             slots[count] = (j,length);

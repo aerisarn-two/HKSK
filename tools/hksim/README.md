@@ -2477,7 +2477,8 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   This route covers one damping class, phase 255, position motors and
   method-1 sockets. It excludes sleeping and body migration.
 * Optional `RagdollPatch` entries attach a body to fixed accumulator
-  zero. Refresh `Points` in world coordinates after `Apply` and before
+  zero or to `Partner`, another zero-based body in the same island.
+  Refresh `Points` in world coordinates after `Apply` and before
   each positive `Advance`. Preserve patch and slot identities.
   Each body's joint precedes its supplied patches before priority grouping.
   Supply points, friction settings and initial histories;
@@ -2486,7 +2487,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 * Use `MarkNew(slot, restitutionByte)` and `RequestFullManifold` to
   request `B8D310` processing on the next positive step. Entry requests
   are consumed once, before testing that entry's priority. `ContactObservers`
-  receives world, body and fixed notices in that order; only new points
+  receives world, body and partner notices in that order; only new points
   carry a separating velocity. First/last refer to all slots, not the
   subset notified. The initial velocity uses damped world motion and the
   accumulator center before solver gravity. Observers are passive.
@@ -2499,8 +2500,9 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   Later points see the updated velocities. `B88E08` and primary row
   compilation interleave: `C23041` uses angular velocity at that entry,
   even if a later impact changes it again. Priorities 4 and above still
-  compile after the full traversal. The comparison excludes modifier
-  chains and moving partners.
+  compile after the full traversal. Both moving bodies receive the
+  immediate response before the next point. The live comparison excludes
+  modifier chains.
 * `RagdollPatch.InitializePoint` also accepts a decoded impulse cap for
   an isolated point. `C27DF3` scales the full impulse before the cone
   test; the sliding branch limits the normal and its correction separately.
@@ -2586,7 +2588,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`,
+`jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `listenerSupport`, `responseSupport`
@@ -4325,6 +4327,7 @@ in memory for comparisons that use several groups together.
 | `B8D564`, `B8CF20`, `B8D030`, `B704C0`–`B70946` | [Impact modifiers](native_manifold.py): 2,048 cases across 16 chain layouts, 1,713 impacts, 993 sliding, 1,061 breaches and 3,183 ordered listener calls. Exact world and accumulator velocities, including 117 nonzero fixed-accumulator residuals. |
 | `B53110`, `C27690`, `C27AB0`, `C27BC0`, `B8AFE9` | [Moving impact partners](native_manifold.py): 2,048 fresh contacts, 1,619 impacts (357 without modifiers), 927 sliding, 867 breaches and 2,601 ordered listener calls. Both bodies' world velocities and both accumulators match exactly, with independent centers, body rotations and accumulator bases. |
 | `B8D53D`, `B8D85A`, `B8D663`, `B892A1` | [Limited support](native_registration.py): 1,238 island solves, 227 impacts, 155 immediate reports, 540 point and 2,117 socket records after solving. 361 batches mix both kinds. All 4,032 listener calls exact, including their order relative to point notices. Clearing only contact caps changes 453 of 480 poses, 185 world tracks, 191 transform events and 104 Actor transforms at identical times. |
+| `B8B03A`, `B88E08`, `C243C0`, `B89270` | [Moving contacts](native_registration.py): same supplied contact schedule as limited support, with moving partners in the same island. 1,238 solves, 14,468 ordered notices, 222 impacts, 444 body/accumulator velocity pairs and 4,942 point histories exact. Compared with fixed partners, 456 of 480 poses, 213 world tracks, 215 transform events and 121 Actor transforms change at identical times. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

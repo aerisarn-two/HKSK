@@ -181,8 +181,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         from native_registration import ContactRegistration, CallbackRegistration
                         cls = CallbackRegistration if config.get("callbacks") else ContactRegistration
                         if config.get("limited"):
-                            from native_registration import LimitedRegistration
-                            cls = LimitedRegistration
+                            from native_registration import LimitedRegistration, MovingRegistration
+                            cls = MovingRegistration if config.get("moving") else LimitedRegistration
                         if config.get("changing"):
                             from native_registration import ChangingRegistration, RefitRegistration
                             cls = RefitRegistration if config.get("refit") else ChangingRegistration

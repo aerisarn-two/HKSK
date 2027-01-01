@@ -1662,6 +1662,38 @@ class LimitedRegistration(CallbackRegistration):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
 
+class MovingRegistration(LimitedRegistration):
+    """Keep the supplied contacts and master lists of limitedSupport,
+    but use a moving third body in this island instead of accumulator zero."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, put = native.u, native.movement.put
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            owners = {p["owner"] for p in spec["patches"]}
+            others = [j for j in range(4) if j not in owners]
+            for h,(p,_) in enumerate(self.patches[i]):
+                partner = others[(seed+i+h*(seed%2))%2]
+                spec["patches"][h]["partner"] = partner
+                body = s+0x1000+0x300*partner
+                c = p-0x100
+                put(c+0x30,"Q",body)
+                put(get(c+0x60)[0]+16,"Q",body)
+                put(body+0x290,"QH",self.physics+0x3528,1)
+        def watch(u,at,size,_):
+            row = self.passes[-1]["callbacks"][-1]
+            if at == native.base+0xb8ac70:
+                body = u.reg_read(x.UC_X86_REG_R9)
+                other,a,b = get(u.reg_read(x.UC_X86_REG_RSP)+40,"3Q")
+                s = self.states[row["slot"]]
+                self.pair = ((body,a),(other,b))
+                assert a != b and all(v in range(s+0x1000,s+0x1c00,0x300) for v,q in self.pair)
+            else:
+                row.setdefault("pairs",[]).append([
+                    get(v+0x230,"3f4x3f")+get(q+16,"3f4x3f") for v,q in self.pair])
+        for at in (native.base+0xb8ac70,native.base+0xb8b03a):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
 class ReportRegistration(JointRegistration):
     """Observe impulse-limit callbacks per island and pivot violations
     drained by the world after both solves. Include partially full queues."""
