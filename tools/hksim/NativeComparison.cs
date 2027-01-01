@@ -7750,6 +7750,82 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiQueueCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var group in cases.EnumerateArray())
+        {
+            bool shift = group.GetProperty("shift").GetBoolean();
+            var queue = new ToiQueue(24,shift ? 63 : 33);
+            var bodies = group.GetProperty("ids").EnumerateArray().Select(id => new ToiBody(new object(),id.GetUInt32())).ToArray();
+            JsonElement calls = default;
+            int visits = 0;
+            void Offer(ToiResponse response,int observer)
+            {
+                var contact = response.Contact;
+                int j = contact.Properties.Span[0];
+                var row = calls[visits++];
+                int slot = 0;
+                while (!ReferenceEquals(queue.Pending[slot],contact)) slot++;
+                Compare("B7DBE0 TOI listeners",row,j,slot,response.Source,observer,contact.Flags,
+                    contact.Speed,response.Rotation,contact.Normal.W);
+                if (observer == 0)
+                {
+                    contact.Speed += .0625f;
+                    response.Rotation -= .03125f;
+                }
+                if (observer == 1) contact.Normal = contact.Normal with { W = contact.Normal.W+.125f };
+                if (observer == 2 && response.Source == 0 && j%5 == 0) contact.Flags ^= 8;
+            }
+            var observers = Enumerable.Range(0,4).Select(k => new ContactListener(Confirm:r => Offer(r,k))).ToArray();
+            List<ContactListener?> world = [observers[0],null,observers[1],observers[0]];
+            var lists = bodies.Select(_ => new List<ContactListener?> { observers[2],observers[3] }).ToArray();
+            int id = 0;
+            var properties = new byte[60];
+            foreach (var input in group.GetProperty("inputs").EnumerateArray())
+            {
+                int a = input[0].GetInt32(), b = input[1].GetInt32(), j = id++;
+                var listeners = new ContactListeners { World = world, First = lists[a], Second = lists[b] };
+                var pair = new ToiPair(bodies[a],bodies[b],listeners,input[3].GetInt32() != 0,
+                    input[5].GetInt32() == 0 ? null : (ImpactAtom)input[5].GetInt32());
+                properties[0] = (byte)j;
+                properties[19] = input[4].GetByte();
+                for (int k = 0; k < 28; k++) properties[32+k] = (byte)(j+k);
+                queue.Add(pair,input[2].GetSingle(),-j-.5f,new(j,j+1,j+2,j+3),new(j+4,j+5,j+6,-.25f*j),properties);
+            }
+            if (shift) queue.Rebase(new(63,63.125f,33));
+            foreach (var row in group.GetProperty("rows").EnumerateArray())
+            {
+                calls = row.GetProperty("calls");
+                visits = 0;
+                int handled = 0;
+                var accepted = row.GetProperty("accepted");
+                queue.Advance(row.GetProperty("end").GetSingle(),33.125f,.125f,.375f,hit =>
+                {
+                    var e = hit.Contact;
+                    int j = e.Properties.Span[0];
+                    if (queue.Pending.Contains(e) || e.Position != new Vector4(j,j+1,j+2,j+3) ||
+                        e.Normal.AsVector3() != new Vector3(j+4,j+5,j+6))
+                        throw new InvalidDataException("TOI record copy.");
+                    for (int k = 0; k < 28; k++)
+                        if (e.Properties.Span[32+k] != j+k) throw new InvalidDataException("TOI key storage.");
+                    Compare("10D6251 accepted TOI",accepted[handled++],j,e.Pair.Simple ? 1 : 0,e.Flags,e.Speed,e.Normal.W,
+                        hit.Delta,hit.Rotation,queue.Current,hit.End,hit.Duration,hit.InverseDuration);
+                });
+                var pending = row.GetProperty("pending");
+                if (pending.GetArrayLength() != queue.Pending.Count || visits != calls.GetArrayLength() ||
+                    handled != accepted.GetArrayLength() || queue.Processed != row.GetProperty("count").GetInt32() ||
+                    queue.Current != row.GetProperty("current").GetSingle()) throw new InvalidDataException("TOI drain.");
+                for (int i = 0; i < queue.Pending.Count; i++)
+                    Compare("10D6020 pending TOI",pending[i],queue.Pending[i].Time,queue.Pending[i].Properties.Span[0]);
+            }
+        }
+
+        void Compare(string label,JsonElement row,params float[] actual)
+        {
+            for (int k = 0; k < actual.Length; k++) check(label,actual[k],row[k].GetSingle(),0);
+        }
+    }
+
     private static void WorldClockCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var group in cases.EnumerateArray())
@@ -11827,6 +11903,7 @@ internal static class NativeComparison
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         WorldClockCases(data.GetProperty("worldClocks"), Check);
         WorldClockCases(data.GetProperty("rebasedClocks"), Check);
+        ToiQueueCases(data.GetProperty("toiQueues"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12346,7 +12423,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1037 : 1015) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1040 : 1018) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

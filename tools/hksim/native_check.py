@@ -154,6 +154,8 @@ class Native:
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 6, 0xb7d840),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 9, 0xb7e190),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 17, 0xb7dbe0),
+                                            ("hkpContinuousSimulation", 0x1a96198, 21, 0x10d70c0),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
@@ -685,6 +687,8 @@ class Native:
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
+                           (0x10d5b11, 0x10d6020), (0x10d62dc, 0x10d6d90),
+                           (0xb7dc60, 0xb6b0a0), (0xb7dc7b, 0xb68940), (0xb7dc9a, 0xb68940),
                            (0xb86554, 0xaa3f40), (0xb86611, 0xaa7180), (0xb868ed, 0xc01f50),
                            (0xb891ad, 0xc12e20),
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
@@ -964,7 +968,7 @@ class Native:
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
-                       (0xb6a000, 0xb6f000), (0x10d4000, 0x10d6000), (0x104a000, 0x104b000),
+                       (0xb6a000, 0xb6f000), (0x10d4000, 0x10d8000), (0x104a000, 0x104b000),
                        (0x17e5000, 0x17e6000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9b000), (0x1a1e000, 0x1a20000),
                        (0xc90000, 0xc91000),
@@ -1366,6 +1370,8 @@ def collect(native, args, output):
     from native_registration import registrations, world_clocks
     result["worldClocks"] = list(world_clocks(native))
     result["rebasedClocks"] = list(world_clocks(native,rebase=True))
+    from native_toi import queues
+    result["toiQueues"] = list(queues(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

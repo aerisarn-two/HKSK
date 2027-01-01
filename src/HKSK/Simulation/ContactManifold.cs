@@ -61,7 +61,8 @@ public sealed class ContactResponse(ManifoldPoint point, int slot, bool full, in
 /// process-only listener still inhibits fast initialization on a body.</summary>
 public sealed record ContactListener(Action<ContactEdit>? Edit = null,
     Action<IReadOnlyList<ContactOutput>>? Process = null,
-    Action<ContactResponse>? Respond = null);
+    Action<ContactResponse>? Respond = null,
+    Action<ToiResponse>? Confirm = null);
 
 /// <summary>Share the corresponding lists among managers in the same
 /// world or on the same body. Do not edit membership during dispatch.</summary>
@@ -100,6 +101,17 @@ public sealed class ContactListeners
     internal void Respond(ContactResponse response)
     {
         static void Send(ContactListener listener, ContactResponse e) => listener.Respond?.Invoke(e);
+        response.Source = 2;
+        Notify(World,response,Send);
+        response.Source = 0;
+        Notify(First,response,Send);
+        response.Source = 1;
+        Notify(Second,response,Send);
+    }
+
+    internal void Confirm(ToiResponse response)
+    {
+        static void Send(ContactListener listener, ToiResponse e) => listener.Confirm?.Invoke(e);
         response.Source = 2;
         Notify(World,response,Send);
         response.Source = 0;

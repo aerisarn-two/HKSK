@@ -1735,6 +1735,23 @@ in a full-manifold callback has no speed storage. `Point.Geometry`
 and `Point.Restitution` edits persist on the manager. The isolated
 `ContactObservers` hook records the incoming state before these edits.
 
+For continuous collision outputs keep one `ToiQueue` per world.
+`Add` copies the position, normal, time, speed and 60 property bytes
+from the agent's output. Supply `ToiPair` in agent order, using stable
+handles, unsigned entity IDs and the dispatcher's simple-handling flag.
+Pass `queue.Rebase` to `RigidIslands.Rebased`. `Advance` takes the
+snapped horizon, discrete time, fixed delta, world `+15C` and an
+accepted-event handler. An event **at** the horizon remains pending.
+Earlier events are selected by time, first UID, second UID and current
+array order. Removal swaps in the tail before another search.
+
+`ContactListener.Confirm` edits the shared `ToiResponse` before the
+decision. A leading ignore atom or flag 8 after all observers rejects
+the event. The handler sees the shortened interval from impact to
+discrete time, plus the original delta. `toiQueues` supplies both
+response handlers and collision outputs. This verifies queue dispatch
+independently of continuous geometry and impact response.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -4544,6 +4561,7 @@ in memory for comparisons that use several groups together.
 | `B80A30`, `B80A60`, `B80D60`, `B6CF8E` | [Rebased clocks](native_registration.py): 128 shifts across 2,048 frames, 3,484 listener calls and 3,062 solver and collision intervals. The endpoints differed in 32 intervals. All 44 subsequent listeners in the same frame received fraction zero. Three target/limit pairs, both simulation vtables, no pending impacts. |
 | `B80E42`, `B6E286`, `B838A0` | [Rebased free worlds](native_islands.py): 24 worlds, 1,152 frames, 192 shifts, 8,772 pre-preparation sweep bases, 116 sleeps, 97 wakes and 3,440 solves. |
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
+| `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |
