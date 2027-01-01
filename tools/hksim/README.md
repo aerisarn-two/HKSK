@@ -3614,7 +3614,10 @@ The verifier writes completed groups to a temporary stream and releases
 them before running later probes. Streams are removed on close. They use
 `$XDG_CACHE_HOME/hksim` (normally `~/.cache/hksim`); pass `--scratch
 /path/on/disk` to choose another location. Use a disk-backed directory
-when `/tmp` is a RAM filesystem.
+when `/tmp` is a RAM filesystem. The managed verifier reads the same
+JSON object as separate top-level groups. This avoids a single contiguous
+input buffer for suites larger than 1 GiB. It retains the parsed groups
+in memory for comparisons that use several groups together.
 
 | AE ID / RVA | Evidence |
 |---|---|

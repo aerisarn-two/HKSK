@@ -7976,10 +7976,15 @@ internal static class NativeComparison
         }
     }
 
+    private static JsonElement GetProperty(this Dictionary<string, JsonElement> groups, string key) => groups[key];
+
     public static int Run()
     {
-        using var doc = JsonDocument.Parse(Console.OpenStandardInput());
-        var data = doc.RootElement;
+        // JsonDocument.Parse(Stream) doubles a single contiguous buffer
+        // and overflows past 1 GiB. Keep a separate document per group.
+        using var vectors = Console.OpenStandardInput();
+        var data = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(vectors)
+            ?? throw new InvalidDataException("Expected native comparison groups.");
         Dictionary<string, (int Count, double Peak)> stats = [];
         void Check(string name, double value, double expected, double period = 0)
         {
@@ -8850,8 +8855,8 @@ internal static class NativeComparison
                 for (int j = 0; j < 3; j++)
                     Check("EDF900 tweener rotation", result.Transform[i, j], expected[i, j]);
         }
-        bool stock = data.TryGetProperty("stock", out var archive);
-        if (data.TryGetProperty("timedActors", out var actors))
+        bool stock = data.TryGetValue("stock", out var archive);
+        if (data.TryGetValue("timedActors", out var actors))
         {
             foreach (var actor in actors.EnumerateArray())
             {
