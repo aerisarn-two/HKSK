@@ -975,7 +975,7 @@ internal static class NativeComparison
                             foreach (var parent in new[] { child, other })
                             {
                                 parent.m_states[0].m_generator = common;
-                                parent.m_states[0].m_transitions = null;
+                                if (!config.TryGetProperty("branchExit", out _)) parent.m_states[0].m_transitions = null;
                             }
                         }
                         BSBoneSwitchGenerator Overlay(hkbGenerator layer, string key) => new()
@@ -1695,7 +1695,9 @@ internal static class NativeComparison
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
                         directDefault ? "58510 switch direct default" :
-                        defaultTurn ? "58510 switch default turn" : commonChild ? "58510 common child" : switchMachines ? "58510 switch machines" :
+                        defaultTurn ? "58510 switch default turn" : commonChild ?
+                            hierarchy.GetProperty("parallel").TryGetProperty("branchExit", out _) ?
+                                "58510 common branch exit" : "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out var lookup) && lookup.TryGetProperty("initiate", out _) ?
@@ -14653,6 +14655,7 @@ internal static class NativeComparison
         NativeTreeComparison.Run(data.GetProperty("switchTrees"), rig, Check);
         Graphs(data.GetProperty("switchMachines"), rig, Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
+        Graphs(data.GetProperty("commonExits"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("repeatedMachines"), rig, Check);
@@ -15860,7 +15863,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1248 : 1226) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1249 : 1227) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -1906,6 +1906,7 @@ def collect(native, args, output):
     result["machineReentry"] = list(machine_reentry(native))
     result["switchOverlays"].extend(selected_machines(native, mixed=True, overlay=True))
     result["commonChildren"] = list(common_child(native))
+    result["commonExits"] = list(common_child(native, branch_exit=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))

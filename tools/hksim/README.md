@@ -81,6 +81,9 @@ Skeleton and Troll. Combined transition root flags add Sabre Cat, for
 41 of 49 on both routes. Resolving a linked machine beneath a blender
 descriptor adds Wolf (`RootAnimBlend`), bringing both routes to 42 of 49.
 Skipping the two disabled combat gates in HMDaedra brings both to 43.
+Netch's two standing parents share a machine and have outgoing edges.
+Starting them brings both routes to 44. This does not exercise the
+simultaneous transition to their shared locomotion machine.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -594,8 +597,12 @@ before the transition to the ready stance.
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
-retirement. The child can transition while the two parent states stay
-fixed. [body-camera-idle.json](cases/body-camera-idle.json) selects the
+retirement. The child can transition while both parents have outgoing
+edges. The second parent can leave for a distinct clip by cut or
+independent fade with both event streams enabled. An ownership change
+by the first parent is still unsupported. `native_nested.common_child`
+adds 12 exit schedules with 300 frames, 548 clocks, 1,334 deliveries
+and 1,116 machine updates. [body-camera-idle.json](cases/body-camera-idle.json) selects the
 first-person branch of `1HM_Idle_RootBehavior` in `0_master.hkx`.
 Body and camera both reference `1HM_CameraNoTurn`. Each of 60 steps
 has one `1HM_Idle` update, clock and movement entry. This isolates the

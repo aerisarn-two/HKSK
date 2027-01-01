@@ -595,7 +595,8 @@ def install(native, graph, states, spec, tracks):
                 machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
                 for parent in (CHILD, GRAND):
                     put(parent+0x258, "Q", COMMON)
-                    put(parent+0x250, "Q", 0)
+                    if not config.get("branchExit"):
+                        put(parent+0x250, "Q", 0)
             destination = states[0] if directions else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
@@ -1655,7 +1656,7 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
                               reentry=reentry, trace_modes=default_turn)
 
 
-def common_child(native):
+def common_child(native, branch_exit=False):
     """Body and camera both point directly at one nested state machine."""
     native.u.mem_map(COMMON-16, 4096)
     try:
@@ -1664,6 +1665,10 @@ def common_child(native):
             if not seconds and (fade or mode != 1):
                 continue
             config = dict(master=0 if layout == 3 else -1, event=16, fade=fade, common=True)
+            if branch_exit:
+                if layout != 2 or mode != 1:
+                    continue
+                config["branchExit"] = True
             if layout < 2:
                 config["switch"] = layout
             else:
@@ -1674,6 +1679,8 @@ def common_child(native):
             shapes = [(d, r, [(0, .125), (1, d*.675)] if marked else []) for d, r in (
                 (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
             events = {1: [1], 5: [17], 15: [4]}
+            if branch_exit:
+                events = {1: [1], 10: [16], 12: [17], 21: [4]}
             frames = [(events.get(i, []), dt, []) for i in range(25)]
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)

@@ -109,15 +109,12 @@ internal sealed class NestedMachine
         if (shared && saved is not hkbModifierGenerator
                 { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
             throw new NotSupportedException($"Expected a turn wrapper around shared machine {generator!.m_name}.");
-        // Two fixed parents can alias a third machine directly. Only the
+        // Two parents can alias a third machine directly. Only the
         // first path owns the child, including dispatch and retirement.
         NestedMachine? borrowed = shared ? sibling : null;
         if (saved is hkbStateMachine common && sibling?.Player.DestinationMachine is { } owner &&
             ReferenceEquals(common, owner.Saved) && ReferenceEquals(MachineRuntime.Playback(sibling.Runtime.Current), common))
         {
-            if (Runtime.Current.m_transitions?.m_transitions.Count > 0 ||
-                sibling.Runtime.Current.m_transitions?.m_transitions.Count > 0)
-                throw new NotSupportedException($"Expected fixed parents of shared machine {common.m_name}.");
             sharesDirectChild = sibling.sharesDirectChild = true;
             borrowed = owner;
         }
@@ -144,7 +141,9 @@ internal sealed class NestedMachine
     public ChildDispatch Dispatch(int id)
     {
         pending = Runtime.Dispatch(id);
-        if (pending != null && sharesDirectChild)
+        if (pending != null && sharesDirectChild &&
+            (!Player.Borrowed || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator ||
+             Runtime.StartedFade is { Timing: not Timing.Independent } or { Events: not TransitionEvents.Both }))
             throw new NotSupportedException("Changing ownership of a common child machine is not verified.");
         // A second transition in the same dispatch can walk this chain
         // again before rebuild. Both descriptors still reach the live arm.
@@ -182,7 +181,7 @@ internal sealed class NestedMachine
     {
         var pending = this.pending!;
         var fade = Runtime.StartedFade;
-        if (Player.Borrowed && fade != null)
+        if (Player.Borrowed && fade != null && !sharesDirectChild)
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
@@ -235,6 +234,8 @@ internal sealed class NestedMachine
                 // common rebuild before the second queue pass.
                 if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
                 {
+                    if (sharesDirectChild)
+                        throw new NotSupportedException("An update-time edge cannot change common child ownership.");
                     if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
                         Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
                         throw new NotSupportedException("An update-time child transition requires two direct clips.");
