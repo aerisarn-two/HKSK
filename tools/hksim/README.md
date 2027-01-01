@@ -2233,6 +2233,14 @@ the map even for a nonidentity mapping; unequal counts use the last
 mapped local for each body. Set `reset` to copy the current motions
 into the history before calculating the next targets.
 
+`RagdollHierarchy.Create` reproduces `BF0BB0` from bone parents, body
+indices and the initial body motions. With unequal counts the parent
+of each body is its nearest mapped ancestor. Equal counts copy the
+bone hierarchy directly. The overload of `Step` without controls
+uses the constructor's single default palette entry. Construction
+seeds history immediately, even when body velocities change before
+the first step.
+
 `World` propagates raw animation through parents. Hierarchy gain
 blends each target toward the same local attached to its physical
 parent. `History` stores these target centers, orientations and rates.
@@ -3858,6 +3866,7 @@ in memory for comparisons that use several groups together.
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
+| `BF0BB0`, `BF0ED0`, `BF103C` | [Controller construction](native_rigid.py): 256 lifetimes, 191 compressed hierarchies, 51 repeated mappings, 1,888 initial motion records and first default velocity pairs exact. Native teardown released the instance reference and cleared all four arrays. |
 | `AC790B`, `AC7F90`, `AC8055`, `AC80AD` | [Mixed rigid drive](native_rigid.py): 512 steps, 684 overlapping assignments, 384 hierarchy calls, 144 cache blends, 160 resets, 1,024 velocity pairs and 1,536 joint snapshots exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |

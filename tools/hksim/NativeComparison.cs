@@ -3636,6 +3636,44 @@ internal static class NativeComparison
         }
     }
 
+    private static void RigidControllerCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        var d = RagdollHierarchy.DefaultControl;
+        float[] palette = [d.HierarchyGain, d.VelocityDamping, d.AccelerationGain, d.VelocityGain, d.PositionGain,
+            d.PositionMaxLinearVelocity, d.PositionMaxAngularVelocity, d.SnapGain, d.SnapMaxLinearVelocity,
+            d.SnapMaxAngularVelocity, d.SnapMaxLinearDistance, d.SnapMaxAngularDistance];
+        foreach (var row in cases.EnumerateArray())
+        {
+            var bodies = HierarchyBodies(row);
+            var controller = RagdollHierarchy.Create(row.GetProperty("tree").Deserialize<int[]>(),
+                row.GetProperty("mapping").Deserialize<int[]>(), bodies);
+            if (!palette.SequenceEqual(row.GetProperty("default").Deserialize<float[]>()!) ||
+                !controller.Parents.SequenceEqual(row.GetProperty("parents").Deserialize<int[]>()))
+                throw new InvalidDataException($"Controller initialization {index}.");
+            for (int j = 0; j < bodies.Length; j++)
+            {
+                var initial = ReadMotion(row.GetProperty("initial")[j], 0, 7);
+                if (controller.History[j] != initial) throw new InvalidDataException($"Initial history {index}:{j}.");
+                check("BF0E9F initial history", controller.History[j].Linear.X, initial.Linear.X, 0);
+                bodies[j] = bodies[j] with { Motion = bodies[j].Motion with { Linear = new(.12f, -.3f, 1) } };
+            }
+            var step = controller.Step(.03125f, Read(row.GetProperty("root")),
+                row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), bodies);
+            if (step.Writes.Length != bodies.Length) throw new InvalidDataException($"Default drive {index}.");
+            foreach (var write in step.Writes)
+            {
+                int j = write.Body;
+                var v = row.GetProperty("velocities")[j];
+                if (step.History[j] != ReadMotion(row.GetProperty("history")[j], 0, 7) ||
+                    write.Linear != SweepVector(v) || write.Angular != SweepVector(v, 3))
+                    throw new InvalidDataException($"Default motion {index}:{j}.");
+                check("BF103C default drive", write.Linear.X, v[0].GetSingle(), 0);
+            }
+            index++;
+        }
+    }
+
     private static void HierarchyCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Quaternion Q(JsonElement a, int i) => new(SweepVector(a, i), a[i+3].GetSingle());
@@ -8917,6 +8955,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
+        RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9348,7 +9387,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 830 : 808) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 832 : 810) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

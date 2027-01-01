@@ -6,6 +6,89 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def controllers(native):
+    """BF0BB0 constructor, first default step and BF0ED0 teardown."""
+    from native_machine import STUB
+    u, base, put = native.u, native.base, native.movement.put
+    c = 0x1f50000
+    instance, rig, array, parents, mapping, root, local, island = (
+        c+i for i in (0x100, 0x200, 0x300, 0x400, 0x500, 0x700, 0x800, 0x4c00))
+
+    def get(p, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    with ExitStack() as stack:
+        u.mem_map(c, 0x5000)
+        stack.callback(u.mem_unmap, c, 0x5000)
+        for p in (base+0x325a808, STUB+32):
+            stack.callback(u.mem_write, p, bytes(u.mem_read(p, 8)))
+        put(base+0x325a808, "Q", island+64)
+        put(island+0x32, "B", 4)
+        put(instance+0x40, "Q", rig)
+        put(instance+8, "HH", 0x50, 2)
+        for i in range(256):
+            put(STUB+32, "Q", native.machine_scratch)
+            count = (1, 3, 5, 9, 19)[i%5]
+            depth = i//5%4
+            bones, tree = [], []
+            for j in range(count):
+                if j == 0:
+                    p = -1
+                else:
+                    p = bones.index((j-1)//2 if i%2 else j-1)
+                for _ in range(depth if j == count-1 or j%3 == 0 else 0):
+                    tree.append(p)
+                    p = len(bones)
+                    bones.append(-1)
+                tree.append(p)
+                bones.append(j)
+            if not depth:
+                bones = bones[1:]+bones[:1]
+            elif i%3 == 0 and count > 2:
+                tree.append(bones.index(0))
+                bones.append(count-1)
+            bodies = [c+0x1000+j*0x300 for j in range(count)]
+            put(instance+0x10, "QI", array, count)
+            put(instance+0x30, "QI", mapping, len(bones))
+            put(rig+24, "QI", parents, len(tree))
+            put(rig+48, "I", len(tree))
+            put(mapping, f"{len(bones)}i", *bones)
+            put(array, f"{count}Q", *bodies)
+            put(parents, f"{len(tree)}h", *tree)
+            put(root, "12f", *transform(.1*i, -.075*i, i%3))
+            for j in range(len(bones)):
+                put(local+48*j, "12f", *transform(.23*j, .17*j+.012*i, j%3, (-1)**j))
+            row = dict(tree=tree, mapping=bones, root=get(root, "12f"), bodies=[],
+                       locals=[get(local+48*j, "12f") for j in range(len(bones))])
+            for j, b in enumerate(bodies):
+                put(b+0x130, "Q", island)
+                put(b+0x150, "Q", base+0x19eb900)
+                put(b+0x160, "B", 1)
+                put(b+0x1a0, "4f", j, i*.02, .25, 0)
+                put(b+0x1c0, "4f", j, i*.02-.125, .375, 0)
+                put(b+0x1e0, "8f", *transform(0, .025*i-.13*j, (i+j)%3)[4:8], .25, .1*j, .01, 0)
+                put(b+0x230, "8f", .3*j, .2*i, -1, 0, i*.01, -.4, .11*j, 0)
+                row["bodies"].append(get(b+0x1a0, "3f20x3f20x7f52x3f4x3f"))
+            native.call(0xbf0bb0, c, instance)
+            assert get(instance+10, "H") == (3,) and get(c+0x58) == (instance,)
+            assert get(c+0x20, "I4xQQ") == (count, array, get(c+0x60)[0])
+            assert get(c+8, "I") == (1,) and get(c+0x10, "QI") == (0, 0)
+            assert get(c+0x38, "QQ") == (0, 0) and get(c+0x50, "I") == (count,)
+            history = get(c+0x48)[0]
+            row.update(parents=get(get(c+0x30)[0], f"{count}h"), default=get(get(c)[0], "12f"),
+                       initial=[get(history+64*j, "3f4x4f3f4x3f") for j in range(count)])
+            for j, b in enumerate(bodies):
+                put(b+0x230, "3f", .12, -.3, 1)
+            put(native.stack+40, "Q", 0)
+            native.call(0xbf0fe0, c, r8=local, r9=root, xmm1=.03125, limit=500000)
+            row.update(velocities=[get(b+0x230, "3f4x3f") for b in bodies],
+                       history=[get(history+64*j, "3f4x4f3f4x3f") for j in range(count)])
+            native.call(0xbf0ed0, c)
+            assert get(instance+10, "H") == (2,)
+            assert all(get(c+j, "QII") == (0, 0, 0x80000000) for j in (0, 16, 0x48, 0x60))
+            yield row
+
+
 def drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack):
     """AC6FB0 with a persistent controller, powered joints and a world pose cache."""
     from native_ragdoll import commands, sample

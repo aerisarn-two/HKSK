@@ -633,6 +633,10 @@ class Native:
                            (0xc4598c, 0xb4aff0),
                            (0xac7d5d, 0xac9090), (0xac7f79, 0xbf1930), (0xac7f90, 0xbf1d70),
                            (0xac7fba, 0xac9010),
+                           (0xaca33d, 0xac96d0), (0xaca34e, 0xbf1230), (0xaca370, 0xbf0ed0),
+                           (0xaca3c3, 0xbf0bb0), (0xbf0c1a, 0xaa26b0), (0xbf0c4a, 0xaa36f0),
+                           (0xbf0d36, 0xaa36f0), (0xbf0df5, 0xaa36f0), (0xbf0e8e, 0xaa36f0),
+                           (0xbf0e9f, 0xc45260), (0xbf0ee1, 0xaa2770),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -1249,9 +1253,10 @@ def collect(native, args, output):
     result["keyframeVelocities"] = list(keyframes(native))
     result["hardDrive"] = list(hard_drive(native))
     result["lockedDrive"] = list(hard_drive(native, locked=True))
-    from native_rigid import hierarchy
+    from native_rigid import hierarchy, controllers
     result["hierarchy"] = list(hierarchy(native))
     result["rigidDrive"] = list(hard_drive(native, rigid=True))
+    result["rigidControllers"] = list(controllers(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

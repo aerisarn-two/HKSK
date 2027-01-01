@@ -18,6 +18,41 @@ public sealed class RagdollHierarchy
 {
     private readonly int[] parents, mapping;
     private RigidMotion[]? history;
+    public ReadOnlySpan<int> Parents => parents;
+    public ReadOnlySpan<RigidMotion> History => history;
+
+    /// <summary>BF0CD1 initial palette. Duration is a separate driver track.</summary>
+    public static RigidDrive DefaultControl { get; } =
+        new(.17f, 0, 1, .6f, .05f, 1.4f, 1.8f, .1f, .3f, .3f, .03f, .1f, 0);
+
+    /// <summary>BF0BB0 constructs body parents from skeleton parents
+    /// and seeds history immediately, before the first velocity update.</summary>
+    public static RagdollHierarchy Create(ReadOnlySpan<int> boneParents, ReadOnlySpan<int> boneToBody,
+        ReadOnlySpan<HierarchyBody> bodies)
+    {
+        if (boneParents.Length != boneToBody.Length || bodies.IsEmpty)
+            throw new ArgumentException("Expected one mapping per bone and a nonempty body array.");
+        var parents = new int[bodies.Length];
+        Array.Fill(parents, -1);
+        for (int i = 0; i < boneParents.Length; i++)
+        {
+            int p = boneParents[i];
+            if (p < -1 || p >= i) throw new ArgumentException("Expected parent-first bones.");
+            if (boneParents.Length == bodies.Length)
+            {
+                parents[i] = p;
+                continue;
+            }
+            int body = boneToBody[i];
+            if (body < 0) continue;
+            if (body >= parents.Length) throw new ArgumentException("Body index out of range.");
+            while (p >= 0 && boneToBody[p] < 0) p = boneParents[p];
+            parents[body] = p < 0 ? -1 : boneToBody[p];
+        }
+        var result = new RagdollHierarchy(parents, boneToBody) { history = new RigidMotion[bodies.Length] };
+        for (int i = 0; i < bodies.Length; i++) result.history[i] = bodies[i].Motion;
+        return result;
+    }
 
     public RagdollHierarchy(ReadOnlySpan<int> parents, ReadOnlySpan<int> boneToBody)
     {
@@ -28,6 +63,11 @@ public sealed class RagdollHierarchy
             mapping.Length != n && (mapping.Any(i => i >= n) || mapping.Where(i => i >= 0).Distinct().Count() != n))
             throw new ArgumentException("Expected ordered body parents and complete target coverage.");
     }
+
+    /// <summary>BF103C: no matching index array selects palette entry zero everywhere.</summary>
+    public HierarchyStep Step(float delta, BoneTransform root, ReadOnlySpan<BoneTransform> locals,
+        ReadOnlySpan<HierarchyBody> bodies) =>
+        Step(delta, root, locals, bodies, Enumerable.Repeat(DefaultControl, parents.Length).ToArray());
 
     public HierarchyStep Step(float delta, BoneTransform root, ReadOnlySpan<BoneTransform> locals,
         ReadOnlySpan<HierarchyBody> bodies, ReadOnlySpan<RigidDrive?> controls,
