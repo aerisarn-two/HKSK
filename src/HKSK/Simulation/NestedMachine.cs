@@ -142,6 +142,7 @@ internal sealed class NestedMachine
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
         Player.DestinationModifiers = activate(saved, Player);
+        Runtime.ResolveArm = Player.ResolveArm;
         Runtime.Nested = Player.DestinationMachine?.Runtime;
     }
 
@@ -236,6 +237,8 @@ internal sealed class NestedMachine
         }
         if (generator is hkbStateMachine nested)
         {
+            if (entry == null && pendingBelow == null &&
+                Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player))) return;
             if (saved == nested && pendingBelow == null && state != Runtime.Current &&
                 Player.RepeatMachine(nested, fade, pending.m_toStateId, entry)) return;
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)

@@ -185,18 +185,31 @@ public sealed partial class BlenderPlayer
         public bool Borrowed { get; private set; }
         public bool AfterLeaves { get; set; }
         public MachineArm? Previous { get; private set; }
+        public bool Retained { get; private set; }
         public hkbStateMachine Saved => saved;
+
+        public void TakeOver(NestedMachine target)
+        {
+            if (entry != null || Live != null || !ReferenceEquals(saved, target.Saved))
+                throw new NotSupportedException($"Expected an unforced transfer of {Name}.");
+            Live = target;
+            Retained = true;
+        }
+
+        public NestedMachine Release()
+        {
+            if (Borrowed || Live == null) throw new InvalidOperationException($"Missing owner of {Name}.");
+            Borrowed = true;
+            return Live;
+        }
 
         public void TakeOver(MachineArm old)
         {
-            if (entry != null || old.Borrowed || old.Live is not { } target || !ReferenceEquals(saved, target.Saved))
-                throw new NotSupportedException($"Expected an unforced transfer of {Name}.");
-            Live = target;
+            TakeOver(old.Release());
             // Transfers start from a stable layer. Its predecessor has
             // retired; don't retain every earlier blender through this arm.
             old.Previous = null;
             Previous = old;
-            old.Borrowed = true;
         }
         public void BorrowSwitchTarget(NestedMachine owner)
         {
@@ -362,7 +375,7 @@ public sealed partial class BlenderPlayer
     internal void NotifyInitial(Action<NestedMachine> activate, Action<MotionClip>? clip)
     {
         foreach (var node in active)
-            if (node is MachineArm { Borrowed: false, Previous: null, Live: { } child }) activate(child);
+            if (node is MachineArm { Borrowed: false, Retained: false, Live: { } child }) activate(child);
             else if (node is Leaf leaf) clip?.Invoke(leaf.Clip);
     }
     internal List<(MotionClip Clip, float Seconds)> MachineSeeks { get; } = [];
@@ -535,6 +548,15 @@ public sealed partial class BlenderPlayer
         !ReferenceEquals(old.SavedRoot, next) && next is hkbBlenderGenerator to && ActiveGenerators.FixedSlots(to) &&
         old.SavedRoot is hkbBlenderGenerator from && ActiveGenerators.FixedSlots(from) &&
         to.m_children.Any(c => old.Machines.Any(m => ReferenceEquals(m.Saved, ActiveGenerators.Unwrap(c.m_generator))));
+
+    internal NestedMachine? ReleaseMachine(hkbStateMachine next)
+    {
+        if (!IndependentMachinePair || liveArms.Length != 2 ||
+            Array.Find(liveArms, a => a.Saved == next) is not { } arm) return null;
+        var child = arm.Release();
+        RefreshMachines();
+        return child;
+    }
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
@@ -782,6 +804,12 @@ public sealed partial class BlenderPlayer
                 if (old.liveArms.SingleOrDefault(a => ReferenceEquals(a.Saved, arm.Saved)) is { } source)
                     arm.TakeOver(source);
             old.RefreshMachines();
+        }
+        else if (owner != null && entry == null && ActiveGenerators.IndependentPair(root) &&
+            ActiveGenerators.ParallelMachines(root))
+        {
+            foreach (var arm in machines)
+                if (owner.ReleaseMachine(arm.Saved) is { } direct) arm.TakeOver(direct);
         }
         bool transfer = root is hkbManualSelectorGenerator manual && machines.Count == 1 &&
             manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
@@ -1655,7 +1683,7 @@ public sealed partial class BlenderPlayer
         if (generateModifiers)
             foreach (var arm in arms)
                 if (!arm.Borrowed) arm.Controls = arm.Live?.Player.GenerateModifiers(characterPose) ?? default;
-                else if (!Parallel) arm.Controls = arm.Live!.Player.GeneratedTracks;
+                else if (!Parallel || !root.Switch) arm.Controls = arm.Live!.Player.GeneratedTracks;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);

@@ -472,8 +472,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         if "parallel" in nested:
             # MachineWords owns the first six output words.
             config = nested["parallel"]
-            words = probe.modifier.words+24 if any(k in config for k in
-                ("selector", "split", "directions", "hands", "alias", "machineKey")) else None
+            has_inputs = config.get("bridge", {}).get("bound") or any(k in config for k in
+                ("selector", "split", "directions", "hands", "alias", "machineKey"))
+            words = probe.modifier.words+24 if has_inputs else None
     if overlays:
         from native_sparse import EffectProbe
         probe = EffectProbe(tracks, graph, clips, overlays)
@@ -504,7 +505,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         probe = TreePoseJob(native, graph, tracks)
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                             probe,
-                            trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4,
+                            trace_modes or tree and tree.get("returning"),
+                            bound_effect or nested and nested.get("parallel", {}).get("bridge", {}).get("bound"),
+                            collect=cycle != 4,
                             strings=strings, horizons=horizons)
     if bound_effect:
         u.hook_del(hook)

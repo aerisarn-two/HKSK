@@ -197,6 +197,9 @@ public sealed class MotionPlayer
         public BlenderPlayer? ControlSource;
         public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
+        public bool TransferredToTree { get; private set; }
+        public bool TransferredFromTree;
+        public void ReleaseMachine() => borrowed = TransferredToTree = true;
         public void TransferTo(Layer other)
         {
             if (Nested == null || Nested != other.Nested || borrowed || !other.Borrowed)
@@ -300,6 +303,9 @@ public sealed class MotionPlayer
         }
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
+    internal MachineRuntime? ResolveArm(hkbStateMachine saved) =>
+        DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] } &&
+        first.Saved == saved ? first.Runtime : null;
     internal bool Borrowed => layers[^1].Borrowed;
     internal BlenderPlayer.Node? SharedGroup => layers[^1].SharedGroup;
     private ClipClock? SingleControl(MotionClip clip)
@@ -513,7 +519,7 @@ public sealed class MotionPlayer
         {
             for (int j = 0; j < layers[i].Machines.Length; j++)
             {
-                if (suppressed[i > 0 && layers[i].Tree?.Transferred(j) == true ? i-1 : i]) continue;
+                if (suppressed[MachineMask(i, j)]) continue;
                 var child = layers[i].Machines[j];
                 int local = child.Events.Local(global);
                 changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant);
@@ -553,7 +559,7 @@ public sealed class MotionPlayer
         }
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
-        l.Tree?.ActiveClips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
+        l.Tree?.ActiveClips.Contains(clip) == true || !l.TransferredToTree && l.Nested?.Player.IsActive(clip) == true);
     internal bool ReturningClip(MotionClip clip) => Destination != clip && layers.Exists(l => l.Leaf == clip);
     internal bool CanTakeControl(MotionClip clip, Fade? fade) =>
         layers is [{ Tree: { } source, Modifiers: null }] && source.CanYieldControl(clip) &&
@@ -975,6 +981,43 @@ public sealed class MotionPlayer
         }
     }
 
+    // AF14B1 reuses the saved machine, even across a change in parent type.
+    // The destination owns its update. The older path still consumes its pose.
+    internal NestedMachine? ReleaseMachine(hkbStateMachine saved)
+    {
+        if (layers is not [{ Nested: { } child, Borrowed: false } source] || child.Saved != saved ||
+            child.Referenced || child.PendingRebuild) return null;
+        source.ReleaseMachine();
+        return child;
+    }
+
+    private static bool CanTransfer(Fade? fade) => fade == null ||
+        fade is { Timing: Timing.Independent, StartFraction: 0, Reentry: Reentry.Default,
+            Live: null or { UsesClock: false, BindsFraction: false } };
+
+    internal bool TakeMachine(hkbStateMachine saved, Fade? fade, int target, Func<StateModifiers?> activate)
+    {
+        if (layers is not [{ Tree: { } tree, Modifiers: null }] || PendingChildren ||
+            !CanTransfer(fade) ||
+            tree.ReleaseMachine(saved) is not { } child) return false;
+        var next = new Layer(null, 0, nested: child) { Fade = fade, TargetState = target, Modifiers = activate(),
+            TransferredFromTree = fade != null };
+        if (fade == null)
+        {
+            Deactivate(1);
+            layers.Clear();
+        }
+        Append(next, notify: false);
+        return true;
+    }
+
+    // AF1732 writes +84 independently of the delta parent. A bare direct
+    // destination gets the effect's own mask after the source was visited.
+    private int MachineMask(int i, int j) => i > 0 && (layers[i].Tree?.Transferred(j) == true ||
+        layers[i-1].TransferredToTree && layers[i-1].Nested == layers[i].Machines[j] ||
+        layers[i].TransferredFromTree && layers[i].Modifiers != null)
+        ? i-1 : i;
+
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers,
         bool deferRebuild = false, bool borrowed = false)
     {
@@ -1039,7 +1082,8 @@ public sealed class MotionPlayer
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null,
         MotionPlayer? carried = null)
     {
-        if (tree.TookMachine && fade is { Timing: not Timing.Independent })
+        if (tree.TookMachine && fade is { Timing: not Timing.Independent } ||
+            layers[^1].TransferredToTree && !CanTransfer(fade))
             throw new NotSupportedException("A shared machine requires an independent stance transition.");
         if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
             tree.Machines.Any(m => m.Player.ActiveLeaves.Any(IsActive)))
@@ -1270,6 +1314,7 @@ public sealed class MotionPlayer
         layers[0].Link = null;
         layers[0].Fade = null;
         layers[0].CarriedOverlay = null;
+        layers[0].TransferredFromTree = false;
         layers[0].ClipPeer = null;
         layers[0].ControlSource = null;
         layers[0].SavedPose = layers[0].SourcePose = null;
@@ -1539,7 +1584,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
         {
             var layer = layers[i];
-            if (layer.Borrowed) continue; // already mapped by the second arm before the shared child advanced
+            if (layer.Borrowed && !layer.TransferredToTree) continue;
             float step = clipSteps[i];
             if (!zeroGraphStep && machine && layers.Count == 1)
             {
@@ -1590,6 +1635,8 @@ public sealed class MotionPlayer
             bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
             bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
             bool mutedSource = i > 0 && suppressed[i-1];
+            float? sourceStep = i > 0 && layers[i-1] is { TransferredToTree: true, Modifiers: not null }
+                ? clipSteps[i-1] : null;
             void AdvanceMachine(int j)
             {
                 var child = layer.Machines[j];
@@ -1597,7 +1644,8 @@ public sealed class MotionPlayer
                 // AF175D prefers the synchronized wrapper edge. AF1732
                 // keeps the last parent's suppression on a transferred arm.
                 float childStep = layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
-                bool mutedChild = i > 0 && layer.Tree?.Transferred(j) == true ? mutedSource : mutedLayer;
+                if (sourceStep.HasValue && child == layers[i-1].Nested) childStep = sourceStep.Value;
+                bool mutedChild = MachineMask(i, j) == i ? mutedLayer : mutedSource;
                 bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;
                 events.AddRange(child.Advance(childStep, frameTime ?? (float)dt, mutedChild, retiring || leaving,
                     updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute, wrapper: wrapper));

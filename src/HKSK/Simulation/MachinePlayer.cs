@@ -231,6 +231,7 @@ public sealed class MachinePlayer
         InitialVectorDampingWrites = modifierContext.VectorDampingWrites.ToArray();
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
         InitialTimeStepWrites = modifierContext.TimeStepWrites.ToArray();
+        Runtime.ResolveArm = player.ResolveArm;
         Runtime.Nested = player.DestinationMachine?.Runtime;
         // BCED53 -> ACBB50 activates the entire hierarchy, then BCED71
         // resets the queue indices and count. Later child entries survive.
@@ -405,6 +406,11 @@ public sealed class MachinePlayer
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
             bool direct = saved == nested && below == null;
+            if (entry == null && below == null && player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved)))
+            {
+                peak = Math.Max(peak, Runtime.ActiveCount);
+                return;
+            }
             if (direct && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
                 sharedClock = clock;
             else if (!direct || state == Runtime.Current || !player.RepeatMachine(nested, fade, edge.m_toStateId, entry))

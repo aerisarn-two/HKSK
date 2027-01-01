@@ -168,6 +168,14 @@ targets on frame 3 and retires the last effect on frame 21. Of 188
 completed runs, 129 selected an immediate transition. Two executions
 remain unsupported; six names are absent (20,482 validated frames and
 30,024 clock samples).
+Transferring live machines between a direct path and a masked pair adds
+ChaurusFlyer locomotion and weapon. All 190 runs with resolved names
+complete, including 130 with an immediate transition. The 196 attempts
+validate 20,605 frames and 30,507 clock samples. The six missing symbols
+are `turnRight` on AtronachStormProject, SlaughterfishProject and
+WitchlightProject, `weaponDraw` on DragonProject, `weaponSheathe` on
+WitchlightProject and `staggerStart` on HorseProject. None of the 47
+completed weapon schedules selects an immediate transition.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -620,6 +628,24 @@ disjoint descendants, or the second machine can start in a state that
 wraps the first machine in a character turn. In the latter case the
 shared machine has a single clock and update. The second machine can
 cut away from this wrapper while the first continues playing.
+
+A direct machine, optionally under a timer, can move into either slot
+of an independent pair and back. The destination owns the active record
+and movement entry. `AF175D` prefers the timer wrapper as delta parent,
+otherwise the blender. `AF1732` keeps the source event mask except on a
+bare direct return. `AF8107` looks up the **new** descriptor, `AF8139`
+resolves its live instance and `AF8154` calls `AF9520`. A previously
+exited first arm can therefore send entry notifications again without
+restarting its state or clocks. The second arm still owns cascading exit.
+
+`machineBridges` checks 156 native schedules, 7,176 generated frames,
+11,982 clocks and visitor entries, 21,178 deliveries, 17,800 machine
+updates, 36,640 ordered writes and 3,240 timer updates. The active list
+contains 1,500 two-reference observations. Generation checks for duplicate
+leaf calls. The fixture includes cuts, independently timed effects with
+fixed or bound durations, all three event masks, both descriptor orders
+and 104 timer-driven transitions. Forced entries, changing membership
+and interruptions of the parent fade are outside this transfer case.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;

@@ -84,6 +84,7 @@ public sealed class MachineRuntime
     private bool changed;
     private bool entered;
     internal MachineRuntime? Nested { get; set; }
+    internal Func<hkbStateMachine, MachineRuntime?>? ResolveArm { get; set; }
 
     // AF2950 retires unfinished effects through AF7730. Its write at
     // AF7A0B survives in-place reactivation until the next AF28E5.
@@ -353,9 +354,14 @@ public sealed class MachineRuntime
         // exited the old chain. AF8154 re-enters a still-active child
         // without resetting its state, intervals, time or playing effects.
         if (cascade && Nested != null &&
-            ReferenceEquals(ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target)), links), Nested.machine))
-            for (var child = Nested; child != null; child = child.Nested)
+            ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target)), links) is { } saved)
+        {
+            // The previous descriptor can point to a different machine
+            // than the one still live under the new state's saved path.
+            var live = ReferenceEquals(saved, Nested.machine) ? Nested : ResolveArm?.Invoke(saved);
+            for (var child = live; child != null; child = child.Nested)
                 child.NotifyEntry(notifications.Queue);
+        }
     }
 
     private void NotifyEntry(Queue<GraphEvent> output)

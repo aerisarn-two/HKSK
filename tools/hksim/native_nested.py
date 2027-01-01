@@ -76,6 +76,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         # parent's event map to the child during cascading exits.
         assert ptr(descriptors + 48 + 8) == 0x941010
     by_state = ptr(ptr(descriptors + 0x20))
+    if isinstance(transfer, dict):
+        assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 1 if transfer["reverse"] else 2, -1)
+        assert ptr(descriptors+96) == GRAND
+        return
     if transfer:
         assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 1, -1)
         assert struct.unpack("<ii", u.mem_read(descriptors+48+40, 8)) == (0, 1)
@@ -273,6 +277,19 @@ class MachineWords:
         self.native.u.hook_del(self.hook)
 
 
+class BridgePoseJob(IndexedPoseJob):
+    """Multiple incoming edges must not run a leaf generation job twice."""
+    def generate(self):
+        self.visited = set()
+        super().generate()
+
+    def leaf(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        assert node not in self.visited
+        self.visited.add(node)
+        super().leaf(u, address, size, data)
+
+
 class ParallelJob(MachineWords):
     """Keep the original mask, machine, effect and wrapper jobs; supply only leaf poses."""
     def __init__(self, native, graph, spec, blend, config, tracks, clones=None):
@@ -286,6 +303,25 @@ class ParallelJob(MachineWords):
         self.ladder_exit = config.get("ladderExit")
         self.common_pair = config.get("common") == "pair"
         self.transfer = config.get("transfer")
+        self.bridge = config.get("bridge")
+        self.timer = None
+        self.effect_hook = None
+        if self.bridge:
+            if self.bridge["timer"]:
+                from native_modifiers import Probe as TimerProbe
+                self.timer = TimerProbe(native, None, [0x134d80], [])
+            if self.bridge["bound"]:
+                from native_machine import resolved_effects
+                self.effect_hook = resolved_effects(native)
+                put = native.movement.put
+                put(0x13f318, "II", 7, 7)
+                put(graph+0x628, "II", 7, 7)
+                put(0x13f500+6*6+4, "B", 4)
+                table = 0x13fa00
+                put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
+                put(table+80, "iiiibBBBB", 0x51, 0, 0, 6, -1, 0, 11, 4, 0)
+                for node in (0x13bd00, 0x13be00):
+                    put(node+16, "Q", table)
         self.split = config.get("split")
         self.unwrap = "unwrap" in config
         self.directional = "directions" in config
@@ -326,7 +362,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        self.pose = IndexedPoseJob(native, graph, tracks)
+        self.pose = (BridgePoseJob if self.bridge else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
         if self.transfer:
@@ -345,6 +381,8 @@ class ParallelJob(MachineWords):
     def begin(self, *inputs):
         if self.clones:
             self.clones.begin()
+        if self.timer:
+            self.timer.begin()
         super().begin()
 
     def turn(self, u, address, size, data):
@@ -420,6 +458,24 @@ class ParallelJob(MachineWords):
         value, = struct.unpack("<f", self.native.u.mem_read(self.pose.output+176, 4))
         rotation = struct.unpack("<4f", self.native.u.mem_read(self.pose.output+96, 16))
         result = [*super().snapshot(), value, rotation, self.turns.copy()]
+        if self.bridge:
+            read = self.native.u.mem_read
+            array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+            start, count = struct.unpack("<QI", read(array, 12))
+            nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+            assert nodes.count(CHILD) == int(struct.unpack("<i", read(SM+0x80, 4))[0] != 0)
+            if CHILD in nodes:
+                record = start+144*nodes.index(CHILD)
+                refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                assert refs in (1, 2)
+                if refs == 2:
+                    assert nodes[parent] == (0x134d00 if self.timer else self.blend)
+                    to_pair = struct.unpack("<i", read(SM+0x80, 4))[0] == 2
+                    assert muted == (read(0x13bd49, 1)[0] == (2 if self.timer or to_pair else 3))
+                result.append([refs, nodes[parent], muted])
+            else:
+                result.append(None)
+            result.append(self.timer.snapshot() if self.timer else None)
         if self.directional:
             result.append(struct.unpack("<I", self.native.u.mem_read(0x131564, 4))[0])
         if self.latch:
@@ -455,6 +511,10 @@ class ParallelJob(MachineWords):
 
     def close(self):
         self.pose.close()
+        if self.timer:
+            self.timer.close()
+        if self.effect_hook:
+            self.native.u.hook_del(self.effect_hook)
         self.native.u.hook_del(self.turn_hook)
         if self.clones:
             self.clones.close()
@@ -862,6 +922,25 @@ def install(native, graph, states, spec, tracks):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
+    if bridge := spec.get("parallel", {}).get("bridge"):
+        direct = CHILD
+        if bridge["timer"]:
+            direct = 0x134d00
+            timer = direct+128
+            native.u.mem_write(direct, bytes(256))
+            put(direct, "Q", native.base+0x19de798)
+            put(direct+40, "B", 1)
+            put(direct+72, "QQ", timer, CHILD)
+            put(timer, "Q", native.base+0x19e1ef0)
+            put(timer+40, "B", 1)
+            put(timer+72, "B", 1)
+            put(timer+80, "f4xi", bridge["alarm"], bridge["signal"])
+        put(0x138558+128, "Q", direct)
+        put(0x138558+256, "Q", child)
+        put(0x139f20+52, "i", 1)
+        if bridge["reverse"]:
+            put(descriptor+48, "Q", GRAND)
+            put(descriptor+128+48, "Q", CHILD)
     if "deferState" in spec:
         # Delay the state ID, not the activation of the target generator.
         for at in ([0x139520, 0x139a20] if spec["deferState"] == "root" else
@@ -936,7 +1015,7 @@ def install(native, graph, states, spec, tracks):
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
-                spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
+                bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
                 deep and spec["grand"].get("pairs", False), directions)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
@@ -2066,6 +2145,34 @@ def machine_reentry(native):
         yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3],
                           seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec,
                           trace_modes=True, reentry=3, tree=tree)
+
+
+def machine_bridges(native):
+    """Direct machine -> masked machine pair -> direct machine."""
+    for reverse, mode, dt, seconds, timer, bound, child_fade in itertools.product(
+            (False, True), (1, 2, 3), (1/30, .0625), (0, .1875), ("none", "notify", "drive"),
+            (False, True), (False, True)):
+        if not seconds and (mode != 1 or bound or child_fade):
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+        bridge = dict(timer=timer != "none", reverse=reverse, bound=bound,
+                      signal=4 if timer == "drive" else 71, alarm=.3125)
+        config = dict(master=-1, event=16, fade=child_fade, masks=[.25, .75], bridge=bridge)
+        spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=child_fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 9: [2], 11: [4], 13: [2], 19: [16], 24: [3], 25: [2]}
+        if timer == "drive":
+            events = {1: [1], 13: [2], 17: [16], 22: [3], 24: [2]}
+        frames = [(events.get(i, []), dt, [.25 if i % 12 < 6 else .1875] if bound else []) for i in range(46)]
+        test = graph_steps(native, [(.35, 40), (.5, 50), (.625, 85)], frames, [0, .125, .2, .25, .3, 0],
+                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
+                           trace_modes=True)
+        if timer == "drive":
+            assert sum(4 in row[5] and row[0] == 2 for row in test["rows"]) == 2
+        yield test
 
 
 def transferred_arms(native):
