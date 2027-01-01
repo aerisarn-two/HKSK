@@ -5573,8 +5573,9 @@ internal static class NativeComparison
         bool drop = test.TryGetProperty("clearance", out var clearance) && clearance.GetSingle() > .05f;
         var body = new QuadrupedBody(geometry, new(0, .5f, .25f), new(0, -.5f, .25f),
             new(.125f, -.25f, .375f), settings, 1, (RotationFlags)(flags & 0x6000001));
+        float initialZ = test.TryGetProperty("caches", out _) ? 1.2f : .95f;
         QuadrupedProxy proxy = new(body, Matrix4x4.CreateTranslation(0, 0, 1.25f), default, default,
-            drop ? [] : [new(0, new(new(0, 0, .95f), Vector3.UnitZ, .05f, new(default, default, default, 5)))],
+            drop ? [] : [new(0, new(new(0, 0, initialZ), Vector3.UnitZ, .05f, new(default, default, default, 5)))],
             new(0, 0, .25f), new(.75f, .065f))
             { Forward = -Vector3.UnitY, RotationCenter = impulses ? new(1, -3, 5) : default,
               PushCount = impulses ? test.GetProperty("scene").GetUInt32() % 3 : 0 };
@@ -5587,7 +5588,10 @@ internal static class NativeComparison
     {
         public readonly FootRayScene Scene;
         public readonly float Tolerance;
+        public readonly float Epsilon;
+        public readonly int Iterations;
         public readonly List<int> Boxes = [];
+        public readonly List<(int Id, CapsuleBoxCache? Seed)> Lifecycle = [];
         public readonly List<SweepBounds> Stores = [];
         public readonly Dictionary<FootRayShape, int> Id = new(ReferenceEqualityComparer.Instance);
 
@@ -5608,7 +5612,25 @@ internal static class NativeComparison
                 Id.Add(shape, Id.Count);
                 sweep.Add(shape, SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f));
             }
-            FootPhantomContacts cache = new() { World = new(sweep, controller) { InspectMove = Stores.Add } };
+            FootPhantomWorld world = new(sweep, controller) { InspectMove = Stores.Add };
+            if (capsule is { } solid && spec.TryGetProperty("epsilon", out var epsilon))
+            {
+                Epsilon = epsilon.GetSingle();
+                Iterations = spec.GetProperty("iterations").GetInt32();
+                ProxyCapsule source = new(solid.EndA, solid.EndB, solid.Geometry.Radius);
+                world = world with
+                {
+                    CreateCapsuleBox = (shape, pose) =>
+                    {
+                        var b = spec.GetProperty("shapes")[Id[shape]][2];
+                        CapsuleBoxAgent agent = new(source, pose, new(shape.Transform, SweepVector(b), b[3].GetSingle()));
+                        Lifecycle.Add((Id[shape], new CapsuleBoxCache(agent.Cache.V0, agent.Cache.V1)));
+                        return agent;
+                    },
+                    Removed = shape => Lifecycle.Add((Id[shape], null))
+                };
+            }
+            FootPhantomContacts cache = new() { World = world };
             Scene = (input with { Phantom = cache, CollisionFilter = new() }).Apply(new(input.ControllerFilter, true));
         }
     }
@@ -5625,6 +5647,7 @@ internal static class NativeComparison
         var fixedBody = new ProxyBody(default, default, default, 5);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
         int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0, agents = 0;
+        int caches = 0, hits = 0;
         List<(int, FootRay)> visits = [];
         var local = collision == null ? null :
             RayScene(test.GetProperty("geometry"), (id, segment) => visits.Add((id, segment))) with
@@ -5661,7 +5684,35 @@ internal static class NativeComparison
                 input.MaxExtraPenetration != path[3].GetSingle() || input.Frame.Translation != input.Query.Start)
                 throw Error($"agent {agents} {id} {input}");
             check!("B66385 cached agent", input.Length, path[4].GetSingle(), 0);
-            if (id < 2) yield return (id == 0 ? floor : wall).CastSphere(input.Query, .075f, .25f, id, fixedBody);
+            if (input.CapsuleBox is not { } pair)
+            {
+                if (id < 2) yield return (id == 0 ? floor : wall).CastSphere(input.Query, .075f, .25f, id, fixedBody);
+                yield break;
+            }
+            ProxyClosestPoint? Sample(Matrix4x4 frame, float tolerance)
+            {
+                var point = pair.Closest(frame, tolerance);
+                var row = test.GetProperty("caches")[caches++];
+                var saved = row[1].Deserialize<int[]>()!;
+                if (saved is not [_, _, _, _, _, _, 0xf2, 0] ||
+                    pair.Cache != new CapsuleBoxFeatures(saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]))
+                    throw Error($"capsule cache {caches} {pair.Cache} vs {row}");
+                check("CC2A58 stride cache", agents-1, row[0].GetInt32(), 0);
+                return point;
+            }
+            void Match(int kind, Vector3 position, Vector3 normal, float value)
+            {
+                var row = test.GetProperty("hits")[hits++];
+                var point = row[3];
+                if (row[0].GetInt32() != agents-1 || row[1].GetInt32() != kind || row[2].GetInt32() != id ||
+                    position != V(point) || normal != V(point, 3)) throw Error($"capsule contact {hits} {position} {normal}");
+                check("10DD570 stride contact", value, point[6].GetSingle(), 0);
+            }
+            if (input.Iterate(id, fixedBody, Sample, attached.Epsilon, attached.Iterations,
+                BitConverter.Int32BitsToSingle(0x7f7fffee)) is not { } hit) yield break;
+            if (hit.Hits.Separation is { } d) Match(0, hit.Position, hit.Normal, d);
+            if (hit.Hits.Fraction is { } f) Match(1, hit.SweptPosition!.Value, hit.SweptNormal!.Value, f);
+            yield return hit;
         }
         ProxyBox Box(int id)
         {
@@ -5695,6 +5746,22 @@ internal static class NativeComparison
             if (attached != null)
             {
                 var cache = (FootPhantomContacts)attached.Scene.Phantom!;
+                if (attached.Iterations > 0)
+                {
+                    if (caches != test.GetProperty("caches").GetArrayLength() ||
+                        hits != test.GetProperty("hits").GetArrayLength()) throw Error("capsule queries");
+                    var changes = test.GetProperty("lifecycle");
+                    if (attached.Lifecycle.Count != changes.GetArrayLength()) throw Error("capsule lifetime count");
+                    for (int i = 0; i < attached.Lifecycle.Count; i++)
+                    {
+                        var entry = changes[i];
+                        CapsuleBoxCache? seed = entry[1].ValueKind == JsonValueKind.Null ? null :
+                            new(entry[1][0].GetInt32(), entry[1][1].GetInt32());
+                        if (attached.Lifecycle[i].Seed != seed) throw Error($"capsule lifetime {i}");
+                        check!("B669E4 stride agents", attached.Lifecycle[i].Id, entry[0].GetInt32(), 0);
+                    }
+                    attached.Lifecycle.Clear();
+                }
                 if (!cache.Select(s => attached.Id[s]).SequenceEqual(test.GetProperty("order").Deserialize<int[]>()!) ||
                     cache.Dirty != (test.GetProperty("dirty").GetInt32() != 0) ||
                     !attached.Boxes.SequenceEqual(test.GetProperty("boxCalls").Deserialize<int[]>()!) ||
@@ -6710,6 +6777,7 @@ internal static class NativeComparison
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("attachedStride"), Check);
+        StrideCases(data.GetProperty("solidStride"), Check);
         LinearCastCases(data.GetProperty("sphereBoxes"), Check);
         CornerCases(data.GetProperty("solidCorners"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
@@ -7892,7 +7960,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 720 : 698) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 723 : 701) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

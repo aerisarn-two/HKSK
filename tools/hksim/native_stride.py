@@ -9,15 +9,20 @@ from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native, jumping=False, actor_call=False, impulses=False, attached=False):
+def stride(native, jumping=False, actor_call=False, impulses=False, attached=False, solid=False):
     if actor_call and not jumping:
         raise ValueError("Actor replay needs the attached controller and jump state manager")
-    with proxy_scene(native, True) as scene, (
+    with proxy_scene(native, True) as scene, ExitStack() as shared, (
             actor_frame(native, scene.arena+0x400, scene.controller) if actor_call else nullcontext()) as step:
-        yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached))
+        dispatch = None
+        if solid:
+            from native_linear import dispatcher
+            assert attached and jumping and not actor_call and not impulses
+            dispatch = dispatcher(native, shared)
+        yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached, dispatch=dispatch))
 
 
-def run(native, scene, jumping, step, impulses, worker=None, attached=False):
+def run(native, scene, jumping, step, impulses, worker=None, attached=False, dispatch=None):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
@@ -82,16 +87,41 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
             if rva == 0xb661d0:
                 near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
                 casts.append((bool(near), read(dst, "3f"), read(u.reg_read(x.UC_X86_REG_R8), "3f")))
+                collectors[:] = [near, u.reg_read(x.UC_X86_REG_R9)]
+            elif rva == 0x1098d94:
+                temp = u.reg_read(x.UC_X86_REG_RSP)+0x50
+                put(temp+0x228, "QI", arena+0x4e00, 4)
+            elif rva == 0x10dd504:
+                ptr = u.reg_read(x.UC_X86_REG_RCX)
+                assert read(ptr, "Q")[0] == arena+0x4e00
+                put(ptr, "QI", 0, 0)
+                u.reg_write(x.UC_X86_REG_RIP, at+size)
+            elif rva == 0x10dd570:
+                kind = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
+                hits.append((len(agents)-1, kind, bodies.index(read(dst+56, "Q")[0]-32), read(dst, "3f4x4f")))
+            elif rva == 0xcc2a58:
+                agent = u.reg_read(x.UC_X86_REG_RBP)
+                caches.append((len(agents)-1, read(agent+0x18, "4H4B")))
+            elif rva == 0xb669e4:
+                agent = u.reg_read(x.UC_X86_REG_RAX)
+                index = (u.reg_read(x.UC_X86_REG_RSI)-body-32)//0x400
+                assert index in (0, 1) and agent not in live
+                live[agent] = index
+                lifecycle.append((index, read(agent+0x18, "HH")))
+            elif rva == 0xcc3320:
+                lifecycle.append((live.pop(u.reg_read(x.UC_X86_REG_RCX)), None))
+            elif rva == 0xc97d30:
+                raise AssertionError(f"Core penetration at {i}:{k} agent {agents[-1]}")
             elif rva == 0xb6f9f0:
                 stores.append(read(dst, "3f4x3f"))
             elif rva == 0x1096bd0:
                 rays.append(read(dst, "3f4x3f"))
             elif rva == 0x1096df3:
                 box_calls.append(shapes.index(u.reg_read(x.UC_X86_REG_RCX)))
-            elif at in (stub+16, stub+144):
+            elif at in (stub+16, stub+144) or rva == 0xcc1d30:
                 # Plane oracle: a sphere with radius already included in clearance.
                 if attached:
-                    assert at == stub+144 and dst == phantom+32
+                    assert at == (base+0xcc1d30 if dispatch else stub+144) and dst == phantom+32
                     sweep, near = read(u.reg_read(x.UC_X86_REG_RSP)+40, "QQ")
                     candidate = bodies.index(u.reg_read(x.UC_X86_REG_R8)-32)
                     args = u.reg_read(x.UC_X86_REG_R9)
@@ -99,6 +129,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
                                    read(args+0x60, "3f4x2f")))
                     collect, a, b = casts[-1]
                     assert collect == bool(near) and a == read(phantom+0x120, "3f")
+                    if dispatch:
+                        assert read(sweep+8, "I") == (0x7f7fffee,)
+                        return
                 else:
                     a = read(dst, "3f")
                     b = read(u.reg_read(x.UC_X86_REG_R8), "3f")
@@ -167,6 +200,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
                     u.reg_write(x.UC_X86_REG_RAX, 0)
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
         extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0, base+0x1096bd0, base+0x1096df3) if attached else ()
+        if dispatch:
+            extra_hooks += tuple(base+r for r in (0x1098d94, 0x10dd504, 0x10dd570, 0xcc1d30, 0xcc2a58,
+                                                  0xc97d30, 0xb669e4, 0xcc3320))
         for at in (stub+16, stub+64, *extra_hooks, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
                                                         0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0, 0x2f5860, 0x685a30))):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
@@ -178,6 +214,8 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
             drop = jumping and i >= (20 if worker else 64)
             clearance = f32(.05 + ((.5, 1, 2, 3)[i % 4] if drop else 0))
             wall = rng.choice((f32(.05), .125, .25, 1))
+            if dispatch:
+                wall += .625
             if drop:
                 wall = 4
             top = rng.choice((1, 1.25, 1.5, 1.75, 2))
@@ -204,6 +242,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
             put(c+0x24c, "3f", 0, 0, .25)
             put(proxy+0x20, "QiiQiiQii", proxy+0x200, int(not drop), 8, proxy+0x500, 0, 8, proxy+0x600, 0, 8)
             put(proxy+0x200, "8fQi4xQi", 0, 0, .95, 0, *UP, .05, phantom+0x20, -1, body+0x20, -1)
+            if dispatch:
+                put(proxy+0x208, "f", 1.2)
+                put(c+0x350+0x228, "QI4xI", arena+0x4c00, 4, 0)
             put(proxy+0x60, "8f", *ZERO, 0, *ZERO, 0)
             put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1.25, 0)
             if worker:
@@ -225,12 +266,14 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
                 put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
             if attached:
                 attachment.close()
-                spec, bodies, shapes = attach_world(native, scene, attachment, i, clearance, wall, top)
+                live, lifecycle = {}, []
+                spec, bodies, shapes = attach_world(native, scene, attachment, i, clearance, wall, top, dispatch)
                 heap, = read(STUB+32, "Q")
             for k in range(40 if worker else 36 if jumping else 10):
                 if not worker:
                     put(STUB+32, "Q", heap if attached else native.machine_scratch)
                 stores, agents, box_calls = [], [], []
+                collectors, hits, caches = [], [], []
                 casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
                 if worker:
@@ -287,6 +330,10 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
                 if impulses:
                     extra.update(remaining=impulse(), center=read(c+0xd0, "3f"), pushes=read(c+0x268, "I")[0])
                 if attached:
+                    if dispatch:
+                        heap, = read(STUB+32, "Q")
+                        extra.update(hits=hits, caches=caches, lifecycle=lifecycle)
+                        lifecycle = []
                     array, count = read(phantom+0x1a0, "QI")
                     order = [bodies.index(read(array+16*j+8, "Q")[0]-32) for j in range(count)]
                     extra.update(stores=stores, agents=agents, boxCalls=box_calls, order=order,
@@ -346,18 +393,25 @@ def attach_cache(native, scene, stack, seed):
     return spec, a, world, inputs, agent
 
 
-def attach_world(native, scene, stack, seed, clearance, wall, top):
-    """The first two agents supply plane contacts. Remaining boxes only
-    participate in broadphase and orientation queries."""
-    spec, a, world, _, _ = attach_cache(native, scene, stack, seed)
+def attach_world(native, scene, stack, seed, clearance, wall, top, dispatch=None):
+    """A solid floor and ledge with native agents, or the plane control
+    with twelve extra candidates for traversal and orientation queries."""
     base, put = native.base, native.movement.put
+    spec, a, world, inputs, _ = attach_cache(native, scene, stack, seed)
+    if dispatch:
+        spec.update(epsilon=(.001, .01, .05)[seed%3], iterations=(1, 4, 8)[seed//3%3])
+        put(inputs+0x90, "Q", inputs+0x100)
+        put(inputs+0x100, "fi", spec["epsilon"], spec["iterations"])
+        put(inputs, "Q", dispatch)
+        put(world+0xd8, "Q", dispatch)
     phantom, read = scene.phantom, scene.read
     capsule = read(phantom+0x20, "Q")[0]
     put(capsule, "Q", base+0x19e7248)
     bodies, shapes = [], []
-    for j in range(-1, 14):
+    for j in range(-1, 2 if dispatch else 14):
         if j == -1:
             obj, shape, transform = phantom, capsule, phantom+0xf0
+            put(obj+40, "I", 0xffffffff)
         else:
             obj = scene.body+j*0x400 if j < 2 else a+0x8000+j*0x100
             shape = read(obj+32, "Q")[0] if j < 2 else obj+192
@@ -372,7 +426,9 @@ def attach_world(native, scene, stack, seed, clearance, wall, top):
             mask = 1 if j < 2 else 0x90000 | (1, 2, 43, 0x4001)[j%4]
             put(shape, "Q", base+0x19e6e00)
             put(shape+0x18, "I4xf12x3f", 4, .025, *half)
-            put(obj+32, "Q8xQ", shape, transform)
+            # 1067DF5 consumes the key copied by the contact collector.
+            # Zero routes to a keyed shape, even for an ordinary root box.
+            put(obj+32, "QI4xQ", shape, 0xffffffff, transform)
             put(obj+0x40, "b7xBb2xI", -32, 1, -36, mask)
             put(transform, "16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, *center,0)
             bodies.append(obj)

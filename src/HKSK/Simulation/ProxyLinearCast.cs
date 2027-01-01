@@ -54,6 +54,10 @@ public readonly record struct ProxyClosestPoint(Vector3 Position, Vector3 Normal
 public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query, float Tolerance,
     float MaxExtraPenetration, Vector3 Path, float Length)
 {
+    /// <summary>The current pair's persistent agent, when installed by
+    /// FootPhantomWorld.CreateCapsuleBox. Use its Closest callback in Iterate.</summary>
+    public CapsuleBoxAgent? CapsuleBox { get; internal init; }
+
     /// <summary>CC1D30, instance path. The closest-point callback receives
     /// the moving transform and expanded tolerance. Supply the world's
     /// iteration threshold and budget and the collector's fraction limit.</summary>

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace HKSK.Simulation;
@@ -12,6 +13,9 @@ public sealed record FootPhantomWorld(AxisSweep<FootRayShape> Sweep, FootRayShap
     public Func<FootRayShape, bool>? Accept { get; init; }
     public Action<FootRayShape>? Removed { get; init; }
     public Action<FootRayShape>? UpdateAgent { get; init; }
+    /// <summary>Optional B66850 factory for a capsule with box candidates.
+    /// Receives the phantom transform at pair insertion, before any cast.</summary>
+    public Func<FootRayShape, Matrix4x4, CapsuleBoxAgent>? CreateCapsuleBox { get; init; }
 }
 
 /// <summary>Raw and surviving pair counts for a single B6F9F0 move,
@@ -24,16 +28,20 @@ public readonly record struct PhantomCrossings(int RawAdded, int RawRemoved, int
 public sealed class FootPhantomContacts : IReadOnlyList<FootRayShape>
 {
     private readonly List<FootRayContact> entries = [];
+    private Matrix4x4? currentFrame;
     public FootPhantomWorld? World { get; init; }
     public bool Dirty { get; private set; }
     public int Count => entries.Count;
     public FootRayShape this[int index] => entries[index].Shape!;
+    public CapsuleBoxAgent? CapsuleBoxAt(int index) => entries[index].CapsuleBox;
 
     /// <summary>B66850. Supply the final overlap listener decision.
     /// An accepted duplicate appends another entry for the same object.</summary>
     public void Add(FootRayContact contact, bool accepted = true)
     {
         if (!accepted || contact.Shape == null) return;
+        if (World is { CreateCapsuleBox: { } create } world)
+            contact = contact with { CapsuleBox = create(contact.Shape, currentFrame ?? world.Controller.Transform) };
         entries.Add(contact);
         Dirty = true;
     }
@@ -86,9 +94,11 @@ public sealed class FootPhantomContacts : IReadOnlyList<FootRayShape>
             foreach (var entry in entries) update(entry.Shape!);
     }
 
-    internal PhantomCrossings Move(SweepBounds bounds, uint word, SkyrimCollisionFilter filter)
+    internal PhantomCrossings Move(SweepBounds bounds, uint word, SkyrimCollisionFilter filter, Matrix4x4? frame)
     {
         var world = World ?? throw new InvalidDataException("Missing phantom world.");
+        if (world.CreateCapsuleBox != null)
+            currentFrame = frame ?? throw new InvalidDataException("Capsule agent creation needs the stored phantom frame.");
         world.InspectMove?.Invoke(bounds);
         List<SweepPair<FootRayShape>> added = [], removed = [];
         world.Sweep.Move(world.Controller, bounds, added, removed);

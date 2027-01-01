@@ -25,6 +25,10 @@ public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay
 /// keep shapeless entries; phantom overlap insertion rejects them.</summary>
 public readonly record struct FootRayContact(uint SortKey, FootRayShape? Shape)
 {
+    // The pair owns its support cache. It travels with the entry through
+    // dirty sorts and tail swaps, even for repeated collidable identities.
+    internal CapsuleBoxAgent? CapsuleBox { get; init; }
+
     // Both C03A10 and B66D70 exchange equal keys. Their order determines
     // which normal wins when two faces have the same entry fraction.
     internal static void Sort(Span<FootRayContact> contacts)
@@ -104,9 +108,9 @@ public sealed record FootRayScene(uint RaceFlags, uint ControllerFilter, IReadOn
 
     /// <summary>B6F9F0 for a single caching phantom in an unlocked world
     /// of rigid candidates. Pass the new world bounds after each store.</summary>
-    public PhantomCrossings MovePhantom(SweepBounds bounds) =>
+    public PhantomCrossings MovePhantom(SweepBounds bounds, Matrix4x4? frame = null) =>
         Phantom is FootPhantomContacts cache && CollisionFilter != null
-            ? cache.Move(bounds, ControllerFilter, CollisionFilter)
+            ? cache.Move(bounds, ControllerFilter, CollisionFilter, frame)
             : throw new InvalidDataException("Expected a caching phantom and world collision filter.");
 
     /// <summary>54B280: pass a controller only for a resolved Actor. Otherwise

@@ -45,15 +45,15 @@ public sealed record ProxyBroadphase(float WorldTolerance, float KeepContactTole
         Matrix4x4 frame, ProxySweep query)
     {
         var path = query.End - query.Start;
-        scene.MovePhantom(new(box.Min + Vector3.Min(Vector3.Zero, path), box.Max + Vector3.Max(Vector3.Zero, path)));
+        scene.MovePhantom(new(box.Min + Vector3.Min(Vector3.Zero, path), box.Max + Vector3.Max(Vector3.Zero, path)), frame);
         var square = path * path;
         var input = new ProxyLinearCast(frame, query, KeepContactTolerance + keepDistance,
             .01f, path, MathF.Sqrt(square.Z + (square.Y + square.X)));
         InspectCast?.Invoke(input);
         // Unlike 1096BD0, the linear cast does not sort a dirty list.
-        var contacts = scene.Phantom!;
+        var contacts = (FootPhantomContacts)scene.Phantom!;
         for (int i = contacts.Count-1; i >= 0; i--)
-            foreach (var hit in Agent(contacts[i], input)) yield return hit;
+            foreach (var hit in Agent(contacts[i], input with { CapsuleBox = contacts.CapsuleBoxAt(i) })) yield return hit;
     }
 }
 
@@ -75,7 +75,7 @@ public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<Pr
     {
         if (Broadphase is { } sweep)
             (LocalRays ?? throw new InvalidDataException("Missing attached proxy scene."))
-                .MovePhantom(sweep.Bounds(body, frame, full));
+                .MovePhantom(sweep.Bounds(body, frame, full), frame);
     }
 }
 

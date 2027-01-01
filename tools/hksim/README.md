@@ -1472,6 +1472,24 @@ same cache for the next frame. The attached stride fixture uses real
 box intersections for tilt. Two agents supply analytical floor and wall
 contacts; twelve other boxes supply no movement contacts.
 
+The solid stride fixture instead uses the same two boxes for movement,
+steps and local tilt. Set `FootPhantomWorld.CreateCapsuleBox` to construct
+`new CapsuleBoxAgent(capsule, pose, box)` for each accepted pair. Set the
+controller's initial transform before the first filter refresh. Subsequent
+`QuadrupedProxy.Step` stores pass the current transform automatically;
+manual `MovePhantom` calls must also pass it. The agent follows its cache
+entry through swaps and sorting. Removal destroys that pairing, so a
+later overlap starts with a new seed even for the same object. Inside the
+broadphase callback pass `input.CapsuleBox!.Closest` to `input.Iterate`.
+For an unkeyed box set the native collidable key to `0xffffffff`: a
+zero key takes `1067E11` and can lose the material after the first refresh.
+
+`solidStride` exercises jumps, drops and turns against a fixed floor and
+ledge. It supplies the initial manifold, ground probe responses, material
+records, controller inputs and collector storage. The test geometry keeps
+the capsule core outside the boxes. Actor move-finish positions are
+compared after every frame.
+
 For a timed velocity input, use
 `proxy = proxy with { Impulse = proxy.Impulse.Offer(gameVelocity, duration) }`.
 `1065F50` converts to Havok units and multiplies by the reciprocal
@@ -3246,6 +3264,7 @@ when `/tmp` is a RAM filesystem.
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
+| `1064D20`, `B669E4`, `CC3320`, `CC29A0`, `10DD570` | [Solid capsule stride](native_stride.py): 2,880 frames, 2,949 substeps, 10,884 bounds, 1,679 pair creations and 1,588 removals. All 5,055 casts, 3,825 agent visits, 3,963 feature caches, 2,105 initial and 186 swept contacts, 176 step tests, 3,855 tilt rays and actor publications exact. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |

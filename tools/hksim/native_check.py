@@ -124,8 +124,10 @@ class Native:
                                             ("hkpCapsuleShape", 0x19e7248, 15, 0xb3b7a0),
                                             ("hkpBoxShape", 0x19e6e00, 14, 0xb37060),
                                             ("hkpBoxShape", 0x19e6e00, 15, 0xb370a0),
+                                            ("hkpGskBaseAgent", 0x1a1ee58, 0, 0xcc3320),
                                             ("hkpGskBaseAgent", 0x1a1ee58, 4, 0xcc29a0),
                                             ("hkpGskBaseAgent", 0x1a1ee58, 5, 0xcc1d30),
+                                            ("hkpGskBaseAgent", 0x1a1ee58, 7, 0xcc2ed0),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 1, 0xb7b360),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 2, 0xb7b3e0),
                                             ("hkpCachingShapePhantom", 0x19f4688, 6, 0xb661c0),
@@ -733,7 +735,7 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb65000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f4000, 0x19f6000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
-                       (0xcc1000, 0xcc3000), (0xc86000, 0xc87000),
+                       (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc85000), (0xc94000, 0xc95000), (0xc01000, 0xc02000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9a000), (0x1a1e000, 0x1a20000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
@@ -1140,6 +1142,7 @@ def collect(native, args, output):
     import native_stride
     result["stride"] = list(native_stride.stride(native))
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
+    result["solidStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True))
     from native_linear import linear_casts, capsule_box_seeds
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
