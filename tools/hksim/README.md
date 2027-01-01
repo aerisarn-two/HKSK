@@ -56,6 +56,9 @@ completed direct playback. All 49 roots declare wildcards. The wrapper's
 local-transition guard rejected all 23 activated roots before the first
 update. This is a startup regression baseline, not a native comparison.
 
+After linking the root quad store, all 23 activated actors complete direct
+playback, including Bear, Deer, Goat, Horker and Skeever.
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
@@ -236,8 +239,11 @@ is the ID received by the child. REAL bindings use the owning file's index
 into the common variable space. External inputs use the calling file's names.
 Nested state IDs and source guards may name states in a referenced root,
 including through a modifier wrapper in the calling file.
-This does not cover cross-file VECTOR4 storage, arbitrary global routing or
-references in arbitrary blender arms.
+`B1ECB0` maps the local symbol into the root words before indexing the
+root quad storage. [Linked VECTOR4 bindings](native_properties.py) test
+64 permutations and alias schedules, 768 reads/writes, 15,360 exact
+components. This requires a root declaration. Child-only quad allocation,
+arbitrary global routing and references in arbitrary blender arms remain open.
 
 An event can also enter a dormant direct child, including a wrapped
 reference. [falmer-global-pod.json](cases/falmer-global-pod.json) on

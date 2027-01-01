@@ -1847,8 +1847,9 @@ def collect(native, args, output):
     result["machineContacts"] = list(contacts(native, args.stock))
     from native_interp import vectors as interpolation
     result["machineInterpolation"] = list(interpolation(native, args.stock))
-    from native_properties import vectors as properties
+    from native_properties import vectors as properties, linked_vectors
     result["machineProperties"] = list(properties(native, args.stock))
+    result["linkedVectors"] = list(linked_vectors(native))
     from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     result["machineOnce"] = list(once_vectors(native))

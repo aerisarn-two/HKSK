@@ -5641,6 +5641,44 @@ internal static class NativeComparison
         GeneratorPose.FillMissing(rig, pose, Enumerable.Range(0, pose.Length).Select(i => (bits & (1UL << i)) != 0).ToArray());
     }
 
+    private static void LinkedVectors(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector4 Read(JsonElement v) => new(v[0].GetSingle(),v[1].GetSingle(),v[2].GetSingle(),v[3].GetSingle());
+        static hkbBehaviorGraph Graph(int[] names, int[] slots, Vector4[] quads) => new()
+        {
+            m_data = new()
+            {
+                m_stringData = new() { m_variableNames = names.Select(i => $"v{i}").ToArray() },
+                m_variableInfos = names.Select(_ => new hkbVariableInfo
+                    { m_type = (sbyte)VariableType.VARIABLE_TYPE_VECTOR4 }).ToArray(),
+                m_variableInitialValues = new()
+                {
+                    m_wordVariableValues = slots.Select(i => new hkbVariableValue { m_value = i }).ToArray(),
+                    m_quadVariableValues = quads
+                }
+            }
+        };
+        foreach (var row in cases.EnumerateArray())
+        {
+            var root = Variables.Of(Graph([0,1,2,3], row.GetProperty("slots").Deserialize<int[]>()!,
+                row.GetProperty("initial").EnumerateArray().Select(Read).ToArray()));
+            var local = Variables.Of(Graph(row.GetProperty("local").Deserialize<int[]>()!, [0,0,0,0], [Vector4.Zero]),root.Space);
+            foreach (var step in row.GetProperty("steps").EnumerateArray())
+            {
+                int i = step.GetProperty("index").GetInt32();
+                if (step.GetProperty("write") is { ValueKind: JsonValueKind.Array } output)
+                    local.SetVector(i,Read(output));
+                var member = local.Vector(i);
+                for (int lane = 0; lane < 4; lane++)
+                {
+                    check("B1ECB0 linked member",member[lane],step.GetProperty("member")[lane].GetSingle(),0);
+                    for (int j = 0; j < 4; j++)
+                        check("B1F0A8 root quad",root.Vector(j)[lane],step.GetProperty("quads")[j][lane].GetSingle(),0);
+                }
+            }
+        }
+    }
+
     private static void LookCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
@@ -14572,6 +14610,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
+        LinkedVectors(data.GetProperty("linkedVectors"), Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("machineOnce"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
@@ -15697,7 +15736,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1233 : 1211) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1235 : 1213) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -5,6 +5,49 @@ from native_machine import graph_steps
 from native_tracks import CHARACTER
 
 
+def linked_vectors(native):
+    """B1ECB0: linked variable bindings, not character properties.
+    Local index, global symbol, root word and quad index are independent."""
+    u, put = native.u, native.movement.put
+    c = 0x1f60000
+    u.mem_map(c,0x2000)
+    try:
+        values, source, target, info, binding, node, table = (c+i for i in
+            (0x100,0x300,0x400,0x500,0x600,0x700,0x800))
+        put(c,"Q8xQQ16xQ",values,source,target,info)
+        put(values+16,"QIIQII",values+64,4,4,values+128,4,4)
+        put(source+16,"QII",source+64,4,4)
+        for seed in range(64):
+            local = [(j+seed)%4 for j in range(4)]
+            slots = [(3*j+seed//4)%4 for j in range(4)]
+            if seed&16: slots[3] = slots[1]
+            symbols = [41+157*i+seed for i in range(4)]
+            u.mem_write(table,b"\xff"*256)
+            put(target+32,"QII",table,0,15)
+            for j,symbol in enumerate(symbols):
+                native.call(0xaa6a60,target+32,0,symbol+1,j)
+                put(info+6*j+4,"B",7)
+                put(source+64+4*j,"i",symbols[local[j]])
+            put(values+64,"4i",*slots)
+            initial = [[(i+1)*16+j+seed*.125 for j in range(4)] for i in range(4)]
+            for i,v in enumerate(initial): put(values+128+16*i,"4f",*v)
+            steps = []
+            for i in range(12):
+                index = (i+seed//32)%4
+                output = 4<=i<8
+                put(binding+16,"iiiibBBB?",17,0,0,index,-1,0,12,0,output)
+                value = [-100-seed,-i,seed+i*.25,1.5]
+                put(node+16,"4f",*value)
+                put(native.stack+40,"Q",int(output))
+                native.call(0xb1ecb0,c,binding,0,node)
+                steps.append(dict(index=index,write=value if output else None,
+                    member=struct.unpack("<4f",u.mem_read(node+16,16)),
+                    quads=[struct.unpack("<4f",u.mem_read(values+128+16*k,16)) for k in slots]))
+            yield dict(local=local,slots=slots,initial=initial,steps=steps)
+    finally:
+        u.mem_unmap(c,0x2000)
+
+
 def install(native, graph, spec):
     """Supply distinct graph and character symbol maps, with shared synthetic global IDs."""
     put = native.movement.put

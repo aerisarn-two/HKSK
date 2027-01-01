@@ -27,7 +27,6 @@ public sealed class Variables
     private readonly VariableType[] _propertyTypes;
     private readonly string[] _eventNames;
     private readonly int[] _minimum, _maximum;
-    private readonly Vector4[] _quads;
 
     private Variables(int[] words, VariableType[] types, string[] names,
                       VariableSpace? space = null, string[]? propertyNames = null,
@@ -41,12 +40,12 @@ public sealed class Variables
         _minimum = minimum ?? [];
         _maximum = maximum ?? [];
         _space = space ?? new VariableSpace();
-        _quads = quads ?? [];
 
         _byName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < names.Length; i++) _byName.TryAdd(names[i], i);
 
         for (int i = 0; i < names.Length; i++) _space.Declare(names[i], words[i], types[i]);
+        if (space == null && quads is { Length: > 0 }) _space.RootQuads(quads);
     }
 
     /// <summary>The character-wide store these indices name into.</summary>
@@ -128,21 +127,12 @@ public sealed class Variables
     /// <summary>The slot as a bool.</summary>
     public bool Bool(int index) => Word(index) != 0;
 
-    // B1F0A8: the word indexes the quad array, not the first coordinate.
-    private int QuadIndex(int index)
-    {
-        int slot = Word(index);
-        if (TypeOf(index) != VariableType.VARIABLE_TYPE_VECTOR4 || (uint)slot >= _quads.Length)
-            throw new NotSupportedException($"Expected a graph-local VECTOR4 slot for {NameOf(index)}.");
-        return slot;
-    }
-
-    public Vector4 Vector(int index) => _quads[QuadIndex(index)];
+    public Vector4 Vector(int index) => _space.Vector(_names[index]);
 
     public void SetVector(int index, Vector4 value)
     {
-        int slot = QuadIndex(index);
-        if (!_space.Pinned(_names[index])) _quads[slot] = value;
+        ref var slot = ref _space.Vector(_names[index]);
+        if (!_space.Pinned(_names[index])) slot = value;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKX2;
 
 namespace HKSK.Engine;
@@ -22,6 +23,8 @@ public sealed class VariableSpace
 {
     private readonly Dictionary<string, int> _words = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VariableType> _types = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _rootVectors = new(StringComparer.Ordinal);
+    private Vector4[] _quads = [];
     private readonly HashSet<string> _pinned = new(StringComparer.Ordinal);
     private readonly List<(MachineRuntime Owner, int Value, int Priority)> tags = [];
 
@@ -76,6 +79,23 @@ public sealed class VariableSpace
 
     /// <summary>Whether the character has such a variable at all.</summary>
     public bool Has(string name) => _words.ContainsKey(name);
+
+    // B1ECB0 resolves the local symbol into the root value set before
+    // B1F0A8 follows its word. A child-only index cannot identify a root quad.
+    internal void RootQuads(Vector4[] quads)
+    {
+        _quads = quads;
+        foreach (var (name,type) in _types)
+            if (type == VariableType.VARIABLE_TYPE_VECTOR4) _rootVectors.Add(name);
+    }
+
+    internal ref Vector4 Vector(string name)
+    {
+        int slot = Word(name);
+        if (!_rootVectors.Contains(name) || (uint)slot >= _quads.Length)
+            throw new NotSupportedException($"Expected a root VECTOR4 slot for {name}.");
+        return ref _quads[slot];
+    }
 
     /// <summary>The raw slot.</summary>
     public int Word(string name) => _words.TryGetValue(name, out int word) ? word : 0;
