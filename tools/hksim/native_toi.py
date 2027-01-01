@@ -226,7 +226,7 @@ def responses(native, cases=2048, separating=False):
             yield row
 
 
-def simple(native, cases=128, moved=False):
+def simple(native, cases=128, moved=False, nested=False):
     """10D4310 with real simple responses, removal notices and both
     recollision passes. Supply C05D80 outputs, retaining native enqueue."""
     from native_linear import dispatcher
@@ -271,6 +271,9 @@ def simple(native, cases=128, moved=False):
             i = bodies.index(get(b)[0])
             assert depth==1 and reg(x.UC_X86_REG_R8D)==1 and get(reg(x.UC_X86_REG_RSP)+40,"I")[0]==7
             calls.append(["reset",i])
+            if nested:
+                snapshots.append([get(w+0x110,"I")[0],get(w+0xf0,"I")[0],get(queue+8,"I")[0],
+                                  *[get(p+10,"H")[0]-2 for p in bodies[:7]]])
         elif moved and at==base+0x10d5f40:
             assert get(b+0x50,"I12xI")==(1,0)
             calls.append(["cancel",bodies.index(b)])
@@ -284,6 +287,11 @@ def simple(native, cases=128, moved=False):
         elif moved and at==stub+4:
             assert depth==1 and b==0
             calls.append(["flush",0])
+            if nested and len(bounds)<=len(children):
+                # Supply a world +90 callback which requests another
+                # placement while the parent's lock is still held.
+                u.reg_write(x.UC_X86_REG_RCX,bodies[children[len(bounds)-1]])
+                u.reg_write(x.UC_X86_REG_RIP,base+0xb4dcd0)
         elif at == base+0xaa26b0:
             if a in bodies:
                 calls.append(["retain",bodies.index(a)])
@@ -429,6 +437,12 @@ def simple(native, cases=128, moved=False):
                 order = [rng.randrange(7) for _ in range(1+seed%5)]
                 locked = seed%2
                 bounds = []
+                if nested:
+                    snapshots = []
+                    children = [order[0]]+[rng.randrange(7) for _ in range(seed%4)]
+                    blocked = bool(locked and seed%8>=4)
+                    put(w+0x100,"B",blocked)
+                    extra.update(children=children,blocked=blocked,snapshots=snapshots)
                 put(queue,"QIIQ",queue+0x80,0,0x80000008,w)
                 put(w+0xf8,"I",locked)
                 for i in order:
@@ -436,7 +450,13 @@ def simple(native, cases=128, moved=False):
                 if locked:
                     put(w+0xf8,"I",0)
                     native.call(0xb5c3e0,w,limit=1000000)
-                assert not get(queue+8,"I")[0] and not get(w+0xf0,"I")[0] and len(bounds)==len(order)
+                if nested:
+                    extra["residual"] = get(w+0xf0,"I")[0]
+                    put(w+0x100,"B",0)
+                    if extra["residual"]: native.call(0xb5c3e0,w)
+                    assert not get(w+0x110,"I")[0]
+                assert not get(queue+8,"I")[0] and not get(w+0xf0,"I")[0]
+                assert len(bounds)==len(order)+(len(children) if nested else 0)
                 extra.update(order=order,locked=locked,bounds=bounds,continuous=continuous)
             else:
                 native.call(0x10d4310,sim,limit=500000)

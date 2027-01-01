@@ -3319,12 +3319,18 @@ Supply `RigidServices` for unlocked dispatch. `InWorld` gates only 19;
 
 `B7F9C0` takes the ordinary queue out of service, drains the sorted
 merge pairs first, then walks the detached records in insertion order.
-`Dispatch` may queue body requests. The current reference is released
-before the nested batch runs, and the next sibling waits for that batch.
+`Dispatch` may queue body requests. By default `B80139` runs the nested
+batch after releasing the current reference and before the next sibling.
 `Pending` counts live entries; `OperationCount` models world `+F0`,
 including increments left by nested calls. A subsequent outer drain
 clears these even when `Pending` is zero. Keep merge and release
 observers read-only. Nested pair offers are unsupported.
+
+For operation 23 with automatic dispatch enabled, set
+`MovedServices.AtUnlock` to the body handlers. `B4DDC6` calls `B5C3E0`
+after the flush and **before** releasing the parent. It clears `+F0`
+on each nested entry. With world `+100` set, leave `AtUnlock` null:
+a queued parent falls back to `B80139` and can leave `+F0` positive.
 
 For active boxes without collision agents, keep a `RigidMotionState`
 per handle and use `world.ApplyMotion(request, selection, services)`
@@ -5071,6 +5077,7 @@ in memory for comparisons that use several groups together.
 | `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `B4DD41`, `B6E8F0`, `10D5F40`, `B6D6C0` | [Moved bodies](native_toi.py): 64 discrete and 64 continuous worlds, 381 resets (190 queued), 4,444 invalidations, 424 cancelled events, 1,272 removal callbacks and 602 survivors. Reversing the scan changed removal order in all continuous worlds and survivor order in 59. Supplied links, active boxes and a sweep accepting the encoded bounds without crossings. |
+| `B4DDA5`, `B4DDC6`, `B80126`, `B80139` | [Nested placement flushes](native_toi.py): 128 worlds, 701 resets including 320 child requests, 224 dispatched at unlock and 96 after parent release. Depth up to five, 510 retain/release pairs, 8,192 invalidations and 1,404 removal callbacks. All 32 blocked schedules left a nonzero counter with an empty queue. Supplied flush requests and no crossings. |
 | `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
 | `10D76F1`, `10D4790`, `C0B130`, `10D4CBF` | Same impacts through 702 broadphase batches. 677 reservation checks, 133 supplied refusals, 1,086 dispatched removals and 861 additions. 121 refusals still reached immediate recollision. Expanded keys, endpoints, pair lists, reservation sizes and dispatch order exact. |
 | `10D7588`, `10D7694`, `10D76B3`, `10D7736` | [Membership at release](native_full_toi.py): 512 drains, 366 retained endpoints, 178 dropped before bounds. 183 surviving batches and 162 immediate queries. Reference counts and order exact. World membership changes injected at workspace release. |

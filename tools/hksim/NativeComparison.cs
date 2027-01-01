@@ -9200,8 +9200,17 @@ internal static class NativeComparison
             if (moved)
             {
                 bool continuous = scene.GetProperty("continuous").GetBoolean();
-                int batch = 0;
-                var services = new MovedServices<object>(.0625f,b => motions[indices[b]],(b,refit) =>
+                int batch = 0, child = 0;
+                bool nested = scene.TryGetProperty("children",out var children);
+                void Queue(object body)
+                {
+                    world.QueueBody(new(RigidRequestKind.Moved,body));
+                    Visit("retain",indices[body]);
+                }
+                MovedServices<object> services = null!;
+                var handlers = new RigidServices<object>(_ => true,r => Move(r.Body))
+                    { Releasing = b => Visit("release",indices[b]) };
+                services = new(.0625f,b => motions[indices[b]],(b,refit) =>
                 {
                     Visit("refit",indices[b]);
                     var expected = scene.GetProperty("bounds")[batch++];
@@ -9220,26 +9229,42 @@ internal static class NativeComparison
                     Continuous = continuous ? queue : null,
                     Invalidated = link => Visit("invalidate",link.TrackIndex),
                     BoundsInvalidated = b => { if (continuous) Visit("cancel",indices[b]); },
-                    Flush = () => Visit("flush",0)
+                    AtUnlock = nested && !scene.GetProperty("blocked").GetBoolean() ? handlers : null,
+                    Flush = () =>
+                    {
+                        Visit("flush",0);
+                        if (nested && child < children.GetArrayLength()) Queue(handles[children[child++].GetInt32()].Handle);
+                    }
                 };
                 void Move(object body)
                 {
                     Visit("reset",indices[body]);
+                    if (nested)
+                    {
+                        var snapshot = scene.GetProperty("snapshots")[batch];
+                        check("B4DDC6 unlock depth",world.OperationDepth,snapshot[0].GetInt32(),0);
+                        check("B4DDC6 pending counter",world.OperationCount,snapshot[1].GetInt32(),0);
+                        if (world.Pending != snapshot[2].GetInt32()) throw new InvalidDataException("Nested placement queue.");
+                        for (int j = 0; j < 7; j++)
+                            check("B4DDC6 held references",world.Retained(handles[j].Handle),snapshot[j+3].GetInt32(),0);
+                    }
                     world.ApplyMoved(body,services);
                 }
                 foreach (var item in order.EnumerateArray())
                 {
                     var body = handles[item.GetInt32()].Handle;
                     if (scene.GetProperty("locked").GetInt32() == 0) Move(body);
-                    else
-                    {
-                        world.QueueBody(new(RigidRequestKind.Moved,body));
-                        Visit("retain",indices[body]);
-                    }
+                    else Queue(body);
                 }
-                world.Drain(services:new(_ => true,r => Move(r.Body))
-                    { Releasing = b => Visit("release",indices[b]) });
-                if (batch != order.GetArrayLength() || handles.Any(b => world.Retained(b.Handle) != 0))
+                world.Drain(services:handlers);
+                if (nested)
+                {
+                    check("B4DDC6 pending counter",world.OperationCount,scene.GetProperty("residual").GetInt32(),0);
+                    if (world.OperationCount != 0) world.Drain(services:handlers);
+                    if (child != children.GetArrayLength() || world.OperationDepth != 0 || world.OperationCount != 0)
+                        throw new InvalidDataException("Nested placement completion.");
+                }
+                if (batch != order.GetArrayLength()+child || handles.Any(b => world.Retained(b.Handle) != 0))
                     throw new InvalidDataException("Moved body lifetime.");
             }
             else pass.Advance(1.09375f,1.125f,.125f,.25f,(link,early) =>
@@ -14451,6 +14476,7 @@ internal static class NativeComparison
         FullToiCases(data.GetProperty("islandBudgets"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         SimpleToiCases(data.GetProperty("movedToi"), Check);
+        SimpleToiCases(data.GetProperty("nestedMoves"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
         ToiFrameCases(data.GetProperty("memoryFrames"), Check);
@@ -15006,7 +15032,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1207 : 1185) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1210 : 1188) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

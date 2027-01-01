@@ -31,6 +31,9 @@ public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion
     public PhysicsSelection? AutoWake { get; init; }
     public Action<T>? ActivationRequested { get; init; }
     public Action? Flush { get; init; }
+    /// <summary>B4DDC6. Supply the world's body handlers for automatic
+    /// dispatch on unlock. Leave null to defer dispatch (world +100 set).</summary>
+    public RigidServices<T>? AtUnlock { get; init; }
 }
 
 public sealed partial class RigidIslands<T>
@@ -91,6 +94,13 @@ public sealed partial class RigidIslands<T>
             InactiveMoved.RemoveAll(listener => listener == null);
         }
         services.Flush?.Invoke();
+        if (services.AtUnlock is { } handlers && OperationCount != 0)
+        {
+            if (pending.Count != 0) throw new NotSupportedException("Placement unlock cannot merge islands.");
+            // Unlike B80139 this calls B5C3E0 while the parent still
+            // owns its reference, resetting +F0 before the child runs.
+            DrainRequests(handlers,static () => { },atUnlock:true);
+        }
     }
 
     /// <summary>B6C550: slot +10 of the world's post-simulation listeners.
@@ -195,16 +205,17 @@ public sealed partial class RigidIslands<T>
     // B809D0 swaps the ordinary queue out before the separate operation-13
     // sort. New requests produced by a handler run after its release and
     // before the next sibling. Model B80139 with an explicit stack.
-    private void DrainRequests(RigidServices<T>? services, Action merge)
+    private void DrainRequests(RigidServices<T>? services, Action merge, bool atUnlock = false)
     {
-        if (OperationDepth != 0) throw new InvalidOperationException("Queue requests from a handler instead of draining.");
+        int outerDepth = OperationDepth;
+        if (outerDepth != 0 && !atUnlock) throw new InvalidOperationException("Queue requests from a handler instead of draining.");
         if (requests.Count != 0 && services == null)
             throw new InvalidOperationException("Supply handlers for pending body requests.");
         OperationCount = 0;
         if (Pending == 0) return;
         var saved = requests;
         requests = [];
-        OperationDepth = 1;
+        OperationDepth = outerDepth+1;
         try
         {
             merge();
@@ -237,8 +248,8 @@ public sealed partial class RigidIslands<T>
         }
         finally
         {
-            OperationDepth = 0;
-            if (pending.Count == 0) references.Clear();
+            OperationDepth = outerDepth;
+            if (outerDepth == 0 && pending.Count == 0) references.Clear();
             saved.Clear();
             requests = saved;
         }

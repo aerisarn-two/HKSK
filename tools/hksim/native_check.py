@@ -1484,6 +1484,7 @@ def collect(native, args, output):
     result["toiSeparating"] = list(toi_responses(native,separating=True))
     result["simpleToi"] = list(simple_toi(native))
     result["movedToi"] = list(simple_toi(native,moved=True))
+    result["nestedMoves"] = list(simple_toi(native,moved=True,nested=True))
     from native_full_toi import full
     result["fullToi"] = list(full(native))
     result["detachedToi"] = list(full(native,512,detach=True))
