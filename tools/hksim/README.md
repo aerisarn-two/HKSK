@@ -2225,6 +2225,22 @@ in that order. Apply every write, including repeats. `Operations` are
 queue requests; a refresh request follows an immediate quality-9 write.
 `Changes` uses the original motion types, before queue execution.
 
+Retain a `RagdollHierarchy` for each initialized rigid controller.
+Supply current body origins, local centers of mass, end-of-sweep
+motions, expanded controls and optional gains in **body order**.
+`Step` takes physical locals in **bone order**. Equal counts bypass
+the map even for a nonidentity mapping; unequal counts use the last
+mapped local for each body. Set `reset` to copy the current motions
+into the history before calculating the next targets.
+
+`World` propagates raw animation through parents. Hierarchy gain
+blends each target toward the same local attached to its physical
+parent. `History` stores these target centers, orientations and rates.
+`Writes` contains the resulting velocities after damping, acceleration,
+velocity and position feedback, and snap toward the raw animation.
+An unassigned control skips the body; zero gain still applies damping.
+The optional stress value is written only for nonzero snap gain.
+
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
 Use `null` for a missing older output; for a cleared one pass empty
@@ -3826,6 +3842,7 @@ in memory for comparisons that use several groups together.
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
+| `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

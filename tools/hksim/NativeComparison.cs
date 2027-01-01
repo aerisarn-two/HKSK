@@ -3550,6 +3550,68 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static void HierarchyCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Quaternion Q(JsonElement a, int i) => new(SweepVector(a, i), a[i+3].GetSingle());
+        static RigidMotion Motion(JsonElement a, int i, int j) => new(SweepVector(a, i), Q(a, i+3),
+            SweepVector(a, j), SweepVector(a, j+3));
+        RagdollHierarchy controller = null!;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("parents", out var parents))
+                controller = new(parents.Deserialize<int[]>(), row.GetProperty("mapping").Deserialize<int[]>());
+            var bodies = row.GetProperty("bodies").EnumerateArray().Select(b =>
+                new HierarchyBody(SweepVector(b), SweepVector(b, 10), Motion(b, 3, 13))).ToArray();
+            var palette = row.GetProperty("controls").EnumerateArray().Select(c =>
+            {
+                var f = c.Deserialize<float[]>()!;
+                return new RigidDrive(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], 0);
+            }).ToArray();
+            var controls = row.GetProperty("indices").Deserialize<int[]>()!.Select(j => j < 0 ? null : palette[j]).ToArray();
+            var gains = row.GetProperty("gains").Deserialize<float[]>()!;
+            var step = controller.Step(row.GetProperty("dt").GetSingle(), Read(row.GetProperty("root")),
+                row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), bodies, controls, gains,
+                row.GetProperty("reset").GetBoolean());
+            var writes = row.GetProperty("writes");
+            if (writes.GetArrayLength() != step.Writes.Length*2)
+                throw new InvalidDataException($"Hierarchy writes {index}.");
+            int k = 0, slerps = 0;
+            for (int j = 0; j < bodies.Length; j++)
+            {
+                var raw = Read(row.GetProperty("world")[j]);
+                var history = Motion(row.GetProperty("history")[j], 0, 7);
+                var target = row.GetProperty("targets")[j];
+                if (step.World[j] != raw || step.History[j] != history ||
+                    (target.ValueKind == JsonValueKind.Null) != (controls[j] == null) ||
+                    controls[j] != null && (history.Center != SweepVector(target) || history.Rotation != Q(target, 3)))
+                    throw new InvalidDataException($"Hierarchy {index}:{j}: {step.World[j]} {step.History[j]} vs {raw} {history}.");
+                check("C45AF0 hierarchy world", step.World[j].Rotation.W, raw.Rotation.W, 0);
+                check("C452C0 hierarchy history", step.History[j].Linear.Z, history.Linear.Z, 0);
+                var motion = bodies[j].Motion;
+                float stress = -7;
+                if (controls[j] is { } drive)
+                {
+                    if (j > 0 && drive.HierarchyGain*gains[j] > 0) slerps++;
+                    var write = step.Writes[k++];
+                    if (write.Body != j || writes[2*k-2][0].GetInt32() != j || writes[2*k-2][1].GetBoolean() ||
+                        writes[2*k-1][0].GetInt32() != j || !writes[2*k-1][1].GetBoolean())
+                        throw new InvalidDataException($"Hierarchy setter order {index}:{j}.");
+                    motion = motion with { Linear = write.Linear, Angular = write.Angular };
+                    stress = write.Stress ?? stress;
+                }
+                var v = row.GetProperty("velocities")[j];
+                if (motion.Linear != SweepVector(v) || motion.Angular != SweepVector(v, 3))
+                    throw new InvalidDataException($"Hierarchy velocity {index}:{j}: {motion.Linear} {motion.Angular} vs {v}.");
+                check("C459A4 hierarchy output", motion.Angular.X, v[3].GetSingle(), 0);
+                if (row.TryGetProperty("errors", out var errors))
+                    check("C4596E hierarchy stress", stress, errors[j].GetSingle(), 0);
+            }
+            check("C45DE8 hierarchy slerps", slerps, row.GetProperty("slerps").GetInt32(), 0);
+            index++;
+        }
+    }
+
     private static void HardDriveCases(JsonElement cases, Action<string, double, double, double> check)
     {
         RagdollMapper mapper = null!;
@@ -8777,6 +8839,7 @@ internal static class NativeComparison
         KeyframeVelocityCases(data.GetProperty("keyframeVelocities"), Check);
         HardDriveCases(data.GetProperty("hardDrive"), Check);
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
+        HierarchyCases(data.GetProperty("hierarchy"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9208,7 +9271,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 820 : 798) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 825 : 803) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

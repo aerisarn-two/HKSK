@@ -627,6 +627,10 @@ class Native:
                            (0xac79ac, 0xb4d3f0), (0xac79e4, 0xb56fd0), (0xac79fe, 0xb4d3f0),
                            (0xb5701f, 0xb5c280), (0xac7ad6, 0xb642c0), (0xac7b5c, 0xb642c0),
                            (0xac7b8a, 0xb64290), (0xac81b9, 0xbf17b0), (0xac817c, 0xaa6960),
+                           (0xac800f, 0xbf1210), (0xac8035, 0xbf1240), (0xac8055, 0xbf0fe0),
+                           (0xac8063, 0xbf1240), (0xbf1138, 0xc452c0), (0xbf11fd, 0xc452c0),
+                           (0xc45366, 0xc45af0), (0xc45de8, 0xaa4ee0), (0xc45691, 0xb4aff0),
+                           (0xc4598c, 0xb4aff0),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -931,7 +935,7 @@ class Native:
                        (0x31e0000, 0x31e1000), (0x20c2000, 0x20c3000),
                        (0xbf5000, 0xbf7000), (0xbfd000, 0xbfe000), (0x325b000, 0x325c000),
                        (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
-                       (0x1a07000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc45000),
+                       (0x1a07000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc46000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
                        (0xae6000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
                        (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
@@ -1243,6 +1247,8 @@ def collect(native, args, output):
     result["keyframeVelocities"] = list(keyframes(native))
     result["hardDrive"] = list(hard_drive(native))
     result["lockedDrive"] = list(hard_drive(native, locked=True))
+    from native_rigid import hierarchy
+    result["hierarchy"] = list(hierarchy(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

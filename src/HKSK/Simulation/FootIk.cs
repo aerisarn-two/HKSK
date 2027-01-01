@@ -219,7 +219,7 @@ public sealed class FootIk
             var q = local[a].Rotation;
             if (initialized)
             {
-                var filtered = Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
+                var filtered = MotionClip.Slerp(previous[i], q, Gain(g.m_ankleOrientationGain));
                 var diff = filtered - previous[i];
                 // AD325A compares XYZ only and skips the write on small differences.
                 if (!scene || Math.Abs(diff.X) > .75f || Math.Abs(diff.Y) > .75f || Math.Abs(diff.Z) > .75f)
@@ -254,23 +254,9 @@ public sealed class FootIk
         return (rotation.W < 0 ? -axis : axis, angle * gain * .5f);
     }
 
-    private static float Dot4(Quaternion a, Quaternion b) =>
-        (a.X*b.X + a.Z*b.Z) + (a.Y*b.Y + a.W*b.W);
-
-    private static Quaternion Slerp(Quaternion a, Quaternion b, float t)
-    {
-        float dot = Dot4(a, b);
-        float sign = dot < 0 ? -1 : 1;
-        dot = Math.Abs(dot);
-        if (dot >= .999f) return MotionClip.Unit(a * (1-t) + b * (sign*t));
-        float angle = (float)Math.Acos(dot), part = angle*t;
-        float inv = 1 / MathF.Sqrt(1 - dot*dot);
-        return MotionClip.Unit(a * ((float)Math.Sin(angle-part)*inv) + b * ((float)Math.Sin(part)*inv*sign));
-    }
-
     private static Quaternion Limit(Quaternion q, Quaternion reference, float degrees, bool scene)
     {
-        float w = Dot4(q, reference);
+        float w = MotionClip.Dot4(q, reference);
         float angle = degrees * Radians;
         // AD7100 uses the shortest angle even with a negative quaternion dot.
         if (2 * (float)Math.Acos(Math.Clamp(scene ? Math.Abs(w) : w, -1, 1)) <= angle) return q;

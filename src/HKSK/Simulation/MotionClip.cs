@@ -242,6 +242,21 @@ public sealed class MotionClip
             first.Scale * (1 - t) + last.Scale * t);
     }
 
+    internal static float Dot4(Quaternion a, Quaternion b) =>
+        (a.X*b.X + a.Z*b.Z) + (a.Y*b.Y + a.W*b.W);
+
+    // AA4EE0, shared by ankle filtering and rigid hierarchy control.
+    internal static Quaternion Slerp(Quaternion a, Quaternion b, float t)
+    {
+        float dot = Dot4(a, b);
+        float sign = dot < 0 ? -1 : 1;
+        dot = Math.Abs(dot);
+        if (dot >= .999f) return Unit(a * (1-t) + b * (sign*t));
+        float angle = (float)Math.Acos(dot), part = angle*t;
+        float inv = 1 / MathF.Sqrt(1 - dot*dot);
+        return Unit(a * ((float)Math.Sin(angle-part)*inv) + b * ((float)Math.Sin(part)*inv*sign));
+    }
+
     internal static Quaternion Unit(Quaternion q, bool effect = false)
     {
         float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
