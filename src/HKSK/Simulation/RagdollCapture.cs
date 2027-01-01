@@ -9,6 +9,26 @@ namespace HKSK.Simulation;
 public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 End, float InverseDelta,
     Quaternion From, Quaternion To, Vector3 LocalCenter)
 {
+    /// <summary>B9A9C0 hard keyframe. The target is a body origin in
+    /// Havok units. Use the end of the sweep and the new step's inverse
+    /// delta, not the current interpolated origin or the sweep duration.</summary>
+    public (Vector3 Linear, Vector3 Angular) Keyframe(Vector3 origin, Quaternion rotation, float inverseStep)
+    {
+        var linear = (Rotate(LocalCenter, rotation) + origin - End) * inverseStep;
+        Vector3 u = new(To.X, To.Y, To.Z), v = new(rotation.X, rotation.Y, rotation.Z);
+        Quaternion q = new(Cross(u, v) - u * rotation.W + v * To.W,
+            (To.X*rotation.X + To.Z*rotation.Z) + (To.Y*rotation.Y + To.W*rotation.W));
+        float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
+        q = square == 0 ? default : q * ReciprocalRoot(square);
+        Vector3 axis = new(q.X, q.Y, q.Z);
+        square = Dot(axis, axis);
+        if (MathF.Sqrt(square) <= 1.1920928955078125e-7f) return (linear, Vector3.Zero);
+        axis *= ReciprocalRoot(square);
+        if (q.W < 0) axis = -axis;
+        float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(q.W), 1));
+        return (linear, axis * (angle * inverseStep));
+    }
+
     /// <summary>C02200 extrapolates outside the step without changing quaternion signs.</summary>
     public Matrix4x4 Sample(float time)
     {

@@ -2208,6 +2208,15 @@ quaternions and removes the swing of local X before extracting signed
 twist. `AA4A50` uses distinct near-parallel and near-opposite branches.
 A disabled hinge preserves the last angle.
 
+`RagdollHardDrive.Apply` uses a full animation pose, a forward mapper,
+and active body sweeps in physical bone order. A unit track-8 mask
+alone does not override an assigned motor. Unassigned bones take their
+world targets from `BF17B0`; track 9 supplies absolute Havok-space
+positions and rotations directly, even on motorized bones. Protected
+bodies receive no command. `SweptBody.Keyframe` computes linear velocity
+at the center of mass and shortest-arc angular velocity using the new
+inverse step. Body motion types are assumed to match the assignments.
+
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
 Use `null` for a missing older output; for a cleared one pass empty
@@ -3804,6 +3813,7 @@ when `/tmp` is a RAM filesystem.
 | `AC90E0`, `AC9310`, `B64C60`, `B65880` | [Hinge and ragdoll motors](native_motors.py): 576 updates, 2,883 active joint visits, 5,515 motor visits, 1,387 enables and 1,377 disables. All 6,912 joint states and 11,040 motor records exact. |
 | `AC6FB0`, `AC9350`, `BF07E0` | [Positive powered steps](native_registration.py): 429 full steps (218 interpolated, 67 empty prefixes), 75 passive steps, 1,716 physical locals, 3,840 joint bases and 11,520 motor records exact. Includes 42 still-enabled joints on the passive path. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
+| `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

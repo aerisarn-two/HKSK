@@ -7,6 +7,132 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def hard_drive(native):
+    """AC6FB0: missing powered assignments and sparse explicit targets."""
+    from native_capture import game_units
+    from native_ragdoll import commands, sample
+    u, base, put = native.u, native.base, native.movement.put
+    driver = 0x1f40000
+    instance, character, setup, source, rig, mapper, pairs, indices, world, output = (
+        driver+j for j in (0x100, 0x200, 0x300, 0x400, 0x500, 0x600, 0x700, 0x800, 0x1000, 0x2000))
+    bodies = [driver+0x3000+0x300*j for j in range(4)]
+
+    def get(p, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def watch(u, at, size, _):
+        assert at == base+0xb9a9c0, "Unexpected body conversion"
+        row["commands"].append([bodies.index(u.reg_read(x.UC_X86_REG_R9)),
+                                get(u.reg_read(x.UC_X86_REG_RCX), "3f"), get(u.reg_read(x.UC_X86_REG_RDX), "4f")])
+
+    with ExitStack() as stack:
+        stack.enter_context(game_units(native))
+        u.mem_map(driver, 0x4000)
+        stack.callback(u.mem_unmap, driver, 0x4000)
+        for r in (0xb4d3f0, 0xb9a9c0):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        put(driver+0x80, "QQ", character, instance)
+        put(character+0x50, "Q", setup)
+        put(character+0x88, "Q", setup+0x80)
+        put(setup+0x20, "Q8xQ", source, mapper)
+        put(instance+0x10, "QI4xQI4xQI4xQ", indices, 4, indices+32, 0, indices+64, 4, rig)
+        put(indices, "4Q", *bodies)
+        put(indices+64, "4i", 0, 1, 2, 3)
+        put(mapper+16, "QQQI", source, rig, pairs, 3)
+        put(mapper+64, "QI", indices+80, 1)
+        put(indices+80, "h", 3)
+        put(mapper+128, "B", 1)
+        for j in range(3):
+            put(pairs+64*j, "hh12x12f", j, j, *transform(j*.6, .35*j, j))
+        for i, (s, parents) in enumerate(((source, [-1, 0, 1]), (rig, [-1, 0, 0, 2]))):
+            p = indices+128+i*0x200
+            put(s+24, "QIIQIIQI", p, len(parents), len(parents), p+32, len(parents), len(parents),
+                p+128, len(parents))
+            put(p, f"{len(parents)}h", *parents)
+            for j in range(len(parents)):
+                put(p+128+48*j, "12f", *transform(.23*j, .11*j, j%3))
+        spec = dict(parents=[-1, 0, 1], target=[-1, 0, 0, 2], locks=[0]*4, keep=True, chains=[], missing=[3],
+                    pairs=[(j,j,get(pairs+64*j+16, "12f")) for j in range(3)],
+                    reference=[get(indices+0x300+48*j, "12f") for j in range(4)])
+        put(output, "Q", output+16)
+        put(world+0x32, "B", 4)
+        for i in range(512):
+            assigned = [j for j in range(4) if (i%15+1) & (1 << j)]
+            explicit = [j for j in range(4) if (i//7)%16 & (1 << j)]
+            protected = i//3%6
+            group = [commands(4, 1)[1] | dict(indices=assigned)]
+            if explicit or i%2:
+                group.append(dict(kind="key", enable=True, indices=[i%4],
+                                  targets=[[j, True, *transform(i*.01+j, .12*i, j%3)[:8]] for j in explicit]))
+            u.mem_write(output+16, sample(native, 4, group, raw=True))
+            p = output+16
+            root, local = [p+get(p+20+j*16, "h")[0] for j in (0, 2)]
+            put(root, "12f", *transform(i*.18, -.07*i, i%3))
+            for j in range(3):
+                put(local+48*j, "12f", *transform(i*.03+j, j*.16+i*.005, j))
+            scale = (.5, 1, 1.25, 2)[i%4]
+            put(setup+0xa0, "f", scale)
+            put(driver+0xc4, "8B", 0, 0, 1, 0, 0, 0, 0, 0)
+            put(driver+0x70, "QII", world+256, int(protected < 4), 7)
+            u.mem_write(world+256, b"\xff"*128)
+            if protected < 4:
+                b = bodies[protected]
+                put(world+256+16*((b >> 4)*0x9e3779b1 & 7), "QQ", b, 1)
+            dt = (.03125, .02, .016)[i%3]
+            row = dict(group=group, protected=protected, dt=dt, scale=scale, root=get(root, "12f"),
+                       locals=[get(local+48*j, "12f") for j in range(3)], sweeps=[], commands=[])
+            if not i:
+                row["mapper"] = spec
+            for j, b in enumerate(bodies):
+                keyed = j not in assigned or j in explicit
+                put(b+16, "Q", world)
+                put(b+0x130, "Q", world)
+                put(b+0x150, "Q", base+(0x19eb528 if keyed else 0x19eb900))
+                put(b+0x160, "B", 4 if keyed else 1)
+                put(b+0x1c0, "4f", j, i*.02, -.3, 0)
+                put(b+0x1e0, "8f", *transform(0, .029*i, j%3)[4:8], .25, .1*j, .01, 0)
+                put(b+0x230, "8f", *([0]*8))
+                row["sweeps"].append(get(b+0x1c0, "3f20x7f"))
+            native.call(0xac6fb0, driver, r8=setup, r9=output, xmm1=dt, limit=500000)
+            row.update(velocities=[get(b+0x230, "3f4x3f") for b in bodies], flags=get(driver+0xc7, "5B"))
+            yield row
+
+
+def keyframes(native):
+    """B9A9C0 with real motion setters and an already active island."""
+    u, base, put = native.u, native.base, native.movement.put
+    body = 0x1f40000
+    target, island = body+0x400, body+0x500
+
+    def get(p, count):
+        return struct.unpack(f"<{count}f", u.mem_read(p, count*4))
+
+    u.mem_map(body, 4096)
+    try:
+        put(body+0x130, "Q", island)
+        put(island+0x32, "B", 4)
+        put(body+0x150, "Q", base+0x19eb528)
+        put(body+0x160, "B", 4)
+        for i in range(4096):
+            angle = (i%179-89)*.039
+            start = transform(0, angle, i%3)
+            end = transform(0, .071*(i%97), (i+1)%3, (-1)**i)
+            if i%5 == 0:
+                delta = (0, math.pi, 1e-8, .0001, .001, -.003, -.9)[i//5%7]
+                end = transform(0, angle+delta, i%3, (-1)**i)
+            put(body+0x1c0, "4f", (i%30-15)*.37, i*.013, -.75, 4)
+            put(body+0x1e0, "4f", *start[4:8])
+            put(body+0x1f0, "4f", .1*(i%7), -.125, (i%19)*.024, 0)
+            put(target, "8f", i*.017, (i%37-18)*.4, .25, 0, *end[4:8])
+            inverse = (60, 32, 0, .125, 17.75)[i//7%5]
+            row = dict(center=get(body+0x1c0, 3), rotation=get(body+0x1e0, 4),
+                       offset=get(body+0x1f0, 3), target=get(target, 8), inverse=inverse)
+            native.call(0xb9a9c0, target, target+16, r9=body, xmm2=inverse)
+            yield dict(**row, linear=get(body+0x230, 3), angular=get(body+0x240, 3))
+    finally:
+        u.mem_unmap(body, 4096)
+
+
 def hinges(native):
     """BF07E0: two joint frames, full local rotation and signed twist."""
     u, base, put = native.u, native.base, native.movement.put

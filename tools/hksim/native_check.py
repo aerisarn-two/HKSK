@@ -137,6 +137,8 @@ class Native:
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 1, 0xb7b360),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 2, 0xb7b3e0),
                                             ("hkpLimitedHingeConstraintData", 0x19f2d88, 11, 0xb64d70),
+                                            ("hkpKeyframedRigidMotion", 0x19eb528, 16, 0xb4f5d0),
+                                            ("hkpKeyframedRigidMotion", 0x19eb528, 17, 0xb4f5f0),
                                             ("hkpRagdollConstraintData", 0x19f33d8, 11, 0xb659b0),
                                             ("hkpCachingShapePhantom", 0x19f4688, 6, 0xb661c0),
                                             ("hkpCachingShapePhantom", 0x19f4688, 8, 0xb66850),
@@ -618,6 +620,8 @@ class Native:
                            (0xbf08ad, 0xaa4730), (0xbf08bb, 0xaa4730), (0xbf09d2, 0xaa4d50),
                            (0xaa4d8a, 0xaa4a50), (0xaa4c36, 0xaa46d0), (0xaa4c79, 0x15a98fa),
                            (0xaa4d0a, 0xaa46d0), (0xaa4e51, 0x15a98fa),
+                           (0xac81f5, 0xb9a9c0), (0xb9aa86, 0xb4aff0), (0xb9ac0d, 0x15a98fa),
+                           (0xb9ac8f, 0xb4aff0),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -889,7 +893,7 @@ class Native:
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbb9000, 0xbbb000), (0xbbd000, 0xbc0000), (0x1865000, 0x1866000),
                        (0xb16000, 0xb1a000), (0xbb0000, 0xbb3000), (0xb04000, 0xb06000),
-                       (0xb4a000, 0xb4b000), (0x1a03000, 0x1a04000),
+                       (0xb4a000, 0xb4c000), (0x1a03000, 0x1a04000), (0xb9a000, 0xb9b000),
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
                        (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19ca000, 0x19cd000),
@@ -1228,9 +1232,11 @@ def collect(native, args, output):
     result["hingeLive"] = list(synced(native, ragdoll=True, managed=True, powered="hinges"))
     from native_drive import routes
     result["driveRoutes"] = list(routes(native))
-    from native_motors import motors, hinges
+    from native_motors import motors, hinges, keyframes, hard_drive
     result["motors"] = list(motors(native))
     result["hinges"] = list(hinges(native))
+    result["keyframeVelocities"] = list(keyframes(native))
+    result["hardDrive"] = list(hard_drive(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

@@ -3550,6 +3550,73 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static void HardDriveCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        RagdollMapper mapper = null!;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("mapper", out var spec)) mapper = ReadMapper(spec);
+            var sweeps = row.GetProperty("sweeps").EnumerateArray().Select(v =>
+                new SweptBody(default, 0, SweepVector(v), 0, default, new(SweepVector(v, 3), v[6].GetSingle()),
+                    SweepVector(v, 7))).ToArray();
+            var controls = RagdollControls.Generate(sweeps.Length, row.GetProperty("group").EnumerateArray().Select(s =>
+            {
+                var writer = DriveSample.Writer(s);
+                writer.m_enable = true;
+                return writer;
+            }));
+            var pose = new RagdollPose(Read(row.GetProperty("root")),
+                row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), false) { Controls = controls };
+            var drive = RagdollHardDrive.Apply(mapper, pose, row.GetProperty("scale").GetSingle(),
+                row.GetProperty("dt").GetSingle(), sweeps,
+                Enumerable.Range(0, sweeps.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray(), default);
+            if (drive.State != DriveState(row.GetProperty("flags")) ||
+                drive.Commands.Length != row.GetProperty("commands").GetArrayLength())
+                throw new InvalidDataException($"Hard drive state {index}.");
+            int j = 0;
+            var velocities = new (Vector3 Linear, Vector3 Angular)[sweeps.Length];
+            foreach (var command in drive.Commands)
+            {
+                var expected = row.GetProperty("commands")[j++];
+                if (command.Bone != expected[0].GetInt32() || command.Origin != SweepVector(expected[1]) ||
+                    command.Rotation != new Quaternion(SweepVector(expected[2]), expected[2][3].GetSingle()))
+                    throw new InvalidDataException($"Hard drive {index}:{j}: {command} vs {expected}.");
+                velocities[command.Bone] = (command.Linear, command.Angular);
+                check("AC81F5 hard target", command.Origin.Z, expected[1][2].GetSingle(), 0);
+            }
+            for (int i = 0; i < velocities.Length; i++)
+            {
+                var v = row.GetProperty("velocities")[i];
+                if (velocities[i] != (SweepVector(v), SweepVector(v, 3)))
+                    throw new InvalidDataException($"Hard velocity {index}:{i}.");
+                check("B9A9C0 hard body", velocities[i].Angular.Z, v[5].GetSingle(), 0);
+            }
+            index++;
+        }
+    }
+
+    private static void KeyframeVelocityCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var rotation = row.GetProperty("rotation");
+            var target = row.GetProperty("target");
+            var sweep = new SweptBody(default, 0, SweepVector(row.GetProperty("center")), 0, default,
+                new(SweepVector(rotation), rotation[3].GetSingle()), SweepVector(row.GetProperty("offset")));
+            var (linear, angular) = sweep.Keyframe(SweepVector(target), new(SweepVector(target, 4), target[7].GetSingle()),
+                row.GetProperty("inverse").GetSingle());
+            var v = SweepVector(row.GetProperty("linear"));
+            var w = SweepVector(row.GetProperty("angular"));
+            if (linear != v || angular != w)
+                throw new InvalidDataException($"Hard keyframe {index}: {linear} {angular} vs {v} {w}.");
+            check("B4F5D0 keyframe velocity", linear.Z, v.Z, 0);
+            check("B4F5F0 keyframe angular", angular.Z, w.Z, 0);
+            index++;
+        }
+    }
+
     private static void HingeCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Quaternion Q(JsonElement a) => new(SweepVector(a, 0), a[3].GetSingle());
@@ -8675,6 +8742,8 @@ internal static class NativeComparison
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
         MotorCases(data.GetProperty("motors"), Check);
         HingeCases(data.GetProperty("hinges"), Check);
+        KeyframeVelocityCases(data.GetProperty("keyframeVelocities"), Check);
+        HardDriveCases(data.GetProperty("hardDrive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9106,7 +9175,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 814 : 792) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 818 : 796) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

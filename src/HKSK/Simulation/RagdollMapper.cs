@@ -256,6 +256,14 @@ public sealed class RagdollMapper
         return local;
     }
 
+    internal BoneTransform[] TargetWorld(BoneTransform root, BoneTransform[] locals)
+    {
+        var result = new BoneTransform[TargetCount];
+        for (int i = 0; i < result.Length; i++)
+            result[i] = Compose(target[i] < 0 ? root : result[target[i]], locals[i]);
+        return result;
+    }
+
     private BoneTransform[] ToLocal(BoneTransform[] result, int count)
     {
         var local = new BoneTransform[count];
