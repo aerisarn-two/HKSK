@@ -8323,7 +8323,10 @@ internal static class NativeComparison
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
         private readonly RigidIslands<object>? topology;
-        public JointRagdoll? Joined => topology?.Active.Count == 1 ? (JointRagdoll)topology.Active[0].Key : null;
+        public RigidIslands<object>? World => topology;
+        public JointRagdoll? Joined => topology?.Active.Count == 1 && topology.Inactive.Count == 0
+            ? (JointRagdoll)topology.Active[0].Key : null;
+        private readonly List<(int A,int B,ushort[] Features,int Delay,ContactHistory[] History)> warped = [];
         public void Prepare(JsonElement pass, Action<string, double, double, double> check)
         {
             if (pass.TryGetProperty("maintenance",out var expected))
@@ -8458,6 +8461,8 @@ internal static class NativeComparison
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
                 {
+                    Warped = (entry,_,_) => warped.Add((Array.IndexOf(handles,entry.First),Array.IndexOf(handles,entry.Second),
+                        entry.FeatureIds.ToArray(),entry.ProcessCountdown,entry.Support!.Manager!.Points.Select(p => p.History).ToArray())),
                     Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null,
                     Growth = rigs[0].TryGetProperty("reserved",out _) ? (body,master,old,next) =>
                         growth.Add([Array.IndexOf(handles,body),master ? 1 : 0,old,next]) : null
@@ -8506,9 +8511,10 @@ internal static class NativeComparison
                           ? materials[bone][3].GetUInt16() : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
                       Body = bone, Material = Material(j/4,bone), Reserved = reserved,
                       IncludeJointSlaves = rigs[j/4].TryGetProperty("jointSlaves",out _),
-                      EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() : 0 });
+                      EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() :
+                          rigs[j/4].TryGetProperty("sleep",out var sleep) ? sleep[bone].GetProperty("uid").GetUInt32() : 0 });
             }
-            if (join)
+            if (join || rigs[0].TryGetProperty("sleep",out _))
             {
                 topology = new(agents!);
                 for (int i = 0; i < islands.Length; i++)
@@ -8534,8 +8540,29 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{label}: {string.Join(',',actual)} vs {expected}.");
                 check(label,actual[0],expected[0].GetInt32(),0);
             }
+            bool hasWarps = pass.TryGetProperty("warped",out var visits);
+            if (warped.Count != (hasWarps ? visits.GetArrayLength() : 0)) throw new InvalidDataException("Warped agents.");
+            for (int k = 0; k < warped.Count; k++)
+            {
+                var (a,b,features,delay,histories) = warped[k];
+                var visit = visits[k];
+                Match("C07140 live agent wake",visit.GetProperty("pair"),a,b);
+                var history = visit.GetProperty("history");
+                if (histories.Length != history.GetArrayLength() || delay != visit.GetProperty("delay").GetInt32() ||
+                    !features.SequenceEqual(visit.GetProperty("features").Deserialize<ushort[]>()!))
+                    throw new InvalidDataException("Lost capsule state on wake.");
+                for (int h = 0; h < histories.Length; h++)
+                {
+                    var item = history[h];
+                    if (histories[h] != new ContactHistory(new(item[0].GetSingle(),item[1].GetSingle()),item[2].GetSingle()))
+                        throw new InvalidDataException("Lost point history on wake.");
+                    check("B7F270 live point wake",histories[h].Result.Impulse,item[0].GetSingle(),0);
+                }
+            }
+            warped.Clear();
             int batchIndex = 0;
-            foreach (var row in pass.GetProperty("sweep").EnumerateArray())
+            if (pass.TryGetProperty("sweep",out var batches))
+            foreach (var row in batches.EnumerateArray())
             {
                 List<SweepPair<object>> added = [], removed = [];
                 var batch = row.GetProperty("batch");
@@ -8543,11 +8570,12 @@ internal static class NativeComparison
                     Match("B6DF23 active body batch",batch,topology.Active[batchIndex++].Bodies.Select(Id).ToArray());
                 for (int k = 0; k < batch.GetArrayLength(); k++, j++)
                 {
-                    if (batch[k].GetInt32() != j) throw new InvalidDataException("Body sweep order.");
-                    sweep.MoveBody(handles[j],Keys[j],added,removed);
+                    int body = batch[k].GetInt32();
+                    if (topology == null && body != j) throw new InvalidDataException("Body sweep order.");
+                    sweep.MoveBody(handles[body],Keys[body],added,removed);
                     var expected = row.GetProperty("keys")[k];
                     for (int axis = 0; axis < 6; axis++)
-                        check("C0B130 live endpoints",sweep.Endpoints(handles[j])[axis],expected[axis].GetInt32(),0);
+                        check("C0B130 live endpoints",sweep.Endpoints(handles[body])[axis],expected[axis].GetInt32(),0);
                 }
                 AxisSweep<object>.CancelPairs(added,removed);
                 void Pairs(string label, List<SweepPair<object>> actual, JsonElement list)
@@ -8573,7 +8601,8 @@ internal static class NativeComparison
                     (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
                         [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
             }
-            if (j != 4*islands.Length) throw new InvalidDataException("Missing body sweep.");
+            if (j != (topology?.Active.Sum(i => i.Bodies.Count) ?? 4*islands.Length))
+                throw new InvalidDataException("Missing body sweep.");
             if (agents == null) return;
             int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
             if (topology != null)
@@ -8636,6 +8665,7 @@ internal static class NativeComparison
                 }
                 if (tolerance is not { } margin) continue;
                 var island = (JointRagdoll)owner;
+                int rig = Joined == null ? Array.IndexOf(islands,island) : 0;
                 agents.Process(island,margin,fast);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
@@ -8665,8 +8695,8 @@ internal static class NativeComparison
                             if (contact != null)
                             {
                                 var e = track.Single(e => e.Support == contact);
-                                if (Id(e.First) != 4*i+body) throw new InvalidDataException("Master owner.");
-                                h = internalContacts ? Id(e.Second)-4*i : (Id(e.Second)-8-i)/islands.Length;
+                                if (Id(e.First) != 4*rig+body) throw new InvalidDataException("Master owner.");
+                                h = internalContacts ? Id(e.Second)-4*rig : (Id(e.Second)-8-rig)/islands.Length;
                                 if (internalContacts)
                                     check("B828AE moving slave",contact.Partner!.Value,h,0);
                             }
@@ -8674,7 +8704,7 @@ internal static class NativeComparison
                         }
                         for (int h = 0; h < reverse.GetArrayLength(); h++)
                         {
-                            var endpoint = handles[internalContacts ? 4*i+h : 8+islands.Length*h+i];
+                            var endpoint = handles[internalContacts ? 4*rig+h : 8+islands.Length*h+rig];
                             var children = agents.JointSlaves(endpoint);
                             var list = agents.Constraints(endpoint);
                             check("B82C85 slave count",children.Length+list.Count,reverse[h].GetArrayLength(),0);
@@ -8684,7 +8714,7 @@ internal static class NativeComparison
                             {
                                 int slot = children.Length+k;
                                 if (list[k].ConstraintIndex != slot) throw new InvalidDataException("Slave index.");
-                                check("B82D80 slave order",Id(list[k].First),4*i+reverse[h][slot].GetInt32(),0);
+                                check("B82D80 slave order",Id(list[k].First),4*rig+reverse[h][slot].GetInt32(),0);
                             }
                         }
                     }
@@ -8947,10 +8977,16 @@ internal static class NativeComparison
         private readonly Vector3 gravity;
         private readonly Action<string,double,double,double> check;
 
-        public LiveJointSleep(JsonElement rigs, RagdollIsland[] islands, Action<string,double,double,double> check)
+        public LiveJointSleep(JsonElement rigs, RagdollIsland[] islands, LiveBodySweep? sweep, Action<string,double,double,double> check)
         {
             this.check = check;
             gravity = SweepVector(rigs[0].GetProperty("gravity"));
+            if (sweep?.World is { } registered)
+            {
+                world = registered;
+                slots.AddRange(world.Active);
+                return;
+            }
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
             world = new(agents);
             for (int i = 0; i < islands.Length; i++)
@@ -9090,7 +9126,7 @@ internal static class NativeComparison
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
                     ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
                 bodySweep = islands != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep,rigs,islands,check) : null;
-                sleeping = islands != null && rigs[0].TryGetProperty("sleep",out _) ? new(rigs,islands,check) : null;
+                sleeping = islands != null && rigs[0].TryGetProperty("sleep",out _) ? new(rigs,islands,bodySweep,check) : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -9495,6 +9531,7 @@ internal static class NativeComparison
                         if (sleeping != null)
                         {
                             sleeping.Step(step,pass,CheckIsland);
+                            if (step.Delta > 0) bodySweep?.Update(pass,check);
                             for (int i = 0; i < islands!.Length; i++)
                                 bodies[i] = islands[i].Snapshot(bodies[i],bodies[i].WorldTime);
                             continue;
@@ -11592,6 +11629,8 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("freeLive"), Check);
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
         RagdollManagerCases(data.GetProperty("sleepingLive"), Check);
+        RagdollManagerCases(data.GetProperty("sleepingSupport"), Check);
+        RagdollManagerCases(data.GetProperty("sleepingInternal"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
@@ -12064,7 +12103,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1013 : 991) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1015 : 993) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

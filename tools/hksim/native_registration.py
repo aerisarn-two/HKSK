@@ -824,7 +824,8 @@ class SleepingRegistration(JointRegistration):
             for j in range(4):
                 b = self.states[i]+0x1000+0x300*j
                 put(b+8,"HH",0x300,2)
-                put(b+0x13c,"I",10+(seed+i)%2)
+                if not self.sweep:
+                    put(b+0x13c,"I",10+(seed+i)%2)
         def watch(u,at,size,_):
             if not self.clock.running:
                 return
@@ -847,7 +848,7 @@ class SleepingRegistration(JointRegistration):
                 offers.clear()
             elif at == base+0xb6e286:
                 peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
-                row.update(active=self.ids(64),inactive=self.ids(80),solved=[],
+                row.update(active=self.island_ids(64),inactive=self.island_ids(80),solved=[],
                            budget=[peak,total,self.solver_islands.index(largest) if largest else -1])
             elif at == base+0xb6e63e:
                 row["solved"][-1]["minimum"] = u.reg_read(x.UC_X86_REG_EAX)
@@ -857,7 +858,7 @@ class SleepingRegistration(JointRegistration):
         for r in (0xb6e286,0xb6e63e,0xb6bc60,0xb6b930,0xb61ea0,0xb61e10,0xb4aff0,0x104b037,0x104b16d):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
-    def ids(self,offset):
+    def island_ids(self,offset):
         arr,n = self.get(self.physics+offset,"QI")
         return [self.solver_islands.index(p) for p in self.get(arr,f"{n}Q")]
 
@@ -873,7 +874,8 @@ class SleepingRegistration(JointRegistration):
                 for j in range(4):
                     m = s+0x1150+0x300*j
                     put(m+17,"BHH",(self.seed+2*i+3*j)%16,(self.seed+2*i)%6,0)
-                    put(m+0xc0,"f",.25+.25*j)
+                    if not self.refit:
+                        put(m+0xc0,"f",.25+.25*j)
                     put(m+0xcc,"B",0)
                     row["sleep"].append(dict(initial=motion_state(get,m),radius=get(m+0xc0,"f")[0],
                                              uid=get(m-0x14,"I")[0]))
@@ -887,7 +889,7 @@ class SleepingRegistration(JointRegistration):
                 wake.append(i)
                 self.native.call(0xb61ea0,self.physics,p)
         super().before(dt,extra)
-        extra["sleep"] = dict(wake=wake,dirty=self.ids(96),selection=self.get(self.physics+0x3e5,"3B"),
+        extra["sleep"] = dict(wake=wake,dirty=self.island_ids(96),selection=self.get(self.physics+0x3e5,"3B"),
             flags=[self.get(p+50,"B")[0] for p in self.solver_islands],
             states=[[motion_state(self.get,s+0x1150+0x300*j) for j in range(4)] for s in self.states])
 
@@ -1380,7 +1382,8 @@ class ClusterRegistration(SphereRegistration):
             assert sorted(contacts) == [j for j in range(len(bodies)) if (j,h) in attached]
             reverse.append([*[-j for j in joints],*contacts])
         contacts = []
-        for k,e in enumerate(row["agents"][i]):
+        # Track traversal follows active slots, not the original rig index.
+        for k,e in enumerate(row["agents"][-1]):
             agent = get(get(track+8)[0]+8*(k//6))[0]+160*(k%6)
             mgr = get(agent+8)[0]
             atom = get(mgr+0x68)[0]
@@ -1408,7 +1411,7 @@ class ClusterRegistration(SphereRegistration):
                 request=get(entry+0x22,"B")[0] if n else 0,ids=[0] if n else [],
                 points=[get(atom+80,"2f11xB4xf")] if n else [])))
         if "materials" in self.specs[i]:
-            for record,e in zip(contacts,row["agents"][i]):
+            for record,e in zip(contacts,row["agents"][-1]):
                 entry = attached.get((e[0]-4*i,e[1]-4*i))
                 if entry:
                     atom = get(entry+24)[0]
@@ -1429,6 +1432,34 @@ class ArticulatedRegistration(ClusterRegistration):
 class CapsuleRegistration(ArticulatedRegistration):
     """C84B20 retains three feature IDs independently of manager slots."""
     capsules = True
+
+
+class SleepingSupportRegistration(SleepingRegistration,CapsuleRegistration):
+    """Observe suspended capsule agents between the last narrowphase
+    and the first post-wake solve, before any new collision queries."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        u,base = native.u,native.base
+        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
+        bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
+        def watch(u,at,size,_):
+            entry = u.reg_read(x.UC_X86_REG_RCX)
+            a,b = [bodies.index(p-32) for p in get(entry+24,"QQ")]
+            manager = get(entry+8)[0]
+            atom = get(manager+0x68)[0]
+            n,capacity = get(atom+4,"HH")
+            props = atom+48+32*capacity
+            child = get(entry+48)[0]
+            self.passes[-1].setdefault("warped",[]).append(dict(pair=[a,b],
+                features=get(child+24,"3H" if get(child)[0] == base+0x1a1a570 else "H"),
+                delay=get(manager+0x22,"H")[0],
+                history=[get(props+32*k,"2f16xf") for k in range(n)]))
+        at = base+0xc07140
+        stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+    def cluster(self,i,row):
+        super().cluster(i,row)
+        row["cluster"][-1]["usage"] = self.get(self.solver_islands[i]+16,"4I8xI5xBB")
 
 
 class ListenerRegistration(CapsuleRegistration):
@@ -1690,6 +1721,10 @@ class MixedRegistration(InternalRegistration):
                     (.25,.0625,.75,1)[k],(0, .375, .75, 1)[(seed+2*i+j)%4])
                 put(body+0xfe,"H",(seed+i+3*j)%5)
                 spec["materials"].append([*get(body+0xd2,"Hff"),get(body+0xfe,"H")[0]])
+
+
+class SleepingInternalRegistration(SleepingSupportRegistration, MixedRegistration):
+    """Keep automatic sphere/capsule self-contacts on each sleeping rig."""
 
 
 class JoinedMixedRegistration(JoinedRegistration, MixedRegistration):

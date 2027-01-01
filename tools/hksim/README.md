@@ -2656,6 +2656,13 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   Supply motion radii and the decoded deactivation thresholds. The
   `sleepingLive` fixture uses deliberately permissive thresholds,
   independent wake requests and two separate rigs without contacts.
+  `sleepingSupport` adds fixed capsule obstacles. `sleepingInternal`
+  uses mixed sphere and capsule contacts within each skeleton.
+  Share the `RigidAgents` instance with `RigidIslands`. After each
+  positive step, refit and dispatch only `Active` islands in current
+  slot order, then process only their tracks. Keep inactive agents,
+  feature IDs, countdowns and manifold histories intact. A waking
+  island solves with these records before its next narrowphase pass.
 * Optional `RagdollPatch` entries attach a body to fixed accumulator
   zero or to `Partner`, another zero-based body in the same island.
   Refresh `Points` in world coordinates after `Apply` and before
@@ -2768,7 +2775,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `sleepingLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
+`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
@@ -4487,6 +4494,8 @@ in memory for comparisons that use several groups together.
 | `BC9810`, `B6E530`, `B838A0`, `BC9920` | [Live free islands](native_registration.py): 960 paired frames, 2,482 island visits, 9,928 body advances, 7,680 incoming body records, 1,920 late writes and 1,488 Actor placements exact. Skipping integration with identical clocks and persistent bodies changed local poses in 921 frames and subscriber Actor transforms in 332. |
 | `BC9810`, `B6E639`, `B889C0`, `BC9920` | [Live constrained islands](native_registration.py): 960 paired frames, 1,241 positive intervals, 283 zero callbacks, 2,482 island solves, 12,880 microsteps, 9,928 body advances and 198,560 runtime fields exact. Two four-body rigs, each with one hinge and two ragdoll joints. Supplied contiguous scratch, no contacts or broadphase refit. Zeroing only motor force inside `B889C0` changed local poses in 306 frames, world tracks in 218 and Actor transforms in 165 with identical clocks. |
 | `B4AFF0`, `B4B03B`, `B6E63E`, `B5ED40` | [Live joint sleep](native_registration.py): 960 frames, 10,864 setter checks, 55 drive activation requests (17 on zero steps), 201 external offers, 37 sleeps, 30 wakes, 2,330 solves and 7,680 motion histories exact. Clearing only world `+155` reproduced `jointLive` and changed 269 local poses, 100 world tracks, 104 transform events and 39 Actor frames at identical times. |
+| `B5EC27`, `C07140`, `C84B20` | [Sleeping supports](native_registration.py): 480 frames, 19 sleeps, 17 wakes, 1,172 solves, 8,692 capsule visits and 4,124 solved point histories. At wake 128 agents retained 63 points including 15 nonzero impulses. Clearing only world `+155` reproduced `capsuleSupport` and changed 184 poses and 14 Actor frames. |
+| `B7F270`, `B889C0`, `B6DE30` | [Sleeping self-contacts](native_registration.py): 480 frames, 19 sleeps, 17 wakes, 6,487 mixed visits, 6,398 solved point histories and 81 impacts. At wake 97 agents retained 95 points including 60 nonzero impulses. Clearing only world `+155` reproduced `mixedContacts` and changed 187 poses and 14 Actor frames. |
 | `B892A1`, `B6C6B0`, `B5C350`, `B6AC60` | [Joint notifications](native_registration.py): 480 paired frames, 619 world steps, 4,404 impulse batch callbacks and 12,820 pivot callbacks exact. Includes partially filled queues supplied after `104B047`, 38 excess entries, repeated listeners and null slots. `B6CFBA` drained the queue before `104B056` in every positive step. |
 | `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |

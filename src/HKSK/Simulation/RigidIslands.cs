@@ -163,9 +163,10 @@ public sealed partial class RigidIslands<T> where T : class
         foreach (var i in dirty)
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
-            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 || (!joints && i.Key is RagdollIsland) ||
-                i.Members.Any(b => agents.Links(b).Any(e => !agents.Collidable(e.Opposite(b)).Fixed)))
-                throw new NotSupportedException("Sleep and wake require external motions with only fixed partners.");
+            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 ||
+                !joints && (i.Key is RagdollIsland ||
+                    i.Members.Any(b => agents.Links(b).Any(e => !agents.Collidable(e.Opposite(b)).Fixed))))
+                throw new NotSupportedException("Expected motion records with fixed partners or a registered joint step.");
         }
         uint? Id(RigidIsland<T>? i) => i == null ? null : agents.Collidable(i.Bodies[0]).EntityId;
         Sort(dirty,0,dirty.Count-1,(a,b) => Nullable.Compare(Id(a),Id(b)));
@@ -295,15 +296,18 @@ public sealed partial class RigidIslands<T> where T : class
 
     /// <summary>Serial type-3 joint islands with independent skeletons.
     /// Drives run first. Visit active slots in reverse after sleep/wake,
-    /// even when the previous step had all islands asleep.</summary>
+    /// even when the previous step had all islands asleep. Refit and
+    /// process contacts in the resulting Active order only.</summary>
     public IslandBudget<T> AdvanceJoints(PhysicsSubstep step, ref PhysicsSelection selection, Vector3 gravity,
         bool deactivationEnabled, Action<RigidIsland<T>>? changed = null, Action<RigidIsland<T>,int>? solved = null)
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
         if (pending.Count != 0 || MinimumIslandSize != 0 ||
             active.Concat(inactive).Any(i => i.Key is not JointRagdoll { Independent: true } ||
-                i.Actions.Count != 0 || agents.Track(i.Key).Count != 0))
-            throw new NotSupportedException("Expected independent rigs without agent tracks, actions or pending merges.");
+                i.Actions.Count != 0 || agents.Track(i.Key).Any(e => e.Support == null ||
+                    !ReferenceEquals(agents.Collidable(e.First).Island,i.Key) ||
+                    !agents.Collidable(e.Second).Fixed && !ReferenceEquals(agents.Collidable(e.Second).Island,i.Key))))
+            throw new NotSupportedException("Expected independent rigs with fixed or internal contacts, no actions or pending merges.");
         var records = new Dictionary<T,IslandMotion>(ReferenceEqualityComparer.Instance);
         IslandMotion Motion(T handle)
         {
