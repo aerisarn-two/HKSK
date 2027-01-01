@@ -40,9 +40,10 @@ public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 E
 
     /// <summary>C023C0: predictive collision interpolates through a
     /// refined midpoint, unlike the single blend used for capture.</summary>
-    public Matrix4x4 SampleCollision(float time)
+    public Matrix4x4 SampleCollision(float time, float offset = 0)
     {
-        float t = (time - BaseTime) * InverseDelta;
+        // C02580 adds the substep offset after cancelling the base time.
+        float t = ((time - BaseTime) + offset) * InverseDelta;
         var mid = From + To;
         float square = Square(mid), scale = .75f - square*.125f;
         mid *= (1.5f - square*.5f*scale*scale)*scale;

@@ -615,3 +615,114 @@ def planes(native, cases=256):
                 row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
                 rows.append(row)
             yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)
+
+
+def casts(native, cases=2048):
+    """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
+    No material listeners. Skip only the independent end manifold."""
+    from native_linear import dispatcher
+    from native_tracks import transform
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    def scalar(reg):
+        return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+    arena = 0x2180000
+    inputs,entry,output,init = arena,arena+256,arena+4096,arena+512
+    bodies = (arena+0x800,arena+0xc00)
+    mgr,stub = arena+0x400,arena+0x700
+    world,sim,record = arena+0x5000,arena+0x5800,arena+0x5900
+    def watch(u,at,size,_):
+        if at==base+0xc9a890:
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+        elif at==base+0xc9b230:
+            row["search"] = True
+        elif at==base+0xc9b751:
+            row["steps"].append(scalar(x.UC_X86_REG_XMM8))
+        elif at==base+0xc9ba47:
+            row["refine"].append(scalar(x.UC_X86_REG_XMM7))
+        elif at==base+0xc9bc26:
+            row["local"].append(get(u.reg_read(x.UC_X86_REG_RBP)-112,"7f"))
+        elif at==base+0xc9b6f5:
+            row.setdefault("angular",[]).append(get(u.reg_read(x.UC_X86_REG_RBP)+64,"f")[0])
+        else:
+            row.setdefault("calls",[]).append(hex(at-base))
+    with ExitStack() as stack:
+        u.mem_map(arena,0x6000)
+        stack.callback(u.mem_unmap,arena,0x6000)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,arena+0x4800)
+        u.mem_write(stub,b"\xc3")
+        table = dispatcher(native,stack)
+        put(inputs,"Q",table)
+        put(inputs+16,"f",.05)
+        put(init,"QQ",*bodies)
+        put(mgr,"Q16xQ",base+0x19f6168,world)
+        put(mgr+104,"Q",mgr+128)
+        put(mgr+160,"QQ",*(b-32 for b in bodies))
+        put(sim+24,"Q",world)
+        put(world+0xd8,"Q",table)
+        for r in (0xc9b230,0xc9a890,0xc9b751,0xc9ba47,0xc9bc26,0xc9b6f5,0xc9ae20,0xc9c970,0xb7d9f0):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        for seed in range(cases):
+            rng = random.Random(0xc9b230+seed)
+            grazing = seed >= 1024
+            levels = [rng.randrange(3,8) for _ in range(4)]
+            speed = (30,60,150)[seed%3]
+            put(table+0x3500,"8f4H4B",.02,.1,9.81,speed,*levels,1,3,4,5,1,0,0,0)
+            native.call(0xb35320,table,table+0x3500)
+            quality = 2+seed%5
+            start = (0,1,33,61.25)[seed%4]
+            end = start+((.03125,.0625) if grazing else (.125,.0625))[seed//4%2]
+            put(inputs+96,"4fQ",start,end,end-start,1/(end-start),table+0x2750+64*quality)
+            put(output+0x3030,"I",0x7f7fffee)
+            put(sim+64,"QII",record,0,0x80000001)
+            u.mem_write(entry,bytes(160))
+            put(entry,"4B4xQB7xQQf",4,10,0,160,mgr,quality,*bodies,-1)
+            row = dict(levels=levels,speed=speed,quality=quality,step=[start,end],shapes=[],materials=[],
+                       motions=[],steps=[],refine=[],local=[])
+            for i,(b,kind,vt) in enumerate(zip(bodies,(5,4),(0x19e7248,0x19e6e00))):
+                shape,frame = b+0x300,b+0x100
+                put(b,"Q8xQ8xb",shape,frame,-32)
+                put(b+104,"f",rng.uniform(.025,.15))
+                put(b-32+0xd4,"ff",rng.uniform(.1,1.25),rng.uniform(0,1))
+                row["materials"].append(get(b-32+0xd4,"ff"))
+                put(shape,"Q16xI4xf",base+vt,kind,rng.uniform(.065,.145))
+                put(shape+48,"3f4x3f",.25,.25,.375,-.1875,.03125,-.3125)
+                row["shapes"].append([kind,get(b+104,"f")[0],get(shape+32,"f")[0],*get(shape+48,"3f4x3f")])
+                fixed = i==1 and seed%2==0
+                def vector(r):
+                    return [rng.uniform(-r,r) for _ in range(3)]
+                pos = vector(.08 if i else .45)
+                target = vector(.15 if i else .65)
+                if not i:
+                    pos[0] += 1.65
+                    target[0] -= rng.uniform(.25,1.6)
+                    if grazing:
+                        pos[0] = rng.uniform(.72,1.05)
+                        pos[1] = rng.uniform(.1,.45)
+                        target = [rng.uniform(.1,.85),rng.uniform(0,.65),rng.uniform(-.45,.45)]
+                elif fixed:
+                    target = pos
+                axis = (seed//5+i)%3
+                angle = rng.uniform(-1,1)
+                delta = 0 if fixed or seed%8<4 else rng.uniform(-.35,.35)
+                if grazing and not fixed:
+                    delta = rng.uniform(-1.25,1.25)
+                a = transform(0,angle,axis)[4:8]
+                z = transform(0,angle+delta,axis)[4:8]
+                omega = [0,0,0]
+                omega[axis] = delta
+                put(frame+64,"25f",*pos,start,*target,0 if fixed else 1/(end-start),*a,*z,
+                    *vector(.03125),0,*omega,abs(delta),.75)
+                native.call(0xc023c0,frame+64,0,frame,xmm1=end)
+                row["motions"].append(get(frame,"41f"))
+            native.call(0xaa4460,init+48,bodies[0]+256,bodies[1]+256)
+            native.call(0xc2f390,init,entry,entry+64)
+            native.call(0xc05d80,entry,inputs,output,limit=500000)
+            row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
+            if get(output+0x3030,"I")[0]!=0x7f7fffee:
+                native.call(0x10d5be0,sim,output,entry)
+                assert get(sim+72,"I")[0]==1
+                row.update(hit=get(record,"ffB")+get(record+112,"3f4x4f"),properties=get(record+40,"60B"))
+            yield row

@@ -1458,6 +1458,20 @@ The result selects separation, retention, manifold work or a TOI search
 followed by manifold work. This stage assumes an empty manifold and
 ends at dispatch; the predicted distance is not an impact point.
 
+Use [`CastCapsuleBox`](../../src/HKSK/Simulation/GskCast.cs) **instead**
+of `PredictCapsuleBox` to run the search as well. Supply
+`GskBody.FromMotion` for each swept body and set `GskQuality.MaxVelocity`
+from the dispatcher configuration. The search advances conservatively,
+limits angular travel using both capsule endpoints, then refines a
+bracket with either the current simplex or a fresh support search.
+`C02580` computes `(start - baseTime) + offset` before scaling by
+inverse duration, which matters for short steps late in an epoch.
+Keep the resulting agent plane separate from the refined contact normal.
+`GskHit.Offer` writes the candidate to a bounded `ToiQueue` for unkeyed
+materials without add listeners. Supply the pair in link order with
+`Simple` set for class 2. A hit can have zero speed; `SolveToi` currently
+requires an approaching pair. The end manifold is a separate pass.
+
 For **active islands**, [`RigidIslands<T>`](../../src/HKSK/Simulation/RigidIslands.cs)
 services the separate operation-13 queue. Register the complete moving
 body lists with `Add` in world slot order. Pass `world.Queue` as the
@@ -4629,6 +4643,7 @@ in memory for comparisons that use several groups together.
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
+| `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

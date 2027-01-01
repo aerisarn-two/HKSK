@@ -164,6 +164,7 @@ class Native:
                                             ("hkpContinuousSimulation", 0x1a96198, 21, 0x10d70c0),
                                             ("hkpContinuousSimulation", 0x1a96198, 19, 0x10d63d0),
                                             ("hkpContinuousSimulation", 0x1a96198, 20, 0x10d6810),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 7, 0xb7d9f0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 8, 0xb7db50),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
@@ -697,6 +698,13 @@ class Native:
                            (0xc060f6, 0xc023c0), (0xc06116, 0xc023c0), (0xc0250c, 0xaa3f40),
                            (0xc06195, 0xaa4460), (0xc2f8fa, 0xc95a90), (0xc2f90e, 0xc980d0),
                            (0xc2f53b, 0xc9b230), (0xc2f55f, 0xc9a890),
+                           (0xc9b780, 0xc02580), (0xc9b79a, 0xc02580), (0xc9b7dc, 0xc95a90),
+                           (0xc9ba6a, 0xc02580), (0xc9ba8a, 0xc02580), (0xc9bacf, 0xc95a90),
+                           (0xc9bc21, 0xc987d0), (0xc9bced, 0xaa71c0), (0xc9bcfe, 0xaa7180),
+                           (0xc9c373, 0xc9c970), (0xc9c3d7, 0xc980d0), (0xc9c52f, 0xc980d0),
+                           (0xc9b6f0, 0xc9ae20), (0xc9aecb, 0xc9c590), (0xc9b09c, 0xc9c760),
+                           (0xc9c880, 0xc9c590), (0xc9c5cd, 0xc02580), (0xc9c5e5, 0xc02580),
+                           (0xb7da30, 0xb7e370), (0xb7dac3, 0xb6c830),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -996,7 +1004,7 @@ class Native:
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
                        (0xb6a000, 0xb6f000), (0x10d4000, 0x10d8000), (0x104a000, 0x104b000),
                        (0x17e5000, 0x17e6000),
-                       (0xc81000, 0xc83000), (0xc95000, 0xc9c000), (0x1a1e000, 0x1a20000),
+                       (0xc81000, 0xc83000), (0xc95000, 0xc9d000), (0x1a1e000, 0x1a20000),
                        (0xc90000, 0xc91000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
                        (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
@@ -1401,8 +1409,9 @@ def collect(native, args, output):
     result["toiResponses"] = list(toi_responses(native))
     result["simpleToi"] = list(simple_toi(native))
     result["toiLimits"] = list(toi_limits(native))
-    from native_toi import planes as toi_planes
+    from native_toi import planes as toi_planes, casts as toi_casts
     result["toiPlanes"] = list(toi_planes(native))
+    result["toiCasts"] = list(toi_casts(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

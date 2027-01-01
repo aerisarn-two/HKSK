@@ -6,6 +6,11 @@ namespace HKSK.Simulation;
 /// the scalar Delta.W, not the length of the angular velocity.</summary>
 public readonly record struct GskBody(SweptBody Sweep, float Angle, float Radius, float AllowedPenetration)
 {
+    public Vector3 AngularDelta { get; init; }
+    public static GskBody FromMotion(FreeMotion motion, float radius, float allowedPenetration) =>
+        new(motion.Frame.Sweep ?? throw new ArgumentException("Missing collision sweep."),motion.Delta.W,
+            radius,allowedPenetration) { AngularDelta = motion.Delta.AsVector3() };
+
     internal float Fraction(float duration) => duration*Sweep.InverseDelta;
 }
 
@@ -13,13 +18,15 @@ public readonly record struct GskBody(SweptBody Sweep, float Angle, float Radius
 /// at configuration +10/+14/+18/+1C; classes 5 and 6 share +1C.</summary>
 public readonly record struct GskQuality(byte Class, float Levels, float KeepDistance)
 {
+    public float MaxVelocity { get; init; }
+    internal float MinimumSlope => (Class >= 5 ? -.6f : -.5f)/(Levels-1);
+    internal float TargetSlope => (Class >= 5 ? -.42f : -.35f)/(Levels-1);
+
     internal GskThresholds Thresholds(float allowed, float distance)
     {
         bool critical = Class >= 5;
-        float min = Math.Min(allowed*(critical ? -.4f : -.5f),
-            distance+allowed*((critical ? -.6f : -.5f)/(Levels-1)));
-        float target = Math.Min(allowed*(critical ? -.2f : -.25f),
-            distance+allowed*((critical ? -.42f : -.35f)/(Levels-1)));
+        float min = Math.Min(allowed*(critical ? -.4f : -.5f),distance+allowed*MinimumSlope);
+        float target = Math.Min(allowed*(critical ? -.2f : -.25f),distance+allowed*TargetSlope);
         return new(allowed,min,target);
     }
 }
@@ -45,8 +52,9 @@ public sealed partial class RigidAgents<T> where T : class
         if (link.InitialSupport is not { Dimensions: 0xf2 } seed || link.Route.Slot != 10 ||
             Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live slot-10 capsule/box link.");
-        if (!(interval.Duration >= 0 && tolerance >= 0 && quality.KeepDistance >= 0 &&
+        if (!(interval.Duration >= 0 && float.IsFinite(interval.Duration) && tolerance >= 0 && quality.KeepDistance >= 0 &&
             quality.Class is >= 1 and <= 6 && (quality.Class == 1 || quality.Levels > 1) &&
+            first.Angle >= 0 && second.Angle >= 0 && first.Radius >= 0 && second.Radius >= 0 &&
             first.AllowedPenetration >= 0 && second.AllowedPenetration >= 0))
             throw new ArgumentException("Invalid prediction interval or quality.");
         float a = first.Fraction(interval.Duration), b = second.Fraction(interval.Duration);

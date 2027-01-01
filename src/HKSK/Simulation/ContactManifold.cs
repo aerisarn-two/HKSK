@@ -3,7 +3,17 @@ using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
-public readonly record struct ContactMaterial(ushort Rolling, float Friction, float Restitution, byte KeyCount);
+public readonly record struct ContactMaterial(ushort Rolling, float Friction, float Restitution, byte KeyCount)
+{
+    // B7E370 uses the same quantization for discrete and TOI contacts.
+    internal (byte Friction, byte Restitution) Combine(ContactMaterial other)
+    {
+        if (!(Friction >= 0 && other.Friction >= 0 && Restitution is >= 0 and <= 1 &&
+            other.Restitution is >= 0 and <= 1))
+            throw new ArgumentException("Expected ordinary contact materials.");
+        return (HavokByte.Encode(MathF.Sqrt(Friction*other.Friction)),(byte)(128*MathF.Sqrt(Restitution*other.Restitution)));
+    }
+}
 
 /// <summary>Use the end-of-sweep center and current world velocities at
 /// discovery, before accumulator creation. Keys are leaf to root.</summary>
@@ -185,12 +195,12 @@ public sealed class ContactManifold
     {
         firstKeys = a.KeyCount;
         secondKeys = b.KeyCount;
-        if (firstKeys > 3 || secondKeys > 3 || !(a.Friction >= 0 && b.Friction >= 0) ||
-            !(a.Restitution >= 0 && a.Restitution <= 1 && b.Restitution >= 0 && b.Restitution <= 1))
-            throw new ArgumentException("Expected ordinary materials and at most three key slots per body.");
+        if (firstKeys > 3 || secondKeys > 3)
+            throw new ArgumentException("Expected at most three key slots per body.");
         Friction = new(0,3,0,0,0,0,0) { Rolling = new(Math.Max(a.Rolling,b.Rolling),0,0,0) };
-        friction = HavokByte.Decode(HavokByte.Encode(MathF.Sqrt(a.Friction*b.Friction)));
-        restitution = (byte)(128*MathF.Sqrt(a.Restitution*b.Restitution));
+        var coefficients = a.Combine(b);
+        friction = HavokByte.Decode(coefficients.Friction);
+        restitution = coefficients.Restitution;
     }
 
     // B7DE60 constructs a fresh manager on broadphase re-entry. Losing
