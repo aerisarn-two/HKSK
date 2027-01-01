@@ -1383,6 +1383,10 @@ internal static class NativeComparison
                 leave.m_fromNestedStateId = hierarchy.GetProperty("guard").GetInt32();
                 if (leave.m_fromNestedStateId >= 0) leave.m_flags = 4096;
                 leave.m_eventId = hierarchy.GetProperty("event").GetInt32();
+                if (hierarchy.TryGetProperty("deferState", out var deferred))
+                    foreach (var state in (deferred.GetString() == "root" ? graph : child).m_states.Take(2))
+                        state.m_transitions!.m_transitions[0].m_flags |=
+                            (short)(TransitionFlags.FLAG_DELAY_STATE_CHANGE | TransitionFlags.FLAG_DISABLE_CONDITION);
                 if (hierarchy.TryGetProperty("self", out var self))
                 {
                     leave.m_toStateId = 1;
@@ -1846,6 +1850,7 @@ internal static class NativeComparison
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
                         hierarchy.TryGetProperty("repeatClip", out _) ? "B1BB97 child clip reentry" :
+                        hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
@@ -14934,6 +14939,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sharedOverlays"), rig, Check);
         Graphs(data.GetProperty("machineReentry"), rig, Check);
         Graphs(data.GetProperty("childClipReentry"), rig, Check);
+        Graphs(data.GetProperty("deferredStates"), rig, Check);
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
@@ -16157,7 +16163,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1280 : 1258) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1281 : 1259) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

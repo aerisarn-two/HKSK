@@ -400,16 +400,15 @@ public sealed class MachinePlayer
         var state = states[edge.m_toStateId];
         var saved = MachineRuntime.Playback(state);
         var generator = BehaviorLinks.Generator(saved, links);
-        if ((player.HasMachines || generator is hkbStateMachine) &&
-            (edge.m_flags & (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE) != 0)
-            throw new NotSupportedException("Nested machines require immediate state changes.");
         if (generator is hkbStateMachine nested)
         {
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            if (saved == nested && below == null && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
+            bool direct = saved == nested && below == null;
+            if (direct && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
                 sharedClock = clock;
-            else player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
+            else if (!direct || state == Runtime.Current || !player.RepeatMachine(nested, fade, edge.m_toStateId, entry))
+                player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }

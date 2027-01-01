@@ -95,6 +95,7 @@ class Probe:
     collect = True
     competing = False
     track_pending = False
+    deferred = None
 
     def __init__(self, native, modifier, deep):
         self.native = native
@@ -160,6 +161,23 @@ class Probe:
     def snapshot(self):
         result = [[self.state(node) for node in self.nodes[1:]], self.events, self.steps, self.lifecycle, self.indices,
                   self.modifier.snapshot() if self.modifier else getattr(self, "decisions", None)]
+        if self.deferred:
+            owner, child = self.deferred
+            read = self.native.u.mem_read
+            if read(owner+0x88, 1)[0] and struct.unpack("<i", read(owner+0xb8, 4))[0] == 2:
+                # The repeated edge leaves one active target. AF175D chooses
+                # the newer delta parent only for a synchronized effect.
+                def ptr(at):
+                    return struct.unpack("<Q", read(at, 8))[0]
+                start, count = struct.unpack("<QI", read(ptr(0x131098), 12))
+                nodes = [ptr(start+144*i+0x58) for i in range(count)]
+                assert nodes.count(child) == 1
+                record = start+144*nodes.index(child)
+                refs, parent, mute = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                first = ptr(owner+0xb0)
+                synced = bool(read(ptr(first)+88, 1)[0] & 2)
+                assert refs == 2 and nodes[parent] == ptr(first+40*synced)
+                assert mute == (read(ptr(first)+73, 1)[0] == 3)
         if self.competing:
             result.append(self.global_entries)
         if self.track_pending:
@@ -844,6 +862,12 @@ def install(native, graph, states, spec, tracks):
         if not spec["seconds"]:
             put(edge + 32, "Q", 0)
     put(0x139a18, "I", 1)
+    if "deferState" in spec:
+        # Delay the state ID, not the activation of the target generator.
+        for at in ([0x139520, 0x139a20] if spec["deferState"] == "root" else
+                   [CHILD+0x2a0, CHILD+0x4a0]):
+            flags, = struct.unpack("<H", native.u.mem_read(at+66, 2))
+            put(at+66, "H", flags | 0x110)
     if "self" in spec:
         target = spec["self"]
         put(0x139a20+52, "iiihH", 1, -1, target, 0, 0x2100 if target >= 0 else 0x100)
@@ -924,6 +948,8 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if "deferState" in spec:
+        probe.deferred = (SM, CHILD) if spec["deferState"] == "root" else (CHILD, GRAND)
     if directions:
         probe.nodes.extend(directions[1:])
     probe.competing = "other" in spec.get("wild", {})
@@ -1933,6 +1959,38 @@ def common_child(native, branch_exit=False):
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def deferred_states(native):
+    """Compare old state publication with live target clocks on both levels."""
+    for level, dt, mode, sync, forced, delivery in itertools.product(
+            ("root", "child"), (1/30, .0625), (1, 2, 3), (False, True), (False, True),
+            ("before", "after", "repeat")):
+        if delivery == "repeat" and forced:
+            continue
+        spec = dict(target=32 if forced and level == "root" else -1, guard=-1, event=4,
+                    seconds=.25, childFade=True, wrapper=None, timers=None, deferState=level,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))]
+        events = {1: [1]}
+        if level == "child":
+            spec["grand"] = dict(event=16, guard=-1, target=32 if forced else -1, fade=False)
+            events.update({23: [2], 34: [4]})
+            flags = [0, 0, 0, 2*sync]
+            cue = 1
+        else:
+            shapes.pop()
+            flags = [2*sync, 2*sync, 0, 0]
+            cue = 2 if forced else 3
+        if delivery != "after":
+            events[12] = [2 if level == "child" else 4]
+        if delivery == "repeat":
+            events[25 if level == "child" else 3] = [2 if level == "child" else 1]
+        frames = [(events.get(i, []), dt) for i in range(44)]
+        yield graph_steps(native, [(.45 if level == "child" else .625, cue if delivery == "after" else 40), (.75, 50)],
+                          frames, [0, .125, .2, .25, .3][:len(shapes)], seconds=.25,
+                          mode=mode, flags=flags, sync=shapes, nested=spec, trace_modes=True)
 
 
 def child_clip_reentry(native):

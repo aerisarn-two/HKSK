@@ -156,6 +156,10 @@ Child clip re-entry adds HighlandCowProject locomotion and weapon, and
 MammothProject weapon. Of 184 completed runs, 125 selected an immediate
 transition. Six names were absent and six executions remain unsupported
 (20,216 validated frames and 29,690 clock samples across all runs).
+Deferred state publication adds DragonProject and FrostbiteSpiderProject
+stagger. Both return to state 0. Of 186 completed runs, 127 selected
+an immediate transition. Six event names were absent and four executions
+remain unsupported (20,273 validated frames and 29,776 clock samples).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -545,7 +549,7 @@ A parent state may contain an `hkbStateMachine`, directly or inside a chain
 of [modifier generators](#state-local-modifiers). Child states may use
 direct clips, live blender/selector trees or another machine, with
 their own modifier chains. A fade can keep both child machines active.
-Use distinct active machines and immediate state changes.
+Use distinct active machines, except for the shared paths described below.
 Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
 Synchronization requires rate magnitudes of at least .001.
@@ -584,6 +588,19 @@ all four re-entry modes, cuts and independent or synchronized effects:
 13,200 updates, 17,200 clocks and visitor entries, 20,648 deliveries and
 1,508 echo records. This requires an independently owned, unwrapped
 control and no interrupted fade or changing clip inputs.
+
+`FLAG_DELAY_STATE_CHANGE` defers the state ID, local transition table
+and entry notifications. The effect already plays its destination. On
+deactivation `AF2974` calls `AF7730` through the final effect; `AF7839`
+tests the flag and `AF7855` enters the destination before `AF2989` exits
+it. This can produce both notifications in one pass. A repeated delayed
+edge from a clip to a looping machine keeps two effects but only one
+machine record. For matching effects the newer synchronized parent or
+older independent parent supplies the step. The repeat case excludes
+forced entries, wrappers, bound durations and further interruptions.
+`deferredStates` checks 120 native schedules at the root and child levels:
+5,280 frames, 7,174 clocks and visitor entries, 6,836 deliveries, 10,665
+machine updates, 48 forced entries and 17,766 ordered output writes.
 
 A fixed blender may instead have **two simultaneous machine children**,
 each with pose weight 1 and an optional fixed bone mask. Use independent

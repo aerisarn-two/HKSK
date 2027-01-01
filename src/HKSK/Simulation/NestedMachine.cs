@@ -157,7 +157,7 @@ internal sealed class NestedMachine
         // A second transition in the same dispatch can walk this chain
         // again before rebuild. Both descriptors still reach the live arm.
         if (pending != null && !(Player.DestinationTree is { } old &&
-            BehaviorLinks.Generator(MachineRuntime.Playback(Runtime.Current), links) is { } next &&
+            BehaviorLinks.Generator(MachineRuntime.Playback(Runtime.PlaybackState), links) is { } next &&
             BlenderPlayer.TransfersMachine(old, next)))
             Runtime.Nested = null;
         Drain(false);
@@ -194,9 +194,10 @@ internal sealed class NestedMachine
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         if (Player.Borrowed && fade != null && !SharesDirectChild)
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
-        if (Runtime.Current.m_stateId != pending.m_toStateId)
+        var state = Runtime.PlaybackState;
+        if (state.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
-        var saved = MachineRuntime.Playback(Runtime.Current);
+        var saved = MachineRuntime.Playback(state);
         var generator = BehaviorLinks.Generator(saved, links);
         int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
             pending.m_toNestedStateId : null;
@@ -235,6 +236,8 @@ internal sealed class NestedMachine
         }
         if (generator is hkbStateMachine nested)
         {
+            if (saved == nested && pendingBelow == null && state != Runtime.Current &&
+                Player.RepeatMachine(nested, fade, pending.m_toStateId, entry)) return;
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)
             {
                 sharedClock = clock;
@@ -260,7 +263,7 @@ internal sealed class NestedMachine
         }
         else
         {
-            var (target, inputs) = clip(Runtime.Current);
+            var (target, inputs) = clip(state);
             if (Player.Destination == target)
             {
                 sharedClock = Player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
@@ -292,7 +295,7 @@ internal sealed class NestedMachine
                 if (SharesDirectChild)
                     throw new NotSupportedException("An update-time edge cannot change common child ownership.");
                 if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
-                    Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
+                    Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.PlaybackState) is not hkbClipGenerator)
                     throw new NotSupportedException("An update-time child transition requires two direct clips.");
                 pending = started;
                 ReentryChange = reenter;
@@ -320,7 +323,7 @@ internal sealed class NestedMachine
     internal NestedMachine Reset(Factory create, int? entry)
     {
         entry ??= forcedState;
-        Runtime.Exit(Events.Queue);
+        Runtime.Deactivate(Events.Queue);
         lifetimes.Add(new(machine.m_name, false, null));
         var replacement = create(machine, entry);
         if (Runtime.PendingChange) replacement.Runtime.RestoreChange();
@@ -332,8 +335,8 @@ internal sealed class NestedMachine
         if (forcedState.HasValue)
             throw new NotSupportedException("Retiring a continuing machine with an unconsumed entry.");
         Player.DeactivateAll();
+        Runtime.Deactivate(Events.Queue);
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
-        Runtime.Exit(Events.Queue);
         Runtime.Publish(ModifierPass.Deactivate);
         lifetimes.Add(new(machine.m_name, false, null));
     }

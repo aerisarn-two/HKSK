@@ -87,10 +87,13 @@ public sealed class MachineRuntime
 
     // AF2950 retires unfinished effects through AF7730. Its write at
     // AF7A0B survives in-place reactivation until the next AF28E5.
-    internal bool PendingChange => changed || active.Count != 0;
+    internal bool PendingChange => changed;
     internal void RestoreChange() => changed = true;
 
     public State Current { get; private set; }
+    // FLAG_DELAY_STATE_CHANGE keeps Current and its local edges until
+    // retirement. The newest effect already enumerates the target generator.
+    internal State PlaybackState => active.Count == 0 ? Current : states[active[^1].Edge.m_toStateId];
     // C44D70 installs a state listener and replaces the direct tag with
     // its default generator. Keep the saved object intact for other replays.
     internal static hkbGenerator? Playback(State state) => state.m_generator is BSiStateTaggingGenerator tag
@@ -314,7 +317,7 @@ public sealed class MachineRuntime
 
     // AF9570 clears the low bit of +102. The child may keep updating and
     // entering states during the fade, but cannot exit the same state twice.
-    internal void Exit(Queue<GraphEvent> output, bool cascade = false)
+    private void Exit(Queue<GraphEvent> output, bool cascade = false)
     {
         if (!entered) return;
         // AF41C9 translates through the exiting machine's graph. Cascading
@@ -325,6 +328,16 @@ public sealed class MachineRuntime
         Tag(false);
         entered = false;
         if (cascade) Nested?.Exit(output, cascade: true);
+    }
+
+    internal void Deactivate(Queue<GraphEvent> output)
+    {
+        // AF2974 retires through the last effect. AF7839 can still enter
+        // its deferred target, before AF2989 exits that newly entered state.
+        Retire(active.Count);
+        pending.Clear();
+        while (TryDequeueEvent(out var item)) output.Enqueue(item);
+        Exit(output);
     }
 
     private void Enter(State target, bool returning, bool cascade = false)

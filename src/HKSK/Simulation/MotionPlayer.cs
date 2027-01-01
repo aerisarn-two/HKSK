@@ -897,6 +897,22 @@ public sealed class MotionPlayer
         Append(next, notify: fade.Reentry == Reentry.Reset);
     }
 
+    // A delayed edge can fire again while the old state's local transitions
+    // are still enabled. Keep both effects, but enumerate the target once.
+    internal bool RepeatMachine(hkbStateMachine saved, Fade? fade, int target, int? entry)
+    {
+        if (layers is not [{ Leaf: not null, Modifiers: null }, { Nested: { } child, Borrowed: false,
+                Modifiers: null, Fade: { } first } previous] || child.Saved != saved ||
+            previous.TargetState != target || entry.HasValue || limit < 2 || child.Referenced ||
+            child.PendingRebuild || fade is not { StartFraction: 0, Live: null, Reentry: Reentry.Default } ||
+            first != fade || !child.PublishedClock.Loop) return false;
+        var next = new Layer(null, 0, nested: child, borrowed: true) { Fade = fade, TargetState = target };
+        if (fade.Timing != Timing.Independent) ConnectTree(previous, next);
+        previous.TransferTo(next);
+        Append(next, notify: false);
+        return true;
+    }
+
     internal GraphClock? ReenterMachine(hkbStateMachine saved, Fade? fade, int? entry, MotionPlayer root,
         NestedMachine.Factory create)
     {
