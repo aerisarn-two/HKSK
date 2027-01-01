@@ -2241,6 +2241,21 @@ velocity and position feedback, and snap toward the raw animation.
 An unassigned control skips the body; zero gain still applies damping.
 The optional stress value is written only for nonzero snap gain.
 
+`RagdollRigidDrive.Step` runs the positive `AC6FB0` path on a full
+animation pose with unit rigid and optional unit powered tracks.
+It requires one dynamic body per physical bone, in skeleton order,
+attached joints and complete coverage. Supply the `+90` world cache
+in game units when present. During blend-in the driver converts that
+cache to locals relative to track 0, blends toward the mapped animation
+and then converts translations to Havok units. Missing cache skips the
+fade. `Elapsed` is the rigid blend clock at `+BC`, distinct from the
+release clock at `+C0`.
+
+For these unit tracks an overlap removes the rigid assignment **and**
+leaves the powered gain at zero. Only surviving rigid assignments keep
+the controller active. Losing the last one sets `ResetPending`; the
+next active step seeds history from current body motion again.
+
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
 Use `null` for a missing older output; for a cleared one pass empty
@@ -2255,8 +2270,8 @@ clear, positive zero-force drive and release without automatic body
 removal. Release snapshots the character frame and full locals.
 `RagdollLinks.LockedCommands` returns queued dynamic motion requests
 and ordered constraint toggles using the still-current motion types.
-The fixture stops at the world queue and constraint setter. Positive
-full motor and rigid-body solves are not implemented.
+The fixture stops at the world queue and constraint setter. Rigid
+velocity and motor commands are verified before world integration.
 
 `RagdollMotors.Apply` implements the motor setup at `AC90E0`. Supply
 expanded controls and per-bone gains. The constraint index is the mapped
@@ -3843,6 +3858,7 @@ in memory for comparisons that use several groups together.
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
+| `AC790B`, `AC7F90`, `AC8055`, `AC80AD` | [Mixed rigid drive](native_rigid.py): 512 steps, 684 overlapping assignments, 384 hierarchy calls, 144 cache blends, 160 resets, 1,024 velocity pairs and 1,536 joint snapshots exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

@@ -16,6 +16,7 @@ public sealed class RagdollMapper
     private readonly Chain[] chains;
     public int SourceCount => source.Length;
     public int TargetCount => target.Length;
+    internal int[] TargetParents => Array.ConvertAll(target, p => (int)p);
 
     public RagdollMapper(hkaSkeletonMapperData data)
     {
@@ -245,9 +246,19 @@ public sealed class RagdollMapper
         return (result, ToLocal(result, prefix.Length));
     }
 
-    internal BoneTransform[] DriveLocals(BoneTransform[] animation, float scale)
+    internal BoneTransform[] DriveLocals(BoneTransform[] animation, float scale,
+        ReadOnlySpan<BoneTransform> cache = default, BoneTransform root = default, float blend = 0)
     {
         var local = ToLocal(Map(animation), TargetCount);
+        if (!cache.IsEmpty)
+        {
+            if (cache.Length != TargetCount) throw new ArgumentException("Expected a complete physical cache.");
+            for (int i = 0; i < local.Length; i++)
+            {
+                var previous = Relative(target[i] < 0 ? root : cache[target[i]], cache[i]);
+                local[i] = MotionClip.Blend(previous, local[i], blend);
+            }
+        }
         // AC8FE0 stores the reciprocal of the rounded game-unit scale
         // at +325BB84, one ULP above the controller conversion constant.
         float factor = (1f / CharacterJump.ToGame) * scale;

@@ -6,6 +6,96 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack):
+    """AC6FB0 with a persistent controller, powered joints and a world pose cache."""
+    from native_ragdoll import commands, sample
+    u, base, put = native.u, native.base, native.movement.put
+    c, cache, history = world+0x300, world+0x600, world+0x700
+    put(driver+0x98, "Q", c)
+    put(driver+0x70, "QII", world+256, 0, 7)
+    u.mem_write(world+256, b"\xff"*128)
+    put(c, "QIIQII", c+0x100, 0, 4, c+0x200, 0, 4)
+    put(c+0x20, "I4xQQ", 4, indices, indices+0x280)
+    put(c+0x48, "Q8xQ", history, instance)
+    for j, joint in enumerate(joints):
+        put(joint+0x60, "Q", joint+0x80)
+        put(joint+0xb0, "Q", joint+0x240)
+        put(joint+0x130, "12f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+    for b in bodies:
+        put(b+16, "Q", world)
+        put(b+0x130, "Q", world)
+        put(b+0x150, "Q", base+0x19eb900)
+        put(b+0x160, "B", 1)
+
+    def watch(u, at, size, _):
+        if at == base+0xbf1210:
+            row["reset"] = True
+        elif at == base+0xbf0fe0:
+            p = u.reg_read(x.UC_X86_REG_R8)
+            row.update(physical=[get(p+48*j, "12f") for j in range(4)],
+                       basis=get(u.reg_read(x.UC_X86_REG_R9), "12f"),
+                       slots=get(c+0x200, "4i"), gains=get(get(c+0x40, "Q")[0], "4f"))
+        elif at == base+0xac90e0:
+            row.update(power=get(u.reg_read(x.UC_X86_REG_R9), "4f"))
+        elif at == base+0xac80b2:
+            row.update(active=u.reg_read(x.UC_X86_REG_EAX))
+        else:
+            row["blend"] = True
+
+    for r in (0xbf1210, 0xbf0fe0, 0xac90e0, 0xac80b2, 0xac7f90):
+        stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+    for i in range(512):
+        seed, step = divmod(i, 8)
+        if not step:
+            put(driver+0xbc, "ff8B", 0, .11, 0, 1, 1, 0, 0, 0, 0, 0)
+            u.mem_write(history, bytes(256))
+            for joint in joints:
+                put(joint+0x1c2, "B", 0)
+                put(joint+0x222, "B", 1)
+                u.mem_write(joint+0x1d0, bytes(48))
+        # AC6F60 clears C7/C8 and CA/CB but leaves C5, C9 and BC intact.
+        put(driver+0xc7, "H", 0)
+        put(driver+0xca, "H", 0)
+        powered = [[], [0, 2], [1, 3], [0, 1, 2, 3]][(step+seed)%4]
+        rigid = [j for j in range(4) if j not in powered or (j+i)%3 != 0]
+        duration = (0, .04, .125, .5)[seed%4]
+        values = [.17, .1, .6, .28, .17, 1.4, 1.8, .2, 1, .5, .03, .1, duration]
+        group = [dict(kind="rigid", enable=True, indices=rigid, values=values)]
+        if powered:
+            group.append(commands(4, 1)[1] | dict(indices=powered))
+        p = output+16
+        u.mem_write(p, sample(native, 4, group, raw=True))
+        root, local = [p+get(p+20+j*16, "h")[0] for j in (0, 2)]
+        put(root, "12f", *transform(i*.18, -.07*i, i%3))
+        for j in range(3):
+            put(local+48*j, "12f", *transform(i*.03+j, j*.16+i*.005, j))
+        scale = (.5, 1, 1.25, 2)[i%4]
+        put(setup+0xa0, "f", scale)
+        cached = seed%3 != 0 and step != 6
+        put(driver+0x90, "Q", cache if cached else 0)
+        row = dict(step=step, group=group, scale=scale, dt=(.03125, .02, .016)[i%3],
+                   root=get(root, "12f"), locals=[get(local+48*j, "12f") for j in range(3)],
+                   bodies=[], reset=False, blend=False)
+        if not i:
+            row["mapper"] = spec
+        for j, b in enumerate(bodies):
+            put(cache+48*j, "12f", *transform(j+.037*i, .13*i+j, j%3))
+            put(b+0x1a0, "4f", j+.01*i, i*.02, .25, 0)
+            put(b+0x1c0, "4f", j+.01*i, i*.02-.125, .375, 0)
+            put(b+0x1e0, "8f", *transform(0, .025*i-.13*j, (i+j)%3)[4:8], .25, .1*j, .01, 0)
+            put(b+0x230, "8f", .3*j, .2*step, -1, 0, i*.01, -.4, .11*j, 0)
+            row["bodies"].append(get(b+0x1a0, "3f20x3f20x7f52x3f4x3f"))
+        if cached:
+            row["cache"] = [get(cache+48*j, "12f") for j in range(4)]
+        native.call(0xac6fb0, driver, r8=setup, r9=output, xmm1=row["dt"], limit=500000)
+        assert get(c+0x40, "Q")[0] == 0
+        row.update(elapsed=get(driver+0xbc, "f")[0], flags=get(driver+0xc5, "7B"),
+                   velocities=[get(b+0x230, "3f4x3f") for b in bodies],
+                   history=[get(history+64*j, "3f4x4f3f4x3f") for j in range(4)],
+                   joints=[(get(j+0x1c2, "B")[0], get(j+0x1d0, "12f")) for j in joints])
+        yield row
+
+
 def hierarchy(native):
     u, base, put = native.u, native.base, native.movement.put
     c = 0x1f50000

@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def hard_drive(native, locked=False):
+def hard_drive(native, locked=False, rigid=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
     from native_machine import STUB
@@ -60,7 +60,7 @@ def hard_drive(native, locked=False):
         put(instance+0x10, "QI4xQI4xQI4xQ", indices, 4, indices+32, 0, indices+64, 4, rig)
         put(indices, "4Q", *bodies)
         put(indices+64, "4i", 0, 1, 2, 3)
-        if locked:
+        if locked or rigid:
             put(instance+0x28, "I", 3)
             put(indices+32, "3Q", *joints)
             for j, c in enumerate(joints):
@@ -90,6 +90,10 @@ def hard_drive(native, locked=False):
                 put(indices+0x2a8+16*j, "B", value)
         put(output, "Q", output+16)
         put(world+0x32, "B", 4)
+        if rigid:
+            from native_rigid import drive
+            yield from drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack)
+            return
         for i in range(512):
             assigned = [j for j in range(4) if (i%15+1) & (1 << j)]
             explicit = [j for j in range(4) if (i//7)%16 & (1 << j)]

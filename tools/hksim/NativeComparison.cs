@@ -3550,19 +3550,102 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static RigidMotion ReadMotion(JsonElement a, int i, int j) => new(SweepVector(a, i),
+        new(SweepVector(a, i+3), a[i+6].GetSingle()), SweepVector(a, j), SweepVector(a, j+3));
+
+    private static HierarchyBody[] HierarchyBodies(JsonElement row) => row.GetProperty("bodies").EnumerateArray()
+        .Select(b => new HierarchyBody(SweepVector(b), SweepVector(b, 10), ReadMotion(b, 3, 13))).ToArray();
+
+    private static RagdollPose DrivePose(JsonElement row, int n)
+    {
+        var controls = RagdollControls.Generate(n, row.GetProperty("group").EnumerateArray().Select(s =>
+        {
+            var writer = DriveSample.Writer(s);
+            writer.m_enable = true;
+            return writer;
+        }));
+        return new(Read(row.GetProperty("root")), row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(),
+            false) { Controls = controls };
+    }
+
+    private static void RigidDriveCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        RagdollMapper mapper = null!;
+        RagdollMotors motors = null!;
+        RagdollRigidDrive driver = null!;
+        RigidMotion[] history = [];
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("mapper", out var spec)) mapper = ReadMapper(spec);
+            if (row.GetProperty("step").GetInt32() == 0)
+            {
+                motors = new([0, 1, 2, 3], Enumerable.Range(0, 3).Select(_ =>
+                    new MotorConstraint(true, false, true, new RagdollMotor?[3], new byte[48])).ToArray());
+                driver = new(mapper, motors);
+                history = new RigidMotion[4];
+            }
+            var bodies = HierarchyBodies(row);
+            var frame = driver.Step(DrivePose(row, 4), row.GetProperty("scale").GetSingle(),
+                row.GetProperty("dt").GetSingle(), bodies,
+                row.TryGetProperty("cache", out var cache) ? cache.EnumerateArray().Select(Read).ToArray() : []);
+            var flags = row.GetProperty("flags");
+            if (driver.ResetPending != (flags[0].GetInt32() != 0) || frame.State != DriveState(flags, 2) ||
+                frame.Reset != row.GetProperty("reset").GetBoolean() || frame.Blended != row.GetProperty("blend").GetBoolean() ||
+                frame.Motors.Active != row.GetProperty("active").GetInt32() ||
+                !frame.PoweredGains.SequenceEqual(row.GetProperty("power").Deserialize<float[]>()!) ||
+                (frame.Hierarchy != null) != row.TryGetProperty("physical", out var physical))
+                throw new InvalidDataException($"Rigid driver state {index}.");
+            check("AC807C rigid elapsed", driver.Elapsed, row.GetProperty("elapsed").GetSingle(), 0);
+            if (frame.Hierarchy is { } step)
+            {
+                history = step.History;
+                var slots = row.GetProperty("slots").Deserialize<int[]>()!;
+                if (frame.Basis != Read(row.GetProperty("basis")) ||
+                    !frame.RigidGains.SequenceEqual(row.GetProperty("gains").Deserialize<float[]>()!) ||
+                    !step.Writes.Select(w => w.Body).SequenceEqual(Enumerable.Range(0, 4).Where(i => slots[i] != -1)))
+                    throw new InvalidDataException($"Rigid driver controls {index}.");
+                for (int j = 0; j < 4; j++)
+                {
+                    if (frame.Physics[j] != Read(physical[j]))
+                        throw new InvalidDataException($"Rigid pose {index}:{j}: {frame.Physics[j]} vs {Read(physical[j])}.");
+                    check(frame.Blended ? "AC7F90 rigid fade" : "AC8055 rigid target",
+                        frame.Physics[j].Rotation.W, Read(physical[j]).Rotation.W, 0);
+                }
+            }
+            var velocities = bodies.Select(b => (b.Motion.Linear, b.Motion.Angular)).ToArray();
+            foreach (var w in frame.Hierarchy?.Writes ?? []) velocities[w.Body] = (w.Linear, w.Angular);
+            for (int j = 0; j < 4; j++)
+            {
+                var v = row.GetProperty("velocities")[j];
+                if (history[j] != ReadMotion(row.GetProperty("history")[j], 0, 7) ||
+                    velocities[j] != (SweepVector(v), SweepVector(v, 3)))
+                    throw new InvalidDataException($"Rigid motion {index}:{j}.");
+                check("AC8055 rigid velocity", velocities[j].Linear.X, v[0].GetSingle(), 0);
+            }
+            for (int j = 0; j < 3; j++)
+            {
+                var expected = row.GetProperty("joints")[j];
+                var motor = motors.Constraints[j]!;
+                if (motor.Enabled != (expected[0].GetInt32() != 0) ||
+                    (motor.Target ?? new Matrix4x4 { M44 = 1 }) != BodyBasis(expected[1]))
+                    throw new InvalidDataException($"Rigid joint {index}:{j}.");
+                check("AC790B mixed motors", motor.Enabled ? 1 : 0, expected[0].GetInt32(), 0);
+            }
+            index++;
+        }
+    }
+
     private static void HierarchyCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Quaternion Q(JsonElement a, int i) => new(SweepVector(a, i), a[i+3].GetSingle());
-        static RigidMotion Motion(JsonElement a, int i, int j) => new(SweepVector(a, i), Q(a, i+3),
-            SweepVector(a, j), SweepVector(a, j+3));
         RagdollHierarchy controller = null!;
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
             if (row.TryGetProperty("parents", out var parents))
                 controller = new(parents.Deserialize<int[]>(), row.GetProperty("mapping").Deserialize<int[]>());
-            var bodies = row.GetProperty("bodies").EnumerateArray().Select(b =>
-                new HierarchyBody(SweepVector(b), SweepVector(b, 10), Motion(b, 3, 13))).ToArray();
+            var bodies = HierarchyBodies(row);
             var palette = row.GetProperty("controls").EnumerateArray().Select(c =>
             {
                 var f = c.Deserialize<float[]>()!;
@@ -3580,7 +3663,7 @@ internal static class NativeComparison
             for (int j = 0; j < bodies.Length; j++)
             {
                 var raw = Read(row.GetProperty("world")[j]);
-                var history = Motion(row.GetProperty("history")[j], 0, 7);
+                var history = ReadMotion(row.GetProperty("history")[j], 0, 7);
                 var target = row.GetProperty("targets")[j];
                 if (step.World[j] != raw || step.History[j] != history ||
                     (target.ValueKind == JsonValueKind.Null) != (controls[j] == null) ||
@@ -3627,14 +3710,7 @@ internal static class NativeComparison
             var sweeps = row.GetProperty("sweeps").EnumerateArray().Select(v =>
                 new SweptBody(default, 0, SweepVector(v), 0, default, new(SweepVector(v, 3), v[6].GetSingle()),
                     SweepVector(v, 7))).ToArray();
-            var controls = RagdollControls.Generate(mapper.TargetCount, row.GetProperty("group").EnumerateArray().Select(s =>
-            {
-                var writer = DriveSample.Writer(s);
-                writer.m_enable = true;
-                return writer;
-            }));
-            var pose = new RagdollPose(Read(row.GetProperty("root")),
-                row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), false) { Controls = controls };
+            var pose = DrivePose(row, mapper.TargetCount);
             float scale = row.GetProperty("scale").GetSingle(), dt = row.GetProperty("dt").GetSingle();
             var skip = Enumerable.Range(0, sweeps.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray();
             RagdollHardDrive drive;
@@ -6447,8 +6523,8 @@ internal static class NativeComparison
             SweepVector(data, 20), data[23].GetSingle(), Q(24), Q(28), SweepVector(data, 32)));
     }
 
-    private static RagdollDriveState DriveState(JsonElement a) => new(a[0].GetInt32() != 0, a[1].GetInt32() != 0,
-        a[2].GetByte(), a[3].GetInt32() != 0, a[4].GetInt32() != 0);
+    private static RagdollDriveState DriveState(JsonElement a, int i = 0) => new(a[i].GetInt32() != 0, a[i+1].GetInt32() != 0,
+        a[i+2].GetByte(), a[i+3].GetInt32() != 0, a[i+4].GetInt32() != 0);
 
     private static RagdollBodies ReadBodies(JsonElement row, JsonElement rig)
     {
@@ -8840,6 +8916,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("hardDrive"), Check);
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
+        RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9271,7 +9348,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 825 : 803) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 830 : 808) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
