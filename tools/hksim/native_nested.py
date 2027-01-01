@@ -298,6 +298,7 @@ class ParallelJob(MachineWords):
         self.latch = "latch" in config or "unwrap" in config
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
+        self.turn_slot = config.get("turnSlot")
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
         self.ladder_exit = config.get("ladderExit")
@@ -402,7 +403,12 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.ladder_exit:
+            if self.turn_slot is not None:
+                target = (CHILD, GRAND)[self.turn_slot]
+                record = records[nodes.index(target)]
+                refs, parent = struct.unpack("<i8xi", read(record+0x6c, 16))
+                assert refs == len(self.turns) == 1 and nodes[parent] == 0x13b800
+            elif self.ladder_exit:
                 # The effect first publishes its direct destination. A
                 # synchronized path in its source then replaces only +78.
                 shared = ptr(0x134d00+384+48)
@@ -850,11 +856,16 @@ def install(native, graph, states, spec, tracks):
                         selector_node(native, selector+512, [states[2], states[3 if config["dormant"] else 5]])
                         put(CHILD+0x458, "Q", selector+512)
                         put(0x13bf50, "f", config["duration"])
-            elif config.get("shared"):
-                # Either arm can reach the other through a turn modifier.
-                owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
+            elif config.get("shared") or "turnSlot" in config:
                 wrap = 0x13b800
-                put(owner+0x258, "Q", wrap)
+                if "turnSlot" in config:
+                    slot = config["turnSlot"]
+                    target = (CHILD, GRAND)[slot]
+                    put(child+(0x50 if slot == 0 else 256+48), "Q", wrap)
+                else:
+                    # Either arm can reach the other through a turn modifier.
+                    owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
+                    put(owner+0x258, "Q", wrap)
                 put(wrap, "Q", native.base+0x19de798)
                 put(wrap+40, "B", 1)
                 put(wrap+72, "QQ", wrap+128, target)
@@ -1877,7 +1888,7 @@ def split_machines(native, unwrap=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False):
+                  hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False, turn_slot=None):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1895,6 +1906,8 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
         if switch:
             tree["blendFlags"] = 0
             spec["parallel"].update(master=-1, switch=0 if master == -1 else .25)
+            if turn_slot is not None:
+                spec["parallel"]["turnSlot"] = turn_slot
             del spec["parallel"]["masks"]
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]

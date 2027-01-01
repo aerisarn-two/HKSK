@@ -1913,6 +1913,8 @@ def collect(native, args, output):
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
+    result["wrappedSwitches"] = [s for slot in (0, 1)
+                                 for s in parallel_arms(native, switch=True, turn_slot=slot)]
     result["switchTurns"] = list(parallel_arms(native, switch=True, default_turn=True))
     result["switchDirect"] = list(parallel_arms(native, switch=True, default_turn=True, direct=True))
     result["switchOverlays"] = list(parallel_arms(native, switch=True, mixed=True))

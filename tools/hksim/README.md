@@ -740,6 +740,14 @@ is the nested target, while the default supplies world and movement
 tracks. A turn in the override can drive the shared child's clock without
 rotating the switch output.
 
+`ACE720` follows modifier wrappers on either switch arm. The override
+remains the nested target for guards and forced entries. `wrappedSwitches`
+executes 224 schedules through the native update and generation jobs:
+5,600 frames, 112 forced entries, 12,556 clocks and movement entries,
+18,212 deliveries, 13,936 machine updates and 29,568 ordered writes.
+`B29250` runs 2,000 times per wrapper position. Only the default arm's
+turns reach the published world rotation, even with a nonzero upper mask.
+
 The default arm can instead contain a turn around the override machine.
 In this orientation, the turn rotates the switch output and supplies the
 shared machine's update delta. The override reads its pose without a second

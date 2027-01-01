@@ -129,8 +129,10 @@ public static class ActiveGenerators
         pair.m_children[1].m_generator != attack ? attack : null;
 
     internal static bool ParallelMachines(hkbGenerator? node) =>
-        node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
-            m_ChildrenA: [{ m_pGenerator: hkbStateMachine layer }] } && !ReferenceEquals(basis, layer) ||
+        node is BSBoneSwitchGenerator { m_pDefaultGenerator: var lower,
+            m_ChildrenA: [{ m_pGenerator: var upper }] } &&
+        Unwrap(lower) is hkbStateMachine basis && Unwrap(upper) is hkbStateMachine layer &&
+        !ReferenceEquals(basis, layer) ||
         node is hkbBlenderGenerator pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_variableBindingSet == null);
 
@@ -264,7 +266,7 @@ public static class ActiveGenerators
         if (node is hkbManualSelectorGenerator or BSBoneSwitchGenerator or BSOffsetAnimationGenerator &&
             SingleMachine(node) is { } single) return single;
         if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
-            return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
+            return (hkbStateMachine)Unwrap(bones.m_ChildrenA[0].m_pGenerator)!;
         if (OverlayBasis(node) is { } basis) return basis;
         if (SplitBasis(node) is hkbStateMachine attack) return attack;
         if (DirectionalTarget(node) is { } direction) return direction;

@@ -464,6 +464,8 @@ internal static class NativeComparison
             bool bridgeDuration = machineBridge && bridge.GetProperty("bound").GetBoolean();
             bool reverseBridge = machineBridge && bridge.GetProperty("reverse").GetBoolean();
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
+            int? turnSlot = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("turnSlot", out var turnIndex)
+                ? turnIndex.GetInt32() : null;
             bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
             bool commonPair = commonChild && hierarchy.GetProperty("parallel").TryGetProperty("second", out _);
             bool defaultTurn = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("defaultTurn", out _);
@@ -1037,14 +1039,15 @@ internal static class NativeComparison
                         }
                         else if (config.TryGetProperty("directSibling", out _)) other.m_states[0].m_generator = child;
                         else if (sharedMachine)
-                            (defaultTurn ? child : other).m_states[0].m_generator = new hkbModifierGenerator
+                            (defaultTurn ? child : other).m_states[0].m_generator = Turn(defaultTurn ? other : child);
+                        static hkbModifierGenerator Turn(hkbGenerator node) => new()
+                        {
+                            m_generator = node, m_modifier = new hkbRotateCharacterModifier
                             {
-                                m_generator = defaultTurn ? other : child, m_modifier = new hkbRotateCharacterModifier
-                                {
-                                    m_enable = true, m_axisOfRotation = Vector4.UnitZ,
-                                    m_degreesPerSecond = 90, m_speedMultiplier = 1
-                                }
-                            };
+                                m_enable = true, m_axisOfRotation = Vector4.UnitZ,
+                                m_degreesPerSecond = 90, m_speedMultiplier = 1
+                            }
+                        };
                         if (commonChild)
                         {
                             var common = Inner("common", 96, 68, 17, config.GetProperty("fade").GetBoolean(), nodes[1], nodes[2]);
@@ -1101,7 +1104,12 @@ internal static class NativeComparison
                                     m_ChildrenA = [new() { m_pGenerator = hand, m_spBoneWeight = new() { m_boneWeights = [.25f] } }]
                                 };
                         }
-                        if (switchMachines) graph.m_states[1].m_generator = Overlay(mixedSwitch ? hand : other, "switch");
+                        if (switchMachines)
+                        {
+                            var bones = Overlay(mixedSwitch ? hand : turnSlot == 1 ? Turn(other) : other, "switch");
+                            if (turnSlot == 0) bones.m_pDefaultGenerator = Turn(child);
+                            graph.m_states[1].m_generator = bones;
+                        }
                         else if (selectedMachine)
                         {
                             var selector = (hkbManualSelectorGenerator)states[1];
@@ -1814,13 +1822,14 @@ internal static class NativeComparison
                             switchMachines ? "65198 switch machine pose" : mixedMachine ? "65198 mixed selector pose" :
                             selectedMachine ? "65198 selected machine pose" : "65198 parallel pose",
                             result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
-                        if (sharedMachine)
+                        if (sharedMachine || turnSlot != null)
                         {
                             if (!result.Turns.Select(t => t.Radians).SequenceEqual(copies[4].Deserialize<float[]>()!))
                                 throw new InvalidDataException($"Shared turn {i}: native {copies[4]}, managed {JsonSerializer.Serialize(result.Turns)}");
                             var q = copies[3].Deserialize<float[]>()!;
                             var rotation = new Quaternion(q[0], q[1], q[2], q[3]);
-                            check("65198 shared machine world", (result.Pose.WorldFromIdentity!.Value.Rotation - rotation).Length(), 0, 0);
+                            check(turnSlot != null ? "65198 switch machine world" : "65198 shared machine world",
+                                (result.Pose.WorldFromIdentity!.Value.Rotation - rotation).Length(), 0, 0);
                         }
                     }
                     var child = player.Nested;
@@ -14963,6 +14972,7 @@ internal static class NativeComparison
         NativeTreeComparison.Run(data.GetProperty("jumpTrees"), rig, Check);
         NativeTreeComparison.Run(data.GetProperty("switchTrees"), rig, Check);
         Graphs(data.GetProperty("switchMachines"), rig, Check);
+        Graphs(data.GetProperty("wrappedSwitches"), rig, Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
         Graphs(data.GetProperty("commonPairs"), rig, Check);
@@ -16216,7 +16226,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1293 : 1271) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1294 : 1272) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
