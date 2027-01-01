@@ -235,6 +235,54 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         foreach (var b in island.Bodies) constraints[b].Owner = island;
     }
 
+    // B60303 uses in-place tail swaps only if fewer than one eighth
+    // of the bodies leave. Otherwise redistribute in original track order.
+    internal void Partition(RigidIsland<T>[] parts, Action<bool>? moved)
+    {
+        var home = parts[0];
+        var source = tracks[home.Key];
+        foreach (var part in parts.Skip(1))
+        {
+            tracks.Add(part.Key,[]);
+            foreach (var body in part.Members)
+            {
+                bodies[body] = bodies[body] with { Island = part.Key };
+                constraints[body].Owner = part;
+            }
+        }
+        int total = parts.Sum(i => i.Members.Count);
+        bool compact = 8*(total-home.Members.Count) < total;
+        if (compact)
+        {
+            int j = 0;
+            while (j < source.Count)
+            {
+                var e = source[j];
+                if (Owner(e) == home.Key) { j++; continue; }
+                source[j] = source[^1];
+                source[j].TrackIndex = j;
+                source.RemoveAt(source.Count-1);
+                Move(e);
+            }
+        }
+        else
+        {
+            var old = source.ToArray();
+            source.Clear();
+            foreach (var e in old) Move(e);
+        }
+
+        object Owner(RigidAgent<T> e) => bodies[bodies[e.First].Fixed ? e.Second : e.First].Island;
+        void Move(RigidAgent<T> e)
+        {
+            e.Island = Owner(e);
+            var track = tracks[e.Island];
+            e.TrackIndex = track.Count;
+            track.Add(e);
+            moved?.Invoke(compact);
+        }
+    }
+
     // C05AA0: fill the partial 960-byte sector from the other track's
     // tail. Only then append whole sectors in their original order.
     internal void Absorb(RigidIsland<T> a, RigidIsland<T> b)

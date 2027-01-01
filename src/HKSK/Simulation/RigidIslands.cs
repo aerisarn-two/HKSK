@@ -31,6 +31,7 @@ public sealed class RigidIsland<T> where T : class
     public IslandUsage Usage { get; internal set; }
     public byte Flags31 { get; internal set; }
     public byte Flags32 { get; internal set; }
+    public byte Phase { get; internal set; }
     internal readonly List<object?> ActionSlots = [];
     public IReadOnlyList<object?> Actions => ActionSlots;
     public int ActionCapacity => ActionSlots.Capacity;
@@ -54,8 +55,10 @@ public sealed class RigidIsland<T> where T : class
 /// tracks or isolated free islands. Register bodies before dispatch.
 /// For two JointRagdoll instances keep driving the original
 /// rigs; advance the solver at the surviving Key after the merge.</summary>
-public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
+public sealed partial class RigidIslands<T> where T : class
 {
+    private readonly RigidAgents<T> agents;
+    public RigidIslands(RigidAgents<T> agents) => this.agents = agents;
     private readonly List<RigidIsland<T>> active = [];
     private readonly List<RigidIsland<T>> inactive = [];
     private readonly Dictionary<T,RigidIsland<T>> owners = new(ReferenceEqualityComparer.Instance);
@@ -78,7 +81,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     public int Retained(T body) => references.GetValueOrDefault(body);
 
     public RigidIsland<T> Add(object key, IEnumerable<T> bodies, IslandUsage usage, byte flags31 = 0, byte flags32 = 1,
-        IEnumerable<object?>? actions = null)
+        IEnumerable<object?>? actions = null, byte phase = 0)
     {
         var members = bodies.ToList();
         if ((flags32&3) == 0) throw new NotSupportedException("Expected an active island.");
@@ -95,7 +98,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             if (!ReferenceEquals(registered.Island,key) || owners.ContainsKey(body) || registered.Fixed)
                 throw new ArgumentException("Expected a moving body registered on this island.");
         }
-        var island = new RigidIsland<T>(key,active.Count,members,usage,flags31,flags32);
+        var island = new RigidIsland<T>(key,active.Count,members,usage,flags31,flags32) { Phase = phase };
         if (actions != null)
         {
             island.ActionSlots.AddRange(actions);

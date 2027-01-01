@@ -7392,6 +7392,84 @@ internal static class NativeComparison
         }
     }
 
+    private static void IslandSplitCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            seed++;
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            var world = new RigidIslands<object>(agents);
+            var key = new object();
+            int n = scene.GetProperty("n").GetInt32();
+            var bodies = Enumerable.Range(0,n+1).Select(_ => new object()).ToArray();
+            for (int j = 0; j <= n; j++)
+                agents.Register(bodies[j],new(j == n ? new object() : key,(uint)((j+1)<<16)|4,2,
+                    new(1,.125f,default),() => Matrix4x4.Identity) { Fixed = j == n });
+            var lists = bodies.ToDictionary(b => b,_ => new List<IslandMaster<object>>());
+            foreach (var e in scene.GetProperty("masters").EnumerateArray())
+            {
+                var b = bodies[e[0].GetInt32()];
+                lists[b].Add(new(b,bodies[e[1].GetInt32()],e[2].GetInt32(),e[3].GetInt32(),e[4].GetInt32()));
+            }
+            var queries = scene.GetProperty("queries").EnumerateArray()
+                .Select(q => q.EnumerateArray().Select(i => bodies[i.GetInt32()]).ToArray()).ToArray();
+            var actions = queries.Select(_ => new object()).ToArray();
+            var u = scene.GetProperty("usage");
+            var home = world.Add(key,bodies[..n],new(u[0].GetInt32(),u[1].GetInt32(),u[2].GetInt32(),
+                u[3].GetInt32(),u[4].GetInt32()),scene.GetProperty("flags").GetByte(),5,actions,scene.GetProperty("phase").GetByte());
+            if (scene.GetProperty("pending").GetBoolean()) world.RequestSleep(home);
+            agents.Dispatch([],scene.GetProperty("links").EnumerateArray()
+                .Select(p => new SweepPair<object>(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()])));
+            var original = agents.Track(key).ToArray();
+            List<int> calls = [], edges = [], moves = [];
+            int visits = 0;
+            world.SplitActive(scene.GetProperty("enabled").GetBoolean(),b => lists[b],a =>
+            {
+                int id = Array.IndexOf(actions,a);
+                calls.Add(id);
+                return queries[id];
+            },_ => visits++,(a,b) => { edges.Add(a); edges.Add(b); },compact => moves.Add(compact ? 0xb603d9 : 0xb60562));
+            void Match(string label, IEnumerable<int> values, JsonElement expected)
+            {
+                var actual = values.ToArray();
+                if (!actual.SequenceEqual(expected.EnumerateArray().Select(v => v.GetInt32())))
+                    throw new InvalidDataException($"{label} seed {seed}: {string.Join(',',actual)} vs {expected}.");
+                for (int j = 0; j < actual.Length; j++) check(label,actual[j],expected[j].GetInt32(),0);
+            }
+            check("B608C0 maintenance visit",visits,scene.GetProperty("visited").GetBoolean() ? 1 : 0,0);
+            Match("B7BFFC action queries",calls,scene.GetProperty("calls"));
+            int k = 0;
+            foreach (var pair in scene.GetProperty("edges").EnumerateArray())
+                Match("C125B0 union order",[edges[k++],edges[k++]],pair);
+            if (k != edges.Count) throw new InvalidDataException($"Extra edges {seed}.");
+            Match("C06F60 split copies",moves,scene.GetProperty("moves"));
+            Match("B6095B split requests",world.Dirty.Select(i => i!.Slot),scene.GetProperty("dirty"));
+            var active = scene.GetProperty("active");
+            if (world.Active.Count != active.GetArrayLength() || world.Active[0] != home)
+                throw new InvalidDataException($"Split count {seed}.");
+            foreach (var part in world.Active)
+            {
+                var expected = active[part.Slot];
+                var usage = part.Usage;
+                Match("C12AA0 split bodies",part.Bodies.Select(b => Array.IndexOf(bodies,b)),expected.GetProperty("bodies"));
+                Match("B6014C split usage",[usage.Peak,usage.Schema,usage.Results,usage.Scratch,usage.Constraints,
+                    part.Phase,part.Flags31,part.Flags32],expected.GetProperty("usage"));
+                Match("B6022D split actions",part.Actions.Select(a => Array.IndexOf(actions,a)),expected.GetProperty("actions"));
+                var track = agents.Track(part.Key);
+                Match("B60562 split tracks",track.Select(e => Array.IndexOf(original,e)),expected.GetProperty("track"));
+                if (part.Bodies.Any(b => world.Owner(b) != part) || part.DirtySlot >= 0 && world.Dirty[part.DirtySlot] != part)
+                    throw new InvalidDataException($"Split ownership {seed}.");
+                for (int j = 0; j < track.Count; j++)
+                {
+                    var e = track[j];
+                    if (e.Island != part.Key || e.TrackIndex != j || agents.Links(e.First)[e.FirstIndex] != e ||
+                        agents.Links(e.Second)[e.SecondIndex] != e) throw new InvalidDataException($"Split link {seed}.");
+                }
+            }
+        }
+    }
+
     private static void IslandMergeCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var scene in cases.EnumerateArray())
@@ -11346,6 +11424,7 @@ internal static class NativeComparison
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
+        IslandSplitCases(data.GetProperty("islandSplits"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11794,7 +11873,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 992 : 970) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1001 : 979) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -241,6 +241,166 @@ def merges(native, cases=128, scheduling=False):
             yield dict(islands=specs,initial=initial,rounds=rounds)
 
 
+def splits(native, cases=256):
+    """B80A80 maintenance with no time rebase. Supply unkeyed type-2
+    agents, master entries and action entity queries, not a component map."""
+    u,base,put = native.u,native.base,native.movement.put
+    w = 0x2100000
+    p,fixed,manager,callback = w+0x1000,w+0x1800,w+0x800,w+0x900
+
+    def get(ptr,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(ptr,struct.calcsize("<"+fmt)))
+
+    def watch(u,at,size,_):
+        if at == callback:
+            i = actions.index(u.reg_read(x.UC_X86_REG_RCX))
+            arr = u.reg_read(x.UC_X86_REG_RDX)
+            members = queries[i]
+            assert len(members) <= get(arr+12,"I")[0]&0x3fffffff
+            put(get(arr)[0],"Q"*len(members),*(bodies[j] for j in members))
+            put(arr+8,"I",len(members))
+            calls.append(i)
+        elif at == base+0xc125b0:
+            edges.append([u.reg_read(x.UC_X86_REG_EDX),u.reg_read(x.UC_X86_REG_R8D)])
+        elif at == base+0xb608c0:
+            visits.append(u.reg_read(x.UC_X86_REG_RDX))
+        else:
+            moves.append(at-base)
+
+    with ExitStack() as stack:
+        u.mem_map(w,0x20000)
+        stack.callback(u.mem_unmap,w,0x20000)
+        for addr in (base+0x20bce00,0x121090,STUB+32):
+            stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,8)))
+        put(base+0x20bce00,"Q",STUB+64)
+        put(0x121090,"Q",STUB+8)
+        for at in (callback,base+0xc125b0,base+0xb608c0,base+0xb603d9,base+0xb60562):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        for seed in range(cases):
+            rng = random.Random(0xb60870+seed)
+            n = 2+seed%23
+            u.mem_write(w,bytes(0x20000))
+            put(STUB+32,"Q",native.machine_scratch)
+            put(w+0x30,"Q",fixed)
+            put(w+0x40,"QII",w+0x500,1,32)
+            put(w+0x500,"Q",p)
+            put(w+0x60,"QII",w+0x600,0,32)
+            put(w+0x70,"Q",manager)
+            put(manager,"Q12xf",base+0x19f6350,100)
+            enabled = seed%17 != 0
+            put(w+0x148,"B",enabled)
+            native.call(0xb7ba70,p,w)
+            put(fixed+0x2c,"H",65535)
+            put(callback-8,"Q",callback)
+            u.mem_write(callback,b"\xc3")
+            phase = (seed*31)%256
+            flags = (0,1,2,3)[seed%4] if seed%13 == 0 else 1
+            put(p+0x30,"BB",phase,flags)
+            pending = seed%4 == 2
+            if pending:
+                native.call(0xb61da0,w,p)
+            bodies = [w+0x2000+0x800*j for j in range(n+1)]
+            put(p+0x60,"QII",p+0x100,n,0x80000020)
+            put(p+0x100,"Q"*n,*bodies[:n])
+            put(p+0xa0,"QII",p+0x200,0,0x80000010)
+            for j,b in enumerate(bodies):
+                put(b+0x40,"b",-32)
+                put(b+0x90,"QII",b+0x300,0,32)
+                put(b+0xfc,"H",j)
+                put(b+0x130,"Q",fixed if j==n else p)
+                put(b+0x160,"B",5 if j==n else 3)
+            links,masters,queries = [],[],[]
+            group = [rng.randrange(1+seed%6) for _ in range(n)]
+            if seed%7 == 0:
+                group = [1]+[0]*(n-1)
+            for j in range(n):
+                prior = [k for k in range(j) if group[k]==group[j]]
+                if prior:
+                    k = rng.choice(prior)
+                    route = 0 if seed%7 == 0 else rng.randrange(3)
+                    if route == 0:
+                        links.append([j,k])
+                    elif route == 1:
+                        masters.append([j,k])
+                    else:
+                        queries.append([n,k,j] if j%2 else [j,k,n])
+                if rng.randrange(3):
+                    links.append([j,n])
+                if rng.randrange(4)==0:
+                    masters.append([j,n])
+            rng.shuffle(links)
+            for a,b in links:
+                native.call(0xc07630,p+0x98)
+                entry = u.reg_read(x.UC_X86_REG_RAX)
+                put(entry,"4B",6,1,255,160)
+                for k,(i,j) in enumerate(((a,b),(b,a))):
+                    ptr,slot = get(bodies[i]+0x90,"QI")
+                    put(ptr+16*slot,"QQ",entry,bodies[j]+32)
+                    put(bodies[i]+0x98,"I",slot+1)
+                    put(entry+4+2*k,"H",slot)
+                    put(entry+24+8*k,"Q",bodies[i]+32)
+            usage = [1024,0,0,0,len(masters)]
+            for m in masters:
+                a,b = m
+                body = bodies[a]
+                slot = get(body+0x108,"H")[0]
+                e = body+0x500+64*slot
+                c = body+0x600+128*slot
+                put(body+0x100,"QHH",body+0x500,slot+1,2)
+                put(e,"3Q",c,body,bodies[b])
+                put(c+16,"Q",p)
+                put(c+96,"Q",e)
+                sizes = [16*rng.randrange(1,32),rng.randrange(1,12),rng.randrange(1,16)]
+                put(e+36,"3H",*sizes)
+                for j,v in enumerate(sizes,1):
+                    usage[j] += v
+                m.extend(sizes)
+            put(p+16,"4I",*usage[:4])
+            put(p+40,"I",usage[4])
+            actions = [w+0x11000+64*j for j in range(len(queries))]
+            for a in actions:
+                put(a,"Q16xQ",callback-40,p)
+            put(p+0x48,"QII",p+0x300,len(actions),0x80000020)
+            put(p+0x300,"Q"*len(actions),*actions)
+            visits,calls,edges,moves = [],[],[],[]
+            native.call(0xb80a80,manager,w,w+0x2b0,limit=500000)
+            ptr,count = get(w+64,"QI")
+            active = get(ptr,f"{count}Q")
+            assert active[0] == p and visits in ([],[p])
+            result = []
+            for slot,island in enumerate(active):
+                assert get(island+44,"H")[0] == slot
+                ptr,count = get(island+96,"QI")
+                members = [bodies.index(b) for b in get(ptr,f"{count}Q")]
+                for j,k in enumerate(members):
+                    b = bodies[k]
+                    assert get(b+0x130)[0]==island and get(b+0xfc,"H")[0]==j
+                    for l in range(get(b+0x108,"H")[0]):
+                        e = b+0x500+64*l
+                        assert get(get(e)[0]+16)[0]==island
+                ptr,count = get(island+72,"QI")
+                owned = [actions.index(a) for a in get(ptr,f"{count}Q")]
+                assert all(get(actions[i]+24)[0]==island for i in owned)
+                used,ptr,sectors = get(island+0x98,"H6xQI")
+                track = []
+                for h in range(sectors):
+                    sector = get(ptr+8*h)[0]
+                    for k in range(0,used if h+1==sectors else 960,160):
+                        e = sector+k
+                        a,b = get(e+24,"QQ")
+                        x1,x2 = get(e+4,"HH")
+                        assert get(get(a+0x70)[0]+16*x1,"QQ") == (e,b)
+                        assert get(get(b+0x70)[0]+16*x2,"QQ") == (e,a)
+                        track.append(links.index([bodies.index(a-32),bodies.index(b-32)]))
+                result.append(dict(bodies=members,actions=owned,track=track,
+                                   usage=get(island+16,"4I8xI4xBBB")))
+            ptr,count = get(w+96,"QI")
+            dirty = [active.index(i) for i in get(ptr,f"{count}Q")]
+            yield dict(n=n,enabled=enabled,flags=flags,phase=phase,pending=pending,usage=usage,
+                       links=links,masters=masters,queries=queries,calls=calls,edges=edges,
+                       moves=moves,visited=bool(visits),active=result,dirty=dirty)
+
+
 def sleep(native, cases=768):
     """Post-solve minimum -> dirty list -> B58080, then reactivation.
     Empty agent and observer lists, no small-island consolidation."""
