@@ -8,11 +8,6 @@ public readonly record struct QuadrupedBody(ControllerGeometry Geometry, Vector3
 
 public readonly record struct ProxyBox(Matrix4x4 Frame, Vector3 HalfExtents, float ConvexRadius);
 
-/// <summary>B661D0 input to a single cached agent. Frame has the cast's
-/// start position, not the last accepted substep position.</summary>
-public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query, float Tolerance,
-    float MaxExtraPenetration, Vector3 Path, float Length);
-
 /// <summary>Optional live sweep for the caching phantom in LocalRays.
 /// Supply the world's collision tolerance and proxy +AC separately from
 /// KeepDistance (+A8). The callback supplies contacts in collector order.</summary>

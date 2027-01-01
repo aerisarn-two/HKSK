@@ -129,6 +129,9 @@ class Native:
                                             ("hkpCachingShapePhantom", 0x19f4688, 11, 0xb66660),
                                             ("hkpCachingShapePhantom", 0x19f4688, 13, 0xb66c20),
                                             ("hkpCachingShapePhantom", 0x19f4688, 15, 0xb661d0),
+                                            ("hkpSphereBoxAgent", 0x1a1a708, 4, 0xc86a90),
+                                            ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
+                                            ("hkpClosestCdPointCollector", 0x19568f0, 1, 0xb3b650),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
@@ -344,6 +347,7 @@ class Native:
                            (0xb578b0, 0xb5d5a0),
                            (0xb65e99, 0xb6f9f0), (0xb65f06, 0xb6f9f0), (0xb6fb9c, 0xc03d90),
                            (0xb6626f, 0xb6f9f0),
+                           (0xcc1f62, 0xcc24f0), (0xc86b10, 0xaa7200),
                            (0xb6fbb4, 0xc042b0), (0xb6fbe1, 0xc04200), (0xb6fc0a, 0xb6fdb0),
                            (0xc03f0b, 0xaa6930), (0xc03fd7, 0xaa6700), (0xc040bb, 0xaa6bf0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
@@ -707,6 +711,8 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb65000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f4000, 0x19f6000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
+                       (0xcc1000, 0xcc3000), (0xc86000, 0xc87000),
+                       (0x1956000, 0x1957000), (0x1a1a000, 0x1a1b000),
                        (0xb4f000, 0xb50000),
                        (0xb57000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
                        (0x1a82000, 0x1a83000),
@@ -1104,6 +1110,8 @@ def collect(native, args, output):
     import native_stride
     result["stride"] = list(native_stride.stride(native))
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
+    from native_linear import sphere_boxes
+    result["sphereBoxes"] = list(sphere_boxes(native))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

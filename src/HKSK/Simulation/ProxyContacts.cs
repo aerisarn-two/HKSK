@@ -5,9 +5,12 @@ namespace HKSK.Simulation;
 
 /// <summary>One layer-1/2 surface in phantom collector order. A start
 /// separation and a swept fraction can both be present on the same body.
-/// SweptPosition defaults to Position if both points coincide.</summary>
+/// SweptPosition and SweptNormal default to the start contact values.</summary>
 public readonly record struct ProxyCastHit(int SurfaceId, Vector3 Position, Vector3 Normal, ProxyBody Body,
-    ProxyHits Hits, int Layer = 1, Vector3? SweptPosition = null);
+    ProxyHits Hits, int Layer = 1, Vector3? SweptPosition = null)
+{
+    public Vector3? SweptNormal { get; init; }
+}
 
 /// <summary>Persistent contact, in world space. Identity is retained for
 /// callbacks; the proxy matches contacts by geometry and velocity.</summary>
@@ -81,10 +84,11 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
             }
             if (hit.Hits.Fraction is float f)
             {
-                float closing = -Dot(hit.Normal, displacement);
+                var normal = hit.SweptNormal ?? hit.Normal;
+                float closing = -Dot(normal, displacement);
                 if (!(f is >= 0 and <= 1) || !(closing > 0))
                     throw new InvalidDataException("Expected a forward hit on the supplied surface.");
-                var impact = point with { Position = hit.SweptPosition ?? point.Position, Distance = closing * f };
+                var impact = point with { Position = hit.SweptPosition ?? point.Position, Normal = normal, Distance = closing * f };
                 Validate(impact);
                 swept.Add((f, new(hit.SurfaceId, impact)));
             }

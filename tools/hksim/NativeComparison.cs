@@ -6645,6 +6645,7 @@ internal static class NativeComparison
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("attachedStride"), Check);
+        SphereBoxCases(data.GetProperty("sphereBoxes"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7820,7 +7821,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 705 : 683) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 707 : 685) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8097,6 +8098,55 @@ internal static class NativeComparison
                 Order("after");
                 VerifyCasts(visits, step.GetProperty("trace"), index++);
             }
+        }
+    }
+
+    private static void SphereBoxCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            float F(string key) => row.GetProperty(key).GetSingle();
+            var m = row.GetProperty("frame").Deserialize<float[]>()!;
+            Matrix4x4 basis = new(m[0],m[1],m[2],0, m[3],m[4],m[5],0, m[6],m[7],m[8],0, m[9],m[10],m[11],1);
+            ProxyBox box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            var samples = row.GetProperty("samples");
+            var start = SweepVector(samples[0][0]);
+            var path = SweepVector(row.GetProperty("path"));
+            ProxyLinearCast cast = new(Matrix4x4.CreateTranslation(start),
+                new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
+            int count = 0;
+            ProxyClosestPoint? Sample(Matrix4x4 frame, float range)
+            {
+                var target = samples[count++];
+                var value = ProxyClosestPoint.SphereBox(frame.Translation, F("radius"), box, range);
+                var p = target[2];
+                ProxyClosestPoint? expected = p.ValueKind == JsonValueKind.Null ? null :
+                    new(SweepVector(p), SweepVector(p, 3), p[6].GetSingle());
+                if (frame.Translation != SweepVector(target[0]) || value != expected)
+                    throw new InvalidDataException($"Sphere-box {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
+                check("C86A90 sphere-box closest", range, target[1].GetSingle(), 0);
+                return value;
+            }
+            var hit = cast.Iterate(0, new(default, default, default, 5), Sample,
+                F("epsilon"), row.GetProperty("iterations").GetInt32(), F("early"));
+            var emitted = row.GetProperty("emitted");
+            int calls = 0;
+            void Match(int kind, Vector3 position, Vector3 normal, float value)
+            {
+                var target = emitted[calls++];
+                var p = target[1];
+                if (target[0].GetInt32() != kind || position != SweepVector(p) || normal != SweepVector(p, 3) ||
+                    value != p[6].GetSingle()) throw new InvalidDataException($"Cast {index}: {hit}, {row}");
+            }
+            if (hit is { } h)
+            {
+                if (h.Hits.Separation is { } d) Match(0, h.Position, h.Normal, d);
+                if (h.Hits.Fraction is { } f) Match(1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
+            }
+            if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast {index} sample count: {row}");
+            check("CC1D30 iterative cast", calls, emitted.GetArrayLength(), 0);
+            index++;
         }
     }
 
