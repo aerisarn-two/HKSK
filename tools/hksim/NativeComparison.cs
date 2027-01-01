@@ -3533,7 +3533,7 @@ internal static class NativeComparison
     }
 
     private static MachinePlayer WrapperPlayer(hkbGenerator child, Variables words, int? boneCount = null,
-        Properties? properties = null)
+        Properties? properties = null, Func<hkbFootIkControlsModifier, Vector4>? footCloneScratch = null)
     {
         var rig = new Skeleton { Name = "controls", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         var sm = new hkbStateMachine
@@ -3548,7 +3548,7 @@ internal static class NativeComparison
         {
             Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
             Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-        }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
+        }), int.Parse, properties: properties, ragdollBoneCount: boneCount, footCloneScratch: footCloneScratch);
     }
 
     private static RigidMotion ReadMotion(JsonElement a, int i, int j) => new(SweepVector(a, i),
@@ -15711,6 +15711,7 @@ internal static class NativeComparison
         FootRegistryCases(data.GetProperty("footRegistry"), Check);
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
+        FootOutputs(data.GetProperty("footOutputs"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -15736,7 +15737,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1235 : 1213) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1239 : 1217) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -15760,6 +15761,53 @@ internal static class NativeComparison
 
     private static IEnumerable<GraphEvent> LegSignals(JsonElement row) =>
         row.EnumerateArray().Select(e => new GraphEvent(e[0].GetInt32(), e[1].GetString()));
+
+    private static void FootOutputs(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var spec in cases.EnumerateArray())
+        {
+            var words = Variables.Of(new hkbBehaviorGraph { m_data = new()
+            {
+                m_stringData = new() { m_variableNames = ["error"] },
+                m_variableInfos = [new() { m_type = (sbyte)VariableType.VARIABLE_TYPE_VECTOR4 }],
+                m_variableInitialValues = new()
+                {
+                    m_wordVariableValues = [new() { m_value = 1 }],
+                    m_quadVariableValues = [Vector4.One, new(-1,-2,-3,-4)]
+                }
+            }});
+            var writer = new hkbFootIkControlsModifier
+            {
+                m_enable = true, m_errorOutTranslation = new(spec.GetProperty("saved").Deserialize<float[]>()!),
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "errorOutTranslation", m_bitIndex = -1, m_variableIndex = 0 }] }
+            };
+            int calls = 0;
+            var machine = WrapperPlayer(new hkbModifierGenerator
+            {
+                m_modifier = writer, m_generator = new hkbClipGenerator { m_name = "stand" }
+            }, words, footCloneScratch: _ => { calls++; return new(spec.GetProperty("scratch").Deserialize<float[]>()!); });
+            void Compare(string label, JsonElement expected)
+            {
+                for (int j = 0; j < 4; j++) check(label,words.Vector(0)[j],expected[j].GetSingle(),0);
+            }
+            Compare("B0A710 foot output",spec.GetProperty("initial"));
+            int i = 0;
+            foreach (var row in spec.GetProperty("rows").EnumerateArray())
+            {
+                words.SetVector(0, new(-1,-2,-3,-4));
+                LegFeedback[]? driver = i%2 == 0 ? null :
+                    [new(new(1,2,3,1),spec.GetProperty("firstError").GetSingle()+i,true,true)];
+                machine.Step(1f/30, [], generateModifiers: false, footDriver: driver);
+                Compare("B0A750 foot output",row[0]);
+                words.SetVector(0, new(-1,-2,-3,-4));
+                machine.Step(1f/30, [], footDriver: driver);
+                Compare("B03D40 foot output",row[1]);
+                i++;
+            }
+            check("B0A580 foot clone allocations",calls,1,0);
+        }
+    }
 
     private static void FootWriters(JsonElement cases, JsonElement transitions, Action<string, double, double, double> check)
     {

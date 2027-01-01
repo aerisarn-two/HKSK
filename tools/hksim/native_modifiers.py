@@ -46,6 +46,8 @@ def member_roles(native, pe):
                       ("rawVector", 112, 12, 0), ("dampedVector", 128, 12, 1)]))
     fields.extend((0x19fee10 + 40*i, name, 80 + 4*i, 11, int(i == 2))
                   for i, name in enumerate(("source", "target", "result", "gain")))
+    fields.extend([(0x19cf110, "errorOutTranslation", 144, 12, 1),
+                   (0x19cf138, "alignWithGroundRotation", 160, 13, 1)])
     fields.extend((0x19c42b0 + 40*i, name, 4*i, 11, 0) for i, name in enumerate((
         "onOffGain", "groundAscendingGain", "groundDescendingGain", "footPlantedGain", "footRaisedGain",
         "footUnlockGain", "worldFromModelFeedbackGain", "errorUpDownBias", "alignWorldFromModelGain",

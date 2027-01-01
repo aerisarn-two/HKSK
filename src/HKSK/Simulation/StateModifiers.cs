@@ -244,8 +244,16 @@ internal sealed class StateModifiers
                 case hkbFootIkControlsModifier writer when context != null && !context.SkipGenerate(node):
                 {
                     var operation = new FootControlRuntime(writer, context.Cloned, Binding, gainProperties);
-                    actions += (pass, _, suppressed, _) =>
+                    int error = Binding("errorOutTranslation", VariableType.VARIABLE_TYPE_VECTOR4);
+                    // B0A580 copies the gains and initializes +A0 but never
+                    // writes +90. B27910 only touches leg records. The output
+                    // therefore reflects clone storage, not the driver's IK.
+                    var translation = error < 0 || !context.Cloned ? writer.m_errorOutTranslation :
+                        context.FootCloneScratch?.Invoke(writer) ?? throw new NotSupportedException(
+                            $"Supply clone scratch for {writer.m_name}.errorOutTranslation.");
+                    actions += (pass, _, suppressed, publish) =>
                     {
+                        if (publish && error >= 0) words.SetVector(error, translation);
                         if (pass == ModifierPass.Deactivate) return;
                         operation.ReadDriver(context.FootDriver, pass == ModifierPass.Generate);
                         if (pass == ModifierPass.Update && !suppressed) operation.Raise(events);

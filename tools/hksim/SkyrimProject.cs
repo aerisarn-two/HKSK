@@ -119,7 +119,8 @@ internal sealed class SkyrimProject
     public (MachinePlayer Player, Variables Words) Machine(string? name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
-        int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok)
+        int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok,
+        float[]? footCloneScratch = null)
     {
         var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
             throw new NotSupportedException("Expected a root state machine.") :
@@ -179,12 +180,15 @@ internal sealed class SkyrimProject
                 }
             }
         }
+        if (footCloneScratch != null && (footCloneScratch.Length != 4 || !footCloneScratch.All(float.IsFinite)))
+            throw new InvalidDataException("Expected four finite footCloneScratch components.");
         var upAxis = project.Character!.Data.m_modelUpMS;
         return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
             castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links,
-            modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation), variables);
+            modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation,
+            footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch)), variables);
     }
 
     public Fade Effect(string name)

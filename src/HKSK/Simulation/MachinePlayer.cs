@@ -173,7 +173,8 @@ public sealed class MachinePlayer
         RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
         Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null,
         BehaviorLinks? links = null, System.Numerics.Vector3? modelUp = null,
-        GraphActivation activation = GraphActivation.Havok)
+        GraphActivation activation = GraphActivation.Havok,
+        Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -190,7 +191,7 @@ public sealed class MachinePlayer
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
             ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
-            { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch,
+            { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch, FootCloneScratch = footCloneScratch,
                 ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);

@@ -9,7 +9,8 @@ using HKX2;
 internal static class HleReplay
 {
     internal sealed record Inputs(int Steps, uint? RandomState, string[] Channels, string[] External,
-        Dictionary<ChannelAction,string> Actions, string[] Outputs, Dictionary<int,string>? ExternalAt = null);
+        Dictionary<ChannelAction,string> Actions, string[] Outputs, Dictionary<int,string>? ExternalAt = null,
+        float[]? FootCloneScratch = null);
     private enum NodeKind { Machine = 1, Clip = 2 }
     private const string Skyrim17104 = "30af638e6b0fa0d310985eb71e97e77bd5a0c3b22a6bf47baffcd59ed1a12ac7";
     private readonly record struct Visit(string Machine, int Local, int? Target);
@@ -58,7 +59,7 @@ internal static class HleReplay
         var project = new SkyrimProject(actor);
         uint seed = plan.RandomState ?? ReadSeed(path);
         var (player,words) = project.Machine(null,[],[],seed,Path.Combine(meshes,SkyrimCache.SpeedDataFileName),
-            activation: GraphActivation.Skyrim);
+            activation: GraphActivation.Skyrim, footCloneScratch: plan.FootCloneScratch);
         var channels = plan.Channels.Select(n => words.IndexOf(n)).ToArray();
         if (channels.Any(i => i < 0 || words.TypeOf(i) is < VariableType.VARIABLE_TYPE_BOOL or > VariableType.VARIABLE_TYPE_REAL))
             throw new InvalidDataException("Expected named scalar channels in the root.");

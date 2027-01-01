@@ -23,6 +23,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public Func<FootRay, FootRayHit?>? CastFootRay { get; init; }
     public FootAxes? FootAxes { get; init; }
     public FootProbeScratch? FootScratch { get; init; }
+    public Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? FootCloneScratch { get; init; }
     public List<FootSample> Feet { get; } = [];
     public LegFeedback[]? FootDriver { get; set; }
     public List<FootControlSample> FootWriters { get; } = [];

@@ -1762,6 +1762,7 @@ def collect(native, args, output):
     result["footRoutes"] = list(solves(native, routes=True))
     assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))
+    result["footOutputs"] = list(native_foot.outputs(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)

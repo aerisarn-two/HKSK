@@ -101,6 +101,8 @@ try
         throw new InvalidDataException("randomState requires machine event replay.");
     if (plan.FootPlaneZ.HasValue && (plan.Events == null || plan.Subtree))
         throw new InvalidDataException("footPlaneZ requires machine event replay.");
+    if (plan.FootCloneScratch != null && (plan.Events == null || plan.Subtree))
+        throw new InvalidDataException("footCloneScratch requires machine event replay.");
     if (plan.VectorFrames != null && (plan.Events == null || plan.Subtree ||
         plan.VectorFrames.Any(p => p.Key < 0 || p.Key >= plan.Frames || p.Value == null)))
         throw new InvalidDataException("vectorFrames requires in-range steps in a saved machine replay.");
@@ -143,7 +145,8 @@ try
             return t is >= 0 and <= 1 ? new(t, System.Numerics.Vector3.UnitZ) : null;
         }
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
-            plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null, plan.IsolateStateGenerator);
+            plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null, plan.IsolateStateGenerator,
+            footCloneScratch: plan.FootCloneScratch);
         if (plan.VectorFrames != null)
             foreach (var values in plan.VectorFrames.Values)
                 foreach (var (name, value) in values)
@@ -630,6 +633,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public Dictionary<int, ContactInput[]>? Contacts { get; init; }
     public float? FootPlaneZ { get; init; }
+    public float[]? FootCloneScratch { get; init; }
     public Dictionary<int, FootDriverInput[]>? FootDriver { get; init; }
     public uint? RandomState { get; init; }
     public string? SpeedCache { get; init; }

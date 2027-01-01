@@ -374,6 +374,73 @@ def writers(native):
     native.u.mem_unmap(0x920000, 0x2000)
 
 
+def outputs(native):
+    """Vary allocator contents independently of the authored error and graph quad."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT, NODE, INPUTS
+    from native_machine import STUB, QUEUE
+    from native_blender import bind_reals
+    for seed in range(16):
+        t = Tracks(native, [IDENTITY])
+        put, u = t.put, t.u
+        source, graph, driver, quad = 0x138010, 0x131000, 0x13a000, 0x139800
+        scratch = [(seed-5)*.25, -seed-1, 23+seed, seed*.125]
+        saved = [9, 8, 7, 6]
+        put(STUB+32, "Q", native.machine_scratch)
+        put(native.machine_scratch+144, "4f", *scratch)
+        put(source, "Q8xQ", native.base+0x19e03e8, 0x139400)
+        put(source+66, "B5xB", 2, 1)
+        put(source+144, "4f", *saved)
+        native.call(0xb0a6a0, source, CONTEXT)
+        node = u.reg_read(x.UC_X86_REG_RAX)
+        assert node == native.machine_scratch
+        t.graph([node])
+        put(graph+0x88, "Q", graph+0x600)
+        put(CONTEXT+8, "Q", graph)
+        put(CONTEXT+24, "Q", QUEUE)
+        put(NODE+72, "Q", node)
+        put(INPUTS, "Q", OUTPUT)
+        put(node+0x28, "B", 1)
+        offset, kind, output = native.modifier_roles["errorOutTranslation"]
+        words, _ = bind_reals(put, graph, [node], [[offset]])
+        put(0x139000+32, "QII", quad, 2, 2)
+        put(0x139200+4, "B", 7)  # VECTOR4
+        put(0x139400+36, "B", output)
+        put(0x139400+64+34, "BBB", kind, 7, output)
+        put(words, "i", 1)
+        def reset():
+            put(quad+16, "4f", -1, -2, -3, -4)
+        def read():
+            return struct.unpack("<4f", u.mem_read(quad+16,16))
+        reset()
+        native.call(0xadba30, node, CONTEXT)
+        native.call(0xb0a710, node, CONTEXT)
+        native.call(0xadba30, node, CONTEXT, 1)
+        initial = read()
+        rows = []
+        for i in range(6):
+            put(CHARACTER+64, "Q", driver if i%2 else 0)
+            put(driver+16, "Qii", driver+64, 1, 1)
+            put(driver+64, "4f24xfBB", 1, 2, 3, 1, seed+i+.5, 1, 1)
+            reset()
+            native.call(0xb0a750, node, CONTEXT, xmm2=1/30)
+            native.call(0xadba30, node, CONTEXT, 1)
+            update = read()
+            reset()
+            # Second graph step includes generation. Disturb the destination
+            # again to prove AEF0C8 republishes the member independently.
+            native.call(0xb0a750, node, CONTEXT, xmm2=1/30)
+            native.call(0xadba30, node, CONTEXT, 1)
+            reset()
+            p = OUTPUT+16
+            put(OUTPUT, "Q", p)
+            put(p, "II", 512, 12)
+            put(p+192, "4hf", 12, 12, 256, 4, 0)
+            native.offset(0)
+            native.call(0xb03d40, NODE, CONTEXT, INPUTS, OUTPUT)
+            rows.append([update, read()])
+        yield dict(scratch=scratch, saved=saved, initial=initial, firstError=seed+.5, rows=rows)
+
+
 def transitions(native):
     """Real 58472 outputs through successive 59952 effects and a separate 59309 output."""
     from native_tracks import Tracks, IDENTITY, CONTEXT, OUTPUT, NODE, INPUTS

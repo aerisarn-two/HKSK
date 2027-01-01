@@ -10,6 +10,7 @@ internal static class RootProbe
     private const int Frames = 30;
     private const float Delta = 1f/30;
     private const uint Seed = 0;
+    private static readonly float[] FootCloneScratch = [0,0,0,0];
     private enum Stage { Load, Activate, Step, Complete }
     private sealed record Root(string? File, string? Machine, int References, int Wildcards);
     private sealed record Attempt(Stage Stage, int Frames, int Clips, string? Initial,
@@ -32,6 +33,7 @@ internal static class RootProbe
         {
             scope = "Managed actor root startup; saved defaults, no external events or scene services",
             nativeComparison = false, fullGraph = false, frames = Frames, delta = Delta, randomState = Seed,
+            footCloneScratch = FootCloneScratch,
             actors = projects.Length, direct = projects.Count(p => p.direct.Stage == Stage.Complete),
             wrapper = projects.Count(p => p.wrapper.Stage == Stage.Complete), projects
         };
@@ -54,7 +56,7 @@ internal static class RootProbe
                     machine?.m_wildcardTransitions?.m_transitions.Count ?? 0);
                 stage = Stage.Activate;
                 var (player,_) = project.Machine(null,[],clips,Seed,speeds,
-                    activation: wrapper ? GraphActivation.Skyrim : GraphActivation.Havok);
+                    activation: wrapper ? GraphActivation.Skyrim : GraphActivation.Havok, footCloneScratch: FootCloneScratch);
                 initial = player.InitialGenerator;
                 stage = Stage.Step;
                 for (; frames < Frames; frames++)

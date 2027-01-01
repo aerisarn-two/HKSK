@@ -68,6 +68,9 @@ Mudcrab bring both startup routes to 29 of 49. The wrapper route uses
 and clears the activation queue at `BCED71`. A native call with a stub
 activation and populated queue verified zero head, tail and count with
 the allocation preserved. Later child activations still enqueue events.
+With explicit zeroed `footCloneScratch`, Giant, Vampire Brute and
+Benthic Lurker also complete both routes (32 of 49). This is a supplied
+allocator condition; the probe does not measure live heap contents.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -886,6 +889,12 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   effects, blender arms and outer overrides. Use `controlData/gains/<name>` to bind
   REAL gains. The saved project uses cloned modifiers: writers with a
   binding set copy their gains but start with no feedback rows.
+  Binding `errorOutTranslation` requires `"footCloneScratch":[0,0,0,0]`
+  or another explicit four-component allocation value in machine or HLE
+  replay. The C# `footCloneScratch` callback supplies it per clone.
+  `B0A580` leaves +90 untouched, and `B27910` only updates leg records.
+  The VECTOR4 output therefore differs from the scene driver's error.
+  In-place execution uses the saved field.
   Supply optional scene-driver samples by zero-based step, for example
   `"footDriver":{"0":[{"groundPosition":[0,1,2,1],"verticalError":0.5,"hit":true,"planted":true}],"1":[]}`.
   An empty list clears feedback at update. A missing step models an absent
@@ -5530,6 +5539,7 @@ in memory for comparisons that use several groups together.
 | `B0DB30` → `B0EC40`, `BF73A0` | 5,376 exact support points, 6,144 feedback translations and alignment rotations, including 1,177 non-identity plane corrections. Includes collinear controls and zero-delta steps. |
 | `B0DE50` → `B0F310`, `B0E604` | 160 additional narrow schedules: 2,560 generations, 8,960 stored points, 16,128 rays (2,688 lateral), 29,440 local transforms exact. Includes both model-axis conventions, 89 singular line fits, partial angles, one or both probes missing, and fresh vs reused scratch. |
 | `B0A6A0`, `B0A710`, `B0A750`, `B0A8D0` → `B27890`, `B27910` | Six bound and unbound schedules: 60 update queues, 20 ID/payload pairs, 60 feedback arrays and 720 gains exact. Includes simultaneous misses, driver loss, zero rows, changed graph words and a remapped REAL character property. |
+| `AFFBEC`, `B0A580`, `ADBA30`, `AEF0C8` | 16 bound foot writers with distinct allocation, saved and destination values. 832 exact VECTOR4 components after activation, update and generation with and without a driver. |
 | `B1B9C0` → `B03D40` | Track 11 through 112 three-effect chains, each followed by separate wrapper outputs. 336 fractions and 3,852 gain values exact, including partial, absent and full tracks. |
 | `--stock` dragon `FootIKModifier` and `FootIKModifier_TakeOff` | 32 additional generations, 96 rays and leg results, 2,688 exact local transforms. Uses the 84-bone saved rig, reference poses and changed joint rotations and scales. Exercises the intermediate arm bones with stored modifier settings, without resolving the dragon's graph bindings. |
 | 56976 `A9DD40` → 56977 → 57005 `AA0A10`, 25781 `3FA250` | 216 leg schedules, 4,320 exact lock, gain, height, normal and ankle rotation samples; 6,120 exact segment queries and 2,376 exact model targets at solver entry. 12,960 exact hip, knee and ankle transforms. |
