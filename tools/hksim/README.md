@@ -2208,6 +2208,17 @@ Otherwise `AD2300` receives the **input character frame** on interpolation
 The transform event still uses the saved publication world. The three-track
 dispatch fixture reaches `AD234C` and returns before solving.
 
+With `BCAE00` true, inspect `Feet` separately from the nullable `Output`:
+
+* `BCC98D` exits an interpolated pass after updating weights, before
+  either foot call. `Feet.Skipped` preserves solver feedback even when
+  the current frame would otherwise reset the driver.
+* `BCCB46` takes the direct path. An enabled pass can still run `AD2300`
+  and copy the corrected prefix into character memory at `BCCC5A`.
+  `CharacterLocals` exposes this copy. `BCCCB7` then skips the transform
+  event and the caller skips scene nodes. Disabled direct passes reset
+  the driver, as do zero requests at `BCCD00`.
+
 `SceneFootDriver` takes the character's `hkbFootIkDriverInfo` and skeleton.
 Keep one instance per character. Set `GraphBinding.SceneFeet = new(driver,
 cast)` to attach it to the manager with a twelve-track output. A clip may
@@ -3620,6 +3631,7 @@ when `/tmp` is a RAM filesystem.
 | `6B1D94`, `6B7C40`, `555F30`, `BD3660`, `6B1E70`, `6B1F55` | [Ragdoll event placement](native_transform.py): 1,024 deliveries, 1,361 predicates, 443 actor writes (93 with blocked delta storage), 380 proxy placements, 4,713 ordered cache entries. 132 selected characters lacked the triggering pointer; 11 null selections used identity. |
 | `BC0680` → `BCF480` → `BDA400` → `6B1E70` | [Live placement order](native_transform.py): 24 paired schedules, 960 frames, 1,320 graph updates, 1,728 subscribed events and 1,122 placements. Exact selected frames, process deltas, tilt, proxy and actor positions at each delivery. |
 | `BCF13D`, `AC6F60`, `BCC98D`, `BCCCB7`, `BCCD11`, `BCF512` | [Attached ragdoll gates](native_manager.py): 1,920 wrapper passes, 846 updates, 960 suppressed outputs, 256 registrations, 713 scene writes, 860 subscribed deliveries. 226 absolute placements read a suppressed wrapper. All 4,596 buffered and 7,680 persistent locals exact. |
+| `BCC98D`, `BCCC1F`, `BCCC5A`, `BCCCB7`, `BCCD0C` | [Ragdoll and quadruped IK](native_scene_foot.py): 960 frames, 1,222 updates, 970 solves, 164 ungrounded events. Of 960 suppressed outputs, 422 skipped both driver calls, 151 reset and 387 processed track 11. All 376 positive solves in that last group changed character locals without a scene write. Exact 17,822 buffered and 24,960 persistent locals. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

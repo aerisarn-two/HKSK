@@ -111,7 +111,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             assert rcx == base+0x20c5b40
             registration.append(wrappers.index(rdx))
         elif r == 0x104fa60:
-            assert rdx == base+0x20c5b40 and rcx == wrappers[registration[-1]]+0x7400
+            assert rdx == base+0x20c5b40 and rcx == wrappers[registration[-1]]+0x8200
         elif r == 0xbdfa20:
             writes.append([wrappers.index(rdx-0x160), u.reg_read(x.UC_X86_REG_R8)])
             return
@@ -191,20 +191,21 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     # Supplied ragdoll driver and instance, independent of
                     # the live machine at +208.
                     put(w, "Q", base+0x1a07d78)
-                    put(w+0xf0, "Q", w+0x7800)
-                    put(w+0x7888, "Q", w+0x7900 if config["ragdolls"] & (1 << i) else 0)
+                    # The 13-bone sample banks end at +7F00; slots start at +8000.
+                    put(w+0xf0, "Q", w+0x8600)
+                    put(w+0x8688, "Q", w+0x8700 if config["ragdolls"] & (1 << i) else 0)
                     if config.get("gates"):
                         world, driver, instance, body, attached = config["gates"][i]
-                        put(w+0x238, "Q", w+0x7400 if world else 0)
-                        put(w+0x7400, "Q", w+0x7500)
-                        put(w+0x7640, "Q", stub+48)
+                        put(w+0x238, "Q", w+0x8200 if world else 0)
+                        put(w+0x8200, "Q", w+0x8300)
+                        put(w+0x8440, "Q", stub+48)
                         u.mem_write(stub+48, b"\x31\xc0\xc3")
-                        put(w+0xf0, "Q", w+0x7800 if driver else 0)
-                        put(w+0x7888, "Q", w+0x7900 if instance else 0)
-                        put(w+0x7910, "QI", w+0x7a00, 1)
-                        put(w+0x7a00, "Q", w+0x7b00 if body else 0)
-                        put(w+0x7b10, "Q", w+0x7c00 if attached else 0)
-                        put(w+0x78c7, "5B", 1, 1, 9, 1, 1)
+                        put(w+0xf0, "Q", w+0x8600 if driver else 0)
+                        put(w+0x8688, "Q", w+0x8700 if instance else 0)
+                        put(w+0x8710, "QI", w+0x8800, 1)
+                        put(w+0x8800, "Q", w+0x8900 if body else 0)
+                        put(w+0x8910, "Q", w+0x8a00 if attached else 0)
+                        put(w+0x86c7, "5B", 1, 1, 9, 1, 1)
                 if "actor" in config:
                     put(w+0x10, "Q8xI", w+0x5b00, (config["sources"] >> i) & 1)
                     put(w+0x5b00, "Q", config["actor"]+0xd0)
@@ -284,7 +285,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             if config.get("gates"):
                 extra.update(registration=registration.copy(), writes=writes.copy(),
                              weights=[get(w+0x230, "ff") for w in wrappers],
-                             resets=[get(w+0x78c7, "5B") for w in wrappers])
+                             resets=[get(w+0x86c7, "5B") for w in wrappers])
                 assert len(events) == 2-sum(map(all, config["gates"]))
             else:
                 assert len(events) == 2

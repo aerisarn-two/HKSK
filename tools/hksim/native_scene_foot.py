@@ -96,7 +96,8 @@ class LiveFeet:
             for j in range(self.count):
                 put(leg+96*j+16, "8f7f3h", 1, 0, 0, 0, 0, 1, -4, 0, 10, 16, 60, -10, 179, 0, 65,
                     1+3*j, 2+3*j, 3+3*j)
-        for r in (0xad2300, 0xbccabb, 0xbccc24, 0xb0a8d0):
+        branches = (0xbcc98d, 0xbccb46, 0xbccd00, 0xbccac4, 0xbccc9a, 0xbccd0c) if config.get("gates") else ()
+        for r in (0xad2300, 0xbccabb, 0xbccc24, 0xb0a8d0, *branches):
             at = native.base+r
             hook = native.u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at)
             self.stack.callback(native.u.hook_del, hook)
@@ -109,7 +110,14 @@ class LiveFeet:
 
     def observe(self, u, at, size, _):
         node = u.reg_read(x.UC_X86_REG_RCX)
-        if at-self.native.base in (0xbccabb, 0xbccc24):
+        r = at-self.native.base
+        if r in (0xbcc98d, 0xbccb46, 0xbccd00, 0xbccac4, 0xbccc9a, 0xbccd0c):
+            i = self.wrappers.index(u.reg_read(x.UC_X86_REG_RSI))
+            if r in (0xbccac4, 0xbccc9a, 0xbccd0c):
+                self.rows[i]["reset"] = True
+            else:
+                self.rows[i]["path"] = {0xbcc98d: "blend", 0xbccb46: "direct", 0xbccd00: "zero"}[r]
+        elif r in (0xbccabb, 0xbccc24):
             i = self.wrappers.index(u.reg_read(x.UC_X86_REG_RSI))
             p = self.get(u.reg_read(x.UC_X86_REG_RSP)+0x30)[0]
             self.rows[i]["world"] = self.get(p+self.get(p+20, "h")[0], "12f")

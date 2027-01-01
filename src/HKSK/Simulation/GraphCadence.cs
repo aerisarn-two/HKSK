@@ -24,12 +24,12 @@ public readonly record struct GraphFrame(float Delta, Vector3? EyeOffset, float 
 }
 
 /// <summary>Wrapper +249 and the two driver calls. TimedDelta is null
-/// when AD4280 was skipped. Null World means AD41C0 resets the driver;
-/// otherwise AD2300 receives this temporary track 0 and the published
-/// locals. Three-track outputs return before running any leg solver.</summary>
+/// when AD4280 was skipped. World is the temporary track 0 passed to AD2300.
+/// A suppressed blend skips both AD2300 and the AD41C0 reset.</summary>
 public readonly record struct SceneFootPass(bool Flag, float? TimedDelta, BoneTransform? World)
 {
-    public bool Reset => World == null;
+    public bool Skipped { get; init; }
+    public bool Reset => !Skipped && World == null;
     /// <summary>Character +38 and the temporary output's track 12, when present.</summary>
     public bool HasTrack12Driver { get; init; }
     public float? Track12Fraction { get; init; }
@@ -50,6 +50,9 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     /// <summary>Track 2 before interpolation. Its length is the request on
     /// the last generation, not necessarily this publication's request.</summary>
     public ReadOnlyMemory<BoneTransform> BufferedLocals { get; init; }
+    /// <summary>Prefix copied to the character, including a direct foot
+    /// pass at BCCC5A even when the subsequent scene write is suppressed.</summary>
+    public ReadOnlyMemory<BoneTransform> CharacterLocals { get; init; }
     public SceneFootPass? Feet { get; init; }
     /// <summary>Track 11 in the current prediction buffer, before interpolation.</summary>
     public FootControlTrack? BufferedFoot { get; init; }
@@ -103,8 +106,6 @@ public sealed class GraphCadence
             frame.EyeOffset is { } eye && !float.IsFinite(Dot(eye, eye)))
             throw new ArgumentException("Invalid animation update data.");
         bool suppressed = frame.Ragdoll.SuppressesPublication;
-        if (suppressed && frame.SceneFootEnabled.HasValue)
-            throw new NotSupportedException("Scene foot dispatch with an attached ragdoll is not verified.");
         var (count, footIk) = Request(frame);
         // BCEDFB copies +2E first. Only the enabled branch at BCF2FF
         // records scene time (also on reuse) and masks +249 with LOD.
@@ -151,33 +152,40 @@ public sealed class GraphCadence
         var next = output.Pose;
         var result = suppressed ? null : PosePublication.Publish(input, previous?.Pose ?? next, next, times, count,
             weights, olderEnabled: previous != null);
+        var nextWeights = weights;
+        bool blend = result?.Interpolated ?? PosePublication.AdvanceWeights(times, count, ref nextWeights, previous != null);
+        BoneTransform[] locals = result?.Pose.Local ?? [];
         // BCCA33 replaces the interpolated world's temporary copy with
         // the input character frame. BCCC0A copies the current output as-is.
-        if (feet is { Flag: true, TimedDelta: not null } pass && result is { Pose.Local.Length: > 0 })
-            feet = pass with { World = result.Interpolated ? input : next.World };
+        if (suppressed && blend && feet is { } skipped)
+            feet = skipped with { Skipped = true };
+        else if (feet is { Flag: true, TimedDelta: not null } pass && count > 0 && (!blend || locals.Length > 0))
+        {
+            feet = pass with { World = blend ? input : next.World };
+            if (suppressed) locals = next.Local.ToArray();
+        }
         FootControlTrack? driverInput = null;
         FootFrame? solve = null;
-        if (scene != null && feet is { } dispatch && result != null)
+        if (scene != null && feet is { Skipped: false } dispatch)
         {
             // Twelve-track storage with no active writer has fraction zero,
             // unlike an output whose track table ends before index 11.
             if (!dispatch.Reset)
-                driverInput = (result.Interpolated
-                    ? FootControls.Transition(previous!.Foot, output.Foot, result.Weights.X)
+                driverInput = (blend
+                    ? FootControls.Transition(previous!.Foot, output.Foot, result!.Weights.X)
                     : Copy(output.Foot)) ?? new([], 0);
-            solve = scene.Driver.Step(dispatch, result.Pose.Local, driverInput, scene.Cast, scene.Scratch,
+            solve = scene.Driver.Step(dispatch, locals, driverInput, scene.Cast, scene.Scratch,
                 input.Scale.X);
         }
         older = previous;
         current = output;
         if (update.HasValue) buffer ^= 1;
         offsets = times;
-        if (result == null) PosePublication.AdvanceWeights(times, count, ref weights, previous != null);
-        else weights = result.Weights;
+        weights = result?.Weights ?? nextWeights;
         Character = result?.World.Character ?? input;
         return new(update, count, buffer, times, result)
         {
-            Weights = weights, RegisterRagdoll = register,
+            Weights = weights, RegisterRagdoll = register, CharacterLocals = locals,
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
             BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
         };

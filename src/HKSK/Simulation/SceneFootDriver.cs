@@ -90,6 +90,7 @@ public sealed class SceneFootDriver
         Func<FootRay, FootRayHit?>? cast, FootProbeScratch? scratch = null, float characterScale = 1,
         Span<bool> valid = default)
     {
+        if (pass.Skipped) return null;
         if (pass.Reset) { Reset(); return null; }
         if (Disabled || track == null || local.IsEmpty || limits.Length == 0) return null;
         if (track.Fraction <= 0) { Reset(); return null; }

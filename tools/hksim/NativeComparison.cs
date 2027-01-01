@@ -4449,7 +4449,7 @@ internal static class NativeComparison
             if (row.TryGetProperty("input", out var input))
             {
                 Track(p.DriverInput, input);
-                if (p.DriverInput == null || p.Output?.Interpolated != row.GetProperty("interpolated").GetBoolean() ||
+                if (p.DriverInput == null || (p.Output?.Interpolated ?? false) != row.GetProperty("interpolated").GetBoolean() ||
                     (p.FootResult != null) != (input[0].GetSingle() > 0) ||
                     (p.FootResult?.World ?? p.Feet?.World) != Read(row.GetProperty("world")))
                     throw new InvalidDataException($"Live driver world {index}:{i} {p.FootResult} vs {row}.");
@@ -6092,6 +6092,7 @@ internal static class NativeComparison
     {
         GraphManager manager = null!;
         BoneTransform[][] locals = [];
+        LiveFeet[]? live = null;
         NpcJobState job = default;
         QuadrupedProxy proxy = null!;
         Vector3 position = default;
@@ -6101,10 +6102,14 @@ internal static class NativeComparison
             bool gated = row.TryGetProperty("gates", out var gates);
             if (row.TryGetProperty("references", out _))
             {
+                live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
-                    WrapperPlayer(false, .35f, row, i), [])
-                    { BoneLevels = gated ? [new(300*300, 3), new(675*675, 2, false)] : [] }).ToArray());
-                if (gated) locals = [new BoneTransform[4], new BoneTransform[4]];
+                    WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
+                    {
+                        SceneFeet = live?[i].Binding,
+                        BoneLevels = gated ? [new(300*300, 3), new(675*675, 2, false)] : []
+                    }).ToArray());
+                if (gated) locals = Enumerable.Range(0, 2).Select(_ => new BoneTransform[row.GetProperty("bones").GetInt32()]).ToArray();
                 job = new(new(.125f,.25f,1.5f), new(-.4f,.1f), default, new(new(-.5f,.25f,.75f), new(.125f,-.2f,.4f)));
                 proxy = StrideProxy(row) with { Tilt = new(job.Tilt.X,job.Tilt.Y,0) };
                 position = new(12,21,33);
@@ -6156,6 +6161,8 @@ internal static class NativeComparison
                     TransformSink = (sources & (1 << i)) != 0 ? world => Receive(i, world) : null
                 };
             }
+            if (live != null)
+                for (int i = 0; i < 2; i++) live[i].Prepare(row.GetProperty("feet").GetProperty("drivers")[i]);
             var frame = manager.Step(selected, Input(0), Input(1));
             if (seen != deliveries.GetArrayLength() ||
                 !frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
@@ -6167,16 +6174,35 @@ internal static class NativeComparison
                 List<int> registrations = [];
                 List<(int, int)> writes = [];
                 int events = 0;
+                if (live != null)
+                {
+                    var batches = frame.Updates.SelectMany(u => u?.WrapperPasses ?? []).ToArray();
+                    var expected = row.GetProperty("passes");
+                    if (batches.Length != expected.GetArrayLength() ||
+                        batches.Where((b, j) => !b.Select(e => e.EventId).SequenceEqual(expected[j].Deserialize<int[]>()!)).Any())
+                        throw new InvalidDataException($"Ragdoll foot events {index}.");
+                }
                 for (int i = 0; i < 2; i++)
                 {
                     var p = frame.Publications[i];
                     var roots = row.GetProperty("roots")[i];
+                    if (live != null)
+                    {
+                        var driver = row.GetProperty("feet").GetProperty("drivers")[i];
+                        var pass = p.Feet!.Value;
+                        if (pass.Reset != driver.TryGetProperty("reset", out _) ||
+                            pass.Skipped != (!driver.TryGetProperty("input", out _) && !driver.TryGetProperty("reset", out _)))
+                            throw new InvalidDataException($"Ragdoll foot dispatch {index}:{i} {pass} vs {driver}.");
+                        check("BCC98D skipped driver", pass.Skipped ? 1 : 0,
+                            p.Output == null && driver.GetProperty("path").GetString() == "blend" ? 1 : 0, 0);
+                        live[i].Verify(frame, index, i, check);
+                    }
                     if (p.RegisterRagdoll) registrations.Add(i);
+                    p.CharacterLocals.Span.CopyTo(locals[i]);
                     if (p.Output is { } output)
                     {
                         if (output.World.Event != ReadNode(row.GetProperty("events")[events++]).Rigid)
                             throw new InvalidDataException($"Ragdoll transform {index}:{i}.");
-                        output.Pose.Local.CopyTo(locals[i], 0);
                         if (output.Pose.Local.Length > 0) writes.Add((i, output.Pose.Local.Length));
                     }
                     int[] reset = p.RegisterRagdoll ? [0,0,9,0,0] : [1,1,9,1,1];
@@ -8148,6 +8174,7 @@ internal static class NativeComparison
         RagdollEventCases(data.GetProperty("ragdollEvents"), Check);
         RagdollManagerCases(data.GetProperty("ragdollManager"), Check);
         RagdollManagerCases(data.GetProperty("ragdollGates"), Check);
+        RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8579,7 +8606,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 782 : 760) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 783 : 761) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

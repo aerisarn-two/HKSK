@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False, scheduled=False, ordinary=False, physical=None, ragdoll=False, gates=False):
+           prepared=False, scheduled=False, ordinary=False, physical=None, ragdoll=False, gates=False, feet=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -127,7 +127,7 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
         hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x687c20, end=base+0x687c20))
     try:
         if ragdoll and managed:
-            yield from ragdoll_manager(native, actor, process, middle, high, stubs, gates)
+            yield from ragdoll_manager(native, actor, process, middle, high, stubs, gates or feet, feet)
             return
         if ragdoll:
             yield from ragdoll_events(native, actor, process, middle, high, event, stubs)
@@ -433,7 +433,7 @@ def ragdoll_events(native, actor, process, middle, high, event, stubs):
                        previous=get(p+0x70, "3f"), contacts=get(p+0x28, "I")[0], fall=get(c+0x240, "ff"))
 
 
-def ragdoll_manager(native, actor, process, middle, high, stubs, gates):
+def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet):
     """Observe the selected character inside each live transform subscriber."""
     from contextlib import closing
     from native_manager import references, schedule
@@ -465,6 +465,9 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates):
                           carry=bool(k & 2), loop=bool(k & 1))
             if gates:
                 config.update(bones=4, mute=True)
+            if feet:
+                from native_scene_foot import live_config
+                config.update(live_config(k, True), feet=k, boxes=True)
             put(actor+0x48, "6f", .125, .25, 1.5, 12, 21, 33)
             put(high+0x418, "6f", -.5, .25, .75, .125, -.2, .4)
             put(c+0x24c, "ff", -.4, .1)
@@ -489,9 +492,13 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates):
                     row = next(frames)
                     extra = dict(references=config["references"]) if not step else {}
                     if gates:
-                        extra.update(bones=4, gates=links, **{key: row[key] for key in
+                        extra.update(bones=config["bones"], gates=links, **{key: row[key] for key in
                             ("limit", "distance", "force", "eye", "registration", "writes", "weights", "resets",
                              "counts", "requested", "locals", "bufferLocals", "roots", "events")})
+                    if feet:
+                        if not step:
+                            extra.update({key: config[key] for key in ("writers", "rig", "narrow")})
+                        extra.update(feet=row["feet"], passes=row["passes"])
                     assert [d["slot"] for d in deliveries] == [i for i in range(2) if sources & (1 << i)
                                                                and not (gates and all(links[i]))]
                     yield dict(**extra, sources=sources, ragdolls=ragdolls, life=life, blocked=blocked,
