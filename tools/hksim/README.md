@@ -3352,12 +3352,25 @@ before the outer frame's velocity clear.
 After an external transform write to an awake primitive, call
 `ApplyMoved` directly or dispatch queued `Moved` requests to it. Supply
 the current motion, `MotionRadius` and the continuous world's `ToiQueue`
-(null for discrete). Both paths invalidate each slot-10/12 link twice
-and invalidate the cached integer box. `10D5F40` cancels matching TOIs
+(null for discrete). Both paths invalidate each slot-10/12 or discrete
+capsule-pair link twice and invalidate the cached integer box.
+`10D5F40` cancels matching TOIs
 **forward**, rechecking the swapped tail at the same slot. `B6D390`
 then publishes a one-body batch using the current keys even in a
-continuous world. Handle publication and the optional flush externally.
-This path assumes stable links and no new crossings.
+continuous world. Handle the optional flush after publication.
+
+On an unlocked graph reactivation, pass a `moved` callback to
+`RagdollIsland.Apply`. Call `ApplyMoved` for that body immediately:
+the new transform and collapsed sweep are visible with the **old**
+velocities. Earlier bones already have their placement velocities;
+later bones still have their old transforms. In `Publish`, encode the
+current keys and call `AxisSweep.UpdateDiscrete` for that one handle.
+Dispatch removals and additions through the same `RigidAgents` used
+by the island solver. The discrete path checks **640 bytes per addition**
+after removals, even requesting zero bytes if all raw crossings cancel.
+The continuous integration path checks 1,024 and skips an empty result.
+This placement path covers awake moving capsules and fixed capsule
+supports, with memory available and no pending merges.
 
 Retain a `RagdollHierarchy` for each initialized rigid controller.
 Supply current body origins, local centers of mass, end-of-sweep
@@ -5093,6 +5106,7 @@ in memory for comparisons that use several groups together.
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
+| `BF44FD`, `BF494D`, `B4CF0E`, `B6D7F0` | [Live graph placement](native_registration.py): 344 transform writes across 73 frames, 1,434 invalidations, 213 reservations (75 zero), 566 removals, 503 additions, 133 agents created and 92 destroyed including 21 with a contact. 1,238 solves and 10,344 continuous queries. Against `continuousSupport` with movement requests intercepted, 113 local-pose frames and nine transform-event frames changed at identical clocks. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
 | `B7F4E0`, `B7FB10`, `B80126`, `B80139` | [Mixed operations](native_islands.py): 512 drains, 5,087 pair visits, 998 merges and 5,596 ordinary visits including 768 nested requests down to depth four. Late detachment skipped 178 filter calls while 41 motion and 46 moved calls still reached the supplied services. |

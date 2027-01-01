@@ -29,8 +29,9 @@ public abstract class RagdollIsland
     }
 
     /// <summary>After Drive, even on a zero substep. Placement precedes
-    /// velocity writes and collapses the angular sweep.</summary>
-    public void Apply(RagdollDriveFrame drive)
+    /// velocity writes and collapses the angular sweep. Handle each
+    /// placement in body order before the next transform is written.</summary>
+    public void Apply(RagdollDriveFrame drive, Action<int>? moved = null)
     {
         if (drive.Rigid?.Hard is { Commands.Length: > 0 })
             throw new NotSupportedException("Hard overrides require motion type changes.");
@@ -38,9 +39,14 @@ public abstract class RagdollIsland
         {
             if (start.Frames.Length != motions.Length || start.Bodies.Length != bodies.Length)
                 throw new ArgumentException("Placement does not match the island.");
-            start.Bodies.CopyTo(bodies, 0);
             for (int i = 0; i < motions.Length; i++)
+            {
                 motions[i] = motions[i] with { Frame = start.Frames[i], Delta = default };
+                bodies[i] = motions[i].Body;
+                moved?.Invoke(i);
+                bodies[i] = start.Bodies[i];
+                motions[i] = motions[i] with { Linear = bodies[i].Motion.Linear, Angular = bodies[i].Motion.Angular };
+            }
         }
         drive.Rigid?.ApplyVelocities(bodies);
         for (int i = 0; i < motions.Length; i++)

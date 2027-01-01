@@ -1129,6 +1129,7 @@ class SweepRegistration(RefitRegistration):
     sweep = True
     linked = False
     continuous_sweep = False
+    placing = None
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         from native_sweep import sweep
@@ -1170,6 +1171,10 @@ class SweepRegistration(RefitRegistration):
             if at == base+0xc0b130:
                 ptr = u.reg_read(x.UC_X86_REG_RDX)
                 count = u.reg_read(x.UC_X86_REG_R9D)
+                if self.placing is not None:
+                    assert count==1 and get(ptr)[0]==handles[self.placing["body"]]
+                    self.placing["bounds"] = get(u.reg_read(x.UC_X86_REG_R8),"3I4B3I3B")
+                    return
                 assert count == 4 or self.joined and count == 8
                 batch = [handles.index(h) for h in get(ptr, f"{count}Q")]
                 item = dict(batch=batch,added=[],removed=[])
@@ -1177,6 +1182,12 @@ class SweepRegistration(RefitRegistration):
                     keys = u.reg_read(x.UC_X86_REG_R8)
                     item["expanded"] = [get(keys+32*k,"3I4x3I") for k in range(count)]
                 self.passes[-1].setdefault("sweep", []).append(item)
+                return
+            if self.placing is not None:
+                ptr = u.reg_read(x.UC_X86_REG_RDX)
+                count = u.reg_read(x.UC_X86_REG_R8D)
+                self.placing["removed" if at==base+0xc042b0 else "added"] = [
+                    [handles.index(h) for h in get(ptr+16*k,"2Q")] for k in range(count)]
                 return
             visit = self.passes[-1]
             row = visit["refresh"][-1] if getattr(self,"refreshing",False) else visit["sweep"][-1]
@@ -1263,7 +1274,7 @@ class LinkedRegistration(SweepRegistration):
             put(h+0x4c,"Qii",world+0x8000+256*j,0,8)
 
         def watch(u,at,size,_):
-            row = self.passes[-1]
+            row = self.placing if self.placing is not None else self.passes[-1]
             reg = u.reg_read
             if at == base+0xb5eea0:
                 key = "drained" if self.joined and not get(world+0xf8,"I")[0] else "merges"
@@ -1518,6 +1529,55 @@ class ContinuousLinksRegistration(LinkedRegistration):
 
 class ContinuousSupportRegistration(CapsuleRegistration):
     continuous_sweep = True
+
+
+class MovedRegistration(ContinuousSupportRegistration):
+    """Run B4DCD0 immediately during graph reactivation. Each transform
+    can destroy contacts before this callback's constrained solve."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,w,base = native.movement.put,self.physics,native.base
+        put(w+0xf8,"I",0)
+        self.specs[0]["sweep"]["moved"] = True
+        bodies = [s+0x1000+j*0x300 for s in self.states for j in range(4)]
+        bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
+        moves = []
+        def watch(u,at,size,_):
+            reg = u.reg_read
+            if at==base+0xb4dd15:
+                j = bodies.index(reg(x.UC_X86_REG_RCX))
+                assert self.placing is None and j<8
+                self.refresh.append(divmod(j,4))
+                self.placing = dict(body=j,invalidated=[],added=[],removed=[],
+                    states=[get(p+0x170,"36f")+get(p+0x230,"3f4x3f") for p in bodies[j//4*4:j//4*4+4]])
+            elif at==base+0xc07070:
+                a,b = get(reg(x.UC_X86_REG_RCX)+24,"QQ")
+                self.placing["invalidated"].append([bodies.index(a-32),bodies.index(b-32)])
+            elif at==w+0x2810:
+                if get(reg(x.UC_X86_REG_RSP))[0]!=base+0xb6d7f4: return
+                self.placing["reserve"] = [reg(x.UC_X86_REG_EDX),len(self.placing.get("listeners",[])),
+                                           len(self.placing.get("lifetimes",[]))]
+            elif at==base+0xb4dde5:
+                if self.placing is None: return
+                assert not get(w+0xf8,"I")[0] and "bounds" in self.placing
+                moves.append(self.placing)
+                self.placing = None
+                # The previous narrowphase snapshot may point at freed atoms.
+                i = moves[-1]["body"]//4
+                self.patches[i] = []
+                for j,body in enumerate(bodies[4*i:4*i+4]):
+                    ptr,n = get(body+0x100,"QH")
+                    for k in range(n):
+                        constraint,atom = get(ptr+64*k,"Q16xQ")
+                        if j and constraint==self.states[i]+0x3000+0x500*(j-1): continue
+                        count = get(atom+4,"H")[0]
+                        assert 1<=count<=3
+                        self.patches[i].append((atom,count))
+            elif moves:
+                self.passes[-1]["moves"] = moves.copy()
+                moves.clear()
+        for at in (w+0x2810,*(base+r for r in (0xb4dd15,0xc07070,0xb4dde5,0x104b037,0x104b16d))):
+            stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class GskSupportRegistration(ContinuousSupportRegistration):

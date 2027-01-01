@@ -10523,6 +10523,8 @@ internal static class NativeComparison
     private sealed class LiveBodySweep
     {
         private readonly AxisSweep<object> sweep;
+        private readonly ToiQueue? placementQueue;
+        private readonly SweepGrid placementGrid;
         private readonly object[] handles;
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
@@ -10751,7 +10753,13 @@ internal static class NativeComparison
                       EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() :
                           rigs[j/4].TryGetProperty("sleep",out var sleep) ? sleep[bone].GetProperty("uid").GetUInt32() : 0 });
             }
-            if (join || rigs[0].TryGetProperty("sleep",out _))
+            if (spec.TryGetProperty("moved",out _))
+            {
+                placementQueue = new(0,0);
+                var g = spec.GetProperty("grid");
+                placementGrid = new(SweepVector(g[0]),SweepVector(g[1]),SweepVector(g[2]));
+            }
+            if (placementQueue != null || join || rigs[0].TryGetProperty("sleep",out _))
             {
                 int Driver(RigidIsland<object> i) => Array.IndexOf(handles,i.Bodies[0])/4;
                 bool grouped = spec.TryGetProperty("minimum",out var minimum);
@@ -10830,6 +10838,71 @@ internal static class NativeComparison
             if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
             if (e.Route.Slot == 12) return new int[11];
             return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
+        }
+
+        public bool PlaceBodies => placementQueue != null;
+
+        public void Move(int rig, int bone, JsonElement row, Action<string,double,double,double> check)
+        {
+            int id = 4*rig+bone;
+            check("B4DD15 placed body",id,row.GetProperty("body").GetInt32(),0);
+            for (int j = 0; j < 4; j++)
+            {
+                var state = row.GetProperty("states")[j];
+                var m = islands[rig].Motions[j];
+                if (m.Frame != ReadBody(state) || m.Linear != SweepVector(state,36) || m.Angular != SweepVector(state,39))
+                    throw new InvalidDataException($"Placement state {id}:{j}.");
+                check("B4CF0E placement velocity",m.Linear.X,state[36].GetSingle(),0);
+            }
+            int notices = 0, lives = 0, invalidations = 0;
+            bool reserved = false;
+            void Match(string key,int index,params int[] expected)
+            {
+                var value = row.GetProperty(key)[index];
+                if (!expected.SequenceEqual(value.Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Move {id} {key}: {string.Join(',',expected)} vs {value}.");
+            }
+            void Dispatch(bool add,IReadOnlyList<SweepPair<object>> pairs)
+            {
+                string key = add ? "added" : "removed";
+                if (pairs.Count != row.GetProperty(key).GetArrayLength()) throw new InvalidDataException("Placement pair count.");
+                for (int j = 0; j < pairs.Count; j++) Match(key,j,Id(pairs[j].Moving),Id(pairs[j].Other));
+                agents!.Dispatch(add ? [] : pairs,add ? pairs : [],
+                    (create,p) => Match("listeners",notices++,create ? 1 : 0,Id(p.Moving),Id(p.Other)),
+                    lifetime:(create,e) => Match("lifetimes",lives++,[create ? 1 : 0,Id(e.First),Id(e.Second),
+                        e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
+            }
+            void Publish(object body,BodyRefit refit)
+            {
+                var expected = row.GetProperty("bounds");
+                int[] keys = new int[6];
+                Span<byte> delta = stackalloc byte[6];
+                refit.Encode(placementGrid,keys,delta,out int shift);
+                for (int j = 0; j < 6; j++)
+                {
+                    int k = j < 3 ? j : j+4;
+                    if (keys[j] != expected[k].GetInt32() || delta[j] != expected[k+3].GetByte() || shift != expected[6].GetInt32())
+                        throw new InvalidDataException("Placement keys.");
+                }
+                sweep.UpdateDiscrete([body],_ => keys,p => Dispatch(false,p),bytes =>
+                {
+                    reserved = true;
+                    var values = row.GetProperty("reserve");
+                    check("B6D7F0 discrete reservation",bytes,values[0].GetInt32(),0);
+                    if (notices != values[1].GetInt32() || lives != values[2].GetInt32())
+                        throw new InvalidDataException("Placement reservation order.");
+                    return true;
+                },p => Dispatch(true,p));
+            }
+            topology!.ApplyMoved(handles[id],new(tolerance!.Value,_ => islands[rig].Motions[bone],Publish)
+            {
+                Continuous = placementQueue,
+                Invalidated = e => Match("invalidated",invalidations++,Id(e.First),Id(e.Second))
+            });
+            int Count(string key) => row.TryGetProperty(key,out var list) ? list.GetArrayLength() : 0;
+            if (reserved != row.TryGetProperty("reserve",out _) || invalidations != Count("invalidated") ||
+                lives != Count("lifetimes") || notices != Count("listeners") || !reserved && Count("added")+Count("removed") != 0)
+                throw new InvalidDataException("Placement callbacks.");
         }
 
         public void Refresh(JsonElement pass, Action<string,double,double,double> check)
@@ -11953,7 +12026,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Live cache {index}:{i}.");
                     check("ACA000 live cache", capture?.World[0].Translation.Z ?? 0, cache[0].Translation.Z, 0);
                 }
-                int tracks = 0, events = 0, samples = 0;
+                int tracks = 0, events = 0, samples = 0, moves = 0;
                 List<(int,int)> refresh = [];
                 void VerifyPose(RagdollPose pose, int i, string group)
                 {
@@ -12014,7 +12087,8 @@ internal static class NativeComparison
                         if (islands != null)
                         {
                             if (sleeping != null) sleeping.Apply(i,drive);
-                            else islands[i].Apply(drive);
+                            else islands[i].Apply(drive,bodySweep?.PlaceBodies == true
+                                ? j => bodySweep.Move(i,j,pass.GetProperty("moves")[moves++],check) : null);
                             motions = islands[i].Bodies.ToArray();
                             bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                         }
@@ -12096,6 +12170,9 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Pre-drive clock {index}:{j}.");
                         check("104B01B live substeps",fraction,call[0].GetSingle(),0);
                         listener.Before(physicsWorld,fraction,delta,Before);
+                        if (moves != (pass.TryGetProperty("moves",out var placements) ? placements.GetArrayLength() : 0))
+                            throw new InvalidDataException("Placement count.");
+                        moves = 0;
                         sleeping?.CheckDrive(pass);
                         if (sleeping != null && delta > 0 && pressureQueue?.Status != ToiStatus.Collision)
                             bodySweep?.Maintain(pass,check,sleeping.Selection);
@@ -14329,6 +14406,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         RagdollManagerCases(data.GetProperty("continuousLinks"), Check);
         RagdollManagerCases(data.GetProperty("continuousSupport"), Check);
+        RagdollManagerCases(data.GetProperty("movedRigs"), Check);
         RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
@@ -14794,7 +14872,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1195 : 1173) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1198 : 1176) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

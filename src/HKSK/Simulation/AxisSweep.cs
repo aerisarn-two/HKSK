@@ -305,14 +305,28 @@ public sealed class AxisSweep<T> where T : class
     /// The caller checks the world failure flag separately.</summary>
     public void UpdateContinuous(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> expanded,
         Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
-        Action<IReadOnlyList<SweepPair<T>>> add)
+        Action<IReadOnlyList<SweepPair<T>>> add) =>
+        UpdateBatch(batch,expanded,remove,reserve,add,true);
+
+    /// <summary>B6D390. Use current keys, even for an external transform
+    /// write in a continuous world. Any raw crossings enter dispatch,
+    /// including transient pairs that cancel before the 640-byte check.</summary>
+    public void UpdateDiscrete(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> current,
+        Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
+        Action<IReadOnlyList<SweepPair<T>>> add) =>
+        UpdateBatch(batch,current,remove,reserve,add,false);
+
+    private void UpdateBatch(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> keys,
+        Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
+        Action<IReadOnlyList<SweepPair<T>>> add, bool continuous)
     {
         List<SweepPair<T>> added = [], removed = [];
-        foreach (var handle in batch) MoveBody(handle,expanded(handle).Span,added,removed);
-        CancelPairs(added,removed);
+        foreach (var handle in batch) MoveBody(handle,keys(handle).Span,added,removed);
         if (removed.Count == 0 && added.Count == 0) return;
+        CancelPairs(added,removed);
+        if (continuous && removed.Count == 0 && added.Count == 0) return;
         remove(removed);
-        if (reserve(checked(added.Count*1024))) add(added);
+        if (reserve(checked(added.Count*(continuous ? 1024 : 640)))) add(added);
     }
 
     private void MoveKeys(T handle, ReadOnlySpan<ushort> next, List<SweepPair<T>> added, List<SweepPair<T>> removed)
