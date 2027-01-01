@@ -7447,14 +7447,24 @@ internal static class NativeComparison
         foreach (var scene in cases.EnumerateArray())
         {
             seed++;
-            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            List<RigidAgent<object>> warped = [];
+            bool activity = scene.TryGetProperty("initial",out var initial);
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false)
+            {
+                Warped = (entry,oldTime,newTime) =>
+                {
+                    if (oldTime != .5f || newTime != 1.5f) throw new InvalidDataException("Split agent times.");
+                    warped.Add(entry);
+                }
+            };
             var world = new RigidIslands<object>(agents);
             var key = new object();
             int n = scene.GetProperty("n").GetInt32();
             var bodies = Enumerable.Range(0,n+1).Select(_ => new object()).ToArray();
             for (int j = 0; j <= n; j++)
                 agents.Register(bodies[j],new(j == n ? new object() : key,(uint)((j+1)<<16)|4,2,
-                    new(1,.125f,default),() => Matrix4x4.Identity) { Fixed = j == n });
+                    new(1,.125f,default),() => Matrix4x4.Identity)
+                    { Fixed = j == n, EntityId = activity && j < n ? initial[j].GetProperty("uid").GetUInt32() : 0 });
             var lists = bodies.ToDictionary(b => b,_ => new List<IslandMaster<object>>());
             foreach (var e in scene.GetProperty("masters").EnumerateArray())
             {
@@ -7515,6 +7525,40 @@ internal static class NativeComparison
                     if (e.Island != part.Key || e.TrackIndex != j || agents.Links(e.First)[e.FirstIndex] != e ||
                         agents.Links(e.Second)[e.SecondIndex] != e) throw new InvalidDataException($"Split link {seed}.");
                 }
+            }
+            if (!activity) continue;
+            var parts = world.Active.ToArray();
+            var motions = initial.EnumerateArray().Select(s => new IslandMotion(ReadFree(s.GetProperty("state")),1)).ToArray();
+            float time = .5f;
+            foreach (var pass in scene.GetProperty("passes").EnumerateArray())
+            {
+                warped.Clear();
+                List<int> tests = [];
+                int notified = 0;
+                var changes = pass.GetProperty("changes");
+                foreach (var id in pass.GetProperty("offers").EnumerateArray()) world.RequestActive(parts[id.GetInt32()]);
+                var budget = world.Prepare(activity:new(time,new(2,1,9),body =>
+                {
+                    int id = Array.IndexOf(bodies,body);
+                    if (!world.Owner(body).Sleeping) tests.Add(id);
+                    return motions[id];
+                },i => Match("B6BC60 split notifications",[Array.IndexOf(parts,i),i.Flags32,i.Slot],changes[notified++])));
+                if (notified != changes.GetArrayLength() || world.Dirty.Count != 0 || parts.Any(p => p.DirtySlot != -1))
+                    throw new InvalidDataException("Split dirty list.");
+                Match("B61CBB split activity",parts.Select(p => (int)p.Flags32),pass.GetProperty("flags"));
+                Match("B869F4 split speed tests",tests,pass.GetProperty("tests"));
+                Match("C07140 split wake",warped.Select(e => Array.IndexOf(original,e)),pass.GetProperty("warped"));
+                Match("B5EB5D split active",world.Active.Select(i => Array.IndexOf(parts,i)),pass.GetProperty("active"));
+                Match("B5EDEB split inactive",world.Inactive.Select(i => Array.IndexOf(parts,i)),pass.GetProperty("inactive"));
+                Match("B58080 split budget",[budget.PeakBytes,budget.TotalBytes,Array.IndexOf(parts,budget.Largest!)],
+                    pass.GetProperty("budget"));
+                for (int j = 0; j < n; j++)
+                {
+                    var state = ReadFree(pass.GetProperty("states")[j]);
+                    if (motions[j].Motion != state) throw new InvalidDataException($"Split motion {seed}:{time}:{j}.");
+                    check("C02DC0 split motion",motions[j].Motion.Fast.Counter,state.Fast.Counter,0);
+                }
+                time++;
             }
         }
     }
@@ -11695,6 +11739,7 @@ internal static class NativeComparison
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
+        IslandSplitCases(data.GetProperty("splitActivity"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -12144,7 +12189,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1016 : 994) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1024 : 1002) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -152,7 +152,8 @@ public sealed partial class RigidIslands<T> where T : class
 
     /// <summary>B61B50 then B58080. Use current solver accounting.
     /// Cleanup observes the reverse pop order, including vacant slots.
-    /// Supply activity for sleeping and waking isolated type-3 bodies.
+    /// Supply activity for sleeping and waking type-3 bodies with fixed
+    /// or same-island partners. Use AdvanceJoints for skeletal solvers.
     /// Consolidation can change the owner of the island being processed.</summary>
     public IslandBudget<T> Prepare(Action<RigidIsland<T>?>? cleanup = null, IslandActivity<T>? activity = null)
         => PrepareCore(cleanup,activity,false);
@@ -163,10 +164,13 @@ public sealed partial class RigidIslands<T> where T : class
         foreach (var i in dirty)
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
-            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 ||
+            // B6095B leaves bit 4 set on a newly split child. Sleep,
+            // veto and wake preserve it until a matching active request.
+            if ((i.Flags32&63) is not (1 or 4 or 17 or 20) || activity == null || pending.Count != 0 ||
                 !joints && (i.Key is RagdollIsland ||
-                    i.Members.Any(b => agents.Links(b).Any(e => !agents.Collidable(e.Opposite(b)).Fixed))))
-                throw new NotSupportedException("Expected motion records with fixed partners or a registered joint step.");
+                    i.Members.Any(b => agents.Links(b).Any(e =>
+                        agents.Collidable(e.Opposite(b)) is { Fixed: false } other && !ReferenceEquals(other.Island,i.Key)))))
+                throw new NotSupportedException("Expected motion records with fixed or internal partners or a registered joint step.");
         }
         uint? Id(RigidIsland<T>? i) => i == null ? null : agents.Collidable(i.Bodies[0]).EntityId;
         Sort(dirty,0,dirty.Count-1,(a,b) => Nullable.Compare(Id(a),Id(b)));

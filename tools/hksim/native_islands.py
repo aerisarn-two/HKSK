@@ -241,7 +241,7 @@ def merges(native, cases=128, scheduling=False):
             yield dict(islands=specs,initial=initial,rounds=rounds)
 
 
-def splits(native, cases=256):
+def splits(native, cases=256, activity=False):
     """B80A80 maintenance with no time rebase. Supply unkeyed type-2
     agents, master entries and action entity queries, not a component map."""
     u,base,put = native.u,native.base,native.movement.put
@@ -264,6 +264,14 @@ def splits(native, cases=256):
             edges.append([u.reg_read(x.UC_X86_REG_EDX),u.reg_read(x.UC_X86_REG_R8D)])
         elif at == base+0xb608c0:
             visits.append(u.reg_read(x.UC_X86_REG_RDX))
+        elif at in (base+0xb6bc60,base+0xb6b930):
+            part = u.reg_read(x.UC_X86_REG_RDX)
+            changes.append([active.index(part),get(part+50,"B")[0],get(part+44,"H")[0]])
+        elif at == base+0xc07140:
+            e = u.reg_read(x.UC_X86_REG_RCX)
+            warped.append(links.index([bodies.index(a-32) for a in get(e+24,"QQ")]))
+        elif at == base+0xb869f4:
+            tests.append(bodies.index(u.reg_read(x.UC_X86_REG_R9)))
         else:
             moves.append(at-base)
 
@@ -276,6 +284,14 @@ def splits(native, cases=256):
         put(0x121090,"Q",STUB+8)
         for at in (callback,base+0xc125b0,base+0xb608c0,base+0xb603d9,base+0xb60562):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        if activity:
+            from native_linear import dispatcher
+            from native_rigid import motion_state
+            dispatch = dispatcher(native,stack)
+            stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+            put(base+0x325a808,"Q",w+0xb00)
+            for r in (0xb6bc60,0xb6b930,0xc07140,0xb869f4):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for seed in range(cases):
             rng = random.Random(0xb60870+seed)
             n = 2+seed%23
@@ -296,7 +312,7 @@ def splits(native, cases=256):
             phase = (seed*31)%256
             flags = (0,1,2,3)[seed%4] if seed%13 == 0 else 1
             put(p+0x30,"BB",phase,flags)
-            pending = seed%4 == 2
+            pending = activity or seed%4 == 2
             if pending:
                 native.call(0xb61da0,w,p)
             bodies = [w+0x2000+0x800*j for j in range(n+1)]
@@ -329,10 +345,14 @@ def splits(native, cases=256):
                 if rng.randrange(4)==0:
                     masters.append([j,n])
             rng.shuffle(links)
-            for a,b in links:
+            for h,(a,b) in enumerate(links):
                 native.call(0xc07630,p+0x98)
                 entry = u.reg_read(x.UC_X86_REG_RAX)
                 put(entry,"4B",6,1,255,160)
+                if activity:
+                    child = w+0x15000+64*h
+                    put(entry+48,"Q",child)
+                    put(child,"Q",base+0x1a1a2e8)
                 for k,(i,j) in enumerate(((a,b),(b,a))):
                     ptr,slot = get(bodies[i]+0x90,"QI")
                     put(ptr+16*slot,"QQ",entry,bodies[j]+32)
@@ -396,9 +416,48 @@ def splits(native, cases=256):
                                    usage=get(island+16,"4I8xI4xBBB")))
             ptr,count = get(w+96,"QI")
             dirty = [active.index(i) for i in get(ptr,f"{count}Q")]
-            yield dict(n=n,enabled=enabled,flags=flags,phase=phase,pending=pending,usage=usage,
+            row = dict(n=n,enabled=enabled,flags=flags,phase=phase,pending=pending,usage=usage,
                        links=links,masters=masters,queries=queries,calls=calls,edges=edges,
                        moves=moves,visited=bool(visits),active=result,dirty=dirty)
+            if activity:
+                # The real B6095B requests are still pending. Give every
+                # body a valid sweep, with occasional vetoes and UID ties.
+                put(w+0x50,"QII",w+0x700,0,32)
+                put(w+0xc8,"Q",w+0xd00)
+                put(w+0xd00,"Q",dispatch)
+                put(w+0x3e5,"3B",2,1,9)
+                row["initial"] = []
+                for j,b in enumerate(bodies[:n]):
+                    m = b+0x150
+                    uid = (seed+j)%5
+                    put(b+8,"HH4xQ",0x300,2,w)
+                    put(b+0x13c,"I",uid)
+                    put(m,"Q8xBBHH",base+0x19eb900,3,(seed+j)%16,6,1)
+                    put(m+0x60,"20f",j,1,0,.25,j,1,.5,2,0,0,0,1,0,0,0,1,0,0,0,0)
+                    native.call(0xaa3f40,m+0x20,m+0x90)
+                    put(m+0x50,"4f",j,1,.5,0)
+                    put(m+0xc0,"f",1)
+                    put(m+0xe0,"f",1 if (seed+3*j)%13 == 0 else .125)
+                    row["initial"].append(dict(uid=uid,state=motion_state(get,m)))
+                row["passes"] = []
+                def ids(off):
+                    ptr,count = get(w+off,"QI")
+                    return [active.index(a) for a in get(ptr,f"{count}Q")]
+                for k in range(3):
+                    changes,tests,warped = [],[],[]
+                    put(w+0x2b0,"f",.5+k)
+                    offers = ([j for j in dirty if (seed+j)%11 == 0] if not k else
+                              ids(80)[::-1] if k == 1 else list(range(len(active))))
+                    for j in offers:
+                        native.call(0xb61ea0,w,active[j])
+                    native.call(0xb58080,w,w+0xc00,limit=500000)
+                    assert not ids(96)
+                    peak,total,largest = get(w+0xc00,"IIQ")
+                    row["passes"].append(dict(offers=offers,changes=changes,tests=tests,warped=warped,
+                        active=ids(64),inactive=ids(80),flags=[get(part+50,"B")[0] for part in active],
+                        budget=[peak,total,active.index(largest) if largest else -1],
+                        states=[motion_state(get,b+0x150) for b in bodies[:n]]))
+            yield row
 
 
 def sleep(native, cases=768, agents=False):

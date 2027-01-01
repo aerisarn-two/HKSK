@@ -1436,6 +1436,7 @@ def collect(native, args, output):
     result["smallIslands"] = list(sleep_world(native,consolidate=True))
     result["sleepMerges"] = list(sleep_world(native,migration=True))
     result["islandSplits"] = list(splits(native))
+    result["splitActivity"] = list(splits(native,activity=True))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
     result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))
