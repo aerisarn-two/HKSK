@@ -463,7 +463,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         rebased = powered == "rebased"
         grouped = rebased or powered == "grouped"
-        pressure = powered == "pressure"
+        retry = powered == "retry"
+        pressure = retry or powered == "pressure"
         sleeping = grouped or pressure or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate")
         reports = powered == "reports"
         moving = powered == "moving"
@@ -520,6 +521,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["grouped"] = grouped
                         config["rebased"] = rebased
                         if pressure: config["pressure"] = True
+                        if retry: config["retry"] = True
                         config["reports"] = reports
                         config["patches"] = patches
                         config["callbacks"] = callbacks

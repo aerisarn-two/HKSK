@@ -10471,34 +10471,76 @@ internal static class NativeComparison
             warped.Clear();
         }
 
-        public void Update(JsonElement pass, Action<string, double, double, double> check,
-            PhysicsSubstep step = default, LiveJointSleep? sleeping = null)
+        // A retry can create links before the first bounds batch. Both
+        // phases append to the same per-listener native trace.
+        private int listeners, lifetimes;
+        private int Id(object body) => Array.IndexOf(handles,body);
+
+        private static int[] State(RigidAgent<object> e)
+        {
+            if (e.GskCache is { } cache)
+            {
+                var a = new HashSet<int>();
+                var b = new HashSet<int>();
+                foreach (var contact in e.GskContacts)
+                {
+                    var f = contact.Features;
+                    int[] ids = [f.V0,f.V1,f.V2,f.V3];
+                    for (int k = 0; k < f.CountA+f.CountB; k++)
+                        (k < f.CountA ? a : b).Add(ids[k]);
+                }
+                return [cache.V0,cache.V1,cache.V2,cache.V3,cache.CountA,cache.CountB,0xf2,0,
+                    a.Count | b.Count<<8 | e.GskContacts.Count<<16];
+            }
+            if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
+            if (e.Route.Slot == 12) return new int[11];
+            return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
+        }
+
+        public void Refresh(JsonElement pass, Action<string,double,double,double> check)
+        {
+            int cursor = 0;
+            var rows = pass.GetProperty("refresh");
+            void Visit(object body, IReadOnlyList<RigidAgent<object>> retained, IReadOnlyList<SweepPair<object>> added)
+            {
+                var row = rows[cursor++];
+                check("B57B21 refresh order",Id(body),row.GetProperty("body").GetInt32(),0);
+                void Pairs(string label, IEnumerable<SweepPair<object>> pairs, JsonElement values)
+                {
+                    int i = 0;
+                    foreach (var p in pairs)
+                    {
+                        check(label,Id(p.Moving),values[i][0].GetInt32(),0);
+                        check(label,Id(p.Other),values[i++][1].GetInt32(),0);
+                    }
+                    if (i != values.GetArrayLength()) throw new InvalidDataException(label);
+                }
+                Pairs("B5752C retained link",retained.Select(e => new SweepPair<object>(e.First,e.Second)),row.GetProperty("retained"));
+                Pairs("B5754A refresh offers",added,row.GetProperty("added"));
+            }
+            topology!.RefreshFixed(sweep,Visit,(add,p) =>
+            {
+                var row = pass.GetProperty("listeners")[listeners++];
+                if (!add || row[0].GetInt32() != 1 || row[1].GetInt32() != Id(p.Moving))
+                    throw new InvalidDataException("Refresh listener.");
+                check("B7B480 refreshed support",Id(p.Other),row[2].GetInt32(),0);
+            },(add,e) =>
+            {
+                int[] actual = [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)];
+                if (!actual.SequenceEqual(pass.GetProperty("lifetimes")[lifetimes++].Deserialize<int[]>()!))
+                    throw new InvalidDataException("Refresh agent.");
+            });
+            if (cursor != rows.GetArrayLength()) throw new InvalidDataException("Refresh body count.");
+        }
+
+        public bool Update(JsonElement pass, Action<string, double, double, double> check,
+            PhysicsSubstep step = default, LiveJointSleep? sleeping = null, Func<int,bool>? reserve = null)
         {
             CheckMaintenance(pass,step,bases,check);
             edits.Clear();
             growth.Clear();
-            int j = 0, listeners = 0, merges = 0, lifetimes = 0;
-            int Id(object body) => Array.IndexOf(handles,body);
-            static int[] State(RigidAgent<object> e)
-            {
-                if (e.GskCache is { } cache)
-                {
-                    var a = new HashSet<int>();
-                    var b = new HashSet<int>();
-                    foreach (var contact in e.GskContacts)
-                    {
-                        var f = contact.Features;
-                        int[] ids = [f.V0,f.V1,f.V2,f.V3];
-                        for (int k = 0; k < f.CountA+f.CountB; k++)
-                            (k < f.CountA ? a : b).Add(ids[k]);
-                    }
-                    return [cache.V0,cache.V1,cache.V2,cache.V3,cache.CountA,cache.CountB,0xf2,0,
-                        a.Count | b.Count<<8 | e.GskContacts.Count<<16];
-                }
-                if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
-                if (e.Route.Slot == 12) return new int[11];
-                return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
-            }
+            int j = 0, merges = 0;
+            bool failed = false;
             void Match(string label, JsonElement expected, params int[] actual)
             {
                 if (!actual.SequenceEqual(expected.EnumerateArray().Select(v => v.GetInt32())))
@@ -10523,12 +10565,54 @@ internal static class NativeComparison
                         for (int axis = 0; axis < 6; axis++)
                             check("10D49D2 expanded keys",Keys[body][axis],expanded[axis].GetInt32(),0);
                     }
-                    sweep.MoveBody(handles[body],Keys[body],added,removed);
-                    var expected = row.GetProperty("keys")[k];
-                    for (int axis = 0; axis < 6; axis++)
-                        check("C0B130 live endpoints",sweep.Endpoints(handles[body])[axis],expected[axis].GetInt32(),0);
+                    if (!Expanded) sweep.MoveBody(handles[body],Keys[body],added,removed);
                 }
-                AxisSweep<object>.CancelPairs(added,removed);
+                void Dispatch(IReadOnlyList<SweepPair<object>> minus, IReadOnlyList<SweepPair<object>> plus) =>
+                    agents?.Dispatch(minus,plus,
+                        (add,p) => Match("B7B480 entity listeners",pass.GetProperty("listeners")[listeners++],
+                            add ? 1 : 0,Id(p.Moving),Id(p.Other)),
+                        p =>
+                        {
+                            Match("B5EEA0 merge requests",pass.GetProperty("merges")[merges++],Id(p.Moving),Id(p.Other));
+                            topology?.Queue(p);
+                        },
+                        (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
+                            [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
+                if (Expanded)
+                {
+                    bool asked = false;
+                    sweep.UpdateContinuous(batch.EnumerateArray().Select(b => handles[b.GetInt32()]).ToArray(),
+                        h => Keys[Id(h)],minus =>
+                        {
+                            removed.AddRange(minus);
+                            Dispatch(minus,[]);
+                        },bytes =>
+                        {
+                            asked = true;
+                            if (reserve == null) return true;
+                            Match("10D4CBF rig bytes",row.GetProperty("reserve"),bytes,listeners,lifetimes);
+                            failed = !reserve(bytes);
+                            return !failed;
+                        },plus =>
+                        {
+                            added.AddRange(plus);
+                            Dispatch([],plus);
+                        });
+                    if (reserve != null && asked != row.TryGetProperty("reserve",out _))
+                        throw new InvalidDataException("Missing reservation.");
+                }
+                else
+                {
+                    AxisSweep<object>.CancelPairs(added,removed);
+                    Dispatch(removed,added);
+                }
+                for (int k = 0; k < batch.GetArrayLength(); k++)
+                {
+                    var expected = row.GetProperty("keys")[k];
+                    var actual = sweep.Endpoints(handles[batch[k].GetInt32()]);
+                    for (int axis = 0; axis < 6; axis++)
+                        check("C0B130 live endpoints",actual[axis],expected[axis].GetInt32(),0);
+                }
                 void Pairs(string label, List<SweepPair<object>> actual, JsonElement list)
                 {
                     if (list.GetArrayLength() != actual.Count) throw new InvalidDataException($"{label} count.");
@@ -10541,21 +10625,23 @@ internal static class NativeComparison
                 }
                 Pairs("B6D7D7 live removals",removed,row.GetProperty("removed"));
                 Pairs("B6D8F7 live additions",added,row.GetProperty("added"));
-                agents?.Dispatch(removed,added,
-                    (add,p) => Match("B7B480 entity listeners",pass.GetProperty("listeners")[listeners++],
-                        add ? 1 : 0,Id(p.Moving),Id(p.Other)),
-                    p =>
-                    {
-                        Match("B5EEA0 merge requests",pass.GetProperty("merges")[merges++],Id(p.Moving),Id(p.Other));
-                        topology?.Queue(p);
-                    },
-                    (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
-                        [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
+                if (failed) break;
+            }
+            int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
+            if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
+                throw new InvalidDataException("Missing entity callbacks.");
+            listeners = lifetimes = 0;
+            if (failed != pass.TryGetProperty("failed",out _)) throw new InvalidDataException("Unexpected collision status.");
+            if (failed)
+            {
+                if (batchIndex != Count("sweep") || Count("agents") != 0 || Count("queries") != 0)
+                    throw new InvalidDataException("Collision continued after failed bounds.");
+                CheckWarps(pass,check);
+                return false;
             }
             if (j != (topology?.Active.Sum(i => i.Bodies.Count) ?? 4*islands.Length))
                 throw new InvalidDataException("Missing body sweep.");
-            if (agents == null) return;
-            int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
+            if (agents == null) return true;
             if (topology != null)
             {
                 if (topology.MinimumIslandSize > 0)
@@ -10614,8 +10700,6 @@ internal static class NativeComparison
                 check("B68940 response listeners",responses[k][2]!.Value,expected[2].GetInt32(),0);
             }
             responses.Clear();
-            if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
-                throw new InvalidDataException("Missing entity callbacks.");
             int queries = 0;
             for (int i = 0; i < (topology?.Active.Count ?? islands.Length); i++)
             {
@@ -10730,6 +10814,7 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Contact listener {k}: {string.Join(',',edits[k])} vs {expected}.");
                 check("B7D840 live listeners",edits[k][0],expected[0].GetInt32(),0);
             }
+            return true;
         }
 
         private static void CheckContact(RigidAgent<object> entry, JsonElement record,
@@ -11121,7 +11206,7 @@ internal static class NativeComparison
         LiveBodySweep? bodySweep = null;
         LiveJointSleep? sleeping = null;
         ToiQueue? pressureQueue = null;
-        int pressureSeed = 0, attempts = 0;
+        int pressureSeed = 0, attempts = 0, reservations = 0;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -11172,7 +11257,7 @@ internal static class NativeComparison
                 {
                     pressureQueue = new(0,0);
                     pressureSeed = pressure.GetInt32();
-                    attempts = 0;
+                    attempts = reservations = 0;
                 }
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
@@ -11577,7 +11662,8 @@ internal static class NativeComparison
                         check("104B01B live substeps",fraction,call[0].GetSingle(),0);
                         listener.Before(physicsWorld,fraction,delta,Before);
                         sleeping?.CheckDrive(pass);
-                        if (sleeping != null && delta > 0) bodySweep?.Maintain(pass,check,sleeping.Selection);
+                        if (sleeping != null && delta > 0 && pressureQueue?.Status != ToiStatus.Collision)
+                            bodySweep?.Maintain(pass,check,sleeping.Selection);
                     }
                     void Snapshot()
                     {
@@ -11606,17 +11692,28 @@ internal static class NativeComparison
                             }
                             return ok;
                         }
+                        bool retry = rigs[0].TryGetProperty("retry",out _);
+                        bool Reserve(int bytes) => bytes == 0 || (++reservations+pressureSeed)%7 != 0;
                         bool Collide(ToiInterval window)
                         {
                             if (window.Start != current.Start || window.End != current.CollisionEnd)
                                 throw new InvalidDataException("Rig collision interval.");
-                            bodySweep!.Update(pass,check,current,sleeping);
+                            if (retry)
+                            {
+                                var expected = pass.GetProperty("collision");
+                                check("10D5600 rig retry",(int)pressureQueue.Status,pass.GetProperty("collisionStatus").GetInt32(),0);
+                                check("10D5600 rig retry",window.Start,expected[0].GetSingle(),0);
+                                check("10D5600 rig retry",window.End,expected[1].GetSingle(),0);
+                                check("10D5600 rig retry",window.End-window.Start,expected[2].GetSingle(),0);
+                                check("10D5600 rig retry",1/(window.End-window.Start),expected[3].GetSingle(),0);
+                            }
+                            bool ok = bodySweep!.Update(pass,check,current,sleeping,retry ? Reserve : null);
                             Snapshot();
-                            return true;
+                            return ok;
                         }
                         clock.AdvanceContinuous(interval,fixedStep,new(pressureQueue,0,Drive,
                             step => sleeping!.Integrate(step,pass,CheckIsland),Collide,
-                            _ => throw new InvalidDataException(),() => throw new InvalidDataException())
+                            _ => throw new InvalidDataException(),() => bodySweep!.Refresh(pass,check))
                         {
                             Memory = new(Prepare,Available), Rebase = sleeping!.Rebase
                         });
@@ -13762,6 +13859,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
         RagdollManagerCases(data.GetProperty("sleepingLive"), Check);
         RagdollManagerCases(data.GetProperty("pressureRigs"), Check);
+        RagdollManagerCases(data.GetProperty("retryRigs"), Check);
         RagdollManagerCases(data.GetProperty("sleepingSupport"), Check);
         RagdollManagerCases(data.GetProperty("sleepingInternal"), Check);
         RagdollManagerCases(data.GetProperty("sleepingBridge"), Check);
@@ -14249,7 +14347,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1158 : 1136) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1164 : 1142) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

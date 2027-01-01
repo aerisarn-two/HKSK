@@ -1756,6 +1756,18 @@ tracks contribute queries. Publish to the scene after the marker loop.
 `pressureRigs` verifies this with fixed supports and discrete-quality
 capsule agents inside a continuous world.
 
+For these capsule worlds, call `RigidIslands.RefreshFixed(sweep)` from
+`ContinuousPass.Refresh` after restoring the memory service. `B57A30`
+visits active then sleeping islands in slot order. `B56FD0` queries the
+**published** bounds, cancels existing pairs, refreshes retained children
+and dispatches the remaining offers through the filter. Keep managers
+and warm points on retained pairs. A failed `10D4790` can leave one
+island's endpoints current and another's stale. On status 2 repeat the
+drives and collision with the original keys, skipping preparation and
+integration. `retryRigs` supplies an unlocked refresh, unchanged filters
+and no phantoms or pending operations. It sets the failure flag alongside
+the allocator refusal; a refusal alone only skips the addition batch.
+
 `sphereDiscovery` continues through the contact manager factory and
 discrete narrowphase. For this path, put an empty manager-backed
 `RagdollPatch` in the `JointRagdoll` for each potential support pair.
@@ -4924,6 +4936,7 @@ in memory for comparisons that use several groups together.
 | `B6E295`, `B6E5F6`, `B6E5A5` | [Free worlds under pressure](native_islands.py): 2,019 budget scans, 557 refusals including 39 just after rebasing. 31 sleeps and 23 wakes on refused attempts. 3,440 solves and 6,912 exact final body states over 1,152 frames. Supplied allocator decisions and wake requests; no collision agents. |
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `BC9810`, `B6E295`, `B889C0`, `10D5280` | [Articulated solver pressure](native_registration.py): 480 frames, 937 graph callbacks, 176 refused attempts, 1,172 solves, 9,867 agent queries and 1,818 time changes. Refused attempts include eight activity changes and 110 contact histories. Forcing allocator success at `B6E299` preserved every frame clock but changed post-step locals in 341 frames and transform events in 84. Supplied availability, wake requests and solver storage. |
+| `10D4CBF`, `10D5751`, `B57A30`, `B572E4`, `B5752C` | [Articulated collision recovery](native_registration.py): 485 reservations, 40 interruptions including 17 before the second active island, 320 refresh visits, 513 retained links, 2,605 unfiltered offers, 9,957 agent queries. Against `pressureRigs`, 40 extra callbacks changed 317 local-pose frames and 107 transform-event frames with identical frame clocks and 1,172 solves. |
 | `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
 | `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |

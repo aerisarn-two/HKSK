@@ -511,6 +511,21 @@ public sealed partial class RigidIslands<T> where T : class
         DrainCore(stillDynamicHere,visit,merging,activity);
     }
 
+    /// <summary>B57A30(world,0,1) for ContinuousPass.Refresh. Supply an
+    /// unlocked world of moving capsules with fixed capsule supports,
+    /// unchanged filters, no phantoms and no pending operations. Visit
+    /// observes retained links and unfiltered candidates before dispatch.
+    /// Observers must not change the world or retain the live lists.</summary>
+    public void RefreshFixed(AxisSweep<T> sweep,
+        Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit = null,
+        Action<bool,SweepPair<T>>? listener = null, Action<bool,RigidAgent<T>>? lifetime = null)
+    {
+        if (pending.Count != 0) throw new InvalidOperationException("Drain pending pairs before refresh.");
+        foreach (var island in active.Concat(inactive))
+            foreach (var body in island.Members)
+                agents.RefreshFixed(body,sweep,visit,listener,lifetime);
+    }
+
     /// <summary>B6DF68 after discrete body dispatch. Use the same step
     /// and the selection already advanced by AdvanceJoints. A mixed pair
     /// wakes the sleeping rig before transferring its agents.</summary>

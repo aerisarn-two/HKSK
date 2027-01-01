@@ -1178,7 +1178,8 @@ class SweepRegistration(RefitRegistration):
                     item["expanded"] = [get(keys+32*k,"3I4x3I") for k in range(count)]
                 self.passes[-1].setdefault("sweep", []).append(item)
                 return
-            row = self.passes[-1]["sweep"][-1]
+            visit = self.passes[-1]
+            row = visit["refresh"][-1] if getattr(self,"refreshing",False) else visit["sweep"][-1]
             if at == base+endpoints:
                 nodes = get(a+0xb0)[0]
                 axes = [get(a+0xc0+16*i)[0] for i in range(3)]
@@ -1588,6 +1589,59 @@ class PressureRegistration(SleepingSupportRegistration):
             if not ok: u.reg_write(x.UC_X86_REG_RIP,self.physics+0x2800)
         at = self.physics+0x2810
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class RecoveryRegistration(PressureRegistration):
+    """Fail selected nonempty addition batches, then let B57A30
+    reconstruct the missing links before retrying collision."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        self.specs[0]["retry"] = True
+        w,base,put = self.physics,native.base,native.movement.put
+        bodies = [s+0x1000+j*0x300 for s in self.states for j in range(4)]
+        bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
+        calls = 0
+        self.refreshing = False
+        def watch(u,at,size,_):
+            nonlocal calls
+            reg = u.reg_read
+            if at==base+0xb56fd0 and not self.refreshing: return
+            row = self.passes[-1]
+            flag = base+0x3271428
+            if at==w+0x2810:
+                if get(reg(x.UC_X86_REG_RSP))[0]!=base+0x10d4cc3: return
+                amount = reg(x.UC_X86_REG_EDX)
+                row["sweep"][-1]["reserve"] = [amount,len(row.get("listeners",[])),len(row.get("lifetimes",[]))]
+                if amount:
+                    calls += 1
+                    if (calls+seed)%7==0:
+                        row["failed"] = True
+                        put(flag,"I",1)
+                        u.reg_write(x.UC_X86_REG_RIP,w+0x2800)
+            elif at==base+0xb57a30:
+                # The drive fixture holds an outer lock to capture
+                # operation 23. Supply the unlocked world on retry.
+                assert get(w+0xf8,"I")[0]==get(flag,"I")[0]==1
+                assert reg(x.UC_X86_REG_EDX)==0 and reg(x.UC_X86_REG_R8D)==1
+                put(flag,"I",0)
+                put(w+0xf8,"I",0)
+                self.refreshing = True
+                row["refresh"] = []
+            elif at==base+0xb56fd0:
+                row["refresh"].append(dict(body=bodies.index(reg(x.UC_X86_REG_RDX)),retained=[],added=[]))
+            elif at==base+0xc05c10:
+                assert self.refreshing
+                a,b = get(reg(x.UC_X86_REG_RCX)+24,"QQ")
+                row["refresh"][-1]["retained"].append([bodies.index(a-32),bodies.index(b-32)])
+            elif at==base+0xb6dcc8:
+                assert self.refreshing and not get(w+0xf8,"I")[0]
+                self.refreshing = False
+                put(w+0xf8,"I",1)
+            else:
+                row["collision"] = get(reg(x.UC_X86_REG_RDX),"4f")
+                row["collisionStatus"] = get(self.clock.sim+56,"I")[0]
+        for at in (w+0x2810,*(base+r for r in (0xb57a30,0xb56fd0,0xc05c10,0xb6dcc8,0x10d5600))):
+            stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class ListenerRegistration(CapsuleRegistration):

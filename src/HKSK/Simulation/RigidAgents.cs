@@ -606,6 +606,39 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         return null;
     }
 
+    // B56FD0(entity, 0, 1). The query uses already published integer
+    // bounds, even if the previous addition batch ran out of memory.
+    internal void RefreshFixed(T body, AxisSweep<T> sweep,
+        Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit,
+        Action<bool,SweepPair<T>>? listener, Action<bool,RigidAgent<T>>? lifetime)
+    {
+        var first = bodies[body];
+        var current = links[body];
+        var candidates = sweep.Query(body).Select(b => new SweepPair<T>(body,b)).ToList();
+        var attached = new List<SweepPair<T>>(current.Count);
+        foreach (var e in current)
+        {
+            var other = bodies[e.Opposite(body)];
+            if (!other.Fixed || e.Route is not { Slot: 1, Child: 36, Quality: 1 } ||
+                !filter.Allows(first.Filter,other.Filter) || RigidAgentRoute.PairQuality(first.Quality,other.Quality) != 1)
+                throw new NotSupportedException("Expected unchanged capsule support filters and quality.");
+            attached.Add(new(e.First,e.Second));
+        }
+        // B572E4 cancels in this order; the residual attached list is
+        // discarded. C05C10 preserves the primitive child and manifold.
+        AxisSweep<T>.CancelPairs(attached,candidates);
+        foreach (var pair in candidates)
+        {
+            var other = bodies[pair.Other];
+            if (!filter.Allows(first.Filter,other.Filter)) continue;
+            if (!other.Fixed || RigidAgentRoute.Select(first,other,continuousQualities)
+                is not { Slot: 1, Child: 36, Quality: 1 })
+                throw new NotSupportedException("Expected only fixed capsule supports after filtering.");
+        }
+        visit?.Invoke(body,current,candidates);
+        Dispatch([],candidates,listener,lifetime:lifetime);
+    }
+
     /// <summary>C042B0 then C04200. Supply one island's cancelled
     /// batches. All removals reach the listener, even for absent links.
     /// Only additions pass through the ordered Skyrim filter.</summary>

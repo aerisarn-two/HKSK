@@ -180,7 +180,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     if config.get("sleeping"):
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
                         cls = SleepingRegistration
-                        if config.get("pressure"):
+                        if config.get("retry"):
+                            from native_registration import RecoveryRegistration
+                            cls = RecoveryRegistration
+                        elif config.get("pressure"):
                             from native_registration import PressureRegistration
                             cls = PressureRegistration
                         elif config.get("rebased"):
