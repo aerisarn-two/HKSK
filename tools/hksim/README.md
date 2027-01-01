@@ -2252,6 +2252,18 @@ from a separate solve.
   solves. The motor goal uses the second body's unmodified basis and
   the target written by `BF07E0`. A skipped cone row preserves its
   previous result and offset. The plane uses the complementary angle.
+* `AngularConstraint.Contact` compiles an independent frictionless
+  point of atom 25. Preserve `ContactHistory` across steps: compilation
+  changes the offset, export changes the impulse and residual. Code zero
+  means no impulse cap. Even a disabled point has a row and an export.
+  `C26630` reports each saturated point individually.
+* A capped point at the very start of the schema stream needs special
+  handling. On breach, `C26672` writes the properties pointer at stream
+  +20, overwriting the first normal's X/Y **before** `C266F6` reads it.
+  Pass `firstInStream` and the observed `properties` address to `Export`.
+  This affects the residual, not the current impulse or body motion.
+  Replaying 64 batches at three other bases changed seven residuals per
+  relocation while every solver pass and writeback stayed identical.
 * Use `SolverIsland.Order` on resolved constraints before compilation.
   Build `JointRow` entries in that order and keep the runtime slot of
   each active row. For each outer iteration call `Microstep` for every
@@ -4045,6 +4057,7 @@ in memory for comparisons that use several groups together.
 | `B64410`, `AABB90`, `C20491`, `C25BC0` | [Limited-hinge angular prefix](native_rigid.py): 1,150 constructed joints, 433 position, 144 velocity and 142 spring motors, 986 limits (559 outside ±π after unwrapping), 190 friction and 2,300 equality rows. All 33,191 impulses, 4,195 runtime exports and 1,150 saved states exact. Stops before the ball socket. |
 | `C23041`, `C15B30`, `C15C60`, `C26681` | [Complete limited-hinge streams](native_rigid.py): 384 batches, 1,150 hinges, 3,450 socket rows, 27,300 socket and 33,191 angular impulse records, 435 ordered breach notifications and 1,728 body writebacks exact. Includes 127 batches with multiple notifications. Supplied bodies, joint lists and runtime; downstream breach handling and broadphase refit excluded. |
 | `B64E80`, `C207CA`, `C20154`, `C1FF3B` | [Complete ragdoll joint streams](native_rigid.py): 384 batches, 768 joints, 1,419 motor, 360 friction, 2,208 limit and 2,304 socket rows. All 58,810 impulse records, 333 breach reports and 1,728 body writebacks exact. Includes 448 changes to the persistent cone offset and 96 skipped limits. Supplied atom lists and prior joint state. |
+| `B88F88`, `B89125`, `C243C0`, `C26630` | [Independent contact normals](native_rigid.py): 576 batches including address controls, 1,720 supplied atoms, 4,000 normals (2,669 capped, 359 disabled), 30,495 impulses, 483 point-specific breach records and 2,592 body writebacks exact. Includes 78 leading-row breaches. No paired contacts, friction or automatic collision discovery in this fixture. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

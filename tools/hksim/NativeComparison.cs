@@ -3867,6 +3867,8 @@ internal static class NativeComparison
         List<JointRow> constraints = [];
         List<AngularImpulse> initial = [];
         List<(int Index, int Start)> sockets = [];
+        List<(int Atom, int Point, int Row)> contacts = [];
+        ulong? leadingProperties = null;
         List<(int Row, AngularResult Expected)> exports = [];
         float duration = group.GetProperty("dt").GetSingle();
         int repeats = 0;
@@ -3899,16 +3901,35 @@ internal static class NativeComparison
                         Matrix4x4 ReadFrame(JsonElement m) => m.GetArrayLength() == 16 ? BodyMatrix(m) : BodyBasis(m);
                         joint = joint.LocalFrames(ReadFrame(local[0]), ReadFrame(local[1]));
                     }
-                    var compiled = CompileAngular(joint, Frame(second), atom, check);
+                    bool contact = atom.TryGetProperty("points", out var points);
+                    var compiled = contact ? [] : CompileAngular(joint, Frame(second), atom, check);
                     generated = new();
                     var history = atom.GetProperty("history");
                     var runtime = atom.GetProperty("runtime");
-                    if (atom.TryGetProperty("factor", out var factor))
+                    if (contact)
+                    {
+                        if (constraints.Count == 0) leadingProperties = header.GetProperty("properties").GetUInt64();
+                        linear = new();
+                        foreach (var p in points.EnumerateArray())
+                        {
+                            int k = linear.Count;
+                            var point = p.GetProperty("point");
+                            var prior = p.GetProperty("prior");
+                            var normal = new ContactNormal(SweepVector(point), SweepVector(point, 3), point[6].GetSingle(),
+                                p.GetProperty("disabled").GetBoolean(), p.GetProperty("limit").Deserialize<float?>());
+                            ContactHistory state = new(new(prior[0].GetSingle(), prior[1].GetSingle()), prior[2].GetSingle());
+                            linear.Enqueue(joint.Contact(normal, ref state));
+                            check("C24688 contact offset", state.Offset, runtime[k][2].GetSingle(), 0);
+                            contacts.Add((id, k, constraints.Count+k));
+                            exports.Add((constraints.Count+k, new(runtime[k][0].GetSingle(), runtime[k][1].GetSingle())));
+                        }
+                    }
+                    else if (atom.TryGetProperty("factor", out var factor))
                     {
                         linear = new(joint.BallSocket(factor.GetSingle(), atom.GetProperty("bound").Deserialize<float?>()));
                         sockets.Add((id, constraints.Count + compiled.Count(c => c != null)));
                     }
-                    if (runtime.GetArrayLength() != (compiled.Length + (linear?.Count ?? 0))*2)
+                    if (runtime.GetArrayLength() != (compiled.Length + (linear?.Count ?? 0))*(contact ? 1 : 2))
                         throw new InvalidDataException("Joint runtime length.");
                     for (int j = 0; j < compiled.Length; j++)
                     {
@@ -3922,7 +3943,7 @@ internal static class NativeComparison
                         else if (result != new AngularResult(history[p].GetSingle(), history[p+1].GetSingle()))
                             throw new InvalidDataException("Skipped atom changed runtime.");
                     }
-                    for (int j = 0; j < (linear?.Count ?? 0); j++)
+                    for (int j = 0; !contact && j < (linear?.Count ?? 0); j++)
                     {
                         int p = 2*(compiled.Length+j);
                         exports.Add((constraints.Count+generated.Count+j, new(runtime[p].GetSingle(), runtime[p+1].GetSingle())));
@@ -3932,13 +3953,13 @@ internal static class NativeComparison
                 {
                     if (row.TryGetProperty("linear", out var l))
                     {
-                        if (generated?.Count != 0 || linear == null) throw new InvalidDataException("Unexpected socket row.");
-                        var socket = linear.Dequeue();
+                        if (generated?.Count != 0 || linear == null) throw new InvalidDataException("Unexpected linear row.");
+                        var line = linear.Dequeue();
                         var native = new LinearJacobian(row.GetProperty("op").GetByte(), SweepVector(l), l[3].GetSingle(),
                             SweepVector(l, 4), l[7].GetSingle(), SweepVector(l, 8), l[11].GetSingle());
-                        if (socket != native) throw new InvalidDataException($"Ball socket: {socket} vs {native}.");
-                        check("C23041 ball socket", socket.Rhs, native.Rhs, 0);
-                        constraints.Add(new(first, second, socket));
+                        if (line != native) throw new InvalidDataException($"Linear row: {line} vs {native}.");
+                        check(line.Opcode >= 17 ? "C243C0 contact normal" : "C23041 ball socket", line.Rhs, native.Rhs, 0);
+                        constraints.Add(new(first, second, line));
                         initial.Add(new(0));
                         continue;
                     }
@@ -3973,11 +3994,12 @@ internal static class NativeComparison
                 {
                     var row = constraints[j];
                     var actual = scratch[j];
-                    AngularImpulse observed = new(results[slot++].GetSingle(), row.Opcode >= 14 ? results[slot++].GetSingle() : 1,
+                    AngularImpulse observed = new(results[slot++].GetSingle(), row.Opcode is 14 or 15 ? results[slot++].GetSingle() : 1,
                         row.Opcode == 15 ? results[slot++].GetSingle() : 0);
                     if (actual != observed)
                         throw new InvalidDataException($"Angular {k}:{pass}:{j} {row}: {actual} vs {observed}.");
-                    check(row.IsLinear ? "C15B30 socket impulses" : "C136C0 angular impulses", actual.Total, observed.Total, 0);
+                    check(row.Opcode >= 17 ? "C136E0 contact impulses" : row.IsLinear ? "C15B30 socket impulses" :
+                        "C136C0 angular impulses", actual.Total, observed.Total, 0);
                 }
                 if (slot != results.GetArrayLength()) throw new InvalidDataException("Mismatched angular scratch length.");
                 for (int i = 0; i < states.Length; i++)
@@ -4006,13 +4028,22 @@ internal static class NativeComparison
             if (!indices.SequenceEqual(breaches.Deserialize<int[]>()!)) throw new InvalidDataException("Socket breach order.");
             check("C26681 socket breaches", indices.Length, breaches.GetArrayLength(), 0);
         }
+        if (group.TryGetProperty("contacts", out var reports))
+        {
+            var indices = contacts.Where(c => active[c.Row].Linear.Breached(scratch[c.Row].Total))
+                .Select(c => (c.Atom,c.Point)).ToArray();
+            if (!indices.SequenceEqual(reports.EnumerateArray().Select(p => (p[0].GetInt32(),p[1].GetInt32()))))
+                throw new InvalidDataException("Contact breach order.");
+            check("C26630 contact breaches", indices.Length, reports.GetArrayLength(), 0);
+        }
         float exportScale = group.TryGetProperty("exportScale", out var scale) ? scale.GetSingle() : 0;
         foreach (var (j, expected) in exports)
         {
             var row = constraints[j];
-            var result = row.Export(scratch[j], states, duration, loop.Steps, exportScale);
+            var result = row.Export(scratch[j], states, duration, loop.Steps, exportScale, j == 0, leadingProperties);
             if (result != expected) throw new InvalidDataException($"Runtime {row.Opcode}: {result} vs {expected}.");
-            check(row.IsLinear ? "C266EF socket results" : "C263A0 angular results", result.Error, expected.Error, 0);
+            check(row.Opcode >= 17 ? "C26745 contact results" : row.IsLinear ? "C266EF socket results" :
+                "C263A0 angular results", result.Error, expected.Error, 0);
         }
         return states;
     }
@@ -9796,6 +9827,7 @@ internal static class NativeComparison
         AccumulatorCases(data.GetProperty("hingeAtoms"), Check);
         AccumulatorCases(data.GetProperty("socketAtoms"), Check);
         AccumulatorCases(data.GetProperty("ragdollAtoms"), Check);
+        AccumulatorCases(data.GetProperty("contactAtoms"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -10237,7 +10269,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 879 : 857) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 884 : 862) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

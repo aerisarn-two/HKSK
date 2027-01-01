@@ -17,8 +17,8 @@ public readonly record struct JointRow
         (First, Second, Linear) = (first, second, row);
 
     public AngularResult Export(AngularImpulse impulse, SolverVelocities[] states, float duration,
-        int steps, float exportScale) => IsLinear
-        ? Linear.Export(impulse.Total, states[First], states[Second], duration, steps, exportScale)
+        int steps, float exportScale, bool? firstInStream = null, ulong? properties = null) => IsLinear
+        ? Linear.Export(impulse.Total, states[First], states[Second], duration, steps, exportScale, firstInStream, properties)
         : Angular.Export(impulse, states[First], states[Second], duration, steps);
 }
 

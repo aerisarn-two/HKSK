@@ -103,8 +103,33 @@ def ragdoll_atoms(native, get, data, runtime, motors, seed):
                 limits=[get(data+i, "3f") for i in (0x134, 0x148, 0x15c)], stabilize=bool(seed%3))
 
 
+def contact_atoms(native, get, atom, seed):
+    """Atom 25 with independent normal rows, supplied properties, no friction."""
+    put = native.movement.put
+    count = 1+seed%5
+    capacity = min(5, count+seed//5%2)
+    stride = (32, 40, 48)[seed//3%3]
+    length = 48+capacity*(32+stride)
+    put(atom, "4H2xB", 25, length, count, capacity, stride)
+    points = []
+    for j in range(count):
+        k = seed*7+j
+        point = atom+48+j*32
+        props = atom+48+capacity*32+j*stride
+        normal = ((0,0,1), (0,-1,0), (.6,0,.8), (-.8,.6,0), (1,0,0))[k%5]
+        distance = (-.2, -.03125, 0, .002, .1, .5)[k%6]
+        put(point, "8f", .05*(k%13-6), .25*j, -.3, 0, *normal, distance)
+        code = (0, 0, 1, 24, 53, 95)[k//3%6]
+        put(props, "2f", .1*(k%7), .13*(k%9-4))
+        put(props+18, "BB", code, 8 if k%11 == 0 else 0)
+        put(props+24, "f", (0, -.01, -.125, -.75, .02)[k//4%5])
+        points.append(dict(point=get(point, "3f4x4f"), prior=get(props, "2f16xf"),
+                           disabled=bool(k%11 == 0), limit=get(native.base+0x19ba8c0+4*code, "f")[0] if code else None))
+    return length, dict(points=points, capacity=capacity, stride=stride)
+
+
 def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed, mode):
-    """Execute the island's two priority traversals and C1F070 atom compiler."""
+    """Execute both priority traversals and the C1F070/C243C0 atom compilers."""
     u, put = native.u, native.movement.put
     ragdoll = mode == "ragdoll"
     hinge, socket = mode in ("hinge", "socket", "ragdoll"), mode in ("socket", "ragdoll")
@@ -136,7 +161,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                       if ragdoll else hinge_atoms(native, get, data, runtime, seed+19*j))
             atom += 32
         local = []
-        if hinge or (seed+j)%3:
+        if mode != "contact" and (hinge or (seed+j)%3):
             put(atom, "H", 2)
             for h in range(2):
                 p = atom+16+h*64
@@ -149,7 +174,10 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                     put(p+48, "4f", -.03*(j+1), .17*h, .07*(seed%5-2), 0)
                 local.append(get(p, "16f" if socket else "12f"))
             cursor += 144
-        if hinge:
+        if mode == "contact":
+            length, config = contact_atoms(native, get, atom, seed+19*j)
+            slots = 0
+        elif hinge:
             length, slots = 0xd8, 5
             if socket:
                 length, slots = (0x158, 12) if ragdoll else (0xe8, 8)
@@ -195,11 +223,18 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     groups, cursor, results = [], stream, scratch
     while get(cursor, "B")[0]:
         header, first, second, runtime = get(cursor, "H2xHHQ")
-        assert header == 0x801
+        index = (runtime-arena-0x6000)//256
+        if mode == "contact":
+            index = (runtime-arena-0x5000)//512
+            config = inputs[index]
+            assert header == 1+256*config["stride"]
+            assert runtime == arena+0x5030+512*index+32*config["capacity"]
+        else:
+            assert header == 0x801
         cursor += 32
         rows = []
         while (op := get(cursor, "B")[0]) not in (0, 1):
-            if op in (5, 6):
+            if op in (5, 6, 17, 19):
                 rows.append(dict(op=op, linear=get(cursor, "12f"), initial=get(results, "f")))
                 cursor += 48
                 results += 4
@@ -214,21 +249,22 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                              initial=get(results, f"{nr}f")))
             results += nr*4
             cursor += (32, 48, 48, 64)[op-12]
-        groups.append(dict(first=first, second=second, rows=rows, index=(runtime-arena-0x6000)//256))
+        groups.append(dict(first=first, second=second, rows=rows, index=index))
+        if mode == "contact":
+            groups[-1]["properties"] = runtime
     assert len(groups) == len(inputs)
     return inputs, groups, (results-scratch)//4
 
 
-def accumulators(native, solve=False, angular=False):
+def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches=384):
     """Run the B889C0 boundaries with supplied velocities or the real
     C12E20 iteration loop and an empty or angular constraint stream."""
     import math
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
-    arena = 0x1f60000
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    atoms = angular in ("atoms", "hinge", "socket", "ragdoll")
-    socket = angular in ("socket", "ragdoll")
+    atoms = angular in ("atoms", "hinge", "socket", "ragdoll", "contact")
+    socket = angular in ("socket", "ragdoll", "contact")
     if atoms:
         info = arena+0x42c0
     rsp = native.stack-0x1208
@@ -268,7 +304,7 @@ def accumulators(native, solve=False, angular=False):
             if angular:
                 at = base+0xc16813
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
-        for i in range(384):
+        for i in range(batches):
             count = 1+i%8
             start, dt = (i%32)*.0625, (.015625, .03125, .0625)[i%3]
             put(step, "4f", start, start+dt, dt, 1/dt)
@@ -380,12 +416,23 @@ def accumulators(native, solve=False, angular=False):
                     assert len(passes) == n*(1+i%3)
                 if atoms:
                     segment(0xb89232, 0xb89247)
-                    if socket:
+                    if angular == "contact":
+                        extra["contacts"] = []
+                        for k in range(get(stream, "I")[0]):
+                            flag, c, props = get(stream+16+32*k, "I4xQQ")
+                            j = (c+16-arena-0x5000)//512
+                            first_prop = arena+0x5030+512*j+32*inputs[j]["capacity"]
+                            assert flag == 0x10000
+                            extra["contacts"].append([j, (props-first_prop)//inputs[j]["stride"]])
+                    elif socket:
                         extra["breaches"] = [(get(stream+24+32*j, "Q")[0]+16-arena-0x5000)//512
                                              for j in range(get(stream, "I")[0])]
                     for j, entry in enumerate(inputs):
                         entry["runtime"] = get(arena+0x6000+256*j, f"{len(entry['history'])}f")
-                        if angular == "ragdoll":
+                        if angular == "contact":
+                            p = arena+0x5030+j*512+32*entry["capacity"]
+                            entry["runtime"] = [get(p+k*entry["stride"], "2f16xf") for k in range(len(entry["points"]))]
+                        elif angular == "ragdoll":
                             entry["saved"] = get(arena+0x6060+256*j, "3Bx4f")
                         elif angular in ("hinge", "socket"):
                             entry["saved"] = get(arena+0x6040+256*j, "B3xf")

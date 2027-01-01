@@ -618,6 +618,7 @@ class Native:
                            (0xb86554, 0xaa3f40), (0xb86611, 0xaa7180), (0xb868ed, 0xc01f50),
                            (0xb891ad, 0xc12e20),
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
+                           (0xb88f88, 0xc243c0), (0xb89125, 0xc243c0),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
                            (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
                            (0xc206eb, 0xc25bc0),
@@ -887,7 +888,7 @@ class Native:
                        (0xb56000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
                        (0x1a82000, 0x1a83000),
                        (0xc07000, 0xc0d000), (0xc10000, 0xc17000), (0xc1e000, 0xc1f000),
-                       (0xc1f000, 0xc24000), (0xc25000, 0xc29000),
+                       (0xc1f000, 0xc29000),
                        (0x1a0f000, 0x1a11000), (0x20c6000, 0x20c7000), (0xaa9000, 0xaaa000),
                        (0x7e9000, 0x7ea000),
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
@@ -1294,6 +1295,11 @@ def collect(native, args, output):
     result["hingeAtoms"] = list(accumulators(native, solve=True, angular="hinge"))
     result["socketAtoms"] = list(accumulators(native, solve=True, angular="socket"))
     result["ragdollAtoms"] = list(accumulators(native, solve=True, angular="ragdoll"))
+    result["contactAtoms"] = list(accumulators(native, solve=True, angular="contact"))
+    # C26672 writes the properties pointer over the leading normal
+    # before export. Replay identical inputs with different address bits.
+    for arena in (0x3f800000, 0x13f800000, 0xbf800000):
+        result["contactAtoms"].extend(accumulators(native, solve=True, angular="contact", arena=arena, batches=64))
     result["freeMotion"] = list(free_motion(native))
     result["thinMotion"] = list(free_motion(native, thin=True))
     result["freeWorld"] = list(free_motion(native, timed=True))
