@@ -59,28 +59,15 @@ def free_motion(native, thin=False, timed=False):
             native.call(0x104fa60, wrapper, registry)
             stack.callback(native.call, 0xce0ed0, wrapper+0xc530)
             clock = WorldClock(native, stack, wrapper, world, get, integrate=True)
-            put(world+0x3d4, "I", 4)
-            put(world+0x3e0, "f", .25)
-            put(world+0x40, "QI", world+0x700, 1)
-            put(world+0x700, "Q", island)
-            put(island+0x20, "Q", world)
-            put(island+0x32, "B", 4)
-            # Supply available solver memory. Skip broadphase refits and
-            # collision detection, but run B6E1B0 and the real setters.
-            stack.callback(u.mem_write, base+0x325bb70, bytes(u.mem_read(base+0x325bb70, 8)))
-            put(base+0x325bb70, "Q", world+0x2900)
-            put(world+0x2900, "Q", world+0x2a00)
-            put(world+0x2a38, "Q", arena+1)
+            clock.free_islands(stack, [island])
 
             def observe(u, at, size, _):
                 if at == base+0xb6e5aa:
                     passes.append(dict(flags=get(info+0x125, "3B"), minimum=u.reg_read(x.UC_X86_REG_EAX),
                                        states=list(map(state, motions))))
-                elif at in (base+0xb4f5d0, base+0xb4f5f0):
-                    clears.append((motions.index(u.reg_read(x.UC_X86_REG_RCX)), int(at == base+0xb4f5f0)))
                 else:
-                    u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
-            for r in (0xb6e5aa, 0xb4f5d0, 0xb4f5f0, 0xb67210, 0xb6de30, 0x10d5600):
+                    clears.append((motions.index(u.reg_read(x.UC_X86_REG_RCX)), int(at == base+0xb4f5f0)))
+            for r in (0xb6e5aa, 0xb4f5d0, 0xb4f5f0):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
         for i in range(48 if timed else 96):
             motions = [world+0x3150+0x300*j for j in range(6 if timed else 1+i%6)]

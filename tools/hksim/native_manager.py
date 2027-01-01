@@ -172,8 +172,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 from native_registration import ReleaseRegistration
                 cls = ReleaseRegistration
             if config.get("timed"):
-                from native_registration import TimedRegistration
-                cls = TimedRegistration
+                from native_registration import TimedRegistration, FreeRegistration
+                cls = FreeRegistration if config.get("integrate") else TimedRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

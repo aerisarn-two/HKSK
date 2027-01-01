@@ -108,6 +108,28 @@ class WorldClock:
         for r in (0xaa2af0, 0xaa2b50, 0xb6e1b0, 0xbc9810):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
 
+    def free_islands(self, stack, islands):
+        """Real B6E1B0 scan, supplied solver memory availability and
+        no collision detection or broadphase refit."""
+        native, world = self.native, self.physics
+        u, base, put = native.u, native.base, native.movement.put
+        put(world+0x3d4, "I", 4)
+        put(world+0x3e0, "f", .25)
+        put(world+0x40, "QI", world+0x700, len(islands))
+        for i, island in enumerate(islands):
+            put(world+0x700+8*i, "Q", island)
+            put(island+0x20, "Q", world)
+            put(island+0x32, "B", 4)
+        stack.callback(u.mem_write, base+0x325bb70, bytes(u.mem_read(base+0x325bb70, 8)))
+        put(base+0x325bb70, "Q", world+0x2900)
+        put(world+0x2900, "Q", world+0x2a00)
+        put(world+0x2a38, "Q", world+0x2810)
+        u.mem_write(world+0x2810, b"\xb8\x01\x00\x00\x00\xc3")
+        def skip(u, at, size, _):
+            u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
+        for r in (0xb67210, 0xb6de30, 0x10d5600):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, skip, begin=base+r, end=base+r))
+
     def start(self, continuous, current, discrete, tolerance):
         put = self.native.movement.put
         put(self.sim, "Q", self.native.base+(0x1a96198 if continuous else 0x19f4930))
@@ -237,6 +259,7 @@ class LiveRegistration:
     """One shared world. C6 is clear: no constraint drive or pose insertion."""
     powered = False
     motors = False
+    integrate = False
     body_count = 3
     def __init__(self, native, wrappers, get, stack, seed):
         from native_capture import game_units
@@ -313,11 +336,12 @@ class LiveRegistration:
                     bodies.append(None)
                     continue
                 put(addr+0x10, "Q", self.physics if attached else 0)
-                t = transform(.015625*k+j, k*.11, j%3)
-                put(addr+0x280, "12f", *t)
-                self.native.call(0xaa8260, addr+0x280, addr+0x170)
-                put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
-                    *transform(0, .125*k, (j+1)%3)[4:8], .25, 0, -.125, 0)
+                if not step or not self.integrate:
+                    t = transform(.015625*k+j, k*.11, j%3)
+                    put(addr+0x280, "12f", *t)
+                    self.native.call(0xaa8260, addr+0x280, addr+0x170)
+                    put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
+                        *transform(0, .125*k, (j+1)%3)[4:8], .25, 0, -.125, 0)
                 bodies.append(get(addr+0x170, "36f"))
             row = dict(flags=flags, bodies=bodies, cache=self.powered or bool(k%7), mode=k%5, time=time if k%3 else None)
             if not step:
@@ -548,7 +572,8 @@ class RigidRegistration(MotorRegistration):
             row["velocities"] = []
             for j in range(4):
                 p = s+0x1230+j*0x300
-                put(p, "8f", .3*j, .2*step, -1, 0, self.seed*.01, -.4, .11*j, 0)
+                if not step or not self.integrate:
+                    put(p, "8f", .3*j, .2*step, -1, 0, self.seed*.01, -.4, .11*j, 0)
                 row["velocities"].append(self.get(p, "3f4x3f"))
         return rows
 
@@ -623,7 +648,7 @@ class TimedRegistration(ReleaseRegistration):
     velocity writes survive into the next substep without moving the bodies."""
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
-        self.clock = WorldClock(native, stack, self.world, self.physics, get)
+        self.clock = WorldClock(native, stack, self.world, self.physics, get, self.integrate)
         self.tolerance = (0, .0001, .00390625)[seed%3]
         self.clock.start(seed%2, 0, 0, self.tolerance)
         self.passes = []
@@ -649,3 +674,45 @@ class TimedRegistration(ReleaseRegistration):
         assert len(timing["before"]) == len(self.passes)
         del extra["delta"]
         extra.update(clock=dict(**timing, tolerance=self.tolerance), passes=self.passes.copy())
+
+
+class FreeRegistration(TimedRegistration):
+    """Keep all eight bodies between frames. The graph still writes motor
+    targets, but neither island has solver constraints or contacts."""
+    integrate = True
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        put = native.movement.put
+        islands = [s+0x5000 for s in self.states]
+        self.clock.free_islands(stack, islands)
+        put(self.physics+0x20, "4f", .125, -.25, -9.81, 0)
+        for island, w in zip(islands, wrappers):
+            put(island+0x60, "QI", w+0x8800, 4)
+        def watch(u, at, size, _):
+            i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
+            s = self.states[i]
+            self.passes[-1].setdefault("solved", []).append(dict(slot=i,
+                bodies=[get(s+0x1170+0x300*j, "36f") for j in range(4)],
+                velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)]))
+        at = native.base+0xb6e5aa
+        stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
+
+    def prepare(self, step, links):
+        rows = super().prepare(step, links)
+        if not step:
+            get, put = self.get, self.native.movement.put
+            for row, s in zip(rows, self.states):
+                row.update(gravity=get(self.physics+0x20, "3f"), free=[])
+                for j in range(4):
+                    m = s+0x1150+0x300*j
+                    # Dynamic, deactivation disabled. Explicitly initialize
+                    # +132 after the initial transform scratch at body +280.
+                    put(m+17, "B", 255)
+                    factors = (.125*j, .25, (1, .75, .5, 1.25)[j], (1, 0, .5, 1)[j])
+                    linear, angular = 92+j*8, 80+j*8
+                    put(m+0xc4, "3H2B", *(bits(v) >> 16 for v in factors[:3]), linear, angular)
+                    put(m+0x132, "H", bits(factors[3]) >> 16)
+                    row["free"].append([*factors, *(get(self.native.base+0x19ba8c0+4*b, "f")[0]
+                                                    for b in (linear, angular))])
+        return rows
