@@ -1469,8 +1469,8 @@ inverse duration, which matters for short steps late in an epoch.
 Keep the resulting agent plane separate from the refined contact normal.
 `GskHit.Offer` writes the candidate to a bounded `ToiQueue` for unkeyed
 materials without add listeners. Supply the pair in link order with
-`Simple` set for class 2. A hit can have zero speed; `SolveToi` currently
-requires an approaching pair. The end manifold is a separate pass.
+`Simple` set for class 2. A hit can have zero speed. The end manifold
+is a separate pass.
 
 On `Manifold` or `SearchThenManifold`, call `FinishCapsuleBox` with
 the current frames and the two creation distances (ordinary and
@@ -1799,7 +1799,7 @@ response handlers and collision outputs. This verifies queue dispatch
 independently of continuous geometry and impact response.
 
 `ContactImpact.SolveToi` implements the manager's accepted-event
-response (`B7DCF0`) for approaching contacts with a type-3 motion and
+response (`B7DCF0`) for finite event speeds with a type-3 motion and
 a type-3, keyframed or fixed partner, in either order, without modifiers.
 Pass the edited event and rotation. Inertia uses the current orientation
 but contact arms use the swept centers at impact. Sliding includes
@@ -1807,6 +1807,9 @@ rotation gain on the remaining tangent speed. Apply the returned world
 velocities. `FirstSpeed` and `SecondSpeed` each combine one original
 sweep with the opposite updated velocity. `Selected` gives the bodies
 to revisit; a breach requests a type-2 report instead.
+`Skipped` means the actual normal speed was strictly above the supplied
+speed and the latter was at least `0.1`. The manager still evaluates
+both mixed speeds. Equal speeds and zero-speed events still solve.
 
 `SimpleToi<T>.Advance` runs the simple path for a quality-3 box motion
 against a fixed quality-0 obstacle. Share the queue and `RigidAgents<T>`
@@ -4648,6 +4651,7 @@ in memory for comparisons that use several groups together.
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
+| `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |

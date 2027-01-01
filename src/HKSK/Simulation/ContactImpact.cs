@@ -55,6 +55,9 @@ public readonly partial record struct ContactImpact(Vector3 Impulse, bool Slidin
     /// <summary>B8D634 requests one immediate report if any stage
     /// exceeded the cap, even if a later stage reduced the impulse.</summary>
     public bool Breached { get; init; }
+    /// <summary>C27D21 returned before applying an impulse. The manager
+    /// still evaluates both mixed speeds and selects bodies.</summary>
+    public bool Skipped { get; init; }
     /// <summary>Residual linear velocity written to accumulator zero,
     /// not to the fixed body, after unwinding the modifier chain.</summary>
     public Vector3 FixedLinear => Second.Linear;
@@ -185,9 +188,20 @@ public readonly partial record struct ContactImpact(Vector3 Impulse, bool Slidin
         var delta = first.Linear - second.Linear;
         var relative = first.Project(first.Omega) - second.Project(second.Omega) +
             new Vector3(Dot(n,delta),Dot(u,delta),Dot(v,delta));
+        // C27D47 tests the supplied speed against the correction only
+        // when actual speed is strictly greater. Equality still solves.
+        float correction = rotation.HasValue ? .1f : 0;
+        if (relative.X > speed && speed >= correction)
+        {
+            var unchanged = first.Finish(first.Linear,first.Omega,n,a.WorldToCore,modifiers,false);
+            return new(default,false,unchanged.Linear,unchanged.Angular,unchanged.CoreAngular)
+            {
+                Skipped = true, Second = second.Finish(second.Linear,second.Omega,n,b.WorldToCore,modifiers,true)
+            };
+        }
         float approach = -MathF.Min(relative.X,speed);
         float bounce = approach*(restitution*(1f/128));
-        var rhs = new Vector3(approach+(bounce+(rotation.HasValue ? .1f : 0)),-relative.Y,-relative.Z);
+        var rhs = new Vector3(approach+(bounce+correction),-relative.Y,-relative.Z);
         var impulse = (adj*invDet*rhs.X + Cross(col2,col0)*invDet*rhs.Y) + Cross(col0,col1)*invDet*rhs.Z;
         float cap = point.ImpulseLimit ?? 3.40282e38f;
         bool breached = impulse.X > cap;

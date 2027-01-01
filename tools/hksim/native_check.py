@@ -1409,6 +1409,7 @@ def collect(native, args, output):
     from native_toi import queues, responses as toi_responses, simple as simple_toi, limits as toi_limits
     result["toiQueues"] = list(queues(native))
     result["toiResponses"] = list(toi_responses(native))
+    result["toiSeparating"] = list(toi_responses(native,separating=True))
     result["simpleToi"] = list(simple_toi(native))
     result["toiLimits"] = list(toi_limits(native))
     from native_toi import planes as toi_planes, casts as toi_casts

@@ -136,7 +136,7 @@ def queues(native, cases=192):
             yield dict(ids=ids,shift=shift,inputs=inputs,rows=rows)
 
 
-def responses(native, cases=2048):
+def responses(native, cases=2048, separating=False):
     """Run the real manager slot 18. Retain the two mixed velocities
     evaluated against sweep motion before B6F414 selects bodies."""
     from native_rigid import motion_state
@@ -156,6 +156,8 @@ def responses(native, cases=2048):
             row["impulse"] = get(reg(x.UC_X86_REG_RDX),"3f")
         elif at == base+0xc27e45:
             row["sliding"] = True
+        elif at == base+0xc27d21:
+            row["skipped"] = True
         elif at == base+0xb6c6b0:
             assert reg(x.UC_X86_REG_R8D) == 1
             assert get(reg(x.UC_X86_REG_RDX),"HH4x3Q") == (2,1,mgr+0x78,event+40,event+112)
@@ -166,7 +168,7 @@ def responses(native, cases=2048):
         for addr,size in ((world,0x2000),(base+0x3271000,4096)):
             u.mem_map(addr,size)
             stack.callback(u.mem_unmap,addr,size)
-        for r in (0xc27bc0,0xc27e45,0xb6c6b0,0xb6f3db):
+        for r in (0xc27bc0,0xc27e45,0xc27d21,0xb6c6b0,0xb6f3db):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         put(mgr,"Q",base+0x19f6168)
         put(mgr+24,"Q8xQ",world,base+0x19f6090)
@@ -194,8 +196,20 @@ def responses(native, cases=2048):
                 row["inverse"].append(get(m+0xd0,"4f"))
             time = .75+(i%13)/128
             speed = -rng.uniform(.1,14)
+            if separating:
+                # C27D47 compares actual motion to the supplied speed
+                # before testing the independent 0.1 correction.
+                speed = (0,.05,.099999994,.1,.10000001,.25,1,-speed)[i//8%8]
+                if i < 64:
+                    # Axis-aligned exact equality exercises JBE at C27D4A.
+                    for j,(b,kind) in enumerate(zip(bodies,kinds)):
+                        vx = (speed if j==0 else -speed) if kind==3 and (not j or kinds[0]!=3) else 0
+                        put(b+0x230,"8f",vx,0,0,0,0,0,0,0)
+                        row["bodies"][j] = motion_state(get,b+0x150)
             rotation = (0,.125,.25,.5)[i//8%4]
             normal = ((0,0,1),(0,.6,.8),(.8,0,-.6),(-1,0,0))[i//7%4]
+            if separating and i < 64:
+                normal = (1,0,0)
             codes = [(0,25,44,52,68)[i//15%5],(0,20,38,64,100,128)[i//11%6],(0,1,39,58,77,120,255)[i//5%7]]
             put(event,"ff",time,speed)
             put(event+56,"4B",*codes,1)
@@ -204,6 +218,8 @@ def responses(native, cases=2048):
             row.update(time=time,speed=get(event+4,"f")[0],rotation=rotation,codes=codes,
                        point=get(event+112,"3f4x4f"))
             native.call(0xb7dcf0,mgr,event,0,out,xmm2=rotation)
+            if separating:
+                assert ("skipped" in row) != ("impulse" in row)
             row["selected"] = [bodies.index(b) for b in get(out+16,"Q"*get(out+8,"I")[0])]
             row["final"] = [get(b+0x230,"3f4x3f") for b in bodies]
             yield row

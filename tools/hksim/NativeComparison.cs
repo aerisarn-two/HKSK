@@ -8184,12 +8184,15 @@ internal static class NativeComparison
             var final = row.GetProperty("final");
             var selected = row.GetProperty("selected");
             int mask = selected.EnumerateArray().Sum(i => 1 << i.GetInt32());
+            bool skipped = row.TryGetProperty("skipped",out _);
+            Vector3 impulse = skipped ? default : SweepVector(row.GetProperty("impulse"));
             if (hit.Sliding != row.TryGetProperty("sliding",out _) || hit.Breached != row.TryGetProperty("breach",out _) ||
-                hit.Impulse != SweepVector(row.GetProperty("impulse")) ||
+                hit.Skipped != skipped || hit.Impulse != impulse ||
                 hit.Linear != SweepVector(final[0]) || hit.Angular != SweepVector(final[0],3) ||
                 hit.Second.Linear != SweepVector(final[1]) || hit.Second.Angular != SweepVector(final[1],3) ||
                 (int)result.Selected != mask || result.FirstSpeed != mixed[1].GetSingle() || result.SecondSpeed != mixed[2].GetSingle())
-                throw new InvalidDataException($"TOI {index} {result} vs {row.GetProperty("impulse")} {mixed} {final} {selected}.");
+                throw new InvalidDataException($"TOI {index} {result} vs {impulse} {mixed} {final} {selected}.");
+            if (queue.Pending[0].Speed >= 0) check("C27D56 TOI skip",hit.Skipped ? 1 : 0,skipped ? 1 : 0,0);
             check("B8AB84 TOI impulse",hit.Impulse.X,mixed[0].GetSingle(),0);
             check("B8ABD7 TOI first speed",result.FirstSpeed,mixed[1].GetSingle(),0);
             check("B8ABDC TOI second speed",result.SecondSpeed,mixed[2].GetSingle(),0);
@@ -12368,6 +12371,7 @@ internal static class NativeComparison
         WorldClockCases(data.GetProperty("rebasedClocks"), Check);
         ToiQueueCases(data.GetProperty("toiQueues"), Check);
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
+        ToiResponseCases(data.GetProperty("toiSeparating"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
@@ -12894,7 +12898,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1068 : 1046) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1069 : 1047) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

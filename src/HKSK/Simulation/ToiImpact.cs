@@ -24,8 +24,8 @@ public readonly partial record struct ContactImpact
     {
         if (a.Type != 3 && b.Type != 3 || a.Type is < 3 or > 5 || b.Type is < 3 or > 5 ||
             a.Type != 3 && a.Inverse != default || b.Type != 3 && b.Inverse != default ||
-            (e.Flags&8) != 0 || e.Pair.Head != null || !(e.Speed < 0 && rotation >= 0 && float.IsFinite(rotation)))
-            throw new NotSupportedException("Expected an enabled approaching TOI on a box motion without modifiers.");
+            (e.Flags&8) != 0 || e.Pair.Head != null || !(float.IsFinite(e.Speed) && rotation >= 0 && float.IsFinite(rotation)))
+            throw new NotSupportedException("Expected an enabled TOI on a box motion without modifiers.");
 
         VelocityAccumulator Input(ToiMotion body, out Vector3 sweepLinear, out Vector3 sweepAngular)
         {
