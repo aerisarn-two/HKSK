@@ -28,4 +28,4 @@ public enum EntityActivation : byte { DoNotActivate = 0, Activate = 1 }
 public enum CollectionFilter : byte { Ignore = 0, Process = 1 }
 
 /// <summary>Skyrim filter word, low seven bits. Layers used by 104B173.</summary>
-internal enum CollisionLayer : byte { Biped = 8, DeadBiped = 32, BipedNoController = 33 }
+internal enum CollisionLayer : byte { Biped = 8, DeadBiped = 32, BipedNoController = 33, Ik = 43 }

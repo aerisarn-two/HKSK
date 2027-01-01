@@ -5856,6 +5856,69 @@ internal static class NativeComparison
         }
     }
 
+    private static void LimbCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var sample in cases.EnumerateArray())
+        {
+            var pose = sample.GetProperty("pose").EnumerateArray().Select(Read).ToArray();
+            var rig = new Skeleton { Name = "limb", Bones = sample.GetProperty("parents").EnumerateArray()
+                .Select((p, i) => new Bone($"bone{i}", p.GetInt32(), pose[i])).ToArray() };
+            var s = sample.GetProperty("settings");
+            var op = new LimbIk(rig, new()
+            {
+                m_startBoneIndex = s[0].GetInt16(), m_endBoneIndex = s[1].GetInt16(),
+                m_limitAngleDegrees = s[2].GetSingle(), m_gain = s[3].GetSingle(),
+                m_boneRadius = s[4].GetSingle(), m_castOffset = s[5].GetSingle()
+            });
+            var world = Read(sample.GetProperty("world"));
+            var filter = new SkyrimCollisionFilter();
+            op.Activate();
+            foreach (var row in sample.GetProperty("rows").EnumerateArray())
+            {
+                string mode = row.GetProperty("mode").GetString()!;
+                int count = 0, batches = 0;
+                var rays = row.GetProperty("rays");
+                LimbBatch? Scene(SweepBounds bounds)
+                {
+                    batches++;
+                    if (mode == "refused") return null;
+                    var expected = row.GetProperty("bounds");
+                    if (bounds != new SweepBounds(SweepVector(expected[0]), SweepVector(expected[1])))
+                        throw new InvalidDataException($"Limb bounds {s}: {bounds} vs {expected}");
+                    return new(0xabc00008, filter, ray =>
+                    {
+                        var r = rays[count];
+                        if (ray != new FootRay(SweepVector(r[0]), SweepVector(r[1]), r[2].GetUInt32()) ||
+                            filter.Layers[43] != SkyrimFootCaster.LayerMask)
+                            throw new InvalidDataException($"Limb ray {s}:{count}: {ray} vs {r}");
+                        var hit = row.GetProperty("hits")[count++];
+                        return hit.ValueKind == JsonValueKind.Null ? null : new FootRayHit(hit.GetSingle(), -Vector3.UnitZ);
+                    });
+                }
+                var local = pose.ToArray();
+                op.Update(row.GetProperty("dt").GetSingle());
+                op.Apply(local, world, Vector3.UnitZ, mode == "absent" ? null : Scene);
+                if (batches != (mode == "absent" ? 0 : 1) || count != rays.GetArrayLength())
+                    throw new InvalidDataException($"Limb batch {s}: {batches}, {count}");
+                float angle = row.GetProperty("angle").GetSingle();
+                if (angle != op.Angle) throw new InvalidDataException($"Limb angle {s}: {op.Angle} vs {angle}");
+                check("BB8930 limb angle", op.Angle, angle, 0);
+                var tracks = row.GetProperty("tracks");
+                if (Read(tracks[0]) != world || Read(tracks[1]) != BoneTransform.Identity)
+                    throw new InvalidDataException("Unexpected limb root change.");
+                for (int i = 0; i < local.Length; i++)
+                {
+                    var expected = Read(tracks[i+2]);
+                    if (local[i] != expected)
+                        throw new InvalidDataException($"Limb pose {s}:{i} {local[i]} vs {expected}");
+                    check("BB8930 limb pose", (local[i].Rotation - expected.Rotation).Length(), 0, 0);
+                }
+            }
+            op.Deactivate();
+            if (op.Delta != 0) throw new InvalidDataException("Retained limb step.");
+        }
+    }
+
     private static void LookCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int k = 0) => new(v[k].GetSingle(), v[k+1].GetSingle(), v[k+2].GetSingle());
@@ -14561,6 +14624,7 @@ internal static class NativeComparison
             stats[name] = (count + 1, Math.Max(error, peak));
         }
         LookCases(data.GetProperty("look"), Check);
+        LimbCases(data.GetProperty("limbs"), Check);
         GroundCases(data.GetProperty("ground"), Check);
         SupportCases(data.GetProperty("support"), Check);
         ControllerFrames(data.GetProperty("controllerFrames"), Check);
@@ -15956,7 +16020,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1258 : 1236) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1260 : 1238) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

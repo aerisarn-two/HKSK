@@ -59,6 +59,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public TwistSample[] Twists { get; init; } = [];
     public TurnSample[] Turns { get; init; } = [];
     public LookSample[] Looks { get; init; } = [];
+    public LimbSample[] Limbs { get; init; } = [];
     public FootSample[] Feet { get; init; } = [];
     public FootControlSample[] FootWriters { get; init; } = [];
     public FootControlTrack? FinalFootTrack { get; init; }
@@ -173,7 +174,8 @@ public sealed class MachinePlayer
         Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null,
         BehaviorLinks? links = null, System.Numerics.Vector3? modelUp = null,
         GraphActivation activation = GraphActivation.Havok,
-        Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null)
+        Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null,
+        LimbScene? limbScene = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -191,7 +193,7 @@ public sealed class MachinePlayer
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
             ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
             { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch, FootCloneScratch = footCloneScratch,
-                ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ };
+                ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ, LimbScene = limbScene };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine });
@@ -672,6 +674,7 @@ public sealed class MachinePlayer
         modifierContext.Twists.Clear();
         modifierContext.Turns.Clear();
         modifierContext.Looks.Clear();
+        modifierContext.Limbs.Clear();
         modifierContext.Feet.Clear();
         modifierContext.FootWriters.Clear();
         modifierContext.FootDriver = footDriver?.ToArray();
@@ -735,7 +738,8 @@ public sealed class MachinePlayer
         int vectorsBeforeGenerate = modifierContext.VectorDampingWrites.Count;
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.Turns.Count != 0 || modifierContext.GetUps.Count != 0 ||
-            modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || initiated != null || childInitiated ||
+            modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || modifierContext.Limbs.Any(l => l.WrotePose) ||
+            initiated != null || childInitiated ||
             after.Any(e => e.Global != null || e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);
@@ -757,6 +761,7 @@ public sealed class MachinePlayer
             Twists = modifierContext.Twists.ToArray(),
             Turns = modifierContext.Turns.ToArray(),
             Looks = modifierContext.Looks.ToArray(),
+            Limbs = modifierContext.Limbs.ToArray(),
             Feet = modifierContext.Feet.ToArray(),
             FootWriters = modifierContext.FootWriters.ToArray(), FinalFootTrack = tracks.Foot,
             Drives = modifierContext.Drives.ToArray(), FinalDrives = tracks.Drives,

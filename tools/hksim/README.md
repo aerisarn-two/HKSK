@@ -84,6 +84,9 @@ Skipping the two disabled combat gates in HMDaedra brings both to 43.
 Netch's two standing parents share a machine and have outgoing edges.
 Starting them brings both routes to 44. This does not exercise the
 simultaneous transition to their shared locomotion machine.
+Dragon Priest's shared clip brings both routes to 45. Sharing the live
+body blend across the two arm machines and resolving the nested twist
+list adds DefaultFemale, DefaultMale and FirstPerson (48 of 49).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -795,7 +798,7 @@ Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSModifyOnceModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, `hkbDampingModifier`, `hkbTwistModifier`,
-`hkbRotateCharacterModifier`, `BSLookAtModifier`,
+`hkbRotateCharacterModifier`, `BSLookAtModifier`, `BSLimbIKModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
 or a list of these. Use distinct nodes
@@ -803,6 +806,25 @@ across active branches except for fixed-enabled `BSIsActiveModifier` nodes
 directly owned by wrappers, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable` and REAL foot control gains.
+
+For `BSLimbIKModifier`, pass `limbScene` to `MachinePlayer`. It receives
+the whole cast batch's bounds in Havok units. Return a `LimbBatch` with
+the actor's group, shared filter and a closest-hit query on those candidates.
+`5499A2` installs the service (`552760`, vtable `18EAB58`); `5527D0`
+resolves the actor and world, `552A10` sets layer 43 and casts. Unlike
+the foot caster, this path accepts downward normals. Missing service or
+failed batch preparation freezes the angle and skips pose writeback.
+An accepted batch with no hit instead filters toward zero. `BB8F9B` selects
+the first strict maximum height above the lower endpoint. `BB91E4` passes
+the start bone twice to `BF2560`: only that joint rotates, around model
+negative X expressed in the parent's frame. Currently requires dense
+local input, an ordered bone range and unbound settings.
+
+[`native_limb.py`](native_limb.py) executes `BB8930`, the Skyrim service
+and scratch release with supplied allocation, actor group, cell world,
+broadphase and world hits. Across 36 schedules, all 432 angles, 1,440
+filtered segments and 2,736 local transforms matched exactly. The actor
+startup probe supplies no service; it does not test live scene geometry.
 
 [Riekling NextIdle](cases/riekling-next-idle.json) uses the original
 `defaultBlend` and six random events. States 2 and 0 share

@@ -200,9 +200,9 @@ public sealed class SkyrimFootCaster(Func<FootRayScene> resolve)
         var scene = resolve();
         // 54B1E0 discards the modifier filter. 54B280 refreshes the
         // controller group and race on every call, even on a DB cache hit.
-        uint filter = (scene.ControllerFilter & 0xffff0000) | 43;
+        uint filter = (scene.ControllerFilter & 0xffff0000) | (uint)CollisionLayer.Ik;
         var collision = scene.CollisionFilter ?? (privateFilter ??= new());
-        collision.SetLayer(43, LayerMask);
+        collision.SetLayer((int)CollisionLayer.Ik, LayerMask);
         var segment = new FootRay(ray.From * CharacterJump.ToHavok, ray.To * CharacterJump.ToHavok, filter);
         bool local = (scene.RaceFlags & (1 << 17)) == 0;
         UsedPhantom = local && scene.Phantom != null;

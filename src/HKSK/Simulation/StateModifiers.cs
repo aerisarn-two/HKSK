@@ -285,6 +285,32 @@ internal sealed class StateModifiers
                     };
                     break;
                 }
+                case BSLimbIKModifier limb when context != null && rig != null &&
+                    !context.SkipGenerate(node) && !context.SkipUpdate(node):
+                {
+                    NeedsWorld = true;
+                    var operation = new LimbIk(rig, limb);
+                    actions += (pass, delta, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) operation.Activate();
+                        if (pass == ModifierPass.Deactivate) operation.Deactivate();
+                        if (pass == ModifierPass.Update) operation.Update(delta);
+                        if (pass != ModifierPass.Generate) return;
+                        if (context.LimbScene == null)
+                        {
+                            context.Limbs.Add(new(node.m_name, operation.Delta, operation.Angle, false));
+                            return;
+                        }
+                        var pose = childPose!.ToArray();
+                        Modify(pose);
+                        bool written = operation.Apply(pose, GeneratedWorld ?? childWorld, context.ModelUp, context.LimbScene);
+                        context.Limbs.Add(new(node.m_name, operation.Delta, operation.Angle, written));
+                        if (!written) return;
+                        solvedPose = pose;
+                        twists.Clear();
+                    };
+                    break;
+                }
                 case BSLookAtModifier look when context != null && rig != null &&
                     !context.SkipGenerate(node) && !context.SkipUpdate(node):
                 {
@@ -735,7 +761,7 @@ internal sealed class StateModifiers
                 throw new NotSupportedException($"Unsupported binding {node.m_name}.{bindings.Keys.Concat(gainProperties.Keys).First()}.");
             bool generates = node is hkbDampingModifier or hkbTwistModifier or hkbGetUpModifier or hkbRotateCharacterModifier or hkbKeyframeBonesModifier
                 or hkbRigidBodyRagdollControlsModifier or hkbPoweredRagdollControlsModifier or hkbFootIkModifier
-                or hkbFootIkControlsModifier or BSLookAtModifier;
+                or hkbFootIkControlsModifier or BSLookAtModifier or BSLimbIKModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
                 if (assignments != null && node is hkbEvaluateExpressionModifier)

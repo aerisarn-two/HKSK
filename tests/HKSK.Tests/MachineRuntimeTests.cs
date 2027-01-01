@@ -3091,6 +3091,48 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void LimbContactRotatesOnlyThePivotAndRetainsHistoryAcrossRefusedBatches()
+    {
+        var tip = BoneTransform.Identity with { Translation = new(0, -70, 0) };
+        var rig = new Skeleton { Name = "tail", Bones = [new Bone("pivot", -1, BoneTransform.Identity), new Bone("tip", 0, tip)] };
+        var machine = Machine();
+        machine.m_states[0].m_generator = new hkbModifierGenerator
+        {
+            m_generator = new hkbClipGenerator { m_name = "rest" },
+            m_modifier = new BSLimbIKModifier { m_enable = true, m_endBoneIndex = 1, m_gain = .25f,
+                m_limitAngleDegrees = 90, m_castOffset = 1, m_boneRadius = .5f }
+        };
+        var filter = new SkyrimCollisionFilter();
+        var sphere = FootRayShape.Sphere(1, Matrix4x4.Identity, .35f);
+        int batches = 0, casts = 0;
+        var player = new MachinePlayer(machine, Variables.Empty, g => new(g.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 2, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, tip, BoneTransform.Identity, tip]
+        }), int.Parse, limbScene: bounds =>
+        {
+            Assert.True(bounds.Min.Y < -1 && bounds.Max.Y == 0);
+            if (++batches == 2) return null;
+            return new(0x12340008, filter, ray =>
+            {
+                casts++;
+                Assert.Equal(0x1234002bu, ray.Filter);
+                var center = new Vector3(0, -1, -.2f);
+                return batches == 1 ? sphere.Cast(ray with { From = ray.From-center, To = ray.To-center }) : null;
+            });
+        });
+        var hit = player.StepWrapper(1f/30).Pose;
+        Assert.True(hit.Local[0].Rotation.X < 0);
+        Assert.Equal(tip, hit.Local[1]);
+        Assert.Equal(hit.Local, player.Snapshot().Local);
+        Assert.Equal(1, batches);
+        Assert.Equal(Quaternion.Identity, player.StepWrapper(1f/30).Pose.Local[0].Rotation);
+        float recovering = player.StepWrapper(1f/30).Pose.Local[0].Rotation.X;
+        Assert.True(recovering > hit.Local[0].Rotation.X && recovering < 0);
+        Assert.Equal(4, casts);
+    }
+
+    [Fact]
     public void LookAtUsesQuadTargetsAndQueuesItsThresholdCrossingAfterGeneration()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("head", -1, BoneTransform.Identity)] };
