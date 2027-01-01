@@ -126,24 +126,45 @@ public sealed class RagdollPatch
             var velocity = body.Linear + Cross(body.Angular, point.Position - accumulator.Center);
             float speed = Dot(velocity, point.Normal);
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
-            if (!point.Disabled && code > 38 && threshold is not (>= 0 and < float.PositiveInfinity))
-                throw new NotSupportedException("High restitution requires an impact threshold.");
-            if (!point.Disabled && code > 38 && speed < -threshold)
+            History[j] = InitializePoint(accumulator,point,History[j],speed,iterationDuration,code,threshold,out var impact);
+            if (impact is { } response)
             {
-                var response = ContactImpact.Solve(accumulator,point,speed,code);
                 impacts.Add((Body,j,response));
                 body = body with { Linear = response.Linear, Angular = response.Angular };
                 accumulator = accumulator with { Linear = response.Linear, Angular = response.CoreAngular };
                 motion = new(body,accumulator);
-                // B8D668 clears impulse and offset, preserving the old error.
-                History[j] = new(new(0,History[j].Result.Error),0);
             }
-            else History[j] = OrdinaryResponse(point,speed,accumulator.Inverse.W,iterationDuration,code);
             if (Manager != null) Manager.Points[j].Fresh = false;
             fresh[j] = null;
         }
         if (Manager != null) Manager.CallbackPending = false;
         pending = RequestFullManifold = false;
+    }
+
+    /// <summary>B8D310 for one fresh point, after separating velocity
+    /// observers and before schema compilation. Apply any returned impact
+    /// to the body and accumulator before processing the next point.
+    /// Breach observers run immediately, independently of solver export.</summary>
+    public static ContactHistory InitializePoint(VelocityAccumulator accumulator, ContactNormal point,
+        ContactHistory previous, float speed, float iterationDuration, byte restitution, float? threshold,
+        out ContactImpact? impact, List<Action<ContactImpact>?>? breaches = null)
+    {
+        impact = null;
+        if (point.Disabled) return default;
+        if (restitution > 38)
+        {
+            if (threshold is not (>= 0 and < float.PositiveInfinity))
+                throw new NotSupportedException("High restitution requires an impact threshold.");
+            if (speed < -threshold)
+            {
+                var response = ContactImpact.Solve(accumulator,point,speed,restitution);
+                impact = response;
+                if (response.Breached && breaches != null) JointReports.Notify(breaches,response);
+                // B8D668 clears impulse and offset, preserving the old error.
+                return new(new(0,previous.Result.Error),0);
+            }
+        }
+        return OrdinaryResponse(point,speed,accumulator.Inverse.W,iterationDuration,restitution);
     }
 
     /// <summary>B8D671 before C243C0 updates the offset. The fixed

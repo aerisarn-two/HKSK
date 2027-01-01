@@ -7425,6 +7425,39 @@ internal static class NativeComparison
             SweepVector(w),SweepVector(w,3),SweepVector(r.GetProperty("core")));
     }
 
+    private static void ImpactLimitCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        List<int> reports = [];
+        Action<ContactImpact> repeat = _ => reports.Add(1);
+        List<Action<ContactImpact>?> observers = [_ => reports.Add(0),null,repeat,repeat];
+        foreach (var row in cases.EnumerateArray())
+        {
+            reports.Clear();
+            var codes = row.GetProperty("codes");
+            var initial = row.GetProperty("initial");
+            var position = SweepVector(row.GetProperty("position"));
+            var linear = SweepVector(initial);
+            var angular = SweepVector(initial,3);
+            var cap = codes[2].GetByte();
+            ContactNormal point = new(position,Vector3.UnitZ,-.125f,ImpulseLimit:cap == 0 ? null : HavokByte.Decode(cap),
+                Coefficient:HavokByte.Decode(codes[0].GetByte()));
+            VelocityAccumulator a = new(0,0,0,linear,angular,new(1,1.25f,2,.5f),Matrix4x4.Identity,default);
+            float speed = linear.Z + (angular.X*position.Y - angular.Y*position.X);
+            var history = RagdollPatch.InitializePoint(a,point,new(new(.25f,.375f),-.5f),
+                speed,.0078125f,codes[1].GetByte(),1,out var impact,observers);
+            var h = row.GetProperty("history");
+            var v = row.GetProperty("velocity");
+            if (!reports.SequenceEqual(row.GetProperty("reports").EnumerateArray().Select(i => i.GetInt32())) ||
+                history != new ContactHistory(new(h[0].GetSingle(),h[1].GetSingle()),h[2].GetSingle()) ||
+                impact.HasValue != row.TryGetProperty("impulse",out var impulse) ||
+                impact is { } hit && (hit.Impulse != SweepVector(impulse) || hit.Sliding != row.TryGetProperty("sliding",out _)) ||
+                (impact?.Linear ?? linear) != SweepVector(v) || (impact?.CoreAngular ?? angular) != SweepVector(v,3))
+                throw new InvalidDataException($"Impact limit {impact} {history} vs {row}.");
+            check("B8D5A0 impact gate",speed,row.GetProperty("speed").GetSingle(),0);
+            check("B8D663 immediate reports",reports.Count,row.GetProperty("reports").GetArrayLength(),0);
+        }
+    }
+
     private static void ImpactCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var frame in cases.EnumerateArray())
@@ -10565,6 +10598,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
         RagdollManagerCases(data.GetProperty("capsuleSupport"), Check);
         ImpactCases(data.GetProperty("impactSupport"), Check);
+        ImpactLimitCases(data.GetProperty("impactLimits"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
@@ -10997,7 +11031,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 933 : 911) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 935 : 913) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

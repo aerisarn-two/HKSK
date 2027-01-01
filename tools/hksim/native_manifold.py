@@ -8,6 +8,85 @@ from unicorn import x86_const as x
 from native_movement import bits
 
 
+def impact_limits(native):
+    """B8D310 through the immediate B6C6B0 report, before C243C0.
+    A fresh point against fixed accumulator zero, no modifier chain."""
+    u, put, base = native.u, native.movement.put, native.base
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    arena = 0x1f60000
+    mgr, world, query, entry = arena,arena+0x200,arena+0x600,arena+0x700
+    data, constraint = mgr+0x28,mgr+0x78
+    atom, first, fixed, acc, zero = arena+0x800,arena+0x1000,arena+0x1400,arena+0x1800,arena+0x1900
+    listeners, stub = arena+0x1a00,arena+0x1b00
+    point, props = atom+48,atom+80
+    rng = random.Random(0xb8d663)
+    with ExitStack() as stack:
+        u.mem_map(arena,0x2000)
+        stack.callback(u.mem_unmap,arena,0x2000)
+        u.mem_map(base+0x3271000,4096)
+        stack.callback(u.mem_unmap,base+0x3271000,4096)
+        put(data,"Q",base+0x19f6090)
+        put(data+0x38,"QQ",constraint,atom)
+        put(constraint+0x18,"Q",data)
+        put(constraint+0x28,"QQ",first,fixed)
+        put(constraint+0x60,"Q",entry)
+        put(query,"f",.0078125)
+        put(query+0x30,"QQ",acc,zero)
+        put(query+0x70,"Q",constraint)
+        put(atom,"4H2xB",25,112,1,1,32)
+        put(world+0xc8,"Q",world+0x300)
+        put(world+0x380,"Q",world+0x380)
+        put(world+0x3f0,"f",1)
+        put(world+0x268,"QI",listeners,4)
+        put(listeners,"4Q",listeners+48,0,listeners+64,listeners+64)
+        put(listeners+48,"Q",listeners+80)
+        put(listeners+64,"Q",listeners+80)
+        put(listeners+88,"Q",stub)
+        u.mem_write(stub,b"\xc3")
+        for body,slot,kind in ((first,acc,3),(fixed,zero,5)):
+            put(body+0x10,"Q",world)
+            put(body+0x160,"B",kind)
+            put(slot+0x40,"12f",1,0,0,0,0,1,0,0,0,0,1,0)
+        def watch(u,at,size,_):
+            reg = u.reg_read
+            if at == stub:
+                ptr = reg(x.UC_X86_REG_RDX)
+                assert reg(x.UC_X86_REG_R8D) == 1
+                assert get(ptr,"HH4x3Q") == (1,1,constraint,props,point)
+                result["reports"].append((reg(x.UC_X86_REG_RCX)-listeners-48)//16)
+            elif at == base+0xc27bc0:
+                result["impulse"] = get(reg(x.UC_X86_REG_RDX),"3f")
+            elif at == base+0xc27e45:
+                result["sliding"] = True
+            else:
+                result["speed"] = get(reg(x.UC_X86_REG_RSP)+0x58,"f")[0]
+        for at in (stub,base+0xc27bc0,base+0xc27e45,base+0xb8d5a0):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        for i in range(2048):
+            code = (38,39,64,128)[i%4] if i<128 else (39,64,96,128)[i%4]
+            cap = (0,1,40,47,63,78,100,255)[i//4%8]
+            mu = (0,22,40,52,68)[i//32%5]
+            def vector(r):
+                return [rng.uniform(-r,r) for _ in range(3)]
+            pos,linear,angular = vector(1),vector(10),vector(3)
+            linear[2] = -rng.uniform(2,20)
+            if i<128:
+                angular = [0]*3
+                linear[2] = (-.9999999403953552,-1,-1.0000001192092896,-2)[i//32]
+            put(point,"3f4x4f",*pos,0,0,1,-.125)
+            put(props,"2f8x4B4xf",.25,.375,mu,code,cap,1,-.5)
+            put(entry+0x22,"B",1)
+            put(first+0x22c,"f3f4x3f",.5,*linear,*angular)
+            put(acc+16,"3f4x3f4x4f",*linear,*angular,1,1.25,2,.5)
+            result = dict(position=get(point,"3f"),initial=get(acc+16,"3f4x3f"),codes=[mu,code,cap],reports=[])
+            native.call(0xb8d310,data,query,atom,2)
+            assert get(entry+0x22,"B")[0] == 0 and not get(props+19,"B")[0]
+            result.update(history=get(props,"2f16xf"),velocity=get(acc+16,"3f4x3f"))
+            assert result["velocity"] == get(first+0x230,"3f4x3f")
+            yield result
+
+
 def capsule_features(native):
     """C94190 with the three C84B20 distance sentinels. World endpoints
     include coincident, antiparallel, near-axis and exact threshold cases."""
