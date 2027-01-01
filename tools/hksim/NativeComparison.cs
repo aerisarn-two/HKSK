@@ -4225,6 +4225,86 @@ internal static class NativeComparison
         }
     }
 
+    private static MotionSlot ReadSlot(JsonElement data)
+    {
+        static float Hi(JsonElement word) => BitConverter.Int32BitsToSingle(word.GetInt32()<<16);
+        var p = data.GetProperty("params");
+        var inv = data.GetProperty("inverse");
+        var settings = new FreeMotionSettings(data.GetProperty("kind").GetByte(),Hi(data.GetProperty("gravity")),
+            Hi(p[1]),Hi(p[2]),Hi(p[3]),p[4].GetSingle(),p[5].GetSingle(),p[0].GetSingle(),default,default)
+            { InverseInertia = SweepVector(inv) };
+        return new(ReadFree(data),settings,inv[3].GetSingle(),p[6].GetByte());
+    }
+
+    private static void ConversionCases(JsonElement cases, Action<string,double,double,double> check)
+    {
+        foreach (var schedule in cases.EnumerateArray())
+        {
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            var world = new RigidIslands<object>(agents);
+            var key = new object();
+            var body = new object();
+            var initial = schedule[0].GetProperty("before");
+            var state = new RigidMotionState(ReadSlot(initial));
+            agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
+                () => state.Current.Motion.Frame.Current));
+            world.Add(key,[body],default);
+            foreach (var row in schedule.EnumerateArray())
+            {
+                var input = ReadSlot(row.GetProperty("before"));
+                if (state.Current.Settings.Type != input.Settings.Type ||
+                    agents.Quality(body) != row.GetProperty("before").GetProperty("quality").GetByte())
+                    throw new InvalidDataException("Body conversion did not persist.");
+                // New sweep, velocities and deactivation history from the
+                // driver. Keep the saved motion across intervening writes.
+                state.Current = input;
+                var flags = row.GetProperty("selection");
+                var selection = new PhysicsSelection(flags[0].GetByte(),flags[1].GetByte(),flags[2].GetByte());
+                var events = row.GetProperty("events");
+                int at = 0;
+                void Event(params int[] values)
+                {
+                    var e = events[at++];
+                    if (e.GetArrayLength() != values.Length) throw new InvalidDataException("Conversion event size.");
+                    for (int j = 0; j < values.Length; j++) check("B6140A motion events",values[j],e[j].GetInt32(),0);
+                }
+                bool saved = state.Saved != null;
+                var services = new MotionServices<object>(_ => state,(b,mode,children) =>
+                {
+                    if (saved != (state.Saved != null))
+                    {
+                        saved = !saved;
+                        Event(saved ? 4 : 5);
+                    }
+                    Event(19,mode,children,state.Current.Settings.Type,agents.Quality(b),world.Retained(b));
+                    if (mode == 0) Event(3);
+                }) { WorldChanged = _ => Event(1), BodyChanged = _ => Event(2) };
+                void Dispatch(RigidRequest<object> r) => world.ApplyMotion(r,selection,services);
+                var request = new RigidRequest<object>(RigidRequestKind.Motion,body,row.GetProperty("kind").GetByte(),
+                    1,row.GetProperty("mode").GetByte());
+                if (row.GetProperty("locked").GetBoolean())
+                {
+                    world.QueueBody(request);
+                    if (row.GetProperty("extra").GetBoolean()) world.QueueKeyframeFilter(body);
+                    world.Drain(services:new(_ => true,Dispatch));
+                }
+                else Dispatch(request);
+                var after = row.GetProperty("after");
+                if (at != events.GetArrayLength() || world.Retained(body) != 0 ||
+                    (state.Saved != null) != after.TryGetProperty("saved",out var prior))
+                    throw new InvalidDataException("Motion conversion lifecycle.");
+                void Match(MotionSlot slot, byte quality, JsonElement expected, string label)
+                {
+                    var other = ReadSlot(expected);
+                    if (slot != other) throw new InvalidDataException($"{label}: {slot} vs {other}");
+                    check(label,quality,expected.GetProperty("quality").GetByte(),0);
+                }
+                Match(state.Current,agents.Quality(body),after,"B61891 converted motion");
+                if (state.Saved is { } copy) Match(copy.Slot,copy.Quality,prior,"B61800 saved motion");
+            }
+        }
+    }
+
     private static void FreeMotionCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -14041,6 +14121,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("hardDrive"), Check);
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HardDriveCases(data.GetProperty("queuedDrive"), Check);
+        ConversionCases(data.GetProperty("motionConversions"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
@@ -14560,7 +14641,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1184 : 1162) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1187 : 1165) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

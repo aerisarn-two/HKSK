@@ -3318,6 +3318,20 @@ including increments left by nested calls. A subsequent outer drain
 clears these even when `Pending` is zero. Keep merge and release
 observers read-only. Nested pair offers are unsupported.
 
+For active boxes without collision agents, keep a `RigidMotionState`
+per handle and use `world.ApplyMotion(request, selection, services)`
+directly or as `RigidServices.Dispatch`. Supply the current selection
+and an empty-overlap filter service. `Current` is the writable motion
+slot; keep the same state object when writing a new sweep or velocity.
+`B61450` saves the dynamic slot and the **current** quality, then sets
+keyframed quality 1, unit gravity and zero inverse mass and inertia.
+Restoring the box keeps the live sweep, velocities, phase, damping and
+limits. It restores the saved quality, gravity, inverse properties and
+history vectors, resets both counts and installs the world selection
+bits. A generic dynamic request on an existing box replaces only those
+bits and refreshes the filter. A keyframed body without a saved motion
+stays keyframed. Even no-op requests notify world then body.
+
 Retain a `RagdollHierarchy` for each initialized rigid controller.
 Supply current body origins, local centers of mass, end-of-sweep
 motions, expanded controls and optional gains in **body order**.
@@ -5087,6 +5101,7 @@ in memory for comparisons that use several groups together.
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
 | `AC79CF`, `B7FB7D`, `B7FE2C` | [Queued drive](native_motors.py): same 512 inputs through the native queue. All 884 dispatch arguments, qualities, reference counts and velocity pairs exact at handler entry. 239 motion requests already saw quality 9 and two retained references. Handlers supplied. |
+| `B4D436`, `B61450`, `B61891`, `B6140A` | [Motion conversions](native_motors.py): 1,152 requests, half queued. 336 box saves and 336 restores (126 restored quality 9), 80 missing saves, 953 refreshes and 553 empty broadphase queries. Checked live and saved motion, inverse properties, deactivation histories, references and notification order. Supplied heap and empty overlap results, no external listeners. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
 | `BF0BB0`, `BF0ED0`, `BF103C` | [Controller construction](native_rigid.py): 256 lifetimes, 191 compressed hierarchies, 51 repeated mappings, 1,888 initial motion records and first default velocity pairs exact. Native teardown released the instance reference and cleared all four arrays. |
 | `ACA320`, `AC96D0`, `BF4310`, `BF45A0`, `C03070` | [Reactivation](native_rigid.py): 384 calls, 240 zero-velocity placements, 96 restored-velocity placements, 1,344 refresh requests, 192 replacements and 1,536 exact body, sweep, velocity and controller-history records. |

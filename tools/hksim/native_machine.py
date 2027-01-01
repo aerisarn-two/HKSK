@@ -84,6 +84,7 @@ def allocator(native):
             collision |= (length, origin) in ((960, 0xc076a1), (32, 0xc81b04), (240, 0xb7dea4))
             collision |= origin == 0xc01ffd and length in (64,128,256,384)
             collision |= (length, origin) == (184, 0xb5ff58)
+            collision |= (length, origin) == (320, 0xb61784)  # saved dynamic motion
             if atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length

@@ -43,11 +43,17 @@ public sealed partial class RigidIslands<T>
             if (op.MotionType is { } motion) QueueBody(new(RigidRequestKind.Motion,body,motion,1,0));
             else
             {
-                if (!owners.ContainsKey(body)) throw new ArgumentException("Expected a registered body.");
-                agents.KeyframeQuality(body);
-                QueueBody(new(RigidRequestKind.Filter,body,0,1));
+                QueueKeyframeFilter(body);
             }
         }
+    }
+
+    /// <summary>AC79CF writes the quality before B56FD0 queues operation 19.</summary>
+    public void QueueKeyframeFilter(T body)
+    {
+        if (!owners.ContainsKey(body)) throw new ArgumentException("Expected a registered body.");
+        agents.SetQuality(body,9);
+        QueueBody(new(RigidRequestKind.Filter,body,0,1));
     }
 
     /// <summary>Enqueue on the locked world. Repeated offers hold separate

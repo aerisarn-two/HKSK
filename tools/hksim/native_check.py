@@ -161,6 +161,8 @@ class Native:
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 14, 0xb7dd60),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 15, 0xb7dd80),
                                             ("hkpBoxMotion", 0x19eb900, 10, 0xb69500),
+                                            ("hkpBoxMotion", 0x19eb900, 0, 0xb4c320),
+                                            ("hkpKeyframedRigidMotion", 0x19eb528, 25, 0xb4f650),
                                             ("hkpFixedRigidMotion", 0x19eb738, 10, 0xb670b0),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 10, 0xb670b0),
                                             ("hkpContinuousSimulation", 0x1a96198, 21, 0x10d70c0),
@@ -676,6 +678,10 @@ class Native:
                            (0xb7f9fa, 0xb809d0), (0xb7fa30, 0xb80560), (0xb7faba, 0xb5eea0),
                            (0xb5c287, 0xb7f4e0), (0xb5c3f1, 0xb7f9c0), (0xb7f8fa, 0xaa26b0),
                            (0xb7fb7d, 0xb4d3f0), (0xb7fe2c, 0xb56fd0), (0xb7fea5, 0xb4dcd0),
+                           (0xb4d436, 0xb60eb0), (0xb4d447, 0xb6a420), (0xb4d454, 0xb68560),
+                           (0xb613ed, 0xb61450), (0xb6140a, 0xb56fd0), (0xb6152f, 0xaa2770),
+                           (0xb61744, 0xb66f80), (0xb61759, 0xb4f650), (0xb61819, 0xb4b670),
+                           (0xb4f668, 0xb4f6a0), (0xb66f8c, 0xb4f3d0),
                            (0xb80126, 0xaa2770), (0xb80139, 0xb7f9c0), (0xb8016a, 0xb809d0),
                            (0xb7fac2, 0xaa2770), (0xb5efc7, 0xc05aa0), (0xb5efd4, 0xc05aa0),
                            (0xc05afe, 0xc06f60), (0xc05be7, 0xc07540), (0xb5f184, 0xb7c160),
@@ -1494,13 +1500,14 @@ def collect(native, args, output):
     result["hingeLive"] = list(synced(native, ragdoll=True, managed=True, powered="hinges"))
     from native_drive import routes
     result["driveRoutes"] = list(routes(native))
-    from native_motors import motors, hinges, keyframes, hard_drive
+    from native_motors import motors, hinges, keyframes, hard_drive, conversions
     result["motors"] = list(motors(native))
     result["hinges"] = list(hinges(native))
     result["keyframeVelocities"] = list(keyframes(native))
     result["hardDrive"] = list(hard_drive(native))
     result["lockedDrive"] = list(hard_drive(native, locked=True))
     result["queuedDrive"] = list(hard_drive(native, locked=True, queued=True))
+    result["motionConversions"] = list(conversions(native))
     from native_rigid import hierarchy, controllers, free_motion, accumulators
     result["accumulators"] = list(accumulators(native))
     result["solverSteps"] = list(accumulators(native, solve=True))

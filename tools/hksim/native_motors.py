@@ -7,6 +7,113 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def conversions(native, cases=128):
+    """Unlocked B4D3F0 and real operation-4 drains. No agents or listeners;
+    the broadphase returns an empty overlap array."""
+    from native_machine import STUB
+    from native_rigid import motion_state
+    u, base, put = native.u, native.base, native.movement.put
+    world = 0x1f40000
+    body, queue, sweep = world+0x1000, world+0x2000, world+0x3000
+    m = body+0x150
+
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+
+    def state(ptr):
+        radius,linear,angular,time,v,w,activity = get(ptr+0xc0,"f3H3B")
+        return dict(motion_state(get,ptr),kind=get(ptr+16,"B")[0],inverse=get(ptr+0xd0,"4f"),
+                    gravity=get(ptr+0x132,"H")[0],params=[radius,linear,angular,time,
+                    get(base+0x19ba8c0+4*v,"f")[0],get(base+0x19ba8c0+4*w,"f")[0],activity])
+
+    def snapshot():
+        s = get(m+0x128)[0]
+        result = dict(state(m),quality=get(body+0x4a,"B")[0])
+        if s:
+            assert get(s+8,"HH")== (65535,1)
+            result["saved"] = dict(state(s),quality=get(m+0x130,"H")[0])
+        return result
+
+    def watch(u,at,size,_):
+        reg = u.reg_read
+        if at in (base+0xaa2af0,base+0xaa2b50):
+            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
+        elif at==base+0xb56fd0:
+            if not get(world+0xf8,"I")[0]:
+                assert reg(x.UC_X86_REG_RDX)==body
+                events.append([19,reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B),
+                               get(m+16,"B")[0],get(body+0x4a,"B")[0],get(body+10,"H")[0]-2])
+        elif at==base+0xb6a420:
+            events.append([1])
+        elif at==base+0xb68560:
+            events.append([2])
+        elif at==base+0xb57117:
+            events.append([3])
+        elif at==base+0xb61784:
+            events.append([4])
+        else:
+            assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
+            events.append([5])
+
+    with ExitStack() as stack:
+        u.mem_map(world,0x4000)
+        stack.callback(u.mem_unmap,world,0x4000)
+        for addr in (base+0x325a808,0x121090,STUB+32):
+            stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,8)))
+        put(base+0x325a808,"Q",world+0x600)
+        put(0x121090,"Q",STUB+8)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,world+0x800)
+        put(world+0x810,"Q",0x100000)
+        for r in (0xaa2af0,0xaa2b50,0xb56fd0,0xb6a420,0xb68560,0xb57117,0xb61784,0xb4c373):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        put(world+0xe8,"Q",queue)
+        put(queue,"QIIQ",queue+0x80,0,0x80000008,world)
+        put(world+0x88,"Q",sweep)
+        put(sweep,"Q",sweep+8)
+        put(sweep+8+0x98,"Q",STUB+8)
+        for seed in range(cases):
+            u.mem_write(body,bytes(0x300))
+            put(STUB+32,"Q",native.machine_scratch)
+            put(body+8,"HH4xQ",0x300,2,world)
+            put(body+0x4a,"B",2+seed%5)
+            put(body+0x130,"Q",world+0x900)
+            keyed = seed%8==7
+            put(m,"QHH4xB",base+(0x19eb528 if keyed else 0x19eb900),65535,1,4 if keyed else 3)
+            if not keyed: put(m+0xd0,"4f",.125,.75,1.5,.25)
+            put(m+0x132,"H",(0,0x3f00,0x3f80,0xbf80)[seed%4])
+            rows = []
+            for i,kind in enumerate((1,4,4,1,3,4,1,4,3)):
+                k = seed*11+i
+                selection = (k%4,(k//5)%2,(k*7)%16)
+                put(world+0x3e5,"3B",*selection)
+                put(m+17,"BHH",(0,3,7,9,15,255)[k%6],(29*k)%65536,(71*k)%65536)
+                q = transform(0,k*.037,k%3)[4:8]
+                put(m+0x50,"24f",k*.01,.5,2,0,1,2,-3,33,k*.01,1,2,60,0,0,0,1,*q,.2,-.25,.875,0)
+                native.call(0xaa3f40,m+0x20,m+0x90)
+                put(m+0xb0,"4f",.25,.75,.03*k,.5)
+                put(m+0xc0,"f3H3B",.5+i,0x3e00,0x3d00+i,0x3f80,k%256,k*3%256,k%4)
+                put(m+0xe0,"8f",k*.1,i,-3,0,.4,.3,-k*.05,0)
+                put(m+0x100,"8fII",k,2,3,4,5,6,k+.5,8,0xabcdef00+k,0x85432100+k)
+                locked = bool((seed+i)%2)
+                extra = locked and kind==4 and seed%3!=0
+                mode = (seed//2+i)%2
+                before = snapshot()
+                events = []
+                put(world+0xf8,"I",int(locked))
+                native.call(0xb4d3f0,body,kind,1,mode)
+                if locked:
+                    if extra:
+                        put(body+0x4a,"B",9)
+                        native.call(0xb56fd0,world,body,0,1)
+                    put(world+0xf8,"I",0)
+                    native.call(0xb5c3e0,world)
+                assert get(body+10,"H")== (2,) and not any(get(world+0xf0,"3I"))
+                rows.append(dict(before=before,kind=kind,mode=mode,selection=selection,locked=locked,
+                                 extra=extra,events=events,after=snapshot()))
+            yield rows
+
+
 def hard_drive(native, locked=False, rigid=False, queued=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
