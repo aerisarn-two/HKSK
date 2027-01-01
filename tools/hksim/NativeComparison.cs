@@ -4350,6 +4350,7 @@ internal static class NativeComparison
         public readonly Variables Words;
         private readonly SceneFootDriver driver;
         private SkyrimFootCaster? caster;
+        private AttachedStride? shared;
         private FootRayScene scene = new(0, 0, null, null);
         private readonly List<(int, FootRay)> visits = [];
 
@@ -4386,12 +4387,15 @@ internal static class NativeComparison
         private JsonElement row;
         private int calls;
 
-        public void Prepare(JsonElement source, SkyrimCollisionFilter? collision = null)
+        public void Prepare(JsonElement source, SkyrimCollisionFilter? collision = null, AttachedStride? sweep = null)
         {
             row = source;
             calls = 0;
             visits.Clear();
-            if (caster != null)
+            shared = sweep;
+            if (shared != null)
+                scene = shared.Scene;
+            else if (caster != null)
                 scene = RayScene(row.GetProperty("scene"), (id, segment) => visits.Add((id, segment))) with
                     { CollisionFilter = collision };
             Words.Set(Words.IndexOf("gain"), row.GetProperty("gain").GetSingle());
@@ -4399,7 +4403,11 @@ internal static class NativeComparison
 
         private FootRayHit? Cast(FootRay ray)
         {
-            if (caster != null) return TraceCast(caster, ray, visits);
+            if (caster != null)
+            {
+                if (shared != null) shared.Visit = (id, segment) => visits.Add((id, segment));
+                return TraceCast(caster, ray, visits);
+            }
             static Vector3 V(JsonElement v) => new(v.Deserialize<float[]>()!);
             var args = row.GetProperty("calls")[calls];
             if (ray.Filter != args[2].GetUInt32() || ray.From != V(args[0]) || ray.To != V(args[1]))
@@ -4466,7 +4474,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Live normal {index}:{i}:{j}: {driver.Normals[j]} vs {normals[j]}.");
                 if (driver.ErrorTranslation != new Vector3(row.GetProperty("translation").Deserialize<float[]>()!))
                     throw new InvalidDataException($"Live error translation {index}:{i}: {driver.ErrorTranslation}.");
-                string group = row.GetProperty("scene").TryGetProperty("boxes", out _)
+                string group = shared != null ? "54AC90 solid feedback" : row.GetProperty("scene").TryGetProperty("boxes", out _)
                     ? "54AC90 live boxes" : "54AC90 live quadruped";
                 check(group, caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
             }
@@ -5025,6 +5033,7 @@ internal static class NativeComparison
     private static void FeedbackCases(JsonElement cases, Action<string, double, double, double> check)
     {
         NpcBody body = default;
+        AttachedStride? sweep = null;
         LiveFeet[]? live = null;
         SkyrimFootRegistry<LiveFeet>? registry = null;
         SkyrimCollisionFilter? collision = null;
@@ -5076,7 +5085,13 @@ internal static class NativeComparison
                 attached = words[first].Space;
                 live = feet ? words.Select(v => new LiveFeet(row, v)).ToArray() : null;
                 registry = live == null ? null : LiveFeet.Connect(live, first);
+                sweep = null;
                 collision = feet && row.GetProperty("physics").TryGetProperty("geometry", out _) ? new() : null;
+                if (feet && row.GetProperty("physics").TryGetProperty("attached", out var spec))
+                {
+                    sweep = new(spec, StrideProxy(row.GetProperty("physics")));
+                    collision = sweep.Scene.CollisionFilter;
+                }
                 if (feet) slots = words.Select(_ => new BoneTransform[bones.GetInt32()]).ToArray();
                 getter = new(attached, f.GetProperty("capacity").GetInt32());
                 bindings = words.Select((v, i) => new GraphBinding(WrapperPlayer(false, .35f, row, i, v),
@@ -5102,7 +5117,7 @@ internal static class NativeComparison
             int source = row.GetProperty("selected").GetInt32();
             GraphInput[] inputs = [ManagerInput(row, 0, force), ManagerInput(row, 1, force)];
             if (live != null && row.TryGetProperty("feet", out var drivers))
-                for (int i = 0; i < live.Length; i++) live[i].Prepare(drivers.GetProperty("drivers")[i], collision);
+                for (int i = 0; i < live.Length; i++) live[i].Prepare(drivers.GetProperty("drivers")[i], collision, sweep);
             ActorGraphFrame? result = null;
             List<float> observed = [];
             MovementCommand Mover(float speed)
@@ -5163,6 +5178,14 @@ internal static class NativeComparison
                             {
                                 if (job.Kind == NpcJobKind.Animation)
                                 {
+                                    if (sweep != null)
+                                        for (int i = 0; i < inputs.Length; i++)
+                                        {
+                                            var character = manager.Character(i) with { Translation = body.Actor.Position };
+                                            if (character != inputs[i].Character)
+                                                throw new InvalidDataException($"Character placement {index}:{i}.");
+                                            inputs[i] = inputs[i] with { Character = character };
+                                        }
                                     if (inputs.Any(s => s.Frame.Delta != job.Delta))
                                         throw new InvalidDataException("Animation delta mismatch.");
                                     (ordinaryAnimation, after) = current.Animate(scale, manager, actor,
@@ -5189,7 +5212,7 @@ internal static class NativeComparison
                                 if (collision != null)
                                     check("10CA8EB shared filter", collision.Layers[43] ==
                                         physics.GetProperty("layer43").GetUInt64() ? 1 : 0, 1, 0);
-                                var (scene, verify) = StrideScene(physics, collision);
+                                var (scene, verify) = StrideScene(physics, collision, sweep, check);
                                 var height = physics.GetProperty("jump");
                                 var request = height.ValueKind == JsonValueKind.Number ?
                                     CharacterJump.FromMovementMessage(height.GetSingle(), true, false) : null;
@@ -5225,6 +5248,14 @@ internal static class NativeComparison
                                 }
                             }
                             NpcJobPlan.Dispatch(plan, Run, () => registry?.ClearHits());
+                            if (sweep != null)
+                            {
+                                var expected = row.GetProperty("physics").GetProperty("publishedCache");
+                                var cache = (FootPhantomContacts)sweep.Scene.Phantom!;
+                                if (!cache.Select(s => sweep.Id[s]).SequenceEqual(expected[0].Deserialize<int[]>()!))
+                                    throw new InvalidDataException($"Post-animation cache {index}");
+                                check("B66660 published cache", cache.Dirty ? 1 : 0, expected[1].GetInt32(), 0);
+                            }
                             check("67BD2D post movement", postFlags.Actor, post.GetProperty("flags").GetUInt32(), 0);
                         }
                         else if (scheduled)
@@ -5597,6 +5628,8 @@ internal static class NativeComparison
         public readonly float Epsilon;
         public readonly int Iterations;
         public readonly List<int> Boxes = [];
+        public Action<int, FootRay>? Visit;
+        public readonly ProxyCollectorHistory History = new();
         public readonly List<(int Id, CapsuleBoxCache? Seed)> Lifecycle = [];
         public readonly List<SweepBounds> Stores = [];
         public Action<uint>? Refresh;
@@ -5606,7 +5639,11 @@ internal static class NativeComparison
 
         public AttachedStride(JsonElement spec, Matrix4x4 frame, QuadrupedBody? capsule = null)
         {
-            var input = RayScene(spec, (index, _) => Boxes.Add(index));
+            var input = RayScene(spec, (index, ray) =>
+            {
+                Boxes.Add(index);
+                Visit?.Invoke(index, ray);
+            });
             var sweep = NewSweep<FootRayShape>(spec);
             FootRayShape controller = new(input.ControllerFilter, frame, _ => throw new InvalidOperationException());
             Tolerance = spec.GetProperty("tolerance").GetSingle();
@@ -5664,8 +5701,9 @@ internal static class NativeComparison
         int caches = 0, hits = 0, cores = 0;
         bool penetrating = test.TryGetProperty("cores", out var axes);
         List<(int, FootRay)> visits = [];
+        void Visit(int id, FootRay segment) => visits.Add((id, segment));
         var local = collision == null ? null :
-            RayScene(test.GetProperty("geometry"), (id, segment) => visits.Add((id, segment))) with
+            (attached?.Scene ?? RayScene(test.GetProperty("geometry"), Visit)) with
             {
                 CollisionFilter = collision,
                 LocalQuery = ray =>
@@ -5747,7 +5785,7 @@ internal static class NativeComparison
             var ray = test.GetProperty(ground ? "probes" : "rays")[i];
             if (from != V(ray) || to != V(ray, 3)) throw Error($"ray {i} {from} -> {to}");
             if (ground) return jumping && test.GetProperty("miss").GetBoolean() ? null : 1;
-            if (attached != null) return attached.Scene.LocalTiltFraction(from, to);
+            if (attached != null && collision == null) return attached.Scene.LocalTiltFraction(from, to);
             var f = test.GetProperty("fractions")[i];
             return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
         }
@@ -5757,15 +5795,18 @@ internal static class NativeComparison
             { LocalRays = local, PhantomTiltFraction = (a, b) => { phantom++; return Ray(a, b, false); } };
         if (attached != null)
         {
+            attached.Visit = collision == null ? null : Visit;
             attached.Stores.Clear();
             attached.Boxes.Clear();
-            scene = scene with { LocalRays = attached.Scene,
+            scene = scene with { LocalRays = local ?? attached.Scene,
+                History = test.TryGetProperty("history", out _) ? attached.History : null,
                 Broadphase = new(attached.Tolerance, .025f, Agent) { InspectCast = input => CheckQuery(input.Query) } };
         }
         void Verify(ProxyFrameResult? frame)
         {
             if (attached != null)
             {
+                if (test.TryGetProperty("history", out var history)) CheckHistory(attached.History, history);
                 var cache = (FootPhantomContacts)attached.Scene.Phantom!;
                 if (attached.Iterations > 0)
                 {
@@ -7905,6 +7946,8 @@ internal static class NativeComparison
         FeedbackCases(data.GetProperty("terrainFeedback"), Check);
         FeedbackCases(data.GetProperty("footFeedback"), Check);
         FeedbackCases(data.GetProperty("boxFeedback"), Check);
+        FeedbackCases(data.GetProperty("solidFeedback"), Check);
+        FeedbackCases(data.GetProperty("ledgeFeedback"), Check);
         ActorUpdateCases(data.GetProperty("actorUpdate"), Check);
         SelectionCases(data.GetProperty("selection"), Check);
         ChannelCases(data.GetProperty("channels"), Check);
@@ -8323,7 +8366,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 771 : 749) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 773 : 751) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

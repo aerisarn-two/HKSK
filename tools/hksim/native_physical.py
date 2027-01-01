@@ -1,5 +1,5 @@
 """Ordinary movement and animation workers sharing a live quadruped proxy."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_proxy import proxy_scene, with_materials
@@ -7,11 +7,20 @@ from native_stride import run
 from native_transform import synced
 
 
-def physical(native, exterior=False, feet=False, boxes=False):
-    with proxy_scene(native, True) as scene:
-        worker = PhysicalWorker(native, scene, exterior, feet or boxes, boxes)
+def physical(native, exterior=False, feet=False, boxes=False, solid=False, ledge=False):
+    solid |= ledge
+    with proxy_scene(native, True) as scene, ExitStack() as stack:
+        dispatch = None
+        if solid:
+            from native_linear import dispatcher
+            from native_collector import history_heap
+            dispatch = dispatcher(native, stack)
+            stack.enter_context(history_heap(native, scene))
+            stack.callback(native.call, 0x10dd460, scene.controller+0x350)
+        worker = PhysicalWorker(native, scene, exterior, feet or boxes or solid, boxes or solid, solid)
         try:
-            with closing(with_materials(native, run(native, scene, True, None, False, worker))) as frames:
+            with closing(with_materials(native, run(native, scene, True, None, False, worker,
+                                                   attached=solid, dispatch=dispatch, penetrating=ledge))) as frames:
                 worker.frames = frames
                 yield from synced(native, managed=True, embedded=True, feedback=True, actions=True,
                                   prepared=True, scheduled=True, ordinary=True, physical=worker)
@@ -20,10 +29,10 @@ def physical(native, exterior=False, feet=False, boxes=False):
 
 
 class PhysicalWorker:
-    def __init__(self, native, scene, exterior, feet, boxes=False):
+    def __init__(self, native, scene, exterior, feet, boxes=False, solid=False):
         self.native, self.scene = native, scene
         self.feet, self.animating = feet, False
-        self.boxes = boxes
+        self.boxes, self.solid = boxes, solid
         self.controller = scene.controller
         self.actor = 0x1840000
         base, u, put = native.base, native.u, native.movement.put
@@ -48,7 +57,7 @@ class PhysicalWorker:
                 put(cell+0x540, "Q", cell+0x1000)
                 put(cell+0x59b8, "ii", cx, cy)
         put(base+0x32432d4, "fIfI", 4096**2, 0, 2048**2, 0)
-        u.mem_write(scene.stub+160, bytes.fromhex("4889c8 c3"))
+        u.mem_write(scene.stub+208, bytes.fromhex("4889c8 c3"))
         # 1096BD0: one already sorted candidate with identity world basis.
         candidate = scene.arena+0x5d00
         put(scene.phantom+0x1a0, "QI", candidate, 1)
@@ -75,6 +84,14 @@ class PhysicalWorker:
 
     def before_animation(self):
         # 20B4D90: movement wait → 6E5280 → second wait → animation.
+        if self.solid:
+            self.save_cache()
+            # Supplied scene synchronization: use the post-move actor
+            # translation on both characters, preserving their own bases.
+            get = self.scene.read
+            for i, w in enumerate(self.wrappers):
+                self.native.movement.put(w+0x900, "3f", *get(self.actor+0x54, "3f"))
+                self.inputs[i] = get(w+0x900, "12f")
         if self.boxes:
             self.row["afterFilter"] = self.scene.read(self.scene.phantom+0x4c, "I")[0]
             calls = self.row["tiltCalls"] = self.trace.copy()
@@ -83,6 +100,8 @@ class PhysicalWorker:
                 if target == -2:
                     self.row["phantomRays"] += 1
                     self.row["rays"].append(ray[:6])
+            if self.solid:
+                self.row["boxCalls"] = [index for index, _ in calls if index >= 0]
         self.native.call(0x6e5280)
         self.animating = True
 
@@ -143,12 +162,14 @@ class PhysicalWorker:
         put = self.native.movement.put
         assert feedback.actor == self.actor
         put(feedback.root, "Q", feedback.root+16)
-        put(feedback.root+16+0x28, "Q", self.scene.stub+160)
+        put(feedback.root+16+0x28, "Q", self.scene.stub+208)
         put(actions.defaults+0xbf9, "BB", 1, 1)
         put(actions.defaults+0x1e8, "QQ", actions.forms, actions.forms+64)
 
     def snapshot(self):
         c, get = self.controller, self.scene.read
+        if self.solid:
+            self.row["publishedCache"] = self.cache()
         assert bool(self.row["events"]) == ("inputs" in self.row)
         if self.feet:
             assert len(self.row["preserve"]) == 2*len(self.row["events"])

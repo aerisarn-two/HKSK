@@ -202,7 +202,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                 else:
                     u.reg_write(x.UC_X86_REG_RAX, 0)
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
-        extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0, base+0x1096bd0, base+0x1096df3) if attached else ()
+        extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0) if attached else ()
+        if attached and not worker:
+            extra_hooks += (base+0x1096bd0, base+0x1096df3)
         if dispatch:
             extra_hooks += tuple(base+r for r in (0x10dd570, 0xcc1d30, 0xcc2a58,
                                                   0xc97d30, 0xc9671b, 0xb669e4, 0xcc3320))
@@ -225,7 +227,8 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
             if penetrating:
                 # The initial manifold contains only the floor. Introduce
                 # the overlapping ledge through the real caching phantom.
-                wall = (-.3, -.375, -.5, -.625)[i%4]
+                wall = ((-.3, -.125, 0, .125, -.375, -.625, -.45)[i%7] if worker
+                        else (-.3, -.375, -.5, -.625)[i%4])
                 top = (1.625, 1.75, 1.875, 2)[i//4%4]
             stairs = i // 4 % 2 == 0
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
@@ -279,6 +282,23 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                 live, lifecycle = {}, []
                 spec, bodies, shapes = attach_world(native, scene, attachment, i, clearance, wall, top, dispatch)
                 heap, = read(STUB+32, "Q")
+                if worker:
+                    # The graph allocator resets its cursor on activation.
+                    # Keep the sweep and its initial agents below that cursor.
+                    attachment.callback(setattr, native, "machine_scratch", native.machine_scratch)
+                    native.machine_scratch = heap
+                    worker.spec, worker.shapes = spec, shapes
+
+                    def cache():
+                        array, count = read(phantom+0x1a0, "QI")
+                        return ([bodies.index(read(array+16*j+8, "Q")[0]-32) for j in range(count)],
+                                read(phantom+0x1b0, "B")[0])
+
+                    def save_cache():
+                        from native_collector import snapshot
+                        order, dirty = cache()
+                        worker.row.update(order=order, dirty=dirty, history=snapshot(read, c+0x350, body, 0x400))
+                    worker.cache, worker.save_cache = cache, save_cache
             for k in range(40 if worker else 36 if jumping else 10):
                 if not worker:
                     put(STUB+32, "Q", heap if attached else native.machine_scratch)
@@ -293,10 +313,16 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                     if height is not None:
                         native.call(0x10645e0, c, xmm1=height)
                     # The worker owns the call and fills the live observer lists.
-                    yield dict(scene=i, frame=k, wall=wall, top=top, stairs=stairs, flags=flags, cached=True,
+                    extra = {}
+                    if attached:
+                        extra.update(stores=stores, agents=agents, hits=hits, caches=caches, lifecycle=lifecycle, cores=cores)
+                        if not k:
+                            extra["attached"] = spec
+                    yield dict(scene=i, frame=k, wall=wall, top=top, stairs=stairs, flags=flags, cached=True, **extra,
                                jump=height, acrobatics=acrobatics, clearance=clearance, miss=drop and k < 2,
                                fractions=fractions, checks=checks, casts=casts, steps=steps, probes=probes,
                                rays=rays, tests=tests, events=events)
+                    lifecycle = []
                     continue
                 dt = rng.choice((.016, .033, .05, .075))
                 move = (ZERO, ZERO, (3, 1, 0), (6, 0, 0), (4, -2, 0), ZERO, (1, 0, 0),
@@ -362,7 +388,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                            probes=probes, rays=rays, tests=tests, event=events[0], actor=read(actor+0x54, "3f"),
                            basis=read(phantom+0xf0, "3f4x3f4x3f"), tilt=read(c+0x24c, "3f"),
                             timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))
-        if dispatch:
+        if dispatch and not worker:
             native.call(0x10dd460, c+0x350)
     finally:
         attachment.close()

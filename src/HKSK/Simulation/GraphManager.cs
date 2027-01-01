@@ -54,6 +54,10 @@ public sealed class GraphManager
         cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
     }
 
+    /// <summary>Current absolute character frame for a scene update. Use
+    /// this to replace only the translation in a GraphInput override.</summary>
+    public BoneTransform Character(int wrapper) => cadence[wrapper].Character;
+
     /// <summary>BC0B20, fresh registry. Offer the twelve standard channels
     /// by default. The attached actor getter supplies initial samples.</summary>
     public ActorChannels BindActorChannels(ActorGraphWords? attached, float actorScale,

@@ -20,6 +20,9 @@ def provider(native, characters=(CHARACTER,), physical=None):
         return struct.unpack("<"+fmt, u.mem_read(address, struct.calcsize("<"+fmt)))
 
     with ExitStack() as stack:
+        solid = physical and physical.solid
+        if solid:
+            group = read(base+0x21a3e00, "Q")[0]
         u.mem_map(arena, 0x10000)
         stack.callback(u.mem_unmap, arena, 0x10000)
         u.mem_map(base+0x3204000, 4096)  # uncontended DB lock
@@ -71,7 +74,8 @@ def provider(native, characters=(CHARACTER,), physical=None):
             put(phantom+0x18, "Q", read(physical.controller+0x590, "Q")[0])
             put(physical.scene.table+0x30, "Q", stub+9)
             if physical.boxes:
-                native.call(0x107cbd0, group, limit=120000)
+                if not solid:
+                    native.call(0x107cbd0, group, limit=120000)
                 physical.trace = trace
             else:
                 candidate = read(phantom+0x1a0, "Q")[0]
@@ -88,7 +92,7 @@ def provider(native, characters=(CHARACTER,), physical=None):
                 put(actor+0x28, "I", read(actor+0x28, "I")[0]+1 if physical else 2)
                 put(rdx, "Q", 0 if current.get("source") == "missing" else actor)
             elif r in (0x1096df3, 0x1054529):
-                index = (rcx-objects)//(288 if current.get("mixed") else 256)
+                index = physical.shapes.index(rcx) if solid else (rcx-objects)//(288 if current.get("mixed") else 256)
                 ray = u.reg_read(x.UC_X86_REG_R8)
                 hit = current["shapes"][index][2]
                 trace.append((index, read(ray, "3f4x3f4xI")))
@@ -161,7 +165,12 @@ def provider(native, characters=(CHARACTER,), physical=None):
                     put(phantom+0x4c, "I", spec["filter"])
                     put(objects+0x2c, "I", spec["shapes"][0][0])
                     return
-                physical.row.update(geometry=spec, layer43=read(group+0x1d0+43*8, "Q")[0])
+                layer = read(group+0x1d0+43*8, "Q")[0]
+                if solid:
+                    assert read(phantom+0x4c, "I")[0] == spec["filter"]
+                    physical.row["layer43"] = layer
+                    return
+                physical.row.update(geometry=spec, layer43=layer)
             else:
                 put(actor+0x1f8, "Q", race if spec["race"] is not None else 0)
                 put(race+0x108, "I", spec["race"] or 0)

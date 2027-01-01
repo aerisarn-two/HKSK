@@ -131,7 +131,9 @@ class LiveFeet:
             from native_foot_cast import scene, box_scene, tilt_scene
             k = step+40*seed
             self.spec = box_scene(k, seed%2 == 1) if self.boxes else scene(k)
-            if self.physical and self.physical.boxes:
+            if self.physical and self.physical.solid:
+                self.spec = self.physical.spec
+            elif self.physical and self.physical.boxes:
                 self.spec = tilt_scene(k, False)
             elif self.physical:
                 # The worker's sorted list contains one shape at identity.
@@ -168,7 +170,8 @@ class LiveFeet:
             start = row.pop("first", end)
             row["calls"] = self.calls[start:end]
             if self.count == 4:
-                row["scene"] = self.spec
+                if not self.physical or not self.physical.solid:
+                    row["scene"] = self.spec
                 slot = self.order.index(self.wrappers.index(w))
                 row["latched"] = self.get(self.cached+56*slot+0x30, "B")[0]
                 row["points"] = [self.get(w+0x4a80+48*j, "3f") for j in range(self.count)]

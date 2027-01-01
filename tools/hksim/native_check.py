@@ -1149,6 +1149,8 @@ def collect(native, args, output):
     result["terrainFeedback"] = list(physical(native, exterior=True))
     result["footFeedback"] = list(physical(native, exterior=True, feet=True))
     result["boxFeedback"] = list(physical(native, exterior=True, boxes=True))
+    result["solidFeedback"] = list(physical(native, exterior=True, solid=True))
+    result["ledgeFeedback"] = list(physical(native, exterior=True, ledge=True))
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))

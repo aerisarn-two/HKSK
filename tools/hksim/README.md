@@ -2514,6 +2514,31 @@ by preceding foot casts. It changed 207 tilt query sequences, 538 tilt
 states and 514 actor positions over 1,120 frames. The displacement
 commands were identical. Keep this table across frames and actors.
 
+`solidFeedback` shares **one persistent phantom** between movement, tilt
+and both four-leg scene drivers. The capsule casts and local rays use the
+same geometry. The fixture supplies the initial manifold, material records,
+ground probes and world tilt fractions. On this schedule only the floor
+enters the cache. Use `GraphManager.Character(i)` to obtain each wrapper's
+last absolute frame. Here the supplied scene update replaces only its
+translation with the post-movement actor position before animation, even
+after a height correction. Hip height is 38 on this synthetic rig.
+This tests the consequences of that scene input; it does not establish
+Skyrim's general scene-to-character synchronization policy.
+
+The animation pass changed the cache dirty flag or order on 82 frames.
+Keep that same cache for the next movement. A native control exposing
+zero registered slots only during movement changed 145 actor positions,
+34 phantom transforms, eight terrain corrections, 68 frames of local
+poses and five subsequent displacement commands. All initial and swept
+contact offers were identical in this control.
+
+`ledgeFeedback` brings a second rigid box into reach, including initial
+core overlaps. Animation changed the cache on 194 frames, reordering the
+two entries on 54. The same empty-registry control changed 177 actor
+positions, 115 frames of published locals and eight later displacement
+commands. The phantom transforms remained identical: the actor's height
+is a separate result, even when both bodies constrain the controller.
+
 Call `ActorUpdate.Prepare` before sampling channels. Supply the actor,
 manager selection and `ActorUpdateInput` (including the result of the
 default-object keyword query and extra-data lookup). Pass `Enabled` to
@@ -3547,6 +3572,8 @@ when `/tmp` is a RAM filesystem.
 | `689911`, `6BE94B` → `66CEA0` | [Controller filter transitions](native_distant.py): 1,024 calls in 64 sequences. 107 marks, 99 clears (24 before alternate dispatch), 68 unchanged writes on another layer and 93 calls without an attached wrapper. |
 | `6BE83B`, `10988D0`, `B65F06`, `6BE94B`, `67711D` | [Attached placement](native_distant.py): 1,024 dispatches, 271 rotation stores, 325 navmesh placements, 341 actor relocations, 293 filter refreshes. Exact 937 bounds and ordered caches. Refresh changed membership in 204 calls; relocation changed the cache in 253. |
 | `10CA760` → `1096BD0` / `10542D0`, `54AF00` | [Tilt rays](native_foot_cast.py): 480 phantom and 480 rigid queries, 3,509 box calls, 532 hits. [Shared box feedback](native_physical.py): 1,120 frames, 138 filter clears, 571 local tilt rays (1,486 box calls), 7,122 foot rays (21,968 box calls), 831 solves, 352 retained heights, 14,961 exact published locals. |
+| `789320`, `B661D0`, `CC29A0`, `6770A0`, `7898E0`, `54AF00` | [Attached NPC feedback](native_physical.py): 1,120 frames, 966 integrations, 981 substeps, 3,753 bounds, 1,751 casts, 344 contacts and 55 terrain relocations. Exact 1,457 graph updates, 834 solves, 7,144 local foot rays, 108 preserved heights and 15,023 published locals. |
+| `B66660`, `C97D30`, `10DD570`, `54ABE0` | [Ledge feedback](native_physical.py): 1,120 frames, 997 substeps, 2,028 agent visits, 183 core penetrations, 1,003 contacts, 442 step tests and 29 terrain relocations. Exact 1,433 graph updates, 827 solves, 7,104 local foot rays, 172 preserved heights and 14,934 published locals. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
 | `BCC7E0`, `BCB640`, `BDA400` | 1,764 world publications with paired extracted-track controls, 2,016 synchronized updates. 95,256 exact components from supplied track 0 through the event source, subscribed actor, process and movement selection. |

@@ -184,6 +184,10 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
                                 if physical and physical.feet:
                                     from native_scene_foot import live_config
                                     config.update(live_config(i//9, True), feet=i//9)
+                                    if physical.solid:
+                                        # Match the synthetic rig to the proxy's +C0 offset.
+                                        for hip in config["rig"][1::3]:
+                                            hip[2] = 38
                 config["interval"] = interval
                 schedule = graph_schedule(native, 900, interval, .35, False, False, config)
             put(world, "12f", *IDENTITY)

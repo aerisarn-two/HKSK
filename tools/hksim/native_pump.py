@@ -22,6 +22,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         u.mem_map(page, 4096)
     assert u.mem_read(page+0x278, 4) == bytes(4)
     u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+    if manager and manager.get("physical") and manager["physical"].solid:
+        put(tls+0x10, "Q", 0x100000)  # CC5310 stack probe
     put(tls+0x58, "Q", tls+0x100)
     put(tls+0x100, "Q", tls+0x200)
     u.mem_write(stub, b"\xc3")

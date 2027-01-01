@@ -201,6 +201,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     put(0x13f400+i*shift, f"{len(rates)}f", *rates)
             if feet:
                 feet.prepare(step, config["feet"])
+                if config.get("physical") and config["physical"].solid:
+                    config["physical"].wrappers, config["physical"].inputs = wrappers, inputs
             if movt:
                 extra["movt"] = movt.prepare(step)
             if config.get("zero"):
