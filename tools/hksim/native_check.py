@@ -1928,10 +1928,11 @@ def collect(native, args, output):
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))
     result["sharedOverlays"] = list(shared_overlays(native))
     from native_nested import (machine_reentry, child_clip_reentry, transferred_arms, interrupted_returns,
-                               deferred_states, machine_bridges)
+                               deferred_states, machine_bridges, machine_wrappers)
     result["interruptedReturns"] = list(interrupted_returns(native))
     result["transferredArms"] = list(transferred_arms(native))
     result["machineBridges"] = list(machine_bridges(native))
+    result["machineWrappers"] = list(machine_wrappers(native))
     result["machineReentry"] = list(machine_reentry(native))
     result["childClipReentry"] = list(child_clip_reentry(native))
     result["deferredStates"] = list(deferred_states(native))

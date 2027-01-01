@@ -211,6 +211,12 @@ one-handed runs. On frame 78 the upper and lower unequip selectors start
 under a synchronized blender without a master. Both return to `MT_Idle`
 by frame 128. Of 47 runs, 37 complete and 34 select both immediate
 transitions (5,719 validated frames, 8,450 clocks and 367 queued deliveries).
+ChaurusProject and FrostbiteSpiderProject retain their locomotion machine
+while entering a wrapped combat state. Both use `unequip` on frame 78:
+Chaurus event 38 has this name, not `combatStanceStop` as requested by
+the initial plan. Both return to a single idle on frame 89. The revised
+plan completes 39 runs, 36 with both immediate transitions (6,015 frames,
+8,876 clocks and 372 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -690,6 +696,19 @@ leaf calls. The fixture includes cuts, independently timed effects with
 fixed or bound durations, all three event masks, both descriptor orders
 and 104 timer-driven transitions. Forced entries, changing membership
 and interruptions of the parent fade are outside this transfer case.
+
+`machineWrappers` follows a machine across a direct path and a path
+through an enabled or disabled `BSIsActiveModifier`. `AF14B1` retains
+one machine. During the fade the wrapper supplies the delta parent,
+even on the way out. A bare destination takes the effect's event mask
+and can restart the machine. A simultaneous child transition must be
+rebuilt before this restart. An ancestor self edge can also force the
+child's selected state: `ACE230` visits the shared grandchild once,
+while both cascading exit/entry sequences still produce notifications.
+The 448 native schedules cover 17,008 generated frames, 18,556 clocks,
+35,286 machine deliveries, 68,032 machine writes and 10,204 latch writes
+(1,772 during generation). They use cuts or independent fixed-duration
+effects with zero start fraction and no interruption of the parent fade.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;

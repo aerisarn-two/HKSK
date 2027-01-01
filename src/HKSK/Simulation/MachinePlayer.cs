@@ -406,7 +406,9 @@ public sealed class MachinePlayer
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
             bool direct = saved == nested && below == null;
-            if (entry == null && below == null && player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved)))
+            if (entry == null && below == null &&
+                (player.RewrapMachine(saved, fade, edge.m_toStateId, player, () => Activate(saved)) ||
+                 player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved))))
             {
                 peak = Math.Max(peak, Runtime.ActiveCount);
                 return;

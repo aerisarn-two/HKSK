@@ -157,9 +157,9 @@ internal sealed class NestedMachine
         pending = Runtime.Dispatch(id);
         // A second transition in the same dispatch can walk this chain
         // again before rebuild. Both descriptors still reach the live arm.
-        if (pending != null && !(Player.DestinationTree is { } old &&
-            BehaviorLinks.Generator(MachineRuntime.Playback(Runtime.PlaybackState), links) is { } next &&
-            BlenderPlayer.TransfersMachine(old, next)))
+        if (pending != null && !(BehaviorLinks.Generator(MachineRuntime.Playback(Runtime.PlaybackState), links) is { } next &&
+            (Player.DestinationTree is { } old && BlenderPlayer.TransfersMachine(old, next) ||
+             Player.DestinationMachine?.Saved == next)))
             Runtime.Nested = null;
         Drain(false);
         return new(machine.m_name, pending?.m_toStateId, pending?.m_transition?.m_name) { LocalEventId = id };
@@ -238,7 +238,8 @@ internal sealed class NestedMachine
         if (generator is hkbStateMachine nested)
         {
             if (entry == null && pendingBelow == null &&
-                Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player))) return;
+                (Player.RewrapMachine(saved, fade, pending.m_toStateId, root, () => activate(saved, Player)) ||
+                 Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player)))) return;
             if (saved == nested && pendingBelow == null && state != Runtime.Current &&
                 Player.RepeatMachine(nested, fade, pending.m_toStateId, entry)) return;
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)

@@ -197,9 +197,9 @@ public sealed class MotionPlayer
         public BlenderPlayer? ControlSource;
         public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
-        public bool TransferredToTree { get; private set; }
+        public bool TransferredOut { get; private set; }
         public bool TransferredFromTree;
-        public void ReleaseMachine() => borrowed = TransferredToTree = true;
+        public void ReleaseMachine() => borrowed = TransferredOut = true;
         public void TransferTo(Layer other)
         {
             if (Nested == null || Nested != other.Nested || borrowed || !other.Borrowed)
@@ -559,7 +559,7 @@ public sealed class MotionPlayer
         }
     }
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
-        l.Tree?.ActiveClips.Contains(clip) == true || !l.TransferredToTree && l.Nested?.Player.IsActive(clip) == true);
+        l.Tree?.ActiveClips.Contains(clip) == true || !l.TransferredOut && l.Nested?.Player.IsActive(clip) == true);
     internal bool ReturningClip(MotionClip clip) => Destination != clip && layers.Exists(l => l.Leaf == clip);
     internal bool CanTakeControl(MotionClip clip, Fade? fade) =>
         layers is [{ Tree: { } source, Modifiers: null }] && source.CanYieldControl(clip) &&
@@ -969,6 +969,8 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
+            // ACE230 visits the shared machine through its owning destination.
+            if (layer.TransferredOut && i+1 < layers.Count && layers[i+1].Nested == layer.Nested) continue;
             if (layer.Borrowed || layer.RepeatedBy != null || layer.Sync != null || layer.CarriedOverlay != null)
                 throw new NotSupportedException("Re-entry requires independent, unshared descendants.");
             foreach (var child in layer.Machines) child.Reenter(fade, null);
@@ -1011,10 +1013,40 @@ public sealed class MotionPlayer
         return true;
     }
 
+    // The effect sees distinct saved generators, but AF14B1 reaches the
+    // same active machine. Only a bare destination re-enters that machine.
+    internal bool RewrapMachine(hkbGenerator? saved, Fade? fade, int target, MotionPlayer root,
+        Func<StateModifiers?> activate)
+    {
+        if (layers is not [{ Nested: { } child, Borrowed: false } source] || child.Referenced ||
+            fade is not (null or { Timing: Timing.Independent, StartFraction: 0,
+                Live: null, Reentry: Reentry.Default or Reentry.Continue or Reentry.Blend })) return false;
+        static bool Wraps(hkbGenerator? node, hkbStateMachine machine) =>
+            node is hkbModifierGenerator { m_modifier: BSIsActiveModifier, m_generator: var inner }
+                && inner == machine;
+        bool bare = saved == child.Saved;
+        if (bare ? !Wraps(source.Modifiers?.Saved, child.Saved) :
+            source.Modifiers != null || !Wraps(saved, child.Saved)) return false;
+        if (bare) RebuildChildren(root);
+        var next = new Layer(null, 0, nested: child) { Fade = fade, TargetState = target, Modifiers = activate() };
+        if (bare && fade != null && (fade.Reentry == Reentry.Blend ||
+            fade.Reentry == Reentry.Default && !child.PublishedClock.Loop))
+            child.Reenter(fade with { Reentry = Reentry.Blend }, null);
+        source.ReleaseMachine();
+        if (fade == null)
+        {
+            Deactivate(1);
+            layers.Clear();
+        }
+        Append(next, notify: false);
+        return true;
+    }
+
     // AF1732 writes +84 independently of the delta parent. A bare direct
     // destination gets the effect's own mask after the source was visited.
     private int MachineMask(int i, int j) => i > 0 && (layers[i].Tree?.Transferred(j) == true ||
-        layers[i-1].TransferredToTree && layers[i-1].Nested == layers[i].Machines[j] ||
+        layers[i-1].TransferredOut && layers[i-1].Nested == layers[i].Machines[j] &&
+            (layers[i].Tree != null || layers[i].Modifiers != null) ||
         layers[i].TransferredFromTree && layers[i].Modifiers != null)
         ? i-1 : i;
 
@@ -1083,7 +1115,7 @@ public sealed class MotionPlayer
         MotionPlayer? carried = null)
     {
         if (tree.TookMachine && fade is { Timing: not Timing.Independent } ||
-            layers[^1].TransferredToTree && !CanTransfer(fade))
+            layers[^1].TransferredOut && !CanTransfer(fade))
             throw new NotSupportedException("A shared machine requires an independent stance transition.");
         if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
             tree.Machines.Any(m => m.Player.ActiveLeaves.Any(IsActive)))
@@ -1584,7 +1616,7 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0 && nativeClocks; i--)
         {
             var layer = layers[i];
-            if (layer.Borrowed && !layer.TransferredToTree) continue;
+            if (layer.Borrowed && !layer.TransferredOut) continue;
             float step = clipSteps[i];
             if (!zeroGraphStep && machine && layers.Count == 1)
             {
@@ -1593,8 +1625,8 @@ public sealed class MotionPlayer
                 if (sharedClock.HasValue) effectSteps[0] = step;
             }
             if (layer.OwnModifiers is { } group)
-                step = group.MapStep(step, layers.Count == 1 && beforeRestart.HasValue ?
-                    beforeRestart.Value : layer.Published(null), layer.SeekClocks, zeroGraphStep);
+                step = group.MapStep(step, layer.Nested?.Player.beforeRestart ??
+                    (layers.Count == 1 ? beforeRestart : null) ?? layer.Published(null), layer.SeekClocks, zeroGraphStep);
             if (layer.Nested is { } nested) step = nested.MapReferenceStep(step, zeroGraphStep);
             layer.SeekClocks = null;
             clipSteps[i] = step;
@@ -1635,7 +1667,7 @@ public sealed class MotionPlayer
             bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
             bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
             bool mutedSource = i > 0 && suppressed[i-1];
-            float? sourceStep = i > 0 && layers[i-1] is { TransferredToTree: true, Modifiers: not null }
+            float? sourceStep = i > 0 && layers[i-1] is { TransferredOut: true, Modifiers: not null }
                 ? clipSteps[i-1] : null;
             void AdvanceMachine(int j)
             {

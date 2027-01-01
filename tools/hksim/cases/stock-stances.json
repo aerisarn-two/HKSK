@@ -4,7 +4,7 @@
     {
       "name": "stance", "frames": 151,
       "projects": [
-        "BearProject", "BoarProject", "ChaurusProject", "DeerProject", "DogProject",
+        "BearProject", "BoarProject", "DeerProject", "DogProject",
         "GoatProject", "HighlandCowProject", "HorkerProject", "HorseProject",
         "MammothProject", "MudcrabProject", "SabreCatProject", "ScribProject",
         "SkeeverProject", "WolfProject"
@@ -13,7 +13,7 @@
     },
     {
       "name": "stance-unequip", "frames": 151,
-      "projects": ["DwarvenSpiderCenturionProject", "FrostbiteSpiderProject"],
+      "projects": ["ChaurusProject", "DwarvenSpiderCenturionProject", "FrostbiteSpiderProject"],
       "events": { "3": ["combatStanceStart"], "78": ["unequip"] }
     },
     {

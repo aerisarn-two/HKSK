@@ -299,6 +299,61 @@ class BridgePoseJob(IndexedPoseJob):
         super().leaf(u, address, size, data)
 
 
+class MachineWrapperJob(MachineWords):
+    """A direct path and a BSIsActiveModifier wrapper share one machine."""
+    def __init__(self, native, graph, states, spec, tracks):
+        from native_modifiers import arm_latches, Probe as Outputs
+        super().__init__(native, graph, spec["machineWords"])
+        self.graph = graph
+        put = native.movement.put
+        self.shared = GRAND if "grand" in spec else CHILD
+        wrappers = [self.shared]
+        word = arm_latches(native, graph, wrappers, 4)
+        put(word, "I", 0)
+        self.wrapper, = wrappers
+        latch = self.wrapper+128
+        config = spec["machineWrapper"]
+        put(latch+48, "Q", config["userData"])
+        put(latch+72, "B", config["enabled"])
+        self.latch = Outputs(native, word, [], [], output_only=True)
+        if config["clone"]:
+            self.latch.clone_nodes(graph, {SM, CHILD, self.shared, *states, self.wrapper}, {latch: "ready"}, 2)
+        if self.shared == GRAND:
+            put(CHILD+0x458, "Q", self.wrapper)
+            put(CHILD+0x4d0, "i", 3)
+        else:
+            put(0x138558+128, "Q", self.wrapper if config["reverse"] else CHILD)
+            put(0x138558+256, "Q", CHILD if config["reverse"] else self.wrapper)
+            put(0x139f20+48, "ii", 2 if config["concurrent"] else 3, 1)
+        self.pose = BridgePoseJob(native, graph, tracks)
+
+    def begin(self):
+        self.latch.begin()
+        super().begin()
+
+    def snapshot(self):
+        before = len(self.latch.writes)
+        self.pose.generate()
+        read = self.native.u.mem_read
+        array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+        start, count = struct.unpack("<QI", read(array, 12))
+        nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+        assert nodes.count(self.shared) == int(struct.unpack("<i", read(SM+0x80, 4))[0] != 0)
+        link = None
+        if self.shared in nodes:
+            record = start+144*nodes.index(self.shared)
+            refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+            assert refs in (1, 2) and (refs == 1 or nodes[parent] == self.wrapper)
+            link = [refs, nodes[parent] == self.wrapper, muted]
+        return [*super().snapshot(), struct.unpack("<f", read(self.pose.output+176, 4))[0],
+                link, self.latch.writes.copy(), len(self.latch.writes)-before]
+
+    def close(self):
+        self.pose.close()
+        self.latch.close()
+        super().close()
+
+
 class ParallelJob(MachineWords):
     """Keep the original mask, machine, effect and wrapper jobs; supply only leaf poses."""
     def __init__(self, native, graph, spec, blend, config, tracks, clones=None):
@@ -1083,14 +1138,17 @@ def install(native, graph, states, spec, tracks):
         if wild["clone"]:
             targets = {wrappers[k]+128: str(k) for k in wild["latches"]}
             modifier.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers}, targets, 2)
+    if "machineWrapper" in spec:
+        modifier = MachineWrapperJob(native, graph, states, spec, tracks)
     triple = "triple" in spec.get("parallel", {})
+    rewrap = "machineWrapper" in spec
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
-                bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
-                deep and spec["grand"].get("pairs", False), directions, spec.get("parallel", {}).get("choices"), triple)
+                bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}) or rewrap and not deep,
+                deep and (rewrap or spec["grand"].get("pairs", False)), directions, spec.get("parallel", {}).get("choices"), triple)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
-    elif "machineWords" in spec:
+    elif "machineWords" in spec and "machineWrapper" not in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     elif "payloads" in spec:
         from native_machine import NotificationProbe
@@ -2305,6 +2363,45 @@ def machine_reentry(native):
         yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3],
                           seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec,
                           trace_modes=True, reentry=3, tree=tree)
+
+
+def machine_wrappers(native):
+    """Direct -> wrapped -> direct with a running child state machine."""
+    shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+        (1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+    for reverse, mode, dt, seconds, clone, flags, reentry, concurrent, enabled in itertools.product(
+            (False, True), (1, 2, 3), (1/30, .0625), (0, .1875), (False, True), (0, 2), (0, 1, 3),
+            (False, True), (False, True)):
+        if not seconds and (mode != 1 or reentry):
+            continue
+        if not enabled and (not clone or flags != 2):
+            continue
+        spec = dict(target=-1, guard=-1, event=2 if concurrent else 4, seconds=seconds, childFade=False,
+                    wrapper=None, timers=None, machineWrapper=dict(reverse=reverse, clone=clone, userData=flags,
+                                                                  concurrent=concurrent, enabled=enabled),
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        events = {1: [1], 8: [2], 11: [4], 13: [2], 20: [2], 24: [3], 26: [2]}
+        if concurrent:
+            events = {1: [1], 11: [2], 24: [2]}
+        frames = [(events.get(i, []), dt) for i in range(37)]
+        yield graph_steps(native, [(.35, 40), (.5, 50), (.625, 85)], frames, [0, .125, .2, .25],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec,
+                          trace_modes=True, reentry=reentry)
+
+    # An outer self edge forces the state already selected by the child.
+    # The grandchild appears on both sides of that child's live effect.
+    for mode, dt, seconds, enabled, event in itertools.product(
+            (1, 2, 3), (1/30, .0625), (.1875, .4), (False, True), (2, 8)):
+        spec = dict(target=-1, guard=-1, event=2, seconds=seconds, childFade=True,
+                    wrapper=None, timers=None, self=32, missing=False,
+                    grand=dict(guard=-1, target=-1, event=event, fade=False),
+                    machineWrapper=dict(clone=True, userData=2, enabled=enabled),
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        events = {1: [1], 16: [2], 31: [3]}
+        frames = [(events.get(i, []), dt) for i in range(46)]
+        yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .1],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes+[(1.45, .8, [])],
+                          nested=spec, trace_modes=True, reentry=3)
 
 
 def machine_bridges(native):
