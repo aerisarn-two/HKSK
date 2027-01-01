@@ -608,6 +608,12 @@ class Native:
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
                            (0xaca125, 0xac9010), (0xaca166, 0xbf4da0), (0xaca177, 0xac9090),
                            (0xaca1df, 0xbf1930), (0xaca1f1, 0xbf06e0), (0xaca21c, 0xbf17b0),
+                           (0xac8d4d, 0xaca000), (0xac8dd8, 0xaca440), (0xaca780, 0xbf4da0),
+                           (0xaca8df, 0xbf1590), (0xaca949, 0xad8670), (0xaca96f, 0xad8860),
+                           (0xad8906, 0xbecaa0), (0xad8983, 0xbecaa0), (0xacaa11, 0xbf1410),
+                           (0xacaa9d, 0xbf1d70), (0xacab79, 0xbf1410), (0xacab86, 0xad84b0),
+                           (0xac8bd4, 0xac9dd0), (0xac8bee, 0xaca2d0), (0xac8c91, 0xbf1d70),
+                           (0xac9eb3, 0xbf1590), (0xac9f20, 0xad8860), (0xac9f44, 0xbf1410),
                            (0xbf3d11, 0xaa8220), (0xbf3d25, 0xbf2d40), (0xaa8234, 0xaa4730),
                            (0xbf3ef5, 0xb5b3b0), (0xbf3f6b, 0xbf4fb0), (0xbf4ff8, 0xb4f5a0),
                            (0xb4f5a4, 0xc02200), (0xc022b1, 0xaa3f40), (0xbf5005, 0xaa8220),
@@ -1193,8 +1199,9 @@ def collect(native, args, output):
     result["ragdollManager"] = list(synced(native, ragdoll=True, managed=True))
     result["ragdollGates"] = list(synced(native, ragdoll=True, managed=True, gates=True))
     result["ragdollFeet"] = list(synced(native, ragdoll=True, managed=True, feet=True))
-    from native_capture import captures
+    from native_capture import captures, insertions
     result["ragdollCapture"] = list(captures(native))
+    result["ragdollInsertion"] = list(insertions(native))
     from native_registration import registrations
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))

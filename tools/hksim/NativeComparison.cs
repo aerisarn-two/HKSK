@@ -6221,6 +6221,92 @@ internal static class NativeComparison
             row.GetProperty("bodies").EnumerateArray().Select(ReadBody).ToArray(), time, row.GetProperty("mode").GetInt32());
     }
 
+    private static RagdollMapper ReadMapper(JsonElement row)
+    {
+        static Matrix4x4 Pack(JsonElement t)
+        {
+            var a = t.Deserialize<float[]>()!;
+            return new(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                a[8], a[9], a[10], a[11], 0, 0, 0, 0);
+        }
+        return new RagdollMapper(new()
+        {
+            m_skeletonA = new() { m_parentIndices = row.GetProperty("parents").Deserialize<short[]>()! },
+            m_skeletonB = new()
+            {
+                m_parentIndices = row.GetProperty("target").Deserialize<short[]>()!,
+                m_bones = row.GetProperty("locks").EnumerateArray().Select(v =>
+                    new hkaBone { m_lockTranslation = v.GetInt32() != 0 }).ToList(),
+                m_referencePose = row.GetProperty("reference").EnumerateArray().Select(Pack).ToList()
+            },
+            m_keepUnmappedLocal = row.GetProperty("keep").GetBoolean(),
+            m_unmappedBones = row.GetProperty("missing").Deserialize<short[]>()!,
+            m_chainMappings = row.GetProperty("chains").EnumerateArray().Select(c =>
+                new hkaSkeletonMapperDataChainMapping
+                {
+                    m_startBoneA = c[0].GetInt16(), m_endBoneA = c[1].GetInt16(),
+                    m_startBoneB = c[2].GetInt16(), m_endBoneB = c[3].GetInt16(),
+                    m_startAFromBTransform = Pack(c[4]), m_endAFromBTransform = Pack(c[5])
+                }).ToList(),
+            m_simpleMappings = row.GetProperty("pairs").EnumerateArray().Select(p =>
+                new hkaSkeletonMapperDataSimpleMapping
+                {
+                    m_boneA = p[0].GetInt16(), m_boneB = p[1].GetInt16(), m_aFromBTransform = Pack(p[2])
+                }).ToList()
+        });
+    }
+
+    private static void RagdollInsertionCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static RagdollPose Pose(JsonElement row) => new(Read(row.GetProperty("root")),
+            row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), false);
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            void Match(string group, JsonElement expected, BoneTransform[] actual)
+            {
+                if (expected.GetArrayLength() != actual.Length) throw new InvalidDataException(group);
+                for (int i = 0; i < actual.Length; i++)
+                {
+                    var target = Read(expected[i]);
+                    if (target != actual[i])
+                        throw new InvalidDataException($"{group} {index}:{i}: {actual[i]} vs {target}.");
+                    check(group, actual[i].Translation.Z, target.Translation.Z, 0);
+                }
+            }
+            Vector2 Pair(string key) => new(row.GetProperty(key).Deserialize<float[]>()!);
+            var input = row.GetProperty("input");
+            var bodies = ReadBodies(input, input);
+            var recovery = new RagdollRecovery(ReadMapper(row.GetProperty("rig"))) { Fractions = Pair("previous") };
+            var state = DriveState(row.GetProperty("flags"));
+            var insertion = recovery.Insert(ref state, bodies, Read(input.GetProperty("character")), Pose(row),
+                Pair("current"), new(-1, -1, -1, (sbyte)bodies.ModelMode));
+            if (state != DriveState(row.GetProperty("after")) || recovery.Fractions != Pair("fractions") ||
+                insertion.Pose.World != Read(row.GetProperty("world")) ||
+                insertion.AnimationWeight != (row.TryGetProperty("blend", out var w) ? w.GetSingle() : (float?)null))
+                throw new InvalidDataException($"Ragdoll insertion state {index}: {insertion}, {state}.");
+            Match("AC8D4D refreshed cache", row.GetProperty("cache"), recovery.Cache!.World);
+            if (row.TryGetProperty("source", out var source))
+            {
+                Match("BF1590 physical model", source, insertion.Source);
+                Match("AD8860 mapped model", row.GetProperty("mapped"), insertion.Mapped);
+            }
+            else if (insertion.Source.Length != 0) throw new InvalidDataException("Unexpected pose insertion.");
+            Match("ACA440 inserted locals", row.GetProperty("result"), insertion.Pose.Locals);
+            foreach (var step in row.GetProperty("release").EnumerateArray())
+            {
+                var pose = Pose(step);
+                var result = recovery.Release(pose, step.GetProperty("elapsed").GetSingle(), .25f);
+                if (result.World != pose.World || recovery.Fractions != Vector2.Zero ||
+                    (recovery.Cache != null) != step.GetProperty("cached").GetBoolean())
+                    throw new InvalidDataException($"Ragdoll release state {index}.");
+                Match("AC9DD0 release snapshot", row.GetProperty("snapshot"), recovery.Snapshot!);
+                Match("AC8C91 release locals", step.GetProperty("result"), result.Locals);
+            }
+            index++;
+        }
+    }
+
     private static void RagdollCaptureCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -7963,37 +8049,7 @@ internal static class NativeComparison
         }
         foreach (var row in data.GetProperty("mappings").EnumerateArray())
         {
-            static Matrix4x4 Pack(JsonElement t)
-            {
-                var a = t.Deserialize<float[]>()!;
-                return new(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                    a[8], a[9], a[10], a[11], 0, 0, 0, 0);
-            }
-            var mapper = new RagdollMapper(new()
-            {
-                m_skeletonA = new() { m_parentIndices = row.GetProperty("parents").Deserialize<short[]>()! },
-                m_skeletonB = new()
-                {
-                    m_parentIndices = row.GetProperty("target").Deserialize<short[]>()!,
-                    m_bones = row.GetProperty("locks").EnumerateArray().Select(v =>
-                        new hkaBone { m_lockTranslation = v.GetInt32() != 0 }).ToList(),
-                    m_referencePose = row.GetProperty("reference").EnumerateArray().Select(Pack).ToList()
-                },
-                m_keepUnmappedLocal = row.GetProperty("keep").GetBoolean(),
-                m_unmappedBones = row.GetProperty("missing").Deserialize<short[]>()!,
-                m_chainMappings = row.GetProperty("chains").EnumerateArray().Select(c =>
-                    new hkaSkeletonMapperDataChainMapping
-                    {
-                        m_startBoneA = c[0].GetInt16(), m_endBoneA = c[1].GetInt16(),
-                        m_startBoneB = c[2].GetInt16(), m_endBoneB = c[3].GetInt16(),
-                        m_startAFromBTransform = Pack(c[4]), m_endAFromBTransform = Pack(c[5])
-                    }).ToList(),
-                m_simpleMappings = row.GetProperty("pairs").EnumerateArray().Select(p =>
-                    new hkaSkeletonMapperDataSimpleMapping
-                    {
-                        m_boneA = p[0].GetInt16(), m_boneB = p[1].GetInt16(), m_aFromBTransform = Pack(p[2])
-                    }).ToList()
-            });
+            var mapper = ReadMapper(row);
             var local = row.GetProperty("pose").EnumerateArray().Select(Read).ToArray();
             void Mapped(string name, JsonElement expected, BoneTransform[] actual)
             {
@@ -8414,6 +8470,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollGates"), Check);
         RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
         RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
+        RagdollInsertionCases(data.GetProperty("ragdollInsertion"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
@@ -8848,7 +8905,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 798 : 776) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 804 : 782) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

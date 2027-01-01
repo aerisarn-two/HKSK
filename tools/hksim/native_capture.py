@@ -31,7 +31,7 @@ def captures(native):
         yield from _captures(native)
 
 
-def _captures(native):
+def _captures(native, insert=None):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1ea0000
     driver, character, frame, instance, bodies, mapping, rig, parents, world, reference, cache, storage = (
@@ -110,9 +110,125 @@ def _captures(native):
             row = dict(parents=ancestry, reference=pose(reference), mapping=order, bodies=samples,
                        character=get(frame, "12f"), mode=mode, interpolate=interpolate,
                        time=time if i % 13 else None, flags=flags, instance=bool(i % 29), cache=bool(i % 31))
+            if insert:
+                if row["instance"] and row["cache"]:
+                    yield insert(driver, character, rig, cache, i, row)
+                continue
             native.call(0xac6f60, driver, limit=500000)
             yield dict(**row, sampled=sampled, result=pose(cache), after=get(driver+0xc7, "5B"))
     finally:
         for hook in hooks:
             u.hook_del(hook)
         u.mem_unmap(arena, 0x10000)
+
+
+def insertions(native):
+    """AC8B80 with populated bodies, current-pose mapping and release."""
+    from native_machine import STUB
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1f30000
+    setup, context, rig, mapper, pairs, missing, parents, locks, ref, output = (
+        arena+j for j in (0, 0x100, 0x200, 0x300, 0x400, 0x1000, 0x1100, 0x1200, 0x1600, 0x2000))
+    data = output+16
+    root, local = data+0x100, data+0x160
+
+    def get(p, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def pose(p, n):
+        return [get(p+48*j, "12f") for j in range(n)]
+
+    def observe(u, at, size, _):
+        if at == base+0xaca96f:
+            row["source"] = pose(u.reg_read(x.UC_X86_REG_RCX), n)
+        elif at == base+0xaca974:
+            row["mapped"] = pose(u.reg_read(x.UC_X86_REG_RBP), m)
+        elif at == base+0xacaa9d:
+            row["blend"] = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM3) & 0xffffffff))[0]
+
+    def run(driver, character, source, cache, i, inputs):
+        nonlocal n, m, row
+        n = len(inputs["parents"])
+        m = {1: 4, 4: 7, 7: 13, 19: 46, 32: 38}[n]
+        length = (m, m//2, 1, m, m-1, 0, m, m)[i % 8]
+        target = [-1]+[(j-1)//2 for j in range(1, m)]
+        locked = [int((i+j)%3 == 0) for j in range(m)]
+        ids = [j*m//n for j in range(n)]
+        gaps = [j for j in range(m) if j not in ids]
+        put(character+0x50, "Q", setup)
+        put(context, "Q", character)
+        put(setup+0x20, "QQ", rig, mapper)
+        put(mapper+16, "QQQI", source, rig, pairs, n)
+        put(mapper+64, "QI", missing, len(gaps))
+        # AC9DD0 does not prefill destination model space. Require all
+        # unmapped bones to be reconstructed before using the release pose.
+        put(mapper+128, "B", 1)
+        put(missing, f"{len(gaps)}h", *gaps)
+        put(rig+24, "QIIQIIQI", parents, m, m, locks, m, m, ref, m)
+        put(parents, f"{m}h", *target)
+        for j in range(m):
+            put(locks+16*j+8, "B", locked[j])
+            put(ref+48*j, "12f", *transform(j*.12, j*.023, j%3))
+        for j, k in enumerate(ids):
+            put(pairs+64*j, "hh12x12f", j, k, *transform(j*.042, j*.21, (i+j)%3))
+        spec = dict(parents=inputs["parents"], target=target, locks=locked, missing=gaps, keep=True,
+                    pairs=[(j,k,get(pairs+64*j+16, "12f")) for j,k in enumerate(ids)],
+                    chains=[], reference=pose(ref, m))
+        put(output, "Q", data)
+        put(data, "II", 4096, 7)
+        for j, count in enumerate((1, 1, length)):
+            put(data+16*(j+1), "4hfBB", count, count, 256+48*j, 48, 1, 0, 1)
+        prev = [(1, 0), (0, .875), (.875, .75), (0, 0)][i//3%4]
+        curr = [(0, 1), (.125, 0), (.25, .375), (0, 0), (.75, .875), (1, 0)][i%6]
+        put(data+0x58, "f", curr[0])
+        put(data+0x78, "f", curr[1])
+        put(driver+0xb4, "ff", *prev)
+        put(driver+0x50, "3h", -1, -1, -1)
+        put(driver+0xa0, "Q", 0)
+        put(driver+0xc6, "6B", 1, i%3 != 0, i%3 != 1, 9, i%13 == 0, i%17 == 0)
+        # Valid AA3A70 header on the supplied pose cache.
+        put(cache-16, "QI", 0x121080, 48*n)
+        put(STUB+32, "Q", native.machine_scratch)
+        root_pose = transform(1+i*.012, i*.079, (i+1)%3)
+        put(root, "12f", *root_pose)
+        for j in range(length):
+            put(local+48*j, "12f", *transform(j*.7+1, (j+i)*.17, j%3, (-1)**j))
+        put(local+48*length, "Q", (1 << (length+1))-1)
+        row = dict(rig=spec, input=inputs, flags=get(driver+0xc7, "5B"), previous=prev, current=curr,
+                   root=get(root, "12f"), locals=pose(local, length))
+        native.call(0xac8b80, driver, context, output, limit=500000)
+        row.update(after=get(driver+0xc7, "5B"), fractions=get(driver+0xb4, "ff"),
+                   world=get(root, "12f"), result=pose(local, length), cache=pose(cache, n))
+        put(driver+0xc7, "BB", 0, 0)
+        put(driver+0x10, "f", .25)
+        row["release"] = []
+        for j, elapsed in enumerate((.25,) if i%7 == 0 else (0, .0625, .15625, .25, .375)):
+            put(driver+0xc0, "f", elapsed)
+            put(root, "12f", *transform(j+1, .2*i, j%3))
+            for b in range(length):
+                put(local+48*b, "12f", *transform((b+j)*.31, .17*(i+b+j), b%3))
+            entry = dict(elapsed=elapsed, root=get(root, "12f"), locals=pose(local, length))
+            native.call(0xac8b80, driver, context, output, limit=500000)
+            snapshot = get(driver+0xa0)[0]
+            assert snapshot and get(driver+0xb4, "2f") == (0, 0)
+            assert get(root, "12f") == entry["root"]
+            if not j:
+                row["snapshot"] = pose(snapshot, length)
+            assert pose(snapshot, length) == row["snapshot"]
+            row["release"].append(dict(**entry, cached=bool(get(driver+0x90)[0]), result=pose(local, length)))
+        return row
+
+    n = m = 0
+    row = None
+    with ExitStack() as stack:
+        stack.enter_context(game_units(native))
+        # 46 animation bones plus two temporary local arrays exceed 8 KiB.
+        stack.callback(u.mem_write, 0x121020, bytes(u.mem_read(0x121020, 8)))
+        put(0x121020, "Q", 0x126000)
+        stack.callback(u.mem_write, 0x121090, bytes(u.mem_read(0x121090, 8)))
+        put(0x121090, "Q", STUB+8)  # supplied cache is reused by the next schedule
+        u.mem_map(arena, 0x4000)
+        stack.callback(u.mem_unmap, arena, 0x4000)
+        for r in (0xaca96f, 0xaca974, 0xacaa9d):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
+        yield from _captures(native, run)

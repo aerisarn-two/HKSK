@@ -2190,6 +2190,30 @@ and ordered constraint toggles using the still-current motion types.
 The fixture stops at the world queue and constraint setter. Positive
 full motor and rigid-body solves are not implemented.
 
+For the enabled post-step driver use `RagdollRecovery` with the
+ragdoll-to-animation mapper. `Insert` takes the body snapshots **after**
+physics, character frame, temporary animation pose, rigid and powered
+fractions and the current world-from-model mode. `AC8B80` refreshes
+the world cache even when `+CA` or `+CB` blocks insertion. `ACA440`
+maps from that cache using the **current** animation locals for locked
+translations and unmapped bones. A short pose uses reference locals
+for the missing tail. Mode 4 uses the current physical root with the
+incoming track's scale X broadcast to all axes.
+
+Insertion restores the original local scales after replacing or
+blending the pose. A partial drive does not by itself imply a partial
+pose: `ACA98D` blends only when one fraction falls and the other is
+zero, or both fall. `Release` snapshots the mapped locals once before
+testing the duration. While `elapsed < duration` it frees the world
+cache and blends **including scale**. At the exact deadline it returns
+the animation, even if this was the first release call.
+
+The comparison supplies dense prefixes, simple mappings, unset
+three-point matching indices and body snapshots. Require a fully
+defined destination for release: `AC9DD0` does not initialize its
+model-space scratch for uncovered bones. Growing a prefix beyond the
+snapshot and chain mappings during insertion are unverified.
+
 Trigger and prediction rules:
 
 * `BE03D0` reads raw control time `+10`, even with a trimmed head or
@@ -3723,6 +3747,7 @@ when `/tmp` is a RAM filesystem.
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
+| `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

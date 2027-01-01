@@ -61,7 +61,8 @@ def allocator(native):
             # the AA3A10 header. Keep the 144-byte effect allocator distinct.
             origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
-            pose = length == 144 and origin in (0xb196ca, 0xac77e0)
+            pose = (length == 144 and origin in (0xb196ca, 0xac77e0)) or (
+                origin == 0xaa3a28 and length in (208, 352))
             look = length == 224 and origin == 0xbba08a
             foot = (length, origin) in ((240, 0xb0d567), (240, 0xad44da), (176, 0xb0a6e4))
             collision = (length, origin) in ((32, 0xc872a4), (32, 0xc84a64), (32, 0xc82584), (64, 0xc79ada))

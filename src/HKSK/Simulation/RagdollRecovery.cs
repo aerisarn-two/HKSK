@@ -1,0 +1,75 @@
+using System.Numerics;
+using HKFBX.Model;
+
+namespace HKSK.Simulation;
+
+/// <summary>ACA440 intermediates. AnimationWeight is null for a straight
+/// replacement, including an increasing partial drive.</summary>
+public sealed record RagdollInsertion(RagdollPose Pose, BoneTransform[] Source,
+    BoneTransform[] Mapped, float? AnimationWeight);
+
+/// <summary>AC8B80 post-step driver with a ragdoll-to-animation mapper.
+/// Keep one per driver. Supply physical body snapshots after integration.</summary>
+public sealed class RagdollRecovery(RagdollMapper mapper)
+{
+    public RagdollCapture? Cache { get; set; }
+    public Vector2 Fractions { get; set; }
+    public BoneTransform[]? Snapshot { get; private set; }
+
+    private static BoneTransform[] Model(RagdollCapture capture, BoneTransform root) =>
+        capture.World.Select(b => RagdollMapper.Relative(root, b)).ToArray();
+
+    /// <summary>Enabled drive. Mode 2 requires unset matching indices.
+    /// Fractions are ordered rigid, powered (tracks 4 and 6).</summary>
+    public RagdollInsertion Insert(ref RagdollDriveState state, RagdollBodies bodies,
+        BoneTransform character, RagdollPose animation, Vector2 fractions, ModelMode mode)
+    {
+        if (!state.Rigid && !state.Powered)
+            throw new InvalidOperationException("Use Release for an inactive drive.");
+        if (mode.Mode != bodies.ModelMode)
+            throw new ArgumentException("Body sampling and insertion modes disagree.");
+        if (mode is { Mode: 2, Bone0: not -1, Bone1: not -1, Bone2: not -1 } &&
+            state.Powered && !state.PoseUsed && !state.AllKeyframed)
+            throw new NotSupportedException("Powered three-point alignment is not verified.");
+        Snapshot = null;
+        Cache = bodies.Capture(character);
+        var previous = Fractions;
+        Fractions = Vector2.Max(fractions, Vector2.Zero);
+        if (state.PoseUsed || state.AllKeyframed) return new(animation, [], [], null);
+
+        var world = animation.World;
+        if (mode.Mode == 4) world = Cache.Basis with { Scale = new Vector3(world.Scale.X) };
+        var source = Model(Cache, world);
+        var (mapped, local) = mapper.FromBodies(source, animation.Locals, false);
+        // ACA98D: a declining track only fades if the other is off
+        // or also declining. A handoff can fully replace the animation.
+        bool rigidDown = Fractions.X < previous.X, poweredDown = Fractions.Y < previous.Y;
+        float? weight = rigidDown && Fractions.Y == 0 || poweredDown && Fractions.X == 0 || rigidDown && poweredDown
+            ? 1 - Math.Max(Fractions.X, Fractions.Y) : null;
+        for (int i = 0; i < local.Length; i++)
+        {
+            var value = weight is float t ? MotionClip.Blend(local[i], animation.Locals[i], t) : local[i];
+            local[i] = value with { Scale = animation.Locals[i].Scale };
+        }
+        state = state with { PoseUsed = true };
+        return new(animation with { World = world, Locals = local }, source, mapped, weight);
+    }
+
+    /// <summary>AC9DD0 snapshots once, before the duration test. The first
+    /// active fade releases the world cache but keeps the local snapshot.</summary>
+    public RagdollPose Release(RagdollPose animation, float elapsed, float duration)
+    {
+        Fractions = Vector2.Zero;
+        if (Snapshot == null && Cache != null)
+            Snapshot = mapper.FromBodies(Model(Cache, animation.World), animation.Locals, true).Local;
+        if (!(duration > elapsed)) return animation;
+        Cache = null;
+        if (Snapshot == null) return animation;
+        if (animation.Locals.Length > Snapshot.Length)
+            throw new NotSupportedException("Release prefix exceeds the initialized snapshot.");
+        var local = new BoneTransform[animation.Locals.Length];
+        for (int i = 0; i < local.Length; i++)
+            local[i] = MotionClip.Blend(Snapshot[i], animation.Locals[i], elapsed / duration);
+        return animation with { Locals = local };
+    }
+}

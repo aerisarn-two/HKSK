@@ -214,20 +214,48 @@ public sealed class RagdollMapper
             result[path[i]] = Compose(result[path[i-1]], reference[path[i]]);
     }
 
-    public BoneTransform[] Map(ReadOnlySpan<BoneTransform> local)
+    public BoneTransform[] Map(ReadOnlySpan<BoneTransform> local) => MapModel(SourceModel(local), reference);
+
+    // AD8860 supplies the current animation locals for unmapped and
+    // translation-locked bones, completing a short prefix with reference.
+    internal (BoneTransform[] Model, BoneTransform[] Local) FromBodies(BoneTransform[] input,
+        ReadOnlySpan<BoneTransform> prefix, bool release)
     {
-        var input = SourceModel(local);
-        var result = Model(target, reference);
+        if (input.Length != SourceCount || prefix.Length > TargetCount)
+            throw new ArgumentException("Pose and ragdoll mapper disagree.");
+        if (chains.Length != 0)
+            throw new NotSupportedException("Body insertion through chain mappings is not verified.");
+        // AC9DD0, unlike ACA440, does not initialize the destination model.
+        if (release)
+        {
+            var ready = new bool[TargetCount];
+            foreach (var pair in pairs) ready[pair.To] = true;
+            foreach (int i in unmapped) ready[i] = target[i] < 0 || ready[target[i]];
+            if (ready.Contains(false))
+                throw new NotSupportedException("Release requires complete destination coverage.");
+        }
+        var current = reference.ToArray();
+        prefix.CopyTo(current);
+        var result = MapModel(input, current);
+        var local = new BoneTransform[prefix.Length];
+        for (int i = 0; i < local.Length; i++)
+            local[i] = Relative(target[i] < 0 ? BoneTransform.Identity : result[target[i]], result[i]);
+        return (result, local);
+    }
+
+    private BoneTransform[] MapModel(BoneTransform[] input, BoneTransform[] current)
+    {
+        var result = Model(target, current);
         // File order: repeated destinations occur in shipped mappers.
         foreach (var (from, to, offset) in pairs) result[to] = Compose(input[from], offset);
         foreach (var chain in chains) MapChain(chain, input, result);
         foreach (int i in unmapped)
-            result[i] = target[i] < 0 ? reference[i] : Compose(result[target[i]], reference[i]);
+            result[i] = target[i] < 0 ? current[i] : Compose(result[target[i]], current[i]);
         // BF2340 replaces locked translations only, parent first.
         for (int i = 0; i < result.Length; i++)
             if (locked[i])
             {
-                var t = reference[i].Translation;
+                var t = current[i].Translation;
                 if (target[i] >= 0)
                 {
                     var parent = result[target[i]];
