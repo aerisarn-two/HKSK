@@ -3740,9 +3740,11 @@ internal static class NativeComparison
     }
 
     private static MachinePlayer WrapperPlayer(hkbGenerator child, Variables words, int? boneCount = null,
-        Properties? properties = null, Func<hkbFootIkControlsModifier, Vector4>? footCloneScratch = null)
+        Properties? properties = null, Func<hkbFootIkControlsModifier, Vector4>? footCloneScratch = null,
+        Skeleton? skeleton = null, BoneTransform[]? pose = null, Func<FootRay, FootRayHit?>? cast = null)
     {
-        var rig = new Skeleton { Name = "controls", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var rig = skeleton ?? new Skeleton { Name = "controls", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        pose ??= [BoneTransform.Identity];
         var sm = new hkbStateMachine
         {
             m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
@@ -3753,9 +3755,10 @@ internal static class NativeComparison
         };
         return new(sm, words, g => new(g.m_name, rig, new()
         {
-            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
-            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
-        }), int.Parse, properties: properties, ragdollBoneCount: boneCount, footCloneScratch: footCloneScratch);
+            Duration = 1, TrackCount = rig.Count, FrameCount = 2, FrameDuration = 1,
+            Transforms = [.. pose, .. pose]
+        }), int.Parse, properties: properties, ragdollBoneCount: boneCount, footCloneScratch: footCloneScratch,
+            castFootRay: cast);
     }
 
     private static RigidMotion ReadMotion(JsonElement a, int i, int j) => new(SweepVector(a, i),
@@ -16026,6 +16029,7 @@ internal static class NativeComparison
         FootDriverCases(data.GetProperty("footRoutes"), Check);
         FootWriters(data.GetProperty("footWriters"), data.GetProperty("footTransitions"), Check);
         FootOutputs(data.GetProperty("footOutputs"), Check);
+        FootBindings(data.GetProperty("footBindings"), Check);
         foreach (var row in data.GetProperty("poses").EnumerateArray())
         {
             var a = Read(row.GetProperty("a"));
@@ -16051,7 +16055,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1261 : 1239) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1265 : 1243) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -16075,6 +16079,113 @@ internal static class NativeComparison
 
     private static IEnumerable<GraphEvent> LegSignals(JsonElement row) =>
         row.EnumerateArray().Select(e => new GraphEvent(e[0].GetInt32(), e[1].GetString()));
+
+    private static void FootBindings(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Vector3 V(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
+        foreach (var spec in cases.EnumerateArray())
+        {
+            var pose = spec.GetProperty("pose").EnumerateArray().Select(Read).ToArray();
+            var rig = new Skeleton { Name = "bound", Bones = [.. pose.Select((b,i) =>
+                new Bone(i.ToString(), i%3 == 1 ? 0 : i-1, b))] };
+            string[] names = spec.GetProperty("names").Deserialize<string[]>()!;
+            int error = names.Length-3;
+            var types = Enumerable.Repeat(VariableType.VARIABLE_TYPE_REAL, error+1)
+                .Append(VariableType.VARIABLE_TYPE_VECTOR4).Append(VariableType.VARIABLE_TYPE_QUATERNION);
+            var words = Variables.Of(new hkbBehaviorGraph { m_data = new()
+            {
+                m_stringData = new() { m_variableNames = names },
+                m_variableInfos = types.Select(t => new hkbVariableInfo { m_type = (sbyte)t }).ToArray(),
+                m_variableInitialValues = new()
+                {
+                    m_wordVariableValues = names.Select((_,i) => new hkbVariableValue
+                        { m_value = i == error+1 ? spec.GetProperty("vectorSlot").GetInt32() : i == error+2 ? 1 : 0 }).ToArray(),
+                    m_quadVariableValues = [Vector4.One, new(-99), new(-99)]
+                }
+            }});
+            var node = new hkbFootIkModifier
+            {
+                m_enable = true, m_name = "foot", m_useCharacterUpVector = true,
+                m_lockFeetWhenPlanted = spec.GetProperty("lock").GetBoolean(),
+                m_gains = Gains(spec.GetProperty("gains").Deserialize<float[]>()!),
+                m_raycastDistanceUp = 16, m_raycastDistanceDown = 12, m_collisionFilterInfo = 34,
+                m_errorOutTranslation = new(1,2,3,4), m_alignWithGroundRotation = new(0,0,.6f,.8f),
+                m_sidewaysSampleWidth = 1,
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                    m_bindings = names.Select((name,i) => new hkbVariableBindingSetBinding
+                        { m_memberPath = name, m_variableIndex = i, m_bitIndex = -1 }).ToArray() },
+                m_legs = Enumerable.Range(0,spec.GetProperty("count").GetInt32()).Select(j => new hkbFootIkModifierLeg
+                {
+                    m_hipIndex = (short)(1+3*j), m_kneeIndex = (short)(2+3*j), m_ankleIndex = (short)(3+3*j),
+                    m_footEndLS = new(0,1,-4,0), m_kneeAxisLS = new(1,0,0,0), m_ungroundedEvent = new() { m_id = -1 },
+                    m_footPlantedAnkleHeightMS = 10, m_footRaisedAnkleHeightMS = 16, m_maxAnkleHeightMS = 60,
+                    m_minAnkleHeightMS = -10, m_maxKneeAngleDegrees = 179, m_maxAnkleAngleDegrees = 65
+                }).ToArray()
+            };
+            var bindings = node.m_variableBindingSet.m_bindings;
+            if (spec.GetProperty("reverse").GetBoolean())
+                (bindings[^1],bindings[^2]) = (bindings[^2],bindings[^1]);
+            void Compare(JsonElement expected)
+            {
+                var q = words.Rotation(error+2);
+                var t = words.Vector(error+1);
+                var r = new Vector4(q.X,q.Y,q.Z,q.W);
+                const string label = "ADBA30 foot outputs";
+                check(label,words.Real(error),expected[0].GetSingle(),0);
+                for (int j = 0; j < 4; j++)
+                {
+                    check(label,t[j],expected[1][j].GetSingle(),0);
+                    check(label,r[j],expected[2][j].GetSingle(),0);
+                }
+            }
+            int calls = 0;
+            JsonElement row = default;
+            FootRayHit? Cast(FootRay ray)
+            {
+                if (calls == 0) Compare(row[1]);
+                var args = row[3][calls];
+                if (ray.Filter != args[2].GetUInt32() || ray.From != V(args[0]) || ray.To != V(args[1]))
+                    throw new InvalidDataException($"Bound foot ray {calls}: {ray} vs {args}.");
+                var hit = row[4][calls++];
+                return hit.ValueKind == JsonValueKind.Null ? null : new(hit[0].GetSingle(), V(hit[1]));
+            }
+            var player = WrapperPlayer(new hkbModifierGenerator
+            {
+                m_modifier = node, m_generator = new hkbClipGenerator { m_name = "stand" }
+            }, words, skeleton: rig, pose: pose, cast: Cast);
+            Compare(spec.GetProperty("initial"));
+            foreach (var frame in spec.GetProperty("rows").EnumerateArray())
+            {
+                row = frame;
+                calls = 0;
+                for (int i = 0; i < error; i++) words.Set(i,row[0][i].GetSingle());
+                words.SetVector(error+1,new(-99));
+                words.SetRotation(error+2,new(-99,-99,-99,-99));
+                var result = player.Step(.03125f, []);
+                Compare(row[2]);
+                check("B0D360 bound foot rays",calls,row[3].GetArrayLength(),0);
+                var feet = result.Feet.Single().Result;
+                if (feet.World != Read(row[7]) || result.Pose.WorldFromIdentity != Read(row[5][0]))
+                    throw new InvalidDataException($"Bound foot world {feet.World} vs {row[7]} or publication mismatch.");
+                for (int i = 0; i < feet.Legs.Length; i++)
+                {
+                    var l = row[6][i];
+                    check("B0C1F1 bound leg",feet.Legs[i] == new FootResult(l[0].GetSingle(),
+                        l[1].GetInt32() != 0,l[2].GetInt32() != 0) ? 1 : 0,1,0);
+                }
+                for (int i = 0; i < pose.Length; i++)
+                {
+                    var expected = Read(row[5][i+2]);
+                    if (result.Pose.Local[i] != expected)
+                        throw new InvalidDataException($"Bound foot {pose.Length}/{result.Pose.Time}/{i}: {result.Pose.Local[i]} vs {expected}.");
+                    check("B0B670 bound foot pose",result.Pose.Local[i].Rotation.W,expected.Rotation.W,0);
+                }
+            }
+            if (node.m_raycastDistanceUp != 16 || node.m_legs[0].m_footPlantedAnkleHeightMS != 10 ||
+                node.m_gains.m_worldFromModelFeedbackGain != .1f)
+                throw new InvalidDataException("Foot bindings modified the saved node.");
+        }
+    }
 
     private static void FootOutputs(JsonElement cases, Action<string, double, double, double> check)
     {

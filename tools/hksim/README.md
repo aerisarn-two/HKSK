@@ -39,13 +39,17 @@ serialized defaults need not match runtime values.
 
 ```sh
 dotnet "$sim" --probe-roots /path/to/extracted/meshes > roots.json
+dotnet "$sim" --probe-roots /path/to/extracted/meshes --ground > grounded.json
 ```
 
 The denominator is every AnimationData project with an animation cache,
 including actors whose files fail to load. For each, the probe reloads the
 character's actual root separately for `MachinePlayer.Step` and `StepWrapper`.
-It uses saved defaults, SpeedData, RNG seed 0, no external events or scene
-services, and 30 updates at 30 Hz. It records the first failure per route,
+It uses saved defaults, SpeedData, RNG seed 0, no external events and 30
+updates at 30 Hz. By default it supplies no scene services. `--ground`
+shares a static triangle at Z=0 and a collision filter between the Skyrim
+foot caster and limb batches for each fresh run. The report counts rays,
+hits and limb pose writes. It records the first failure per route,
 completed frame count, loaded clip count, and root references and wildcards.
 `Complete` requires a finite model pose of the expected size on each frame.
 Exit success means the report was produced; inspect individual outcomes.
@@ -87,6 +91,11 @@ simultaneous transition to their shared locomotion machine.
 Dragon Priest's shared clip brings both routes to 45. Sharing the live
 body blend across the two arm machines and resolving the nested twist
 list adds DefaultFemale, DefaultMale and FirstPerson (48 of 49).
+DragonProject requires a foot caster. With `--ground` both routes complete
+**49 of 49**. Each Dragon run loads nine clips, hits the triangle with all
+120 foot rays and misses with 270 tail rays in 30 batches. The control
+without a scene stops at `FootIKModifier` (48 of 49). These are managed
+startup checks with a supplied surface, not a reconstruction of a game cell.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -970,8 +979,19 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   Narrow alignment reads the saved character forward and right axes
   (`footAxes` in C#). It assumes fresh lateral probe slots in the CLI;
   pass `footScratch` in C# to model temporary allocator reuse.
-  Bind `verticalOffset`, `errorOut`, `legs:N/maxAnkleAngleDegrees`,
-  `legs:N/verticalError`, `legs:N/hitSomething` and `legs:N/isPlantedMS`.
+  Bind `verticalOffset`, `gains/<name>` (all twelve REAL fields),
+  `raycastDistanceUp`, `raycastDistanceDown` and `legs:N/` followed by
+  `footPlantedAnkleHeightMS`, `footRaisedAnkleHeightMS`, `maxAnkleHeightMS`,
+  `minAnkleHeightMS` or `maxAnkleAngleDegrees`. `B0BA65` calls `B0D360`
+  on first generation: ordinary probes and the plant solver retain that
+  setup until deactivation. The planted report reads the live threshold.
+  Bind outputs `errorOut`, `errorOutTranslation` (VECTOR4),
+  `alignWithGroundRotation` (QUATERNION), `legs:N/verticalError`,
+  `legs:N/hitSomething` and `legs:N/isPlantedMS`. The clone copies its
+  starting quads from the saved modifier. Zero feedback preserves the
+  previous translation, including W. Rotation resets to identity at
+  generation before alignment. Output copies follow binding order, even
+  when the vector and quaternion words index the same root quad.
   `inputTrack` shows track 11 at the instant this modifier ran.
 * `machine.footWriters` lists the [control writers](../../docs/behavior-engine.md#foot-control-tracks)
   and their driver feedback. `machine.finalFootTrack` includes nested
@@ -5652,6 +5672,7 @@ in memory for comparisons that use several groups together.
 | `AD2426`, `AD7F70`, `AD2B44`, `AD4260`, `AD5637` | [Driver routing](native_scene_foot.py): 768 frames, 372 registered solves, 48 character and 144 world fallback solves, 96 missing casters, 48 disabled passes and 150 track-12 suppressions. 1,028 phantom traversals, 2,912 shape queries, 808 world queries and 6,144 locals exact. Direct and batched calls identical. |
 | `B03D40` → `AEEF80` → `B137C0`, `B0A8D0` | Modifier-list order, foot-control gains and feedback, not scene IK. |
 | `hkbFootIkModifier` `B0B670` → 56977 `A9DDF0` → 56978 `A9EC70` | [External scene queries](native_foot.py): 800 cases, 1,456 exact segments and filter selections, 672 exact support points and normals. |
+| `B0B620` → `B0AAF0`, `ADBA30`, `B0B670`, `ACDD80` | [Bound modifiers](native_foot.py): 16 cloned two- and four-leg schedules, 256 generations, 1,536 exact rays, 768 leg reports, 2,560 published locals and 528 output snapshots. Includes aliased quads in both copy orders. Supplied resolved member paths, dense poses and ray responses. |
 | `B0AEE0`, `B0B0A0`, `B0B670` → `B0D360`, `B0D600`, `AF0820`, `AA4EE0` | 384 modifier schedules, 6,144 world and aggregate feedback samples, 15,360 leg results, 23,040 rays and 52,224 local transforms exact. Includes one through four legs, hip compensation, tilted world tracks, both up-vector modes, changing offsets and ankle limits, locks and rising, steady, falling and absent control tracks. |
 | `B0B150`–`B0B235` | 6,144 exact base update queues, including 2,476 ungrounded requests from the previous generation. Across the synthetic schedules `B0B21A` emitted 4,066 exact ID/payload pairs; 550 queues repeated an ID. `FootIk.UngroundedSignals()` preserves the individual leg strings in array order. |
 | `B0DB30` → `B0EC40`, `BF73A0` | 5,376 exact support points, 6,144 feedback translations and alignment rotations, including 1,177 non-identity plane corrections. Includes collinear controls and zero-delta steps. |

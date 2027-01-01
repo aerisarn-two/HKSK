@@ -16,7 +16,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
-    Console.Error.WriteLine("hksim --probe-roots <extracted meshes> > roots.json");
+    Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
     return 2;
@@ -31,9 +31,10 @@ try
         Console.WriteLine(JsonSerializer.Serialize(HleReplay.Compare(assets,recording,inputs),json));
         return 0;
     }
-    if (args is ["--probe-roots", var meshes])
+    if (args[0] == "--probe-roots")
     {
-        Console.WriteLine(JsonSerializer.Serialize(RootProbe.Run(meshes),json));
+        if (args.Length == 3 && args[2] != "--ground") throw new InvalidDataException("Expected --ground.");
+        Console.WriteLine(JsonSerializer.Serialize(RootProbe.Run(args[1], args.Length == 3),json));
         return 0;
     }
     if (args is ["--check-bank", var dir])

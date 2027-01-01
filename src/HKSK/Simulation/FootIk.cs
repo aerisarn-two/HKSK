@@ -9,6 +9,7 @@ public readonly record struct FootResult(float VerticalError, bool Hit, bool Pla
 public sealed record FootFrame(BoneTransform World, float Error, FootResult[] Legs)
 {
     public Vector3 ErrorTranslation { get; init; }
+    public bool WroteTranslation { get; init; }
     public Quaternion GroundRotation { get; init; } = Quaternion.Identity;
     public Vector3[] SupportHistory { get; init; } = [];
 }
@@ -232,7 +233,8 @@ public sealed class FootIk
         if (scene) error = driverError = Error() * feedback;
         return new(world, error, last.ToArray())
         {
-            ErrorTranslation = errorTranslation, GroundRotation = correction,
+            ErrorTranslation = errorTranslation, WroteTranslation = feedback > 0 && !suppressSceneFeedback,
+            GroundRotation = correction,
             SupportHistory = sampled ? supports.ToArray() : []
         };
     }

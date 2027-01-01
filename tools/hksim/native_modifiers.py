@@ -49,6 +49,14 @@ def member_roles(native, pe):
                   for i, name in enumerate(("source", "target", "result", "gain")))
     fields.extend([(0x19cf110, "errorOutTranslation", 144, 12, 1),
                    (0x19cf138, "alignWithGroundRotation", 160, 13, 1)])
+    fields.extend([(0x20c0070, "raycastDistanceUp", 144, 11, 0),
+                   (0x20c0098, "raycastDistanceDown", 148, 11, 0),
+                   (0x20c00e8, "errorOut", 156, 11, 1),
+                   (0x20c0110, "errorOutTranslation", 160, 12, 1),
+                   (0x20c0138, "alignWithGroundRotation", 176, 13, 1)])
+    fields.extend((0x19c3f08 + 40*i, name, 112 + 4*i, 11, 0)
+                  for i, name in enumerate(("footPlantedAnkleHeightMS", "footRaisedAnkleHeightMS",
+                                            "maxAnkleHeightMS", "minAnkleHeightMS")))
     fields.extend([(0x19feac0, "iStateVar", 80, 7, 1), (0x19fc610, "iStateToSetAs", 12, 7, 0)])
     fields.extend((0x19c42b0 + 40*i, name, 4*i, 11, 0) for i, name in enumerate((
         "onOffGain", "groundAscendingGain", "groundDescendingGain", "footPlantedGain", "footRaisedGain",
@@ -71,7 +79,8 @@ def member_roles(native, pe):
         if (u.reg_read(x.UC_X86_REG_RIP) != base + 0xaffc1f or
                 any(u.mem_read(p + 36, 1)[0] != output for p in (group, record))):
             raise ValueError(f"Unexpected binding direction: {name}")
-        roles[name] = (offset, kind, u.mem_read(record + 36, 1)[0])
+        key = "foot/"+name if rva in (0x20c0110, 0x20c0138) else name
+        roles[key] = (offset, kind, u.mem_read(record + 36, 1)[0])
     return roles
 
 

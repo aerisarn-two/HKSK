@@ -350,6 +350,7 @@ class Native:
                                       (0x1a04618, 12, 0xbb85d0), (0x1a04618, 23, 0xae6ff0),
                                       (0x1a04898, 23, 0xbba0c0),
                                       (0x1a04478, 12, 0xbb8080), (0x1a04478, 23, 0xae6ff0),
+                                      (0x19e0558, 12, 0xb0b620),
                                       (0x1a046e8, 12, 0xbb88d0), (0x1a046e8, 23, 0xbb8930),
                                       (0x18eab58, 1, 0x5527c0), (0x18eab58, 2, 0x5527d0),
                                       (0x18eab58, 3, 0x552a10), (0x18eab48, 0, 0x552df0),
@@ -577,7 +578,7 @@ class Native:
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
                            (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
                            (0xb0a6f8, 0xb0a580), (0xb0a739, 0xb27910), (0xb0a77f, 0xb27910),
-                           (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
+                           (0xb0ad08, 0xaa5f70), (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
                            (0xb0d574, 0xa9dd40), (0xa9e219, 0xaa0a10), (0xa9e2f4, 0x3fa250),
                            (0xb0ba72, 0xb0d360), (0xb0c563, 0xaa4ee0), (0xb0b9ed, 0xaf0820),
                            (0xb0c055, 0xb0d600), (0xb0d781, 0x3fa250), (0xb0da03, 0xaa46d0),
@@ -1166,7 +1167,7 @@ class Native:
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xafe000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
                        (0x19db000, 0x19de000), (0x19bd000, 0x19c0000), (0x19e4000, 0x19e6000),
-                       (0x19c2000, 0x19c5000), (0x20bf000, 0x20c0000), (0xc41000, 0xc42000),
+                       (0x19c2000, 0x19c5000), (0x20bf000, 0x20c1000), (0xc41000, 0xc42000),
                        (0x19cf000, 0x19d1000), (0x19d3000, 0x19d4000), (0xcd000, 0xce000),
                        (0x325c000, 0x325d000), (0x325f000, 0x3260000), (0x3270000, 0x3271000),
                        (0x17c9000, 0x17ca000),
@@ -1791,6 +1792,7 @@ def collect(native, args, output):
     assert result["footRoutes"] == list(solves(native, batch=True, routes=True))
     result["footWriters"] = list(native_foot.writers(native))
     result["footOutputs"] = list(native_foot.outputs(native))
+    result["footBindings"] = list(native_foot.bound_modifiers(native))
     result["footTransitions"] = list(native_foot.transitions(native))
     if args.legs:
         cases = native_foot.bank(args.bank, args.legs)

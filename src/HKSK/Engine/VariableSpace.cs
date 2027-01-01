@@ -23,7 +23,7 @@ public sealed class VariableSpace
 {
     private readonly Dictionary<string, int> _words = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VariableType> _types = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _rootVectors = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _rootQuads = new(StringComparer.Ordinal);
     private Vector4[] _quads = [];
     private readonly HashSet<string> _pinned = new(StringComparer.Ordinal);
     private readonly List<(MachineRuntime Owner, int Value, int Priority)> tags = [];
@@ -86,14 +86,14 @@ public sealed class VariableSpace
     {
         _quads = quads;
         foreach (var (name,type) in _types)
-            if (type == VariableType.VARIABLE_TYPE_VECTOR4) _rootVectors.Add(name);
+            if (type is VariableType.VARIABLE_TYPE_VECTOR4 or VariableType.VARIABLE_TYPE_QUATERNION) _rootQuads.Add(name);
     }
 
-    internal ref Vector4 Vector(string name)
+    internal ref Vector4 Vector(string name, VariableType type = VariableType.VARIABLE_TYPE_VECTOR4)
     {
         int slot = Word(name);
-        if (!_rootVectors.Contains(name) || (uint)slot >= _quads.Length)
-            throw new NotSupportedException($"Expected a root VECTOR4 slot for {name}.");
+        if (!_rootQuads.Contains(name) || TypeOf(name) != type || (uint)slot >= _quads.Length)
+            throw new NotSupportedException($"Expected a root {(type == VariableType.VARIABLE_TYPE_VECTOR4 ? "VECTOR4" : "QUATERNION")} slot for {name}.");
         return ref _quads[slot];
     }
 

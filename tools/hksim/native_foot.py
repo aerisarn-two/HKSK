@@ -482,6 +482,116 @@ def transitions(native):
         yield [decode(bank[a]), steps]
 
 
+def bound_modifiers(native):
+    """Clone a complete modifier, then change setup and live words independently."""
+    from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT
+    from native_machine import STUB
+    from native_blender import bind_reals
+    with scene(native) as (_, _, caster, read, calls, hits):
+        for count, phase, lock in itertools.product((2, 4), range(4), (False, True)):
+            pose = [IDENTITY] + [[*p, *IDENTITY[3:]] for j in range(count) for p in
+                                 ((j*5, -5 if j < 2 else 5, 22), (0, 4, -9), (0, -4, -7))]
+            t = Tracks(native, pose)
+            put = t.put
+            source, legs, graph, quad = 0x13b000, 0x13b200, 0x131000, 0x13a000
+            size = len(pose)
+            put(STUB+32, "Q", native.machine_scratch)
+            put(CHARACTER+0x158, "Qii", source+1536, size, size)
+            put(source+1536, f"{size}h", -1, *(p for j in range(count) for p in (0, 3*j+1, 3*j+2)))
+            put(CHARACTER+0x170, "i", size)
+            put(CHARACTER+0x60, "Q", source+2048)
+            put(source+2064, "4f", 0, 0, 1, 0)
+            put(CHARACTER+0x70, "Q", caster)
+            put(CHARACTER+0x140, "Q", source+2304)
+            put(source+2304+48, "4f", 0, 0, 1, 0)
+            put(source, "Q", native.base+0x19e0558)
+            put(source+72, "B", 1)
+            gains = [.35, .75, .3, 1, .5, .15, .1, .25, 0, 0, 12, 1]
+            put(source+80, "12fQii3f", *gains, legs, count, count, 16, 12, 0)
+            put(source+160, "8f", 1, 2, 3, 4, 0, 0, .6, .8)
+            put(source+196, "I3f4B", 34, 0, 0, 1, 0, lock, 1, 0)
+            for j in range(count):
+                leg = legs+j*160
+                put(leg+48, "12fi", 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, -4, 0, -1)
+                put(leg+112, "8f3h", 10, 16, 60, -10, 179, 0, 0, 65, 1+j*3, 2+j*3, 3+j*3)
+            native.call(0xb0b620, source, CONTEXT)
+            node = native.u.reg_read(x.UC_X86_REG_RAX)
+            assert node != source and read(node+136, "i")[0] == count
+            t.graph([node])
+            put(graph+0x88, "Q", graph+0x600)
+            put(CONTEXT+8, "Q", graph)
+            put(node+40, "B", 1)
+            names = ["gains/worldFromModelFeedbackGain", "gains/alignWorldFromModelGain",
+                     "gains/ankleOrientationGain", "raycastDistanceUp", "raycastDistanceDown"]
+            if count == 2:
+                names.extend("gains/"+field for field in (
+                    "onOffGain", "groundAscendingGain", "groundDescendingGain", "footPlantedGain",
+                    "footRaisedGain", "footUnlockGain", "errorUpDownBias", "hipOrientationGain", "maxKneeAngleDifference"))
+            names.extend(f"legs:{j}/{field}" for j in range(count) for field in
+                         ("footPlantedAnkleHeightMS", "footRaisedAnkleHeightMS", "maxAnkleHeightMS", "minAnkleHeightMS"))
+            names.extend(["errorOut", "errorOutTranslation", "alignWithGroundRotation"])
+            words, n = bind_reals(put, graph, [node], [[0]*len(names)])
+            put(0x139000+32, "QII", quad, 3, 3)
+            put(0x139400+36, "B", 1)
+            for j, path in enumerate(names):
+                field = path.split("/")[-1]
+                offset, kind, output = native.modifier_roles[("foot/" if j >= n-2 else "")+field]
+                element = 0
+                if path.startswith("gains/"):
+                    offset += 80
+                if path.startswith("legs:"):
+                    element = offset+1+int(path[5])*160
+                    offset = 128
+                var = {11: 4, 12: 7, 13: 8}[kind]
+                put(0x139400+64+40*j+16, "iiiibBBBB", offset+1, element, 0, j, -1, 0, kind, var, output)
+                put(0x139200+6*j+4, "B", var)
+            vector_slot = 1 if phase >= 2 else 2
+            put(words+4*(n-2), "ii", vector_slot, 1)
+            reverse = phase % 2 != 0
+            if reverse:
+                address = 0x139400+64+40*(n-2)
+                pair = bytes(native.u.mem_read(address, 80))
+                native.u.mem_write(address, pair[40:]+pair[:40])
+
+            def publish():
+                put(quad+16, "8f", *([-99]*8))
+                native.call(0xadba30, node, CONTEXT, 1)
+                return [read(words+4*(n-3), "f")[0], read(quad+16*vector_slot, "4f"), read(quad+16, "4f")]
+
+            native.call(0xb0aee0, node, CONTEXT)
+            clone_legs = read(node+128, "Q")[0]
+            assert clone_legs != legs
+            initial = publish()
+            rows = []
+            for i in range(16):
+                put(CONTEXT+8, "Q", graph)  # ACDF9E clears the previous job's graph.
+                k = (phase+i)%4
+                values = [k*.125, .2 if count == 4 else 0, k*.25, 10+k, 17-k]
+                if count == 2:
+                    values.extend([.35+.1*k, .75, .3, 1, .25+.2*k, .15, .25*k, .1*k, 12+k])
+                for j in range(count):
+                    height = 4+(k+j)%4
+                    values.extend([height, height+7, 40+k, -5-j])
+                put(words, f"{len(values)}f", *values)
+                native.call(0xadba30, node, CONTEXT)
+                native.call(0xb0b0a0, node, CONTEXT, xmm2=.03125)
+                prior = publish()
+                calls.clear()
+                hits[:] = [h for j in range(count) for h in
+                           (None if (i+j)%5 == 2 else (.25+(j%2)*.4, (0, .6, .8)), None)]
+                t.output(OUTPUT, [IDENTITY, IDENTITY, *pose])
+                native.call(0xadba30, node, CONTEXT)
+                native.call(0xb0b670, node, CONTEXT, OUTPUT, limit=200000)
+                world = t.result()["tracks"][0]
+                outputs = publish()
+                put(0x13d000+72, "QQ", CONTEXT, OUTPUT)
+                native.call(0xacdd80, 0, 0x13d000)
+                rows.append([values, prior, outputs, calls.copy(), hits.copy(), t.result()["tracks"],
+                             [read(clone_legs+136+j*160, "f10xBB") for j in range(count)], world])
+            yield dict(count=count, lock=lock, gains=gains, pose=pose, names=names, initial=initial,
+                       vectorSlot=vector_slot, reverse=reverse, rows=rows)
+
+
 def modifiers(native, archive=None):
     """Run the actual modifier's activate, update and modify slots over dense local poses."""
     from native_tracks import Tracks, IDENTITY, CHARACTER, CONTEXT, OUTPUT

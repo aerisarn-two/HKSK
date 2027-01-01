@@ -135,6 +135,18 @@ public sealed class Variables
         if (!_space.Pinned(_names[index])) slot = value;
     }
 
+    public Quaternion Rotation(int index)
+    {
+        var q = _space.Vector(_names[index], VariableType.VARIABLE_TYPE_QUATERNION);
+        return new(q.X, q.Y, q.Z, q.W);
+    }
+
+    public void SetRotation(int index, Quaternion value)
+    {
+        ref var slot = ref _space.Vector(_names[index], VariableType.VARIABLE_TYPE_QUATERNION);
+        if (!_space.Pinned(_names[index])) slot = new(value.X, value.Y, value.Z, value.W);
+    }
+
     /// <summary>
     /// The slot as a real whatever it is declared as, which is what a member of
     /// real type sees when the variable is bound to it.

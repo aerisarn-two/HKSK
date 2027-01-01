@@ -61,20 +61,23 @@ public sealed class SkyrimCollisionFilter
     public bool Allows(uint source, uint target)
     {
         int a = (int)(source & 127), b = (int)(target & 127);
-        if (a != 44 && ((source | target) & 0x4000) != 0) return false;
+        if (a != (int)CollisionLayer.CustomPick2 && ((source | target) & 0x4000) != 0) return false;
         if (source >> 16 == 0 || target >> 16 == 0) return true;
         if (a >= layers.Length || b >= layers.Length)
             throw new NotSupportedException("Expected named Skyrim collision layers.");
         if ((layers[a] & (1UL << b)) == 0) return false;
         int x = (int)(source >> 8 & 31), y = (int)(target >> 8 & 31);
-        bool special = a == 30 && (source & 0x8000) != 0 || b == 30 && (target & 0x8000) != 0;
+        const int controller = (int)CollisionLayer.CharacterController;
+        bool special = a == controller && (source & 0x8000) != 0 || b == controller && (target & 0x8000) != 0;
         if (source >> 16 != target >> 16)
         {
-            if (a != b && (a == 30 && x == 31 || b == 30 && y == 31)) return false;
+            if (a != b && (a == controller && x == 31 || b == controller && y == 31)) return false;
             return !special || (ControllerMask & ((1UL << a) | (1UL << b))) != 0;
         }
         if (special) return false;
         if ((source & target & 0x8000) != 0) return Math.Abs(x-y) != 1;
-        return a is 8 or 32 or 33 && b is 8 or 32 or 33 && (Parts[x] & (1u << y)) != 0;
+        static bool Biped(CollisionLayer layer) =>
+            layer is CollisionLayer.Biped or CollisionLayer.DeadBiped or CollisionLayer.BipedNoController;
+        return Biped((CollisionLayer)a) && Biped((CollisionLayer)b) && (Parts[x] & (1u << y)) != 0;
     }
 }
