@@ -7,7 +7,13 @@ namespace HKSK.Simulation;
 /// byte-indexed float table, and the high-word floats after expansion.</summary>
 public readonly record struct FreeMotionSettings(byte Type, float GravityFactor, float LinearDamping,
     float AngularDamping, float TimeFactor, float MaxLinear, float MaxAngular, float Radius,
-    Vector2 DistanceSquared, Vector2 RotationSquared);
+    Vector2 DistanceSquared, Vector2 RotationSquared)
+{
+    /// <summary>Motion +D0 in local axes, required by type 6.</summary>
+    public Vector3 InverseInertia { get; init; }
+}
+
+public readonly record struct AngularTransfer(Vector3 Momentum, Vector3 Restored);
 
 /// <summary>One of the two deactivation reference records. The upper
 /// bits of Counter store the previous count and the solver selection bit.</summary>
@@ -47,10 +53,17 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
     /// minimum. A fixed body contributes int.MaxValue. Use the rounded solver
     /// interval, not the listener delta, for gravity and damping.</summary>
     public (FreeMotion Next, int Inactive) Step(FreeMotionSettings settings, PhysicsSubstep step,
-        Vector3 gravity, bool fastSelect, bool slowSelect)
+        Vector3 gravity, bool fastSelect, bool slowSelect) =>
+        Step(settings, step, gravity, fastSelect, slowSelect, out _);
+
+    /// <summary>Also report type-6 angular momentum and the restored
+    /// angular velocity before the final speed limit.</summary>
+    public (FreeMotion Next, int Inactive) Step(FreeMotionSettings settings, PhysicsSubstep step,
+        Vector3 gravity, bool fastSelect, bool slowSelect, out AngularTransfer? transfer)
     {
+        transfer = null;
         if (settings.Type == 5) return (this, int.MaxValue);
-        if (settings.Type is not (1 or 2 or 3 or 4 or 7))
+        if (settings.Type is < 1 or > 7)
             throw new NotSupportedException($"Unsupported free motion type {settings.Type}.");
         if (Frame.Sweep is not { } sweep || !(step.Duration > 0) ||
             !(settings.MaxLinear >= 0 && settings.MaxAngular >= 0 && settings.TimeFactor >= 0))
@@ -65,12 +78,20 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
             linear *= Math.Max(0, 1 - settings.LinearDamping * dt);
             angular *= Math.Max(0, 1 - settings.AngularDamping * dt);
         }
+        Vector3 momentum = default;
+        if (settings.Type == 6)
+        {
+            var inv = settings.InverseInertia;
+            if (!(inv.X > 0 && inv.Y > 0 && inv.Z > 0 && float.IsFinite(inv.X + inv.Y + inv.Z)))
+                throw new ArgumentException("Expected positive inverse inertia on all three local axes.");
+            // B83D09 retains momentum before the velocity sanity check,
+            // using the incoming matrix rather than the sweep quaternion.
+            momentum = InertialProduct(angular, Frame.Current, InverseScale(inv));
+        }
         static bool Valid(Vector3 v) =>
             Math.Abs(v.X) < 1000000 && Math.Abs(v.Y) < 1000000 && Math.Abs(v.Z) < 1000000;
         if (!Valid(linear) || !Valid(angular)) linear = angular = Vector3.UnitX;
-        float speed = Dot(linear, linear);
-        if (speed > settings.MaxLinear * settings.MaxLinear)
-            linear *= settings.MaxLinear / MathF.Sqrt(speed);
+        linear = Limit(linear, settings.MaxLinear);
         float time = dt * settings.TimeFactor;
         var center = sweep.End + linear * time;
         var half = angular * (.5f * time);
@@ -90,6 +111,13 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         var basis = ControllerRotation.Basis(q);
         basis.Translation = center - MovementArbiter.Rotate(sweep.LocalCenter, basis);
         var next = new SweptBody(sweep.End, step.Start, center, step.InverseDuration, sweep.To, q, sweep.LocalCenter);
+        if (settings.Type == 6)
+        {
+            angular = InertialProduct(momentum, basis, settings.InverseInertia);
+            transfer = new(momentum, angular);
+            linear = Limit(linear, settings.MaxLinear);
+            angular = Limit(angular, settings.MaxAngular);
+        }
 
         // Every fourth update checks the fast record, except every
         // sixteenth which checks the slow one. FF disables both checks.
@@ -109,5 +137,14 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         }
         return (new(new(basis, next), linear, angular, delta, (byte)phase, fast, slow),
             Math.Max(fast.Counter & 127, slow.Counter & 127));
+    }
+
+    private static Vector3 InertialProduct(Vector3 world, Matrix4x4 basis, Vector3 diagonal) =>
+        MovementArbiter.Rotate(MovementArbiter.Rotate(world, Matrix4x4.Transpose(basis)) * diagonal, basis);
+
+    private static Vector3 Limit(Vector3 velocity, float limit)
+    {
+        float square = Dot(velocity, velocity);
+        return square > limit * limit ? velocity * (limit / MathF.Sqrt(square)) : velocity;
     }
 }

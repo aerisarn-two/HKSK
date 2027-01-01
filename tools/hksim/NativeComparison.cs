@@ -3793,7 +3793,10 @@ internal static class NativeComparison
                 return new FreeMotionSettings(c.GetProperty("kind").GetByte(), f[3].GetSingle(), f[0].GetSingle(),
                     f[1].GetSingle(), f[2].GetSingle(), limits[0].GetSingle(), limits[1].GetSingle(),
                     c.GetProperty("radius").GetSingle(), new(c.GetProperty("distance").Deserialize<float[]>()!),
-                    new(c.GetProperty("threshold").GetSingle()));
+                    new(c.GetProperty("threshold").GetSingle()))
+                {
+                    InverseInertia = c.TryGetProperty("inverseInertia", out var inv) ? SweepVector(inv) : default
+                };
             }).ToArray();
             foreach (var row in group.GetProperty("rows").EnumerateArray())
             {
@@ -3805,7 +3808,15 @@ internal static class NativeComparison
                 for (int j = 0; j < motions.Length; j++)
                 {
                     var (next, count) = motions[j].Step(settings[j], step, gravity,
-                        flags[0].GetInt32() != 0, flags[1].GetInt32() != 0);
+                        flags[0].GetInt32() != 0, flags[1].GetInt32() != 0, out var transfer);
+                    if (row.TryGetProperty("momentum", out var saved))
+                    {
+                        var observed = new AngularTransfer(SweepVector(saved[j]), SweepVector(row.GetProperty("restored")[j]));
+                        if (transfer != observed)
+                            throw new InvalidDataException($"Angular transfer {index}:{j}: {transfer} vs {observed}.");
+                        check("B83D09 angular momentum", transfer.Value.Momentum.Z, observed.Momentum.Z, 0);
+                        check("B840C3 restored angular", transfer.Value.Restored.Z, observed.Restored.Z, 0);
+                    }
                     var expected = ReadFree(row.GetProperty("states")[j]);
                     if (next != expected) throw new InvalidDataException($"Free motion {index}:{j}: {next} vs {expected}.");
                     check("B838A0 free sweep", next.Frame.Current.M43, expected.Frame.Current.M43, 0);
@@ -9285,6 +9296,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
+        FreeMotionCases(data.GetProperty("thinMotion"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9723,7 +9735,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 850 : 828) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 852 : 830) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

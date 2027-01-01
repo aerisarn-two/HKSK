@@ -609,6 +609,7 @@ class Native:
                            (0x104af93, 0xb5b230), (0x104afc3, 0xb5b3c0), (0x104b051, 0xb5b0b0),
                            (0x104b10f, 0xb5b230), (0xb6d0a9, 0xb6e8a0), (0x10d5ac2, 0xb6e8a0),
                            (0xb6e5a5, 0xb838a0), (0xb842ff, 0xaa3f40), (0xb84550, 0xc01f50),
+                           (0xb83d09, 0xaa7180), (0xb84023, 0xaa3f40), (0xb840c3, 0xaa7180),
                            (0xbca9bf, 0xbda2c0), (0xbca9d2, 0xbda2c0), (0xbca9ee, 0xac8590),
                            (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
                            (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
@@ -1271,6 +1272,7 @@ def collect(native, args, output):
     result["lockedDrive"] = list(hard_drive(native, locked=True))
     from native_rigid import hierarchy, controllers, free_motion
     result["freeMotion"] = list(free_motion(native))
+    result["thinMotion"] = list(free_motion(native, thin=True))
     result["hierarchy"] = list(hierarchy(native))
     result["rigidDrive"] = list(hard_drive(native, rigid=True))
     result["rigidControllers"] = list(controllers(native))

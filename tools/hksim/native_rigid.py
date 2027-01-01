@@ -6,7 +6,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def free_motion(native):
+def free_motion(native, thin=False):
     """B6E5A5, the no-constraint island. Keep both deactivation histories."""
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
@@ -38,6 +38,14 @@ def free_motion(native):
         # before stopping there, and the short one before full steps resume.
         u.ctl_remove_cache(base+0xb6cdb0, base+0xb6cee0)
         stack.callback(u.ctl_remove_cache, base+0xb6cdb0, base+0xb6cee0)
+        if thin:
+            def observe(u, at, size, _):
+                if at == base+0xb83d0e:
+                    momentum.append(get(u.reg_read(x.UC_X86_REG_RSP)+0x50, "3f"))
+                else:
+                    restored.append(get(u.reg_read(x.UC_X86_REG_RSI), "3f"))
+            for r in (0xb83d0e, 0xb840c8):
+                stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
         for i in range(96):
             motions = [world+0x1150+0x300*j for j in range(1+i%6)]
             put(island+0x60, "QI", table, len(motions))
@@ -47,7 +55,7 @@ def free_motion(native):
                 u.mem_write(m, bytes(0x140))
                 put(table+8*j, "Q", m-0x150)
                 k = i+7*j
-                kind = (1, 2, 3, 4, 5, 7)[(i//2+j)%6]
+                kind = 6 if thin else (1, 2, 3, 4, 5, 7)[(i//2+j)%6]
                 phase = (0, 3, 8, 15, 255)[k%5]
                 put(m+16, "BBHH", kind, phase, (13*k)%80, (17*k)%80)
                 q = transform(0, .13*k, k%3)[4:8]
@@ -60,6 +68,8 @@ def free_motion(native):
                 values = list(map(packed, (.32*(k%5), .21*(k%4), (0, .3, 1, 1.75)[k%4], (1, 0, .73, -1)[k%4])))
                 put(m+0xc0, "f3H3B", .4+j*.25, *values[:3], linear, angular, j)
                 put(m+0x132, "H", values[3])
+                if thin:
+                    put(m+0xd0, "4f", .3+.05*(k%11), 1.3, (.125, 1, 3.75)[k%3], 1)
                 distance = (.0001, .03125, 1e4)[k%3]
                 threshold = packed((.0001, .25, 2.5)[(i+j)%3])
                 put(info+0x74+28*j, "ffHH", distance, distance*2, threshold, threshold)
@@ -67,10 +77,13 @@ def free_motion(native):
                     limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear, angular)],
                     radius=get(m+0xc0, "f")[0], distance=get(info+0x74+28*j, "ff"),
                     threshold=decoded(threshold), initial=state(m)))
+                if thin:
+                    settings[-1]["inverseInertia"] = get(m+0xd0, "3f")
             rows = []
             sim = world+0xb00
             put(sim+0x28, "f", (0, .03125, 24, 1024)[i%4])
             for frame in range(24):
+                momentum, restored = [], []
                 # B6CE19 rounds the subtraction before the reciprocal.
                 u.reg_write(x.UC_X86_REG_RSP, native.stack-0x88)
                 u.reg_write(x.UC_X86_REG_RBX, sim)
@@ -88,6 +101,9 @@ def free_motion(native):
                 segment(0xb6e57d, 0xb6e5aa)
                 rows.append(dict(times=step[:2], flags=get(info+0x125, "BB"),
                                  minimum=u.reg_read(x.UC_X86_REG_EAX), states=list(map(state, motions))))
+                if thin:
+                    assert len(momentum) == len(restored) == len(motions)
+                    rows[-1].update(momentum=momentum, restored=restored)
             yield dict(gravity=get(world+0x20, "3f"), settings=settings, rows=rows)
 
 
