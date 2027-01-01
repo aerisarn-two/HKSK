@@ -4,6 +4,7 @@ using HKFBX.Model;
 using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
+using static HKX2.MotionType;
 using Xunit;
 
 namespace HKSK.Tests;
@@ -116,7 +117,7 @@ public sealed class SimulationTests
         var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),
             .25f, .3f, .125f, true);
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
-        ProxyPoint wall = new(new(.2f, .5f, .1f), -Vector3.UnitX, .05f, new(default, default, default, 5));
+        ProxyPoint wall = new(new(.2f, .5f, .1f), -Vector3.UnitX, .05f, new(default, default, default, MOTION_FIXED));
         StepDecision Cast(float top) => query.CheckBox(wall.Position, wall.Normal,
             Matrix4x4.CreateTranslation(.7f, 0, top-.5f), new(.475f, 1, .475f), .025f);
         var low = Cast(.25f);
@@ -138,7 +139,7 @@ public sealed class SimulationTests
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
         var query = new ProxyStep(Matrix4x4.Identity, default, new(0, .5f, .25f), new(0, -.5f, .25f),
             .25f, .3f, .125f, true);
-        ProxyBody body = new(default, Vector3.UnitX, Vector3.UnitZ, 4);
+        ProxyBody body = new(default, Vector3.UnitX, Vector3.UnitZ, MOTION_KEYFRAMED);
         ProxyPoint floor = new(new(0, -.5f, 0), Vector3.UnitZ, .05f, body);
         ProxyPoint wall = new(new(.3f, .5f, .4f), -Vector3.UnitX, .05f, body, 2);
         var hit = query.CheckBox(wall.Position, wall.Normal, Matrix4x4.CreateTranslation(.8f, 0, .3f),
@@ -163,7 +164,7 @@ public sealed class SimulationTests
     public void SteepContactCanSupportTheControllerWithoutPermittingAJump()
     {
         var model = new ProxyManifold(.6f, .6f, .05f, 2.5f, 20, .125f, .05f, .1f, .75f);
-        ProxyBody body = new(default, default, default, 5);
+        ProxyBody body = new(default, default, default, MOTION_FIXED);
         ProxyPoint slope = new(default, new(.9797959f, 0, .2f), .05f, body);
         var blocked = model.Check([slope], ControllerMode.Grounded, ControllerMode.Grounded, true, canStep: _ => false);
         Assert.Equal(SurfaceSupport.Sliding, blocked.Contact.Surface);
@@ -209,8 +210,8 @@ public sealed class SimulationTests
         var slope = new ProxyHalfSpace(start, new(0, .1f, MathF.Sqrt(.99f)), .05f);
         ProxyAdvance Advance(bool rotate)
         {
-            var a = new ProxyBody(new(0, 0, 1), default, rotate ? new(0, 0, 2) : default, 4);
-            var b = new ProxyBody(new(.5f, -.25f, 1), default, rotate ? new(1, -.25f, -.5f) : default, 4);
+            var a = new ProxyBody(new(0, 0, 1), default, rotate ? new(0, 0, 2) : default, MOTION_KEYFRAMED);
+            var b = new ProxyBody(new(.5f, -.25f, 1), default, rotate ? new(1, -.25f, -.5f) : default, MOTION_KEYFRAMED);
             return ProxyIntegration.Step(model, start, default, default, .125f, .25f,
                 q => [floor.CastSphere(q, .075f, .25f, 0, a), slope.CastSphere(q, .075f, .25f, 1, b)],
                 true, quick: true).Advances[0];
@@ -228,7 +229,7 @@ public sealed class SimulationTests
         var start = new Vector3(.25f, -.5f, 1.25f);
         var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .125f);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, .125f);
-        var body = new ProxyBody(default, default, default, 5);
+        var body = new ProxyBody(default, default, default, MOTION_FIXED);
         IEnumerable<ProxyCastHit> Cast(ProxySweep q) =>
         [
             new(0, q.Start, floor.Normal, body, floor.Cast(q, .075f)),
@@ -256,7 +257,7 @@ public sealed class SimulationTests
             settings, 1, RotationFlags.Quadruped | RotationFlags.CanPitch);
         var start = new Vector3(0, 0, 1.25f);
         var floor = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
-        var fixedBody = new ProxyBody(default, default, default, 5);
+        var fixedBody = new ProxyBody(default, default, default, MOTION_FIXED);
         var scene = new ProxyScene(new(0, 0, -9.81f), q => [floor.CastSphere(q, .075f, .25f, 0, fixedBody)],
             _ => throw new InvalidOperationException(), _ => 1, _ => false,
             (_, _) => throw new InvalidOperationException(), (_, _) => .2f);
@@ -285,7 +286,7 @@ public sealed class SimulationTests
             new(0, 0, .375f), settings, 1, RotationFlags.Quadruped);
         var start = new Vector3(0, 0, 1.25f);
         var plane = new ProxyHalfSpace(start, Vector3.UnitZ, .05f);
-        var floor = new ProxyBody(default, default, default, 5);
+        var floor = new ProxyBody(default, default, default, MOTION_FIXED);
         var scene = new ProxyScene(new(0, 0, -9.81f), q => [plane.CastSphere(q, .075f, .25f, 0, floor)],
             _ => throw new InvalidOperationException(), _ => 1, _ => false, (_, _) => 1, (_, _) => null);
         var proxy = new QuadrupedProxy(body, Matrix4x4.CreateTranslation(start), default, default,
@@ -371,7 +372,7 @@ public sealed class SimulationTests
         var scene = new ProxyHalfSpace(start, Vector3.UnitZ, .125f);
         ProxyResult Run(bool quick, Vector3 previous = default) =>
             ProxyIntegration.Step(model, start, new(1, 0, -2), previous, .125f, scene.Normal,
-                new(default, default, default, 5), query => scene.Cast(query, .075f), true, quick);
+                new(default, default, default, MOTION_FIXED), query => scene.Cast(query, .075f), true, quick);
 
         var quick = Run(true);
         Assert.Single(quick.Advances);

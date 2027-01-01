@@ -84,7 +84,8 @@ public sealed partial class RigidAgents<T> where T : class
     {
         if (link.Route is not { Slot: 10, Quality: >= 1 and <= 6 } || link.Support is not { Manager: { } manager } patch ||
             link.Island is JointRagdoll ||
-            moving.Type != 3 || moving.Motion.Frame.Sweep is not { } sweep || Find(link.First,link.Second) != link)
+            moving.Type != HKX2.MotionType.MOTION_BOX_INERTIA || moving.Motion.Frame.Sweep is not { } sweep ||
+            Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live single-body material-backed capsule/box contact.");
         var a = bodies[link.First];
         var b = bodies[link.Second];

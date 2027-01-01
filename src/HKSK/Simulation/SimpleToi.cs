@@ -1,3 +1,5 @@
+using static HKX2.MotionType;
+
 namespace HKSK.Simulation;
 
 /// <summary>10D4310 simple continuous responses for quality-3 box
@@ -105,7 +107,8 @@ public sealed class SimpleToi<T> where T : class
             throw new NotSupportedException("Expected a simple quality-3 impact against a fixed obstacle.");
         var left = read(a);
         var right = read(b);
-        if (left.Type != 3 || right.Type != 5 || agents.Links(a).Any(l => l.Route.Slot is not (10 or 12)))
+        if (left.Type != MOTION_BOX_INERTIA || right.Type != MOTION_FIXED ||
+            agents.Links(a).Any(l => l.Route.Slot is not (10 or 12)))
             throw new NotSupportedException("Expected box motion, fixed motion and slot-10/12 links.");
         var impact = ContactImpact.SolveToi(e,hit.Rotation,left,right).Impact;
         var motion = left.Motion with { Linear = impact.Linear, Angular = impact.Angular };

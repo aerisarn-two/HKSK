@@ -1,3 +1,6 @@
+using HKX2;
+using static HKX2.MotionType;
+
 namespace HKSK.Simulation;
 
 public enum RigidRequestKind : byte { Motion = 4, Filter = 19, Moved = 23 }
@@ -5,7 +8,16 @@ public enum RigidRequestKind : byte { Motion = 4, Filter = 19, Moved = 23 }
 /// <summary>Body and argument bytes copied into one B7F4E0 record.
 /// Moved requests the B4DCD0 update after a transform write.</summary>
 public readonly record struct RigidRequest<T>(RigidRequestKind Kind, T Body, byte First = 0,
-    byte Second = 0, byte Third = 0) where T : class;
+    byte Second = 0, byte Third = 0) where T : class
+{
+    public static RigidRequest<T> Motion(T body, MotionType type, EntityActivation activation = EntityActivation.Activate,
+        FilterUpdate mode = FilterUpdate.FullCheck) =>
+        new(RigidRequestKind.Motion,body,(byte)type,(byte)activation,(byte)mode);
+
+    public static RigidRequest<T> Filter(T body, FilterUpdate mode = FilterUpdate.FullCheck,
+        CollectionFilter children = CollectionFilter.Process) =>
+        new(RigidRequestKind.Filter,body,(byte)mode,(byte)children);
+}
 
 /// <summary>Unlocked terminal services B4D3F0, B56FD0 and B4DCD0.
 /// Only Filter checks membership before calling the service. Dispatch
@@ -141,7 +153,7 @@ public sealed partial class RigidIslands<T>
         foreach (var op in drive.Operations)
         {
             var body = bodies[op.Body];
-            if (op.MotionType is { } motion) QueueBody(new(RigidRequestKind.Motion,body,motion,1,0));
+            if (op.MotionType is { } motion) QueueBody(RigidRequest<T>.Motion(body,motion));
             else
             {
                 QueueKeyframeFilter(body);
@@ -155,7 +167,8 @@ public sealed partial class RigidIslands<T>
     public void ApplyFreeDrive(RagdollHardDrive drive, IReadOnlyList<T> bodies, Func<T,RigidMotionState> state)
     {
         if (drive.Changes.Length != 0 || bodies.Any(b => Owner(b).Sleeping || (Owner(b).Flags32&12) == 0 ||
-            Owner(b).Usage.Constraints != 0 || agents.Links(b).Count != 0 || state(b).Settings.Type is not (3 or 4)))
+            Owner(b).Usage.Constraints != 0 || agents.Links(b).Count != 0 ||
+            state(b).Settings.Type is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED)))
             throw new NotSupportedException("Expected awake, unlinked boxes or keyframed bodies without constraints.");
         QueueDrive(drive,bodies);
         foreach (var command in drive.Commands)
@@ -180,9 +193,9 @@ public sealed partial class RigidIslands<T>
             foreach (var handle in island.Bodies)
             {
                 var slot = state(handle);
-                if (slot.Settings.Type != 4) continue;
+                if (slot.Settings.Type != MOTION_KEYFRAMED) continue;
                 var body = slot.Body;
-                var final = body.Motion.FinishFrame(4,filter(handle),out bool linear,out bool angular);
+                var final = body.Motion.FinishFrame(slot.Settings.Type,filter(handle),out bool linear,out bool angular);
                 if (linear)
                 {
                     clearing?.Invoke(handle,false);
@@ -202,7 +215,7 @@ public sealed partial class RigidIslands<T>
     {
         if (!owners.ContainsKey(body)) throw new ArgumentException("Expected a registered body.");
         agents.SetQuality(body,9);
-        QueueBody(new(RigidRequestKind.Filter,body,0,1));
+        QueueBody(RigidRequest<T>.Filter(body));
     }
 
     /// <summary>Enqueue on the locked world. Repeated offers hold separate

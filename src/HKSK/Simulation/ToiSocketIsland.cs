@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -67,7 +68,8 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
         Action<int,SolverMotion,VelocityAccumulator> integrate, Action<int,FreeMotion> restore)
     {
         int count = endpoints.Length;
-        if (endpoints.Any(e => e.Body.Type != 3 || e.Settings.Type != 3 || e.Body.Motion.Frame.Sweep == null))
+        if (endpoints.Any(e => e.Body.Type != MOTION_BOX_INERTIA ||
+            e.Settings.Type != MOTION_BOX_INERTIA || e.Body.Motion.Frame.Sweep == null))
             throw new NotSupportedException("Expected dynamic socket members with physical sweeps.");
         var edges = sockets.Select(s => s.Edge).ToList();
         if (Contact != null) edges.Add(Contact.Edge);
@@ -160,7 +162,7 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
         {
             // 10D94D0 appends all other entities in island order.
             for (int j = 0; j < count; j++)
-                if (frontier.Flags[j] != 16) affected.Add(j);
+                if (frontier.Flags[j] != ToiBodyState.Processed) affected.Add(j);
             foreach (int j in affected) integrate(j,new(motions[j],null),default);
         }
         for (int pass = 0; pass < resources.Sweeps; pass++)
@@ -205,12 +207,12 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
             integrate(j,new(motions[j],accumulators[slots[j]]),Current(j));
         for (int j = 0; j < count; j++)
         {
-            byte state = frontier.Flags[j];
-            if (state is not (1 or 2 or 8) || affected.Contains(j)) continue;
+            var state = frontier.Flags[j];
+            if (state is not (ToiBodyState.Sampled or ToiBodyState.Prepared or ToiBodyState.Selected) || affected.Contains(j)) continue;
             var sweep = motions[j].Frame.Sweep!.Value;
             var motion = motions[j];
-            if (state != 8) motion = motion with { Frame = new(sweep.EndFrame(),sweep) };
-            if (state != 1)
+            if (state != ToiBodyState.Selected) motion = motion with { Frame = new(sweep.EndFrame(),sweep) };
+            if (state != ToiBodyState.Sampled)
             {
                 var acc = Current(j);
                 motion = motion with { Linear = acc.Linear,

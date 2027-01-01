@@ -1,5 +1,7 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKX2;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -7,7 +9,7 @@ public readonly record struct RagdollConstraint(int First, int Second, bool Enab
 
 /// <summary>AC8590 reads the two bodies' motion types after requesting
 /// dynamic motion. In a locked world those requests are still queued.</summary>
-public sealed record RagdollLinks(byte[] MotionTypes, bool[] Protected, int[] BoneToBody,
+public sealed record RagdollLinks(MotionType[] MotionTypes, bool[] Protected, int[] BoneToBody,
     bool[] TranslationLocked, RagdollConstraint[] Constraints)
 {
     public (int[] Dynamic, (int Constraint, bool Enable)[] Changes) LockedCommands()
@@ -16,7 +18,7 @@ public sealed record RagdollLinks(byte[] MotionTypes, bool[] Protected, int[] Bo
             throw new ArgumentException("Expected one protection flag per body and one lock per bone.");
         List<int> dynamicBodies = [];
         for (int i = 0; i < MotionTypes.Length; i++)
-            if (MotionTypes[i] == 4 && !Protected[i]) dynamicBodies.Add(i);
+            if (MotionTypes[i] == MOTION_KEYFRAMED && !Protected[i]) dynamicBodies.Add(i);
         return (dynamicBodies.ToArray(), ConstraintChanges());
     }
 
@@ -26,7 +28,8 @@ public sealed record RagdollLinks(byte[] MotionTypes, bool[] Protected, int[] Bo
         for (int i = 0; i < Constraints.Length; i++)
         {
             var (first, second, enabled) = Constraints[i];
-            if (MotionTypes[first] is 4 or 5 && MotionTypes[second] is 4 or 5)
+            if (MotionTypes[first] is MOTION_KEYFRAMED or MOTION_FIXED &&
+                MotionTypes[second] is MOTION_KEYFRAMED or MOTION_FIXED)
             {
                 if (enabled) changes.Add((i, false));
             }

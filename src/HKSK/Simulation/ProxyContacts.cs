@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKX2.MotionType;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
@@ -117,7 +118,7 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
 
     public static void Validate(ProxyPoint point)
     {
-        if (point.Body.MotionType is not (4 or 5) || point.Layer is not (1 or 2))
+        if (point.Body.MotionType is not (MOTION_KEYFRAMED or MOTION_FIXED) || point.Layer is not (1 or 2))
             throw new NotSupportedException("Expected a fixed or keyframed layer-1/2 proxy surface.");
         if (!float.IsFinite(point.Position.LengthSquared()) || !float.IsFinite(point.SurfaceVelocity.LengthSquared()) ||
             !(MathF.Abs(Dot(point.Normal, point.Normal)-1) <= .001f) || !float.IsFinite(point.Distance))

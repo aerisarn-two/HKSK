@@ -36,6 +36,20 @@ class Native:
         if hashlib.sha256(pe.d).hexdigest() != SHA:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
+        # hkClassEnum::Item arrays, before the packed request arguments
+        # are interpreted by B4D3F0 and B56FD0.
+        for rva, names in (
+            (0x19ee360, ("MOTION_INVALID","MOTION_DYNAMIC","MOTION_SPHERE_INERTIA","MOTION_BOX_INERTIA",
+                         "MOTION_KEYFRAMED","MOTION_FIXED","MOTION_THIN_BOX_INERTIA","MOTION_CHARACTER")),
+            (0x19ec4c0, ("HK_UPDATE_FILTER_ON_ENTITY_FULL_CHECK",
+                         "HK_UPDATE_FILTER_ON_ENTITY_DISABLE_ENTITY_ENTITY_COLLISIONS_ONLY")),
+            (0x19ec4e0, ("HK_ENTITY_ACTIVATION_DO_NOT_ACTIVATE","HK_ENTITY_ACTIVATION_DO_ACTIVATE")),
+            (0x19ec500, ("HK_UPDATE_COLLECTION_FILTER_IGNORE_SHAPE_COLLECTIONS",
+                         "HK_UPDATE_COLLECTION_FILTER_PROCESS_SHAPE_COLLECTIONS"))):
+            for value,name in enumerate(names):
+                number,ptr = struct.unpack_from("<i4xQ",pe.d,pe.va2off(base+rva+16*value))
+                if number != value or not pe.d.startswith(name.encode()+b"\0",pe.va2off(ptr)):
+                    raise ValueError(f"Unexpected Havok enum {name} at {rva:x}")
         # C1ECA0 writes the same flag tested after each invalidated link,
         # broadphase batch, agent track, initial collision and retry.
         flag = 0x3271428

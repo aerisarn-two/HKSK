@@ -1,4 +1,5 @@
 using System.Numerics;
+using HKX2;
 
 namespace HKSK.Simulation;
 
@@ -13,7 +14,7 @@ public abstract class RagdollIsland
     public ReadOnlySpan<HierarchyBody> Bodies => bodies;
     public ReadOnlySpan<FreeMotion> Motions => motions;
 
-    private protected RagdollIsland(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial, byte type)
+    private protected RagdollIsland(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial, MotionType type)
     {
         if (settings.IsEmpty || initial.Length != settings.Length)
             throw new ArgumentException("Expected motion settings and initial states for each body.");
@@ -22,7 +23,7 @@ public abstract class RagdollIsland
         bodies = new HierarchyBody[initial.Length];
         for (int i = 0; i < initial.Length; i++)
         {
-            if (settings[i].Type != type || initial[i].Phase != 255 && (type != 3 || initial[i].Phase > 15))
+            if (settings[i].Type != type || initial[i].Phase != 255 && (type != MotionType.MOTION_BOX_INERTIA || initial[i].Phase > 15))
                 throw new NotSupportedException($"Expected type {type} bodies with verified deactivation phases.");
             bodies[i] = initial[i].Body;
         }
@@ -71,7 +72,7 @@ public abstract class RagdollIsland
 public sealed class FreeRagdoll : RagdollIsland
 {
     public FreeRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial)
-        : base(settings, initial, 1) { }
+        : base(settings, initial, MotionType.MOTION_DYNAMIC) { }
 
     public override void Advance(PhysicsSubstep step, Vector3 gravity)
     {

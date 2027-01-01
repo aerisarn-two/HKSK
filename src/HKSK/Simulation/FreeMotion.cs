@@ -1,11 +1,13 @@
 using System.Numerics;
+using HKX2;
+using static HKX2.MotionType;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
 /// <summary>Decoded hkpMotion values. Supply the speed limits from the
 /// byte-indexed float table, and the high-word floats after expansion.</summary>
-public readonly record struct FreeMotionSettings(byte Type, float GravityFactor, float LinearDamping,
+public readonly record struct FreeMotionSettings(MotionType Type, float GravityFactor, float LinearDamping,
     float AngularDamping, float TimeFactor, float MaxLinear, float MaxAngular, float Radius,
     Vector2 DistanceSquared, Vector2 RotationSquared)
 {
@@ -93,8 +95,8 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         Vector3 gravity, PhysicsSelection selection, out AngularTransfer? transfer)
     {
         transfer = null;
-        if (settings.Type == 5) return (this, int.MaxValue);
-        if (settings.Type is < 1 or > 7)
+        if (settings.Type == MOTION_FIXED) return (this, int.MaxValue);
+        if (settings.Type is < MOTION_DYNAMIC or > MOTION_CHARACTER)
             throw new NotSupportedException($"Unsupported free motion type {settings.Type}.");
         if (Frame.Sweep is not { } sweep || !(step.Duration > 0) ||
             !(settings.MaxLinear >= 0 && settings.MaxAngular >= 0 && settings.TimeFactor >= 0))
@@ -103,14 +105,14 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         float dt = step.Duration;
         var linear = Linear;
         var angular = Angular;
-        if (settings.Type != 4)
+        if (settings.Type != MOTION_KEYFRAMED)
         {
-            if (settings.Type != 7) linear += gravity * dt * settings.GravityFactor;
+            if (settings.Type != MOTION_CHARACTER) linear += gravity * dt * settings.GravityFactor;
             linear *= Math.Max(0, 1 - settings.LinearDamping * dt);
             angular *= Math.Max(0, 1 - settings.AngularDamping * dt);
         }
         Vector3 momentum = default;
-        if (settings.Type == 6)
+        if (settings.Type == MOTION_THIN_BOX_INERTIA)
         {
             var inv = settings.InverseInertia;
             if (!(inv.X > 0 && inv.Y > 0 && inv.Z > 0 && float.IsFinite(inv.X + inv.Y + inv.Z)))
@@ -120,7 +122,7 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
             momentum = InertialProduct(angular, Frame.Current, InverseScale(inv));
         }
         var moved = Integrate(sweep, settings, step, linear, angular);
-        if (settings.Type == 6)
+        if (settings.Type == MOTION_THIN_BOX_INERTIA)
         {
             angular = InertialProduct(momentum, moved.Frame.Current, settings.InverseInertia);
             transfer = new(momentum, angular);
@@ -184,11 +186,13 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
 
     /// <summary>104B173, active island scan after all substeps, even
     /// after a zero callback. Pass the resolved filter word or null.</summary>
-    public FreeMotion FinishFrame(byte type, uint? filter, out bool clearLinear, out bool clearAngular)
+    public FreeMotion FinishFrame(MotionType type, uint? filter, out bool clearLinear, out bool clearAngular)
     {
         static bool Small(Vector3 v) =>
             Math.Abs(v.X) <= .001f && Math.Abs(v.Y) <= .001f && Math.Abs(v.Z) <= .001f;
-        bool eligible = type == 4 && (filter & 127) is not (8 or 32 or 33);
+        var layer = (CollisionLayer?)(filter & 0x7f);
+        bool eligible = type == MOTION_KEYFRAMED &&
+            layer is not (CollisionLayer.Biped or CollisionLayer.DeadBiped or CollisionLayer.BipedNoController);
         clearLinear = eligible && !Small(Linear);
         clearAngular = eligible && !Small(Angular);
         return this with { Linear = clearLinear ? default : Linear, Angular = clearAngular ? default : Angular };

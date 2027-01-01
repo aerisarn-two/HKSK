@@ -1,3 +1,6 @@
+using HKX2;
+using static HKX2.MotionType;
+
 namespace HKSK.Simulation;
 
 /// <summary>One moving body's current motion, including the inverse
@@ -30,21 +33,21 @@ public sealed class RigidMotionState(MotionSlot current)
 
     // B61450. Only the motion state, velocities and phase cross both
     // ways. Restoring a saved box reuses its two deactivation references.
-    internal byte Convert(byte target, byte quality, PhysicsSelection selection)
+    internal byte Convert(MotionType target, byte quality, PhysicsSelection selection)
     {
         var m = Body.Motion;
         var settings = Settings;
-        if (target == 4)
+        if (target == MOTION_KEYFRAMED)
         {
             Saved = (Current,quality);
-            settings = settings with { Type = 4, GravityFactor = 1, InverseInertia = default };
+            settings = settings with { Type = MOTION_KEYFRAMED, GravityFactor = 1, InverseInertia = default };
             inverseMass = 0;
             m = m with { Fast = default, Slow = default };
             quality = 1;
         }
         else if (Saved is { } saved)
         {
-            settings = settings with { Type = 3, GravityFactor = saved.Slot.Settings.GravityFactor,
+            settings = settings with { Type = MOTION_BOX_INERTIA, GravityFactor = saved.Slot.Settings.GravityFactor,
                 InverseInertia = saved.Slot.Settings.InverseInertia };
             inverseMass = saved.Slot.InverseMass;
             m = m with { Fast = saved.Slot.Motion.Fast with { Counter = 0 },
@@ -78,7 +81,7 @@ public sealed record FixedRefresh<T>(AxisSweep<T> Sweep) where T : class
 /// <summary>Services for B4D3F0 and B56FD0. Refresh observes the two
 /// filter modes on entry. Supply Fixed for linked bodies or nonempty
 /// overlaps. Notifications observe the completed operation.</summary>
-public sealed record MotionServices<T>(Func<T,RigidMotionState> State, Action<T,byte,byte> Refresh) where T : class
+public sealed record MotionServices<T>(Func<T,RigidMotionState> State, Action<T,FilterUpdate,CollectionFilter> Refresh) where T : class
 {
     public FixedRefresh<T>? Fixed { get; init; }
     public Action<T>? WorldChanged { get; init; }
@@ -90,14 +93,15 @@ public sealed partial class RigidIslands<T>
     /// <summary>Refresh one moving capsule against fixed boxes and capsules.
     /// Mode 1 only visits existing links. Child mode 1 calls C05C10 on
     /// retained links. Supply the new filter and quality if changed.</summary>
-    public void RefreshBody(T body, FixedRefresh<T> services, byte mode = 0, byte children = 1,
-        (uint Filter,byte Quality)? route = null)
+    public void RefreshBody(T body, FixedRefresh<T> services, FilterUpdate mode = FilterUpdate.FullCheck,
+        CollectionFilter children = CollectionFilter.Process, (uint Filter,byte Quality)? route = null)
     {
-        if (mode > 1 || children > 1 || !owners.ContainsKey(body) || agents.Collidable(body).Shape != 5)
+        if (mode > FilterUpdate.ExistingOnly || children > CollectionFilter.Process ||
+            !owners.ContainsKey(body) || agents.Collidable(body).Shape != 5)
             throw new NotSupportedException("Expected a registered moving capsule and filter modes 0 or 1.");
         if (route is { } changed) agents.SetCapsuleRoute(body,changed);
         agents.RefreshFixed(body,services.Sweep,services.Visit,services.Listener,services.Lifetime,
-            mode == 0,children == 1 ? services.Retained : null);
+            mode == FilterUpdate.FullCheck,children == CollectionFilter.Process ? services.Retained : null);
     }
 
     /// <summary>Unlocked execution, also usable as RigidServices.Dispatch.
@@ -114,28 +118,32 @@ public sealed partial class RigidIslands<T>
                 throw new NotSupportedException("Expected a capsule with only fixed contact constraints.");
             agents.CheckMotionLinks(body);
         }
-        void Refresh(byte mode,byte children)
+        void Refresh(FilterUpdate mode, CollectionFilter children)
         {
             services.Refresh(body,mode,children);
             if (services.Fixed != null) RefreshBody(body,services.Fixed,mode,children);
         }
         if (request.Kind == RigidRequestKind.Filter)
         {
-            Refresh(request.First,request.Second);
+            Refresh((FilterUpdate)request.First,(CollectionFilter)request.Second);
             return;
         }
         var state = services.State(body);
-        byte old = state.Settings.Type, target = request.First;
-        if (request.Kind != RigidRequestKind.Motion || old is not (3 or 4) || target is not (1 or 3 or 4) ||
-            request.Second != 1 || request.Third > 1 || old == 3 && state.Saved != null)
+        var old = state.Settings.Type;
+        var target = (MotionType)request.First;
+        var mode = (FilterUpdate)request.Third;
+        if (request.Kind != RigidRequestKind.Motion || old is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED) ||
+            target is not (MOTION_DYNAMIC or MOTION_BOX_INERTIA or MOTION_KEYFRAMED) ||
+            (EntityActivation)request.Second != EntityActivation.Activate || mode > FilterUpdate.ExistingOnly ||
+            old == MOTION_BOX_INERTIA && state.Saved != null)
             throw new NotSupportedException("Expected a box/keyframe drive request.");
-        if (target != old && (old != 4 || state.Saved != null))
+        if (target != old && (old != MOTION_KEYFRAMED || state.Saved != null))
         {
             references[body] = Retained(body)+1;
             try
             {
                 agents.SetQuality(body,state.Convert(target,agents.Quality(body),selection));
-                Refresh(request.Third,1);
+                Refresh(mode,CollectionFilter.Process);
             }
             finally { Release(body); }
         }

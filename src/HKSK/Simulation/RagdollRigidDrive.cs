@@ -75,7 +75,7 @@ public sealed class RagdollRigidDrive
             throw new NotSupportedException("Expected active normalized drive tracks and attached joints.");
         if (links != null && (!links.BoneToBody.SequenceEqual(motors.BoneToBody) ||
             links.MotionTypes.Length != n || links.Protected.Length != n || links.TranslationLocked.Length != n ||
-            qualityMask.Length != n || links.MotionTypes.Any(t => t != 1) ||
+            qualityMask.Length != n || links.MotionTypes.Any(t => t != HKX2.MotionType.MOTION_DYNAMIC) ||
             links.Constraints.Any(c => !c.Enabled || (uint)c.First >= n || (uint)c.Second >= n)))
             throw new NotSupportedException("Expected dynamic bodies in skeleton order and enabled constraints.");
         if (links == null && (controls.Targets is { Length: > 0 } || !qualityMask.IsEmpty))

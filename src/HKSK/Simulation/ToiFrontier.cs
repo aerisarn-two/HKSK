@@ -1,4 +1,6 @@
 using System.Numerics;
+using HKX2;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -20,36 +22,46 @@ public readonly record struct ToiViolation(int Constraint, int? Point);
 
 public delegate void ToiExpansionCheck(int constraint, ReadOnlySpan<float> speeds, int slot);
 
+/// <summary>10D8B10 traversal state. Expansion adds Marked to the current
+/// state, including Selected after a refused wave.</summary>
+[Flags]
+public enum ToiBodyState : byte
+{
+    None = 0, Sampled = 1, Prepared = 2, Marked = 4, Selected = 8, Processed = 16
+}
+
 /// <summary>One 10D7A70 affected-body traversal. Use stable member,
 /// link and constraint indices. This is the traversal only: the caller
 /// services narrowphase, storage, compilation and solver passes.</summary>
 public sealed class ToiFrontier
 {
-    private readonly byte[] types, flags;
+    private readonly MotionType[] types;
+    private readonly ToiBodyState[] flags;
     private readonly uint[] ids;
     private readonly int minimum;
     private readonly List<int> pending = [], order = [];
-    public ReadOnlySpan<byte> Flags => flags;
+    public ReadOnlySpan<ToiBodyState> Flags => flags;
     public IReadOnlyList<int> Pending => pending;
     public IReadOnlyList<int> Order => order;
     public int Boundary { get; private set; }
     public ToiExpansionCheck? AfterCheck { get; init; }
 
-    public ToiFrontier(ReadOnlySpan<byte> kinds, ReadOnlySpan<uint> entityIds, ReadOnlySpan<int> prepared,
+    public ToiFrontier(ReadOnlySpan<MotionType> kinds, ReadOnlySpan<uint> entityIds, ReadOnlySpan<int> prepared,
         int minimumPriority = 3)
     {
         types = kinds.ToArray();
         ids = entityIds.ToArray();
-        flags = new byte[types.Length];
+        flags = new ToiBodyState[types.Length];
         minimum = minimumPriority;
-        if (types.Length != ids.Length || types.Any(t => t is not (3 or 4 or 5)) ||
+        if (types.Length != ids.Length || types.Any(t => t is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED or MOTION_FIXED)) ||
             ids.Distinct().Count() != ids.Length || minimum is < 3 or > 6)
             throw new NotSupportedException("Expected distinct entity IDs and type 3/4/5 TOI bodies.");
         foreach (int i in prepared)
         {
-            if (flags[i] != 0 || types[i] == 5) throw new ArgumentException("Expected distinct moving endpoints.");
-            flags[i] = 2;
-            if (types[i] == 3) pending.Add(i);
+            if (flags[i] != ToiBodyState.None || types[i] == MOTION_FIXED)
+                throw new ArgumentException("Expected distinct moving endpoints.");
+            flags[i] = ToiBodyState.Prepared;
+            if (types[i] == MOTION_BOX_INERTIA) pending.Add(i);
         }
     }
 
@@ -72,24 +84,25 @@ public sealed class ToiFrontier
         List<int> agents = [], added = [], collected = [];
         void Sample(int j)
         {
-            if (flags[j] != 0) return;
-            flags[j] = 1;
+            if (flags[j] != ToiBodyState.None) return;
+            flags[j] = ToiBodyState.Sampled;
             sample(j);
         }
         foreach (int i in selected)
         {
-            if (types[i] != 3 || flags[i] >= 8 && flags[i] != 12)
+            if (types[i] != MOTION_BOX_INERTIA ||
+                flags[i] >= ToiBodyState.Selected && flags[i] != (ToiBodyState.Selected | ToiBodyState.Marked))
                 throw new ArgumentException("Expected new dynamic selections.");
             Sample(i);
-            flags[i] = 8;
+            flags[i] = ToiBodyState.Selected;
             for (int k = 0; k < links.Count; k++)
             {
                 var link = links[k];
                 if (link.Quality < minimum || link.First != i && link.Second != i) continue;
                 int j = link.First == i ? link.Second : link.First;
-                if (types[j] != 5)
+                if (types[j] != MOTION_FIXED)
                 {
-                    if (flags[j] >= 8) continue;
+                    if (flags[j] >= ToiBodyState.Selected) continue;
                     Sample(j);
                 }
                 agents.Add(k);
@@ -98,17 +111,17 @@ public sealed class ToiFrontier
         query(agents);
         foreach (int i in selected)
         {
-            flags[i] = 16;
+            flags[i] = ToiBodyState.Processed;
             void Visit(int k)
             {
                 var c = constraints[k];
                 int j = c.First == i ? c.Second : c.First;
-                if (c.Priority < minimum || types[j] != 5 && flags[j] == 16) return;
+                if (c.Priority < minimum || types[j] != MOTION_FIXED && flags[j] == ToiBodyState.Processed) return;
                 collected.Add(k);
-                if (types[j] == 5 || flags[j] >= 2) return;
+                if (types[j] == MOTION_FIXED || flags[j] >= ToiBodyState.Prepared) return;
                 added.Add(j);
                 Sample(j);
-                flags[j] = 2;
+                flags[j] = ToiBodyState.Prepared;
             }
             for (int k = 0; k < constraints.Count; k++)
                 if (constraints[k].Master == i) Visit(k);
@@ -132,31 +145,31 @@ public sealed class ToiFrontier
         {
             // 10D80A7 rolls back the cursor, but not the entry swaps.
             // A rejected selection (8) can be marked again (12).
-            foreach (int i in selected) flags[i] = 8;
-            foreach (int i in added) flags[i] = 1;
+            foreach (int i in selected) flags[i] = ToiBodyState.Selected;
+            foreach (int i in added) flags[i] = ToiBodyState.Sampled;
             Boundary = previousBoundary;
             return wave;
         }
         for (int i = 0; i < pending.Count; i++)
-            if (flags[pending[i]] == 16)
+            if (flags[pending[i]] == ToiBodyState.Processed)
             {
                 pending[i] = pending[^1];
                 pending.RemoveAt(pending.Count-1);
                 i--;
             }
-        foreach (int j in added) if (types[j] == 3) pending.Add(j);
+        foreach (int j in added) if (types[j] == MOTION_BOX_INERTIA) pending.Add(j);
         int start = order.Count;
         order.AddRange(collected);
         // 10D9100, 10D91B0: swaps, not a stable partition.
         for (int i = start; i < order.Count; i++)
         {
             var c = constraints[order[i]];
-            if (types[c.First] != 3 || types[c.Second] != 3) Promote(i);
+            if (types[c.First] != MOTION_BOX_INERTIA || types[c.Second] != MOTION_BOX_INERTIA) Promote(i);
         }
         for (int i = Boundary; i < order.Count; i++)
         {
             var c = constraints[order[i]];
-            if (flags[c.First] == 16 && flags[c.Second] == 16) Promote(i);
+            if (flags[c.First] == ToiBodyState.Processed && flags[c.Second] == ToiBodyState.Processed) Promote(i);
         }
         return wave;
     }
@@ -184,12 +197,12 @@ public sealed class ToiFrontier
             int k = order[i];
             var c = constraints[k];
             if (c.Priority < minimum) continue;
-            int j = flags[c.First] == 16 ? c.Second : c.First;
-            if ((flags[j]&4) == 0)
+            int j = flags[c.First] == ToiBodyState.Processed ? c.Second : c.First;
+            if ((flags[j]&ToiBodyState.Marked) == 0)
             {
                 int slot = Project(k,c,rows(k),velocities,duration,speeds);
                 if (slot < 0) continue;
-                flags[j] |= 4;
+                flags[j] |= ToiBodyState.Marked;
                 next.Add(j);
             }
             Promote(i);

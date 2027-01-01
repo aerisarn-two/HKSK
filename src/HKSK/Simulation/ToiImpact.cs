@@ -1,11 +1,13 @@
 using System.Numerics;
+using HKX2;
+using static HKX2.MotionType;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
 /// <summary>Motion and local inverse inertia XYZ / inverse mass W.
 /// Keyframed and fixed motion have zero inverse components.</summary>
-public readonly record struct ToiMotion(byte Type, FreeMotion Motion, Vector4 Inverse);
+public readonly record struct ToiMotion(MotionType Type, FreeMotion Motion, Vector4 Inverse);
 
 [Flags]
 public enum ToiSelection { None = 0, First = 1, Second = 2 }
@@ -22,8 +24,9 @@ public readonly partial record struct ContactImpact
     /// to decide which bodies to revisit.</summary>
     public static ToiImpact SolveToi(ToiEvent e, float rotation, ToiMotion a, ToiMotion b)
     {
-        if (a.Type != 3 && b.Type != 3 || a.Type is < 3 or > 5 || b.Type is < 3 or > 5 ||
-            a.Type != 3 && a.Inverse != default || b.Type != 3 && b.Inverse != default ||
+        static bool Supported(ToiMotion body) => body.Type == MOTION_BOX_INERTIA ||
+            body.Type is MOTION_KEYFRAMED or MOTION_FIXED && body.Inverse == default;
+        if (a.Type != MOTION_BOX_INERTIA && b.Type != MOTION_BOX_INERTIA || !Supported(a) || !Supported(b) ||
             (e.Flags&8) != 0 || e.Pair.Head != null || !(float.IsFinite(e.Speed) && rotation >= 0 && float.IsFinite(rotation)))
             throw new NotSupportedException("Expected an enabled TOI on a box motion without modifiers.");
 
@@ -51,8 +54,8 @@ public readonly partial record struct ContactImpact
         float x = Dot(first.X,wa)-Dot(second.X,hit.Second.Angular)+Dot(point.Normal,va-hit.Second.Linear);
         float y = Dot(first.X,hit.Angular)-Dot(second.X,wb)+Dot(point.Normal,hit.Linear-vb);
         var selected = hit.Breached ? ToiSelection.None :
-            a.Type != 3 ? ToiSelection.Second :
-            b.Type != 3 ? ToiSelection.First :
+            a.Type != MOTION_BOX_INERTIA ? ToiSelection.Second :
+            b.Type != MOTION_BOX_INERTIA ? ToiSelection.First :
             x < 0 && y < 0 ? ToiSelection.First | ToiSelection.Second :
             x <= y ? ToiSelection.First : ToiSelection.Second;
         return new(hit,x,y,selected);

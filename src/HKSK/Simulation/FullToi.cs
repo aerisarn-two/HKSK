@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -156,11 +157,11 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             throw new ArgumentException("Expected a full response with distinct endpoints and a positive interval.");
         var first = read(a);
         var second = read(b);
-        if (sockets != null && (first.Body.Type != 3 || second.Body.Type != 3))
+        if (sockets != null && (first.Body.Type != MOTION_BOX_INERTIA || second.Body.Type != MOTION_BOX_INERTIA))
             throw new NotSupportedException("Expected two dynamic socket endpoints.");
-        if (ImpactQuery != null && (first.Body.Type != 3 || second.Body.Type != 5))
+        if (ImpactQuery != null && (first.Body.Type != MOTION_BOX_INERTIA || second.Body.Type != MOTION_FIXED))
             throw new NotSupportedException("Impact queries require a type-3 body against a fixed partner.");
-        int slots = first.Body.Type == 5 || second.Body.Type == 5 ? 2 : 3;
+        int slots = first.Body.Type == MOTION_FIXED || second.Body.Type == MOTION_FIXED ? 2 : 3;
         if (workspace.Axes-workspace.Accumulators < 128*slots+16 || workspace.First-workspace.Axes < 48*slots)
             throw new NotSupportedException("Insufficient TOI accumulator storage.");
         // 10D7BBB/10D7C0A install the interpolated transforms *before*
@@ -170,7 +171,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             var body = input.Body;
             if (input.Settings.Type != body.Type || body.Motion.Frame.Sweep is not { } sweep)
                 throw new ArgumentException("Expected matching motion settings and physical sweep.");
-            if (body.Type == 5) return body;
+            if (body.Type == MOTION_FIXED) return body;
             return body with { Motion = body.Motion with { Frame = new(sweep.SampleCollision(e.Time),sweep) } };
         }
         var left = Sample(first);
@@ -182,8 +183,8 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         right = right with { Motion = right.Motion with { Linear = impact.Second.Linear, Angular = impact.Second.Angular } };
         if (impact.Breached)
         {
-            if (left.Type != 5) write(a,left.Motion);
-            if (right.Type != 5) write(b,right.Motion);
+            if (left.Type != MOTION_FIXED) write(a,left.Motion);
+            if (right.Type != MOTION_FIXED) write(b,right.Motion);
             Breached?.Invoke(e,impact);
         }
 
@@ -192,7 +193,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         bool freeze = false;
         void Finish(T handle, ToiMotion body, FreeMotionSettings settings, ToiSelection flag)
         {
-            if (body.Type == 5) return;
+            if (body.Type == MOTION_FIXED) return;
             var motion = body.Motion;
             var sweep = motion.Frame.Sweep!.Value;
             if (selected == ToiSelection.None)

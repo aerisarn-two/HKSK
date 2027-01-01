@@ -1,5 +1,7 @@
 using System.Numerics;
 using HKFBX.Model;
+using HKX2;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -12,7 +14,7 @@ public readonly record struct HardKeyframe(int Bone, Vector3 Origin, Quaternion 
 
 /// <summary>Locked world: motion type 1 or 4 queues operation 4.
 /// A null motion type queues operation 19 after an immediate quality-9 write.</summary>
-public readonly record struct BodyOperation(int Body, byte? MotionType);
+public readonly record struct BodyOperation(int Body, MotionType? MotionType);
 
 /// <summary>Positive AC6FB0 hard-keyframe pass. Supply one sweep per
 /// physical bone in body order. Motion types must already match the
@@ -78,8 +80,8 @@ public sealed record RagdollHardDrive(HardKeyframe[] Commands, RagdollDriveState
         if (links != null)
             for (int i = 0; i < bodies.Length; i++)
             {
-                if (protectedBodies[i] || Keyed(i) == (links.MotionTypes[i] == 4)) continue;
-                operations.Add(new(i, Keyed(i) ? (byte)4 : (byte)1));
+                if (protectedBodies[i] || Keyed(i) == (links.MotionTypes[i] == MOTION_KEYFRAMED)) continue;
+                operations.Add(new(i, Keyed(i) ? MOTION_KEYFRAMED : MOTION_DYNAMIC));
                 if (Keyed(i) && qualityMask[i]) operations.Add(new(i, null));
             }
         List<HardKeyframe> commands = [];

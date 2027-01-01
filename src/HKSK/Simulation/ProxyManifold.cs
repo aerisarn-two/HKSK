@@ -1,14 +1,16 @@
 using System.Numerics;
+using HKX2;
+using static HKX2.MotionType;
 using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
 /// <summary>Rigid-body motion at the time of the query. Use Swept for
 /// dynamic bodies and instantaneous velocities for fixed/keyframed bodies.</summary>
-public readonly record struct ProxyBody(Vector3 Center, Vector3 Linear, Vector3 Angular, int MotionType)
+public readonly record struct ProxyBody(Vector3 Center, Vector3 Linear, Vector3 Angular, MotionType MotionType)
 {
     public static ProxyBody Swept(Vector3 start, Vector3 end, Vector3 angularDelta, float inverseDelta) =>
-        new(end, (end - start) * inverseDelta, angularDelta * inverseDelta, 1);
+        new(end, (end - start) * inverseDelta, angularDelta * inverseDelta, MOTION_DYNAMIC);
 }
 
 public readonly record struct ProxyPoint(Vector3 Position, Vector3 Normal, float Distance, ProxyBody Body,
@@ -40,7 +42,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
     public ProxyPlane Extract(ProxyPoint point, float timeTravelled = 0)
     {
         var body = point.Body;
-        if (body.MotionType is not (1 or 4 or 5))
+        if (body.MotionType is not (MOTION_DYNAMIC or MOTION_KEYFRAMED or MOTION_FIXED))
             throw new NotSupportedException("Expected swept, keyframed or fixed rigid-body motion.");
         if (!float.IsFinite(point.Distance) || !float.IsFinite(timeTravelled) || timeTravelled < 0 ||
             !(MathF.Abs(Dot(point.Normal, point.Normal) - 1) <= .001f))
@@ -53,7 +55,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             offset = 0;
         }
         return new(point.Normal, offset, velocity, Static, ExtraUp, ExtraDown, Dynamic,
-            body.MotionType switch { 5 => 2, 4 => 1, _ => 0 });
+            body.MotionType switch { MOTION_FIXED => 2, MOTION_KEYFRAMED => 1, _ => 0 });
     }
 
     private static Vector3 Normalize(Vector3 v)
@@ -103,7 +105,7 @@ public readonly record struct ProxyManifold(float NormalThreshold, float MaxSlop
             if (points[i].Layer == 2)
             {
                 layerTwo = true;
-                if (points[i].Body.MotionType is 4 or 5) plane = plane with { ExtraDown = .577f };
+                if (points[i].Body.MotionType is MOTION_KEYFRAMED or MOTION_FIXED) plane = plane with { ExtraDown = .577f };
             }
             planes[i] = plane;
             float z = plane.Normal.Z;

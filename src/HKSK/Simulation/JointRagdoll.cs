@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -96,7 +97,7 @@ public sealed class JointRagdoll : RagdollIsland
 
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
         ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
-        RagdollMotors motors, ReadOnlySpan<RagdollPatch> patches = default) : base(settings, initial, 3)
+        RagdollMotors motors, ReadOnlySpan<RagdollPatch> patches = default) : base(settings, initial, MOTION_BOX_INERTIA)
     {
         int n = initial.Length;
         if (n < 2 || inverseMass.Length != n || joints.Length != n-1 ||
@@ -146,7 +147,7 @@ public sealed class JointRagdoll : RagdollIsland
     }
 
     private JointRagdoll(JointRagdoll a, JointRagdoll b)
-        : base([..a.settings,..b.settings],[..a.motions,..b.motions],3)
+        : base([..a.settings,..b.settings],[..a.motions,..b.motions],MOTION_BOX_INERTIA)
     {
         rigs = [a,b];
         solver = a.solver;

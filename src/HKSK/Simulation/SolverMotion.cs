@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -22,12 +23,12 @@ public readonly record struct SolverMotion(FreeMotion Damped, VelocityAccumulato
     public static SolverMotion Prepare(FreeMotion body, FreeMotionSettings settings, PhysicsSubstep step,
         float inverseMass, byte deactivationClass)
     {
-        if (body.Frame.Sweep is not { } sweep || !(step.Duration > 0) || settings.Type > 7)
+        if (body.Frame.Sweep is not { } sweep || !(step.Duration > 0) || settings.Type > MOTION_CHARACTER)
             throw new ArgumentException("Expected a motion with a sweep and a positive step.");
         // Type 1 advances the cursor without initializing its slot.
-        if (settings.Type == 1) return new(body, null);
-        if (settings.Type == 5) return new(body, VelocityAccumulator.Fixed);
-        if (settings.Type == 4)
+        if (settings.Type == MOTION_DYNAMIC) return new(body, null);
+        if (settings.Type == MOTION_FIXED) return new(body, VelocityAccumulator.Fixed);
+        if (settings.Type == MOTION_KEYFRAMED)
             return new(body, VelocityAccumulator.Fixed with { Linear = body.Linear, Angular = body.Angular,
                 Center = sweep.End, GravityFactor = settings.GravityFactor });
 
@@ -40,44 +41,44 @@ public readonly record struct SolverMotion(FreeMotion Damped, VelocityAccumulato
         var center = sweep.Start * (1-t) + sweep.End * t;
         var axes = Matrix4x4.Identity;
         var angular = damped.Angular;
-        if (settings.Type is 0 or 3 or 6)
+        if (settings.Type is MOTION_INVALID or MOTION_BOX_INERTIA or MOTION_THIN_BOX_INERTIA)
         {
             var basis = body.Frame.Current;
             basis.Translation = default;
             axes = Matrix4x4.Transpose(basis);
             angular = MovementArbiter.Rotate(angular, axes);
         }
-        return new(damped, new VelocityAccumulator(settings.Type == 7 ? (byte)2 : (byte)0, deactivationClass,
+        return new(damped, new VelocityAccumulator(settings.Type == MOTION_CHARACTER ? (byte)2 : (byte)0, deactivationClass,
             settings.GravityFactor, damped.Linear, angular, new(settings.InverseInertia, inverseMass), axes, center));
     }
 
     public (FreeMotion Next, int Inactive) WriteBack(FreeMotionSettings settings, PhysicsSubstep step,
         PhysicsSelection selection, SolverVelocities solved)
     {
-        if (Damped.Frame.Sweep is not { } sweep || !(step.Duration > 0) || settings.Type > 7 ||
+        if (Damped.Frame.Sweep is not { } sweep || !(step.Duration > 0) || settings.Type > MOTION_CHARACTER ||
             !(settings.MaxLinear >= 0 && settings.MaxAngular >= 0 && settings.TimeFactor >= 0))
             throw new ArgumentException("Expected a valid motion and a positive step.");
         var moved = Damped;
         var linear = Damped.Linear;
         var angular = Damped.Angular;
-        if (settings.Type is not (1 or 5))
+        if (settings.Type is not (MOTION_DYNAMIC or MOTION_FIXED))
         {
             var sumLinear = linear;
             var sumAngular = angular;
-            if (settings.Type != 4)
+            if (settings.Type != MOTION_KEYFRAMED)
             {
                 linear = solved.Linear;
                 angular = solved.Angular;
                 sumLinear = solved.SumLinear;
                 sumAngular = solved.SumAngular;
-                if (settings.Type is 0 or 3 or 6)
+                if (settings.Type is MOTION_INVALID or MOTION_BOX_INERTIA or MOTION_THIN_BOX_INERTIA)
                 {
                     angular = MovementArbiter.Rotate(angular, Damped.Frame.Current);
                     sumAngular = MovementArbiter.Rotate(sumAngular, Damped.Frame.Current);
                 }
             }
             moved = Damped.Integrate(sweep, settings, step, sumLinear, sumAngular);
-            if (settings.Type == 6)
+            if (settings.Type == MOTION_THIN_BOX_INERTIA)
             {
                 var inv = settings.InverseInertia;
                 if (!(inv.X > 0 && inv.Y > 0 && inv.Z > 0))

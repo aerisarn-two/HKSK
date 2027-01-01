@@ -7,6 +7,7 @@ using HKSK.Engine;
 using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
+using static HKX2.MotionType;
 
 internal static class NativeComparison
 {
@@ -3596,7 +3597,7 @@ internal static class NativeComparison
             }
             var bodies = HierarchyBodies(row);
             bool mixed = row.TryGetProperty("mask", out var mask);
-            var links = mixed ? new RagdollLinks([1,1,1,1], new bool[4], motors.BoneToBody, [false,true,false,true],
+            var links = mixed ? new RagdollLinks(Enumerable.Repeat(MOTION_DYNAMIC,4).ToArray(), new bool[4], motors.BoneToBody, [false,true,false,true],
                 [new(1,0,true), new(2,1,true), new(3,2,true)]) : null;
             var frame = driver.Step(DrivePose(row, 4), row.GetProperty("scale").GetSingle(),
                 row.GetProperty("dt").GetSingle(), bodies,
@@ -4190,7 +4191,7 @@ internal static class NativeComparison
                 var f = row.GetProperty("factors");
                 var inv = row.GetProperty("inverse");
                 var limits = row.GetProperty("limits");
-                var settings = new FreeMotionSettings(row.GetProperty("kind").GetByte(), f[3].GetSingle(),
+                var settings = new FreeMotionSettings((MotionType)row.GetProperty("kind").GetByte(), f[3].GetSingle(),
                     f[0].GetSingle(), f[1].GetSingle(), f[2].GetSingle(), limits[0].GetSingle(), limits[1].GetSingle(),
                     .75f, new(1, 1e5f), new(.25f, 8)) { InverseInertia = SweepVector(inv) };
                 var input = SolverMotion.Prepare(ReadFree(row.GetProperty("initial")), settings, step,
@@ -4230,7 +4231,7 @@ internal static class NativeComparison
         static float Hi(JsonElement word) => BitConverter.Int32BitsToSingle(word.GetInt32()<<16);
         var p = data.GetProperty("params");
         var inv = data.GetProperty("inverse");
-        var settings = new FreeMotionSettings(data.GetProperty("kind").GetByte(),Hi(data.GetProperty("gravity")),
+        var settings = new FreeMotionSettings((MotionType)data.GetProperty("kind").GetByte(),Hi(data.GetProperty("gravity")),
             Hi(p[1]),Hi(p[2]),Hi(p[3]),p[4].GetSingle(),p[5].GetSingle(),p[0].GetSingle(),default,default)
             { InverseInertia = SweepVector(inv) };
         return new(ReadFree(data),settings,inv[3].GetSingle(),p[6].GetByte());
@@ -4371,9 +4372,9 @@ internal static class NativeComparison
             {
                 void Start(byte mode,byte children,byte quality)
                 {
-                    Event(19,mode,children,state.Settings.Type,quality,0);
+                    Event(19,mode,children,(byte)state.Settings.Type,quality,0);
                     if (mode == 0) Event(3);
-                    world.RefreshBody(body,refresh!,mode,children,(0x10004,quality));
+                    world.RefreshBody(body,refresh!,(FilterUpdate)mode,(CollectionFilter)children,(0x10004,quality));
                 }
                 Start(0,1,agents.Quality(body));
                 filter.SetPair(4,6,true);
@@ -4406,12 +4407,12 @@ internal static class NativeComparison
                         saved = !saved;
                         Event(saved ? 4 : 5);
                     }
-                    Event(19,mode,children,state.Current.Settings.Type,agents.Quality(b),world.Retained(b));
-                    if (mode == 0) Event(3);
+                    Event(19,(byte)mode,(byte)children,(byte)state.Current.Settings.Type,agents.Quality(b),world.Retained(b));
+                    if (mode == FilterUpdate.FullCheck) Event(3);
                 }) { Fixed = refresh, WorldChanged = _ => Event(1), BodyChanged = _ => Event(2) };
                 void Dispatch(RigidRequest<object> r) => world.ApplyMotion(r,selection,services);
-                var request = new RigidRequest<object>(RigidRequestKind.Motion,body,row.GetProperty("kind").GetByte(),
-                    1,row.GetProperty("mode").GetByte());
+                var request = RigidRequest<object>.Motion(body,(MotionType)row.GetProperty("kind").GetByte(),
+                    mode:(FilterUpdate)row.GetProperty("mode").GetByte());
                 if (row.GetProperty("locked").GetBoolean())
                 {
                     world.QueueBody(request);
@@ -4471,7 +4472,7 @@ internal static class NativeComparison
             foreach (var e in agents.Track(key))
             {
                 var fixedCenter = new Vector3(Id(e.Second)*.125f,0,0);
-                var manager = agents.CapsuleBoxManager(e,new(3,motion.Motion,
+                var manager = agents.CapsuleBoxManager(e,new(MOTION_BOX_INERTIA,motion.Motion,
                     new(motion.Settings.InverseInertia,motion.InverseMass)),schedule[0].GetProperty("fast").GetBoolean());
                 manager.Listeners.World.Add(new(RemoveToi:(_,_) => throw new InvalidDataException("Filter sent TOI removal.")));
                 agents.ProcessCapsuleBox(e,GskBody.FromMotion(motion.Motion,.75f,.0625f),
@@ -4508,7 +4509,7 @@ internal static class NativeComparison
                 at = 0;
                 Event(19,mode,1,3,quality,0);
                 if (mode == 0) Event(3);
-                world.RefreshBody(body,refresh!,mode,1,(0x10004,quality));
+                world.RefreshBody(body,refresh!,(FilterUpdate)mode,CollectionFilter.Process,(0x10004,quality));
                 if (at != events.GetArrayLength()) throw new InvalidDataException("Filter cast callbacks.");
                 Support(visit.GetProperty("after"));
                 var pending = visit.GetProperty("pending");
@@ -4531,7 +4532,7 @@ internal static class NativeComparison
             {
                 var f = c.GetProperty("factors");
                 var limits = c.GetProperty("limits");
-                return new FreeMotionSettings(c.GetProperty("kind").GetByte(), f[3].GetSingle(), f[0].GetSingle(),
+                return new FreeMotionSettings((MotionType)c.GetProperty("kind").GetByte(), f[3].GetSingle(), f[0].GetSingle(),
                     f[1].GetSingle(), f[2].GetSingle(), limits[0].GetSingle(), limits[1].GetSingle(),
                     c.GetProperty("radius").GetSingle(), new(c.GetProperty("distance").Deserialize<float[]>()!),
                     new(c.GetProperty("threshold").GetSingle()))
@@ -4693,7 +4694,7 @@ internal static class NativeComparison
             if (frame.TryGetProperty("initial",out var initial))
             {
                 var limits = frame.GetProperty("limits");
-                var settings = new FreeMotionSettings(3,.5f,.125f,.03125f,1,limits[0].GetSingle(),limits[1].GetSingle(),
+                var settings = new FreeMotionSettings(MOTION_BOX_INERTIA,.5f,.125f,.03125f,1,limits[0].GetSingle(),limits[1].GetSingle(),
                     .5f,new(.125f,.25f),new(.125f)) { InverseInertia = new(.125f,.75f,1.5f) };
                 bodies = initial.EnumerateArray().Select(m => new RigidMotionState(new(ReadFree(m),settings,.25f,0))).ToArray();
                 agents = new(new SkyrimCollisionFilter(),false);
@@ -4788,7 +4789,7 @@ internal static class NativeComparison
                 if (b.Body.Motion.Linear != SweepVector(e,7) || b.Body.Motion.Angular != SweepVector(e,10))
                     throw new InvalidDataException($"Live drain velocity {index}:{at}.");
             }
-            var services = new MotionServices<RigidMotionState>(b => b,(b,a,c) => Visit(b,19,a,c,0));
+            var services = new MotionServices<RigidMotionState>(b => b,(b,a,c) => Visit(b,19,(byte)a,(byte)c,0));
             world.Drain(services:new(_ => true,r =>
             {
                 if (r.Kind == RigidRequestKind.Motion) Visit(r.Body,4,r.First,r.Second,r.Third);
@@ -4806,7 +4807,7 @@ internal static class NativeComparison
                 var slot = b.Current;
                 var e = row.GetProperty("converted")[j];
                 var expected = ReadFree(row.GetProperty("states")[j]);
-                if (slot.Motion != expected || slot.Settings.Type != e[0].GetByte() ||
+                if (slot.Motion != expected || (byte)slot.Settings.Type != e[0].GetByte() ||
                     slot.Settings.InverseInertia != SweepVector(e,2) || slot.InverseMass != e[5].GetSingle() ||
                     slot.Settings.GravityFactor != BitConverter.Int32BitsToSingle(e[6].GetInt32()<<16) ||
                     (b.Saved?.Quality ?? 0) != e[7].GetByte() || world.Retained(b) != 0)
@@ -4838,7 +4839,7 @@ internal static class NativeComparison
             RagdollHardDrive drive;
             if (row.TryGetProperty("mapping", out var map))
             {
-                var links = new RagdollLinks(row.GetProperty("kinds").EnumerateArray().Select(k => k.GetByte()).ToArray(),
+                var links = new RagdollLinks(row.GetProperty("kinds").Deserialize<MotionType[]>()!,
                     skip, map.Deserialize<int[]>()!, locks, row.GetProperty("links").EnumerateArray().Select(l =>
                         new RagdollConstraint(l[0].GetInt32(), l[1].GetInt32(), l[2].GetInt32() != 0)).ToArray());
                 var mask = row.GetProperty("mask").GetInt32();
@@ -4896,7 +4897,7 @@ internal static class NativeComparison
             if (op.MotionType == null) qualities[op.Body] = 9;
         if (!qualities.SequenceEqual(row.GetProperty("qualities").Deserialize<int[]>()!) ||
             !drive.Operations.SequenceEqual(row.GetProperty("operations").EnumerateArray().Select(op =>
-                new BodyOperation(op[1].GetInt32(), op[0].GetInt32() == 19 ? null : op[2].GetByte()))) ||
+                new BodyOperation(op[1].GetInt32(), op[0].GetInt32() == 19 ? null : (MotionType)op[2].GetByte()))) ||
             !drive.Changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c =>
                 (c[0].GetInt32(), c[1].GetInt32() != 0))))
             throw new InvalidDataException($"Locked drive {index}.");
@@ -5053,7 +5054,7 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Release snapshot {index}.");
             if (dt > 0 && !plan.Full)
             {
-                var types = row.GetProperty("kinds").EnumerateArray().Select(k => k.GetByte()).ToArray();
+                var types = row.GetProperty("kinds").Deserialize<MotionType[]>()!;
                 var links = new RagdollLinks(types, types.Select((_, i) => row.GetProperty("protected").GetInt32() == i).ToArray(),
                     row.GetProperty("mapping").Deserialize<int[]>()!,
                     row.GetProperty("locked").EnumerateArray().Select(l => l.GetInt32() != 0).ToArray(),
@@ -7193,7 +7194,7 @@ internal static class NativeComparison
             new(.125f, -.25f, .375f), settings, 1, (RotationFlags)(flags & 0x6000001));
         float initialZ = test.TryGetProperty("caches", out _) ? 1.2f : .95f;
         QuadrupedProxy proxy = new(body, Matrix4x4.CreateTranslation(0, 0, 1.25f), default, default,
-            drop ? [] : [new(0, new(new(0, 0, initialZ), Vector3.UnitZ, .05f, new(default, default, default, 5)))],
+            drop ? [] : [new(0, new(new(0, 0, initialZ), Vector3.UnitZ, .05f, new(default, default, default, MOTION_FIXED)))],
             new(0, 0, .25f), new(.75f, .065f))
             { Forward = -Vector3.UnitY, RotationCenter = impulses ? new(1, -3, 5) : default,
               PushCount = impulses ? test.GetProperty("scene").GetUInt32() % 3 : 0 };
@@ -7289,7 +7290,7 @@ internal static class NativeComparison
         bool jumping = test.TryGetProperty("jump", out _);
         var start = new Vector3(0, 0, 1.25f);
         var floor = new ProxyHalfSpace(start, Vector3.UnitZ, jumping ? F("clearance") : .05f);
-        var fixedBody = new ProxyBody(default, default, default, 5);
+        var fixedBody = new ProxyBody(default, default, default, MOTION_FIXED);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
         int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0, agents = 0;
         int caches = 0, hits = 0, cores = 0;
@@ -7697,7 +7698,7 @@ internal static class NativeComparison
             float limit = scene.GetProperty("limit").GetSingle();
             PhysicsSelection selection = default;
             int Id(RigidIsland<IslandMotion>? i) => i == null ? -1 : islands.IndexOf(i);
-            FreeMotionSettings Settings(IslandMotion b) => new(3,0,0,0,1,limit,limit,b.Radius,new(10000),new(16));
+            FreeMotionSettings Settings(IslandMotion b) => new(MOTION_BOX_INERTIA,0,0,0,1,limit,limit,b.Radius,new(10000),new(16));
             foreach (var row in scene.GetProperty("rows").EnumerateArray())
             {
                 n = 0;
@@ -8749,7 +8750,7 @@ internal static class NativeComparison
             for (int i = 0; i < 60; i++) Exact("B7E370 TOI material",e.Properties.Span[i],row.GetProperty("properties")[i].GetByte());
             if (!integrated) continue;
             var pass = new SimpleToi<object>(queue,agents,
-                body => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default),
+                body => body == left ? new(MOTION_BOX_INERTIA,moving,new(.75f,.5f,1.25f,1)) : new(MOTION_FIXED,obstacle,default),
                 (_,motion) => moving = motion);
             int visits = 0;
             pass.Advance(interval.End,interval.End,interval.Duration,.25f,(entry,early) =>
@@ -8820,7 +8821,7 @@ internal static class NativeComparison
             var owner = managed ? new RigidIslands<object>(agents).Add(island,[left],default) : null;
             agents.Dispatch([],[new(left,right)]);
             var link = agents.Track(island).Single();
-            ToiMotion Read(object body) => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default);
+            ToiMotion Read(object body) => body == left ? new(MOTION_BOX_INERTIA,moving,new(.75f,.5f,1.25f,1)) : new(MOTION_FIXED,obstacle,default);
             void Write(object body, FreeMotion motion)
             {
                 if (body != left) throw new InvalidDataException("Unexpected fixed write.");
@@ -8828,7 +8829,7 @@ internal static class NativeComparison
             }
             var simple = new SimpleToi<object>(queue,agents,Read,Write);
             var s = row.GetProperty("settings");
-            FreeMotionSettings settings = new(3,s[3].GetSingle(),s[0].GetSingle(),s[1].GetSingle(),s[2].GetSingle(),
+            FreeMotionSettings settings = new(MOTION_BOX_INERTIA,s[3].GetSingle(),s[0].GetSingle(),s[1].GetSingle(),s[2].GetSingle(),
                 s[4].GetSingle(),s[5].GetSingle(),motions[0][40].GetSingle(),default,default)
                 { InverseInertia = Read(left).Inverse.AsVector3() };
             GskQuality quality = new(q,row.GetProperty("levels")[Math.Min((int)q,5)-2].GetSingle(),.1f)
@@ -9036,7 +9037,7 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Cast recheck {seed}.");
             }
             var response = new FullToi<object>(queue,
-                h => new(Read(h),h == left ? settings : new FreeMotionSettings { Type = 5 }),Write)
+                h => new(Read(h),h == left ? settings : new FreeMotionSettings { Type = MOTION_FIXED }),Write)
             {
                 ImpactQuery = (_,interval) =>
                 {
@@ -9398,8 +9399,8 @@ internal static class NativeComparison
                 int j = offer[0].GetInt32();
                 Emit(track[j],j,offer[1].GetSingle());
             }
-            ToiMotion Read(object body) => indices[body] >= 7 ? new(5,motions[indices[body]],default) :
-                new(3,motions[indices[body]],new(.75f,.5f,1.25f,1));
+            ToiMotion Read(object body) => indices[body] >= 7 ? new(MOTION_FIXED,motions[indices[body]],default) :
+                new(MOTION_BOX_INERTIA,motions[indices[body]],new(.75f,.5f,1.25f,1));
             void Write(object body,FreeMotion motion)
             {
                 if (motion.Frame.Sweep!.Value.InverseDelta == 0) Visit("freeze",indices[body]);
@@ -9601,7 +9602,7 @@ internal static class NativeComparison
                 for (int i = 0; i < actual.Length; i++) check(name,actual[i],expected[i].GetInt32(),0);
             }
             JsonElement[]? scans = null;
-            var frontier = new ToiFrontier(row.GetProperty("kinds").EnumerateArray().Select(x => x.GetByte()).ToArray(),
+            var frontier = new ToiFrontier(row.GetProperty("kinds").Deserialize<MotionType[]>()!,
                 row.GetProperty("uids").Deserialize<uint[]>()!,[0,1],row.GetProperty("minimum").GetInt32())
             {
                 AfterCheck = (edge,speeds,slot) =>
@@ -9773,7 +9774,7 @@ internal static class NativeComparison
             ToiEndpoint Read(object handle)
             {
                 int j = Index(handle);
-                byte type = row.GetProperty("kinds")[j].GetByte();
+                var type = (MotionType)row.GetProperty("kinds")[j].GetByte();
                 var inv = row.GetProperty("inverse")[j];
                 var f = row.GetProperty("factorsIn")[j];
                 var l = row.GetProperty("limits")[j];
@@ -10045,7 +10046,7 @@ internal static class NativeComparison
             ToiMotion Body(int i)
             {
                 var inv = row.GetProperty("inverse")[i];
-                return new(row.GetProperty("kinds")[i].GetByte(),ReadFree(row.GetProperty("bodies")[i]),
+                return new((MotionType)row.GetProperty("kinds")[i].GetByte(),ReadFree(row.GetProperty("bodies")[i]),
                     new(SweepVector(inv),inv[3].GetSingle()));
             }
             var point = row.GetProperty("point");
@@ -11824,7 +11825,7 @@ internal static class NativeComparison
     {
         bool constrained = rig.TryGetProperty("inertia", out var inertia);
         var settings = rig.GetProperty("free").EnumerateArray().Select((a,j) =>
-            new FreeMotionSettings((byte)(constrained ? 3 : 1), a[3].GetSingle(), a[0].GetSingle(), a[1].GetSingle(),
+            new FreeMotionSettings(constrained ? MOTION_BOX_INERTIA : MOTION_DYNAMIC, a[3].GetSingle(), a[0].GetSingle(), a[1].GetSingle(),
                 a[2].GetSingle(), a[4].GetSingle(), a[5].GetSingle(), 0, default, default)
                 { InverseInertia = constrained ? SweepVector(inertia[j]) : default }).ToArray();
         var v = rig.GetProperty("velocities");
@@ -13116,7 +13117,7 @@ internal static class NativeComparison
             }
             float remaining = test.GetProperty("dt").GetSingle();
             var result = ProxyIntegration.Step(model, origin, V(test.GetProperty("velocity")), V(test.GetProperty("old")),
-                remaining, normal, new(default, speed, default, speed == default ? 5 : 4), Cast,
+                remaining, normal, new(default, speed, default, speed == default ? MOTION_FIXED : MOTION_KEYFRAMED), Cast,
                 test.GetProperty("moving").GetBoolean(), test.GetProperty("quick").GetBoolean(),
                 _ => test.GetProperty("allow").GetBoolean());
             if (calls != casts.GetArrayLength()) throw new InvalidDataException($"Missing phantom cast: {test}");
@@ -13164,7 +13165,7 @@ internal static class NativeComparison
                         : target.Sphere(frame.Translation, .25f, shape.Transform, range);
                 }
                 var speed = SweepVector(surfaces[id][2]);
-                ProxyBody body = new(default, speed, default, speed == default ? 5 : 4);
+                ProxyBody body = new(default, speed, default, speed == default ? MOTION_FIXED : MOTION_KEYFRAMED);
                 var epsilon = spec.GetProperty("epsilon").GetSingle();
                 int iterations = spec.GetProperty("iterations").GetInt32(), layer = surfaces[id][3].GetInt32();
                 ProxyCastHit? hit;
@@ -13446,7 +13447,7 @@ internal static class NativeComparison
                         var s = surfaces[id];
                         var velocity = V(s[2]);
                         yield return new(id, new(index++, id, 0), V(s[0]),
-                            new(default, velocity, default, velocity == default ? 5 : 4),
+                            new(default, velocity, default, velocity == default ? MOTION_FIXED : MOTION_KEYFRAMED),
                             new(Optional(offer[1]), Optional(offer[2])), s[3].GetInt32());
                     }
                     yield break;
@@ -13462,8 +13463,8 @@ internal static class NativeComparison
                     var plane = new ProxyHalfSpace(origin, V(row[0]), row[1].GetSingle());
                     var hit = rotating
                         ? plane.CastSphere(query, .075f, .25f, j,
-                            new(V(rotations[j][0]), speed, V(rotations[j][1]), 4), row[3].GetInt32())
-                        : new ProxyCastHit(j, query.Start, plane.Normal, new(default, speed, default, speed == default ? 5 : 4),
+                            new(V(rotations[j][0]), speed, V(rotations[j][1]), MOTION_KEYFRAMED), row[3].GetInt32())
+                        : new ProxyCastHit(j, query.Start, plane.Normal, new(default, speed, default, speed == default ? MOTION_FIXED : MOTION_KEYFRAMED),
                             plane.Cast(query, .075f), row[3].GetInt32());
                     var h = expected[3][j];
                     if (hit.Hits != new ProxyHits(Optional(h[0]), Optional(h[1])))
@@ -13703,7 +13704,7 @@ internal static class NativeComparison
             {
                 int motion = r[2].GetInt32();
                 var body = motion == 1 ? ProxyBody.Swept(new(.125f, 0, 0), new(.25f, 0, 0), new(0, .1f, 0), 10)
-                    : new ProxyBody(new(.25f, 0, 0), new(i+.5f, 1, -.5f), new(0, 0, -.125f), motion);
+                    : new ProxyBody(new(.25f, 0, 0), new(i+.5f, 1, -.5f), new(0, 0, -.125f), (MotionType)motion);
                 return new ProxyPoint(materials ? V(shapes[i][0]) : new(1, 2, 3), V(r[0]), r[1].GetSingle(), body, r[3].GetInt32());
             }).ToArray();
             var model = new ProxyManifold(test.GetProperty("threshold").GetSingle(), test.GetProperty("slope").GetSingle(),
@@ -15808,7 +15809,7 @@ internal static class NativeComparison
             };
             bool dispatcher = row.GetProperty("static").GetBoolean();
             int budget = row.GetProperty("budget").GetInt32();
-            ProxyBody body = new(default, default, default, 5);
+            ProxyBody body = new(default, default, default, MOTION_FIXED);
             var hit = dispatcher ? cast.IterateStatic(0, body, Sample, .0625f, budget)
                 : cast.Iterate(0, body, Sample, .0625f, budget);
             if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast boundary {index}: {row}");
@@ -15901,7 +15902,7 @@ internal static class NativeComparison
                 return value;
             }
             int budget = row.GetProperty("iterations").GetInt32();
-            ProxyBody body = new(default, default, default, 5);
+            ProxyBody body = new(default, default, default, MOTION_FIXED);
             var hit = dispatcher ? cast.IterateStatic(0, body, Sample, F("epsilon"), budget, F("early"))
                 : cast.Iterate(0, body, Sample, F("epsilon"), budget, F("early"));
             if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast {index} sample count: {row}");

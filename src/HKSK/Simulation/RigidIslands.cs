@@ -1,4 +1,5 @@
 using System.Numerics;
+using static HKX2.MotionType;
 
 namespace HKSK.Simulation;
 
@@ -486,7 +487,8 @@ public sealed partial class RigidIslands<T> where T : class
             {
                 var body = motion(handle);
                 var config = settings(handle);
-                if ((config.Type != 3 && (config.Type != 4 || deactivationEnabled)) || config.Radius != body.Radius)
+                if ((config.Type != MOTION_BOX_INERTIA && (config.Type != MOTION_KEYFRAMED || deactivationEnabled)) ||
+                    config.Radius != body.Radius)
                     throw new ArgumentException("Expected matching box settings or an always-active keyframed body.");
                 var result = body.Motion.Step(config,step,gravity,selection,out _);
                 body.Motion = result.Next;

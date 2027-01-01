@@ -2014,7 +2014,9 @@ sweep and holds that pose for the remaining duration. The body keeps
 its damped velocities and the shortened angular delta. The agent is
 invalidated but there is no refit or immediate recollision.
 
-For multi-body traversal use one `ToiFrontier` per impact. Provide
+For multi-body traversal use one `ToiFrontier` per impact. `Flags` uses
+`ToiBodyState`: a rejected selection can return as `Selected | Marked`.
+Provide
 distinct unsigned entity IDs, the prepared moving endpoints and stable
 slot indices. `Gather` samples previously unseen neighbors, delivers
 agent indices to the impact query, then walks masters and slaves. Only
@@ -3324,11 +3326,17 @@ in that order. Apply every write, including repeats. `Operations` are
 queue requests; a refresh request follows an immediate quality-9 write.
 `Changes` uses the original motion types, before queue execution.
 
+Motion settings, proxy bodies, ragdoll links and TOI bodies take
+`HKX2.MotionType` directly. `MOTION_DYNAMIC` requests dynamic motion;
+`MOTION_BOX_INERTIA` identifies the concrete box motion. The native
+check reads the enum tables at `19EE360` and `19EC4C0`–`19EC510`.
+
 Call `RigidIslands.QueueDrive` with handles in body order for the locked
-pass. Apply velocity
-writes before `Drain` or `DrainJoints`. For explicit requests use
-`QueueBody` with a `RigidRequest`: motion type, activation and filter
-mode for 4, filter modes for 19, no extra arguments for 23 (body moved).
+pass. Apply velocity writes before `Drain` or `DrainJoints`. For explicit
+requests use `QueueBody` with `RigidRequest<T>.Motion(body, type)` or
+`RigidRequest<T>.Filter(body)`. Motion defaults to `EntityActivation.Activate`
+and `FilterUpdate.FullCheck`; filter updates default to a full check and
+`CollectionFilter.Process`. A `Moved` request takes only the body.
 Supply `RigidServices` for unlocked dispatch. `InWorld` gates only 19;
 4 and 23 reach their handlers even after detachment.
 
@@ -3365,8 +3373,8 @@ For a moving capsule with fixed box or capsule overlaps, supply
 `MotionServices.Fixed = new FixedRefresh<T>(sweep)` and the corresponding
 read-only observers. Without it, supply only unlinked bodies with empty
 overlaps. `RefreshBody` also runs a standalone filter update and accepts
-a new moving filter word and quality. Mode 0 queries the published sweep;
-mode 1 only scans existing links. With child mode 1, `Retained` observes
+a new moving filter word and quality. `FullCheck` queries the published
+sweep; `ExistingOnly` only scans existing links. With `CollectionFilter.Process`, `Retained` observes
 `C05C10` for each matching nonzero pair quality. A different nonzero
 quality appends the agent's pair **after** the unmatched overlaps, then
 tears down the link immediately. Recheck the swapped slot. Dispatch the
