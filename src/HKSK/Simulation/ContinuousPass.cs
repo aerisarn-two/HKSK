@@ -63,20 +63,7 @@ public sealed record ContinuousPass(ToiQueue Queue, float Rotation, Action<float
     internal void ReachedMarker()
     {
         Reports?.Drain();
-        // B6B501 corrects the reverse cursor only when the count
-        // shrinks. Removing the current slot can skip its predecessor.
-        int size = PostSimulation.Count;
-        for (int i = size-1; i >= 0; i--)
-        {
-            if (PostSimulation.Count < size)
-            {
-                i -= size-PostSimulation.Count;
-                size = PostSimulation.Count;
-                if (i < 0) break;
-            }
-            PostSimulation[i]?.Invoke();
-        }
-        PostSimulation.RemoveAll(listener => listener == null);
+        WorldDispatch.Reverse(PostSimulation,true,0,static (listener,_) => listener());
     }
 }
 

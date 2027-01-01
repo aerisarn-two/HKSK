@@ -111,8 +111,7 @@ public sealed partial class RigidIslands<T>
                 RequestActive(island);
                 services.ActivationRequested?.Invoke(body);
             }
-            for (int i = InactiveMoved.Count-1; i >= 0; i--) InactiveMoved[i]?.Invoke(body);
-            InactiveMoved.RemoveAll(listener => listener == null);
+            WorldDispatch.Reverse(InactiveMoved,false,body,static (listener,b) => listener(b));
         }
         services.Flush?.Invoke();
         if (services.AtUnlock is { } handlers && OperationCount != 0)

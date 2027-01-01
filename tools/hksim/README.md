@@ -2145,6 +2145,13 @@ integration this can precede `Before(1,0)`. Traversal is backwards;
 shrinking the list also moves the cursor back by the count change.
 New entries wait for the next traversal. Null slots compact afterwards.
 
+For listeners with both callbacks, keep one `WorldListeners<T>` for
+the world. Register `listeners.PostSimulation` in the continuous pass
+and `listeners.InactiveMoved` on the island set. Put the actual observers
+in `listeners.Slots` in native order. The two traversals see the same
+edits. Only the marker traversal adjusts its cursor when the count shrinks;
+use null for removal during an inactive-body visit.
+
 Set `ContinuousPass.Reports` to the shared `JointReports` for pivot
 violations. A fresh collision success drains before `PostCollision`;
 a successful retry skips that drain. Reaching the marker drains before
@@ -5165,6 +5172,7 @@ in memory for comparisons that use several groups together.
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `BF44FD`, `BF494D`, `B4CF0E`, `B6D7F0` | [Live graph placement](native_registration.py): 344 transform writes across 73 frames, 1,434 invalidations, 213 reservations (75 zero), 566 removals, 503 additions, 133 agents created and 92 destroyed including 21 with a contact. 1,238 solves and 10,344 continuous queries. Against `continuousSupport` with movement requests intercepted, 113 local-pose frames and nine transform-event frames changed at identical clocks. |
 | `B4DD84`, `B6C550`, `B6C5DF` | [Placement with deactivation](native_registration.py): 344 writes, nine inactive placements, 27 listener calls, three immediate activation requests and six deferred to the linear setter. 19 sleeps, 17 wakes, 1,172 solves and 9,745 agent queries. Listener order, counters, dirty counts, island membership and publication exact. |
+| `10D43C2`, `B6B501`, `B6B56D`, `B6C590` | [Shared world listeners](native_registration.py): 480 frames, 1,245 marker callbacks (371 before the first graph drive), 16 inactive-body calls. All nine observers appended by an inactive visit ran at the next marker; three in the same frame and six in the next. Supplied mutations across a single persistent list. |
 | `B4DD05`, `B7FEA5`, `B80126` | [Queued graph placements](native_registration.py): 73 FIFO drains including 56 on zero callbacks, 344 placements, 1,422 invalidations, 584 removals and 495 additions. Against immediate placement, 258 intermediate transform snapshots and 320 velocity snapshots changed. All 27 inactive notices disappeared; pair order, final poses and events stayed identical. |
 | `B6D801`, `C1ECA0`, `B6F0D6`, `10D5751`, `B6CF94` | [Placement allocation failures](native_registration.py): 47 supplied refusals skipped 158 additions. Native flag writes shortened 57 invalidation scans by 138 calls. The flag survived 41 zero-only frames; 31 status-2 retries followed, six after a first batch without a reservation. 248 refresh visits, 530 retained links, 2,052 offers, 1,172 solves and 9,754 queries. Against `queuedMoves`, 207 local-pose frames and 38 event frames changed with identical final clocks. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |

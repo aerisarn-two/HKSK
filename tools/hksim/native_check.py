@@ -1592,7 +1592,7 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
-    for mode in ("continuousLinks","continuousSupport","gskSupport","movedRigs","movedSleep","queuedMoves","failedMoves"):
+    for mode in ("continuousLinks","continuousSupport","gskSupport","movedRigs","movedSleep","queuedMoves","failedMoves","sharedMoves"):
         result[mode] = list(synced(native, ragdoll=True, managed=True, powered=mode))
     from native_islands import merges, sleep, sleep_world, splits
     result["islandMerges"] = list(merges(native))

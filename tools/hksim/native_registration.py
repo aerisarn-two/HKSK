@@ -1658,6 +1658,46 @@ class SleepingMovedRegistration(MovedRegistration,SleepingSupportRegistration):
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=stub,end=stub))
 
 
+class SharedMovedRegistration(SleepingMovedRegistration):
+    """Alternate marker and inactive-body edits to the same +208 slots."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,w = native.movement.put,self.physics
+        stub = w+0x6300
+        slots = stub+128
+        def observer(i): return stub+64+8*i
+        self.specs[0]["sweep"]["sharedListeners"] = True
+        self.notifications = []
+        native.u.mem_write(stub+1,b"\xc3")
+        put(stub+24,"Q",stub+1)
+        for i in (3,4): put(observer(i),"Q",stub+16)
+        put(w+0x214,"I",5)
+        def watch(u,at,size,_):
+            slot = (u.reg_read(x.UC_X86_REG_RCX)-observer(0))//8
+            n = get(w+0x210,"I")[0]
+            marker = at==stub+1
+            self.notifications.append([int(marker),slot,n,len(self.clock.visits)])
+            if marker:
+                assert u.reg_read(x.UC_X86_REG_RDX)==w
+                if slot==2 and get(slots+8)[0]==observer(1):
+                    put(slots+8,"Q",0)
+                    put(slots+n*8,"Q",observer(3))
+                    put(w+0x210,"I",n+1)
+                elif slot==4:
+                    assert get(slots+8*(n-1))[0]==observer(4)
+                    put(w+0x210,"I",n-1)
+            elif slot==3 and get(slots+8*(n-1))[0]==observer(3):
+                if n>1: put(slots,"Q",0)
+                put(slots+n*8,"Q",observer(4))
+                put(w+0x210,"I",n+1)
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=stub,end=stub+1))
+
+    def before(self,dt,extra):
+        self.notifications.clear()
+        super().before(dt,extra)
+        extra["notifications"] = self.notifications.copy()
+
+
 class QueuedMovedRegistration(SleepingMovedRegistration):
     """Supply an outer lock during the graph listener and release it
     before integration. Use the actual operation-23 queue and FIFO drain."""

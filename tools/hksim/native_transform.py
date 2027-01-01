@@ -468,8 +468,9 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         retry = filtering or powered == "retry"
         pressure = retry or powered == "pressure"
         failed_moves = powered == "failedMoves"
+        shared_moves = powered == "sharedMoves"
         queued_moves = failed_moves or powered == "queuedMoves"
-        sleeping = grouped or pressure or queued_moves or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate","movedSleep")
+        sleeping = grouped or pressure or queued_moves or shared_moves or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate","movedSleep")
         reports = powered == "reports"
         moving = powered == "moving"
         limited = moving or powered == "limited"
@@ -485,7 +486,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         responses = powered == "responses"
         edits = responses or powered == "edits"
         gsk = powered == "gskSupport"
-        moved = queued_moves or powered in ("movedRigs","movedSleep")
+        moved = queued_moves or shared_moves or powered in ("movedRigs","movedSleep")
         continuous_sweep = moved or gsk or pressure or powered in ("continuousLinks","continuousSupport","guardedContinuous")
         capsules = moved or gsk or pressure or impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
         articulated = capsules or powered == "articulated"
@@ -543,6 +544,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         if moved: config["moved"] = True
                         if queued_moves: config["queuedMoves"] = True
                         if failed_moves: config["failedMoves"] = True
+                        if shared_moves: config["sharedMoves"] = True
                         config["bodyLinks"] = body_links
                         config["discovery"] = discover
                         config["cluster"] = cluster

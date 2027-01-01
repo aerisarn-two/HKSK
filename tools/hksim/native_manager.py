@@ -180,7 +180,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     if config.get("sleeping"):
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
                         cls = SleepingRegistration
-                        if config.get("moved"):
+                        if config.get("sharedMoves"):
+                            from native_registration import SharedMovedRegistration
+                            cls = SharedMovedRegistration
+                        elif config.get("moved"):
                             from native_registration import SleepingMovedRegistration, QueuedMovedRegistration, FailedMovedRegistration
                             cls = (FailedMovedRegistration if config.get("failedMoves") else
                                    QueuedMovedRegistration if config.get("queuedMoves") else SleepingMovedRegistration)

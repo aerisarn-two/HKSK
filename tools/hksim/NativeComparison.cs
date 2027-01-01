@@ -10647,6 +10647,9 @@ internal static class NativeComparison
         private readonly int? placementSeed;
         private int placementReservations;
         private readonly List<int[]> inactiveMoves = [];
+        public WorldListeners<object>? SharedListeners { get; }
+        public int DriveVisits { get; set; }
+        private readonly List<int[]> notifications = [];
         private readonly object[] handles;
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
@@ -10899,13 +10902,43 @@ internal static class NativeComparison
                 if (spec.TryGetProperty("autoWake",out var enabled))
                 {
                     autoWake = enabled.GetBoolean();
-                    foreach (int slot in Enumerable.Range(0,3))
-                        topology.InactiveMoved.Add(body =>
-                        {
-                            int id = Id(body);
-                            var m = islands[id/4].Motions[id%4];
-                            inactiveMoves.Add([slot,topology.Owner(body).Flags32,m.Fast.Counter,m.Slow.Counter,topology.Dirty.Count]);
-                        });
+                    void Notice(int slot,object body)
+                    {
+                        int id = Id(body);
+                        var m = islands[id/4].Motions[id%4];
+                        inactiveMoves.Add([slot,topology.Owner(body).Flags32,m.Fast.Counter,m.Slow.Counter,topology.Dirty.Count]);
+                    }
+                    if (spec.TryGetProperty("sharedListeners",out _))
+                    {
+                        SharedListeners = new();
+                        var slots = SharedListeners.Slots;
+                        var observers = new WorldListener<object>[5];
+                        foreach (int slot in Enumerable.Range(0,5))
+                            observers[slot] = new(() =>
+                            {
+                                notifications.Add([1,slot,slots.Count,DriveVisits]);
+                                if (slot == 2 && slots.Count > 1 && slots[1] == observers[1])
+                                {
+                                    slots[1] = null;
+                                    slots.Add(observers[3]);
+                                }
+                                else if (slot == 4) slots.RemoveAt(slots.Count-1);
+                            },body =>
+                            {
+                                Notice(slot,body);
+                                notifications.Add([0,slot,slots.Count,DriveVisits]);
+                                if (slot == 3 && slots[^1] == observers[3])
+                                {
+                                    if (slots.Count > 1) slots[0] = null;
+                                    slots.Add(observers[4]);
+                                }
+                            });
+                        slots.AddRange(observers.Take(3));
+                        topology.InactiveMoved.Add(SharedListeners.InactiveMoved);
+                    }
+                    else
+                        foreach (int slot in Enumerable.Range(0,3))
+                            topology.InactiveMoved.Add(body => Notice(slot,body));
                 }
             }
         }
@@ -10977,6 +11010,16 @@ internal static class NativeComparison
 
         public bool PlaceBodies => PlacementQueue != null;
         public bool QueuedMoves { get; }
+        public void CheckNotifications(JsonElement post,Action<string,double,double,double> check)
+        {
+            var rows = post.GetProperty("notifications");
+            if (notifications.Count != rows.GetArrayLength()) throw new InvalidDataException("Shared listener count.");
+            for (int i = 0; i < notifications.Count; i++)
+                for (int j = 0; j < 4; j++)
+                    check("B6B56D shared world slots",notifications[i][j],rows[i][j].GetInt32(),0);
+            notifications.Clear();
+            DriveVisits = 0;
+        }
         public void CheckPlacementMemory(JsonElement pass,Action<string,double,double,double> check)
         {
             if (placementSeed.HasValue)
@@ -11948,7 +11991,7 @@ internal static class NativeComparison
                     ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
                 bodySweep = islands != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep,rigs,islands,check) : null;
                 sleeping = islands != null && rigs[0].TryGetProperty("sleep",out _) ? new(rigs,islands,bodySweep,check) : null;
-                pressureQueue = null;
+                pressureQueue = bodySweep?.SharedListeners != null ? bodySweep.PlacementQueue : null;
                 if (sleeping != null && (rigs[0].TryGetProperty("pressure",out var pressure) ||
                     rigs[0].TryGetProperty("guarded",out pressure)))
                 {
@@ -12359,6 +12402,7 @@ internal static class NativeComparison
                         if (pressureQueue != null && (call[2].GetSingle() != clock.Current || call[3].GetSingle() != clock.Discrete))
                             throw new InvalidDataException($"Pre-drive clock {index}:{j}.");
                         check("104B01B live substeps",fraction,call[0].GetSingle(),0);
+                        if (bodySweep?.SharedListeners != null) bodySweep.DriveVisits = visit;
                         listener.Before(physicsWorld,fraction,delta,Before);
                         if (bodySweep?.QueuedMoves == true) moves = bodySweep.DrainMoves(pass,sleeping!,check);
                         if (moves != (pass.TryGetProperty("moves",out var placements) ? placements.GetArrayLength() : 0))
@@ -12384,6 +12428,7 @@ internal static class NativeComparison
                         }
                         bool Available(int peak)
                         {
+                            if (bodySweep!.SharedListeners != null) return true;
                             attempts++;
                             bool ok = bodySweep!.QueuedMoves || peak == 0 || (pressureSeed+attempts)%9 >= 2;
                             check("B6E295 rig admission",ok ? 1 : 0,pass.GetProperty("admit").GetBoolean() ? 1 : 0,0);
@@ -12422,7 +12467,10 @@ internal static class NativeComparison
                         };
                         if (rigs[0].TryGetProperty("guarded",out _))
                             services = sleeping.Guard(services,pressureSeed,() => pass);
+                        if (bodySweep!.SharedListeners is { } shared)
+                            services.PostSimulation.Add(shared.PostSimulation);
                         clock.AdvanceContinuous(interval,fixedStep,services);
+                        if (bodySweep.SharedListeners != null) bodySweep.CheckNotifications(post,check);
                         bodySweep!.CheckPlacementMemory(pass,check);
                     }
                     else foreach (var step in clock.Advance(interval,fixedStep))
@@ -14605,6 +14653,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("movedSleep"), Check);
         RagdollManagerCases(data.GetProperty("queuedMoves"), Check);
         RagdollManagerCases(data.GetProperty("failedMoves"), Check);
+        RagdollManagerCases(data.GetProperty("sharedMoves"), Check);
         RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
@@ -15070,7 +15119,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1212 : 1190) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1213 : 1191) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
