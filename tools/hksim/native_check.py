@@ -128,6 +128,7 @@ class Native:
                                             ("hkpCachingShapePhantom", 0x19f4688, 10, 0xb66a50),
                                             ("hkpCachingShapePhantom", 0x19f4688, 11, 0xb66660),
                                             ("hkpCachingShapePhantom", 0x19f4688, 13, 0xb66c20),
+                                            ("hkpCachingShapePhantom", 0x19f4688, 15, 0xb661d0),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
@@ -342,6 +343,7 @@ class Native:
                            (0x66cec9, 0x1047ba0), (0x1047bcf, 0x104fb60), (0x104fc47, 0xb57710),
                            (0xb578b0, 0xb5d5a0),
                            (0xb65e99, 0xb6f9f0), (0xb65f06, 0xb6f9f0), (0xb6fb9c, 0xc03d90),
+                           (0xb6626f, 0xb6f9f0),
                            (0xb6fbb4, 0xc042b0), (0xb6fbe1, 0xc04200), (0xb6fc0a, 0xb6fdb0),
                            (0xc03f0b, 0xaa6930), (0xc03fd7, 0xaa6700), (0xc040bb, 0xaa6bf0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
@@ -1101,6 +1103,7 @@ def collect(native, args, output):
     result["yawFrames"] = list(native_jump.controller_frames(native, adjusted=True))
     import native_stride
     result["stride"] = list(native_stride.stride(native))
+    result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

@@ -8,6 +8,45 @@ public readonly record struct QuadrupedBody(ControllerGeometry Geometry, Vector3
 
 public readonly record struct ProxyBox(Matrix4x4 Frame, Vector3 HalfExtents, float ConvexRadius);
 
+/// <summary>B661D0 input to a single cached agent. Frame has the cast's
+/// start position, not the last accepted substep position.</summary>
+public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query, float Tolerance,
+    float MaxExtraPenetration, Vector3 Path, float Length);
+
+/// <summary>Optional live sweep for the caching phantom in LocalRays.
+/// Supply the world's collision tolerance and proxy +AC separately from
+/// KeepDistance (+A8). The callback supplies contacts in collector order.</summary>
+public sealed record ProxyBroadphase(float WorldTolerance, float KeepContactTolerance,
+    Func<FootRayShape, ProxyLinearCast, IEnumerable<ProxyCastHit>> Agent)
+{
+    /// <summary>Observe each cast, including those with no agents.</summary>
+    public Action<ProxyLinearCast>? InspectCast { get; init; }
+
+    internal SweepBounds Bounds(QuadrupedBody body, Matrix4x4 frame, bool full)
+    {
+        if (!(WorldTolerance >= 0 && KeepContactTolerance >= 0 && body.Settings.KeepDistance >= 0))
+            throw new InvalidDataException("Invalid phantom tolerances.");
+        float tolerance = WorldTolerance * .5f;
+        if (!full) tolerance += KeepContactTolerance + body.Settings.KeepDistance;
+        return SweepBounds.Capsule(frame, body.EndA, body.EndB, body.Geometry.Radius, tolerance);
+    }
+
+    internal IEnumerable<ProxyCastHit> Cast(FootRayScene scene, QuadrupedBody body, Matrix4x4 frame, ProxySweep query)
+    {
+        var box = Bounds(body, frame, false);
+        var path = query.End - query.Start;
+        scene.MovePhantom(new(box.Min + Vector3.Min(Vector3.Zero, path), box.Max + Vector3.Max(Vector3.Zero, path)));
+        var square = path * path;
+        var input = new ProxyLinearCast(frame, query, KeepContactTolerance + body.Settings.KeepDistance,
+            .01f, path, MathF.Sqrt(square.Z + (square.Y + square.X)));
+        InspectCast?.Invoke(input);
+        // Unlike 1096BD0, the linear cast does not sort a dirty list.
+        var contacts = scene.Phantom!;
+        for (int i = contacts.Count-1; i >= 0; i--)
+            foreach (var hit in Agent(contacts[i], input)) yield return hit;
+    }
+}
+
 /// <summary>External collision queries. GroundNormalZ returns a normal component;
 /// TiltFraction returns a fraction along a ray. Both use null for a miss.</summary>
 public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<ProxyCastHit>> Cast,
@@ -19,6 +58,15 @@ public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<Pr
     /// <summary>Optional attached phantom for NpcBody.Move. When supplied,
     /// use its local geometry in place of PhantomTiltFraction.</summary>
     public FootRayScene? LocalRays { get; init; }
+    /// <summary>When set, use the attached agents instead of Cast.</summary>
+    public ProxyBroadphase? Broadphase { get; init; }
+
+    internal void Store(QuadrupedBody body, Matrix4x4 frame, bool full)
+    {
+        if (Broadphase is { } sweep)
+            (LocalRays ?? throw new InvalidDataException("Missing attached proxy scene."))
+                .MovePhantom(sweep.Bounds(body, frame, full));
+    }
 }
 
 public readonly record struct ProxySubstep(bool Refreshed, ControllerContact Contact, ControllerResult Dispatch,
@@ -89,7 +137,17 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
         request ??= Pending;
         if (plan.Count == 0) return new(this with { Pending = request }, plan, [], null);
         var phantom = Phantom;
-        ControllerRotation.Apply(ref phantom, plan.Rotation, Tilt, Body.Rotation);
+        if (ControllerRotation.Apply(ref phantom, plan.Rotation, Tilt, Body.Rotation))
+            scene.Store(Body, phantom, true);
+        var cast = scene.Cast;
+        if (scene.Broadphase is { } sweep)
+            cast = query =>
+            {
+                // B661EF stores the new start even for an intermediate
+                // advance. A subsequent step test reads this transform.
+                phantom.Translation = query.Start;
+                return sweep.Cast(scene.LocalRays!, Body, phantom, query);
+            };
         var change = Vector3.Abs(Forward - plan.Forward);
         float time = !plan.Still || Math.Max(change.X, Math.Max(change.Y, change.Z)) > .001f ? 5 : TiltTime;
         var surface = Surface with { MaterialId = 0, Layer = 0 };
@@ -139,7 +197,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             hit |= dispatch.Hit;
             supported = dispatch.Supported;
             var integration = ProxyIntegration.Step(settings, phantom.Translation, dispatch.State.Motion.Velocity,
-                old, plan.StepDelta, Body.Sensitivity, scene.Cast, !plan.Still, frame.QuickSim, CanStep,
+                old, plan.StepDelta, Body.Sensitivity, cast, !plan.Still, frame.QuickSim, CanStep,
                 manifold, Observe, orientation, controller.Mode);
             steps[i] = new(refresh, contact, dispatch, integration, Enumerable.Range(0, 4).Select(orientation!.Height).ToArray());
             var last = integration.Advances[^1];
@@ -151,6 +209,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             };
             manifold = last.Manifold;
             phantom.Translation = integration.Position;
+            scene.Store(Body, phantom, false);
             velocity = integration.Velocity;
             old = integration.PreviousDisplacement;
         }

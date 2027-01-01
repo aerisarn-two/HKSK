@@ -5583,8 +5583,36 @@ internal static class NativeComparison
             geometry.NormalThreshold, false), true, default, new(geometry, proxy.Phantom));
     }
 
+    private sealed class AttachedStride
+    {
+        public readonly FootRayScene Scene;
+        public readonly float Tolerance;
+        public readonly List<int> Boxes = [];
+        public readonly List<SweepBounds> Stores = [];
+        public readonly Dictionary<FootRayShape, int> Id = new(ReferenceEqualityComparer.Instance);
+
+        public AttachedStride(JsonElement spec, QuadrupedProxy state)
+        {
+            var input = RayScene(spec, (index, _) => Boxes.Add(index));
+            var sweep = NewSweep<FootRayShape>(spec);
+            FootRayShape controller = new(input.ControllerFilter, state.Phantom, _ => throw new InvalidOperationException());
+            Tolerance = spec.GetProperty("tolerance").GetSingle();
+            var body = state.Body;
+            sweep.Add(controller, SweepBounds.Capsule(state.Phantom, body.EndA, body.EndB, body.Geometry.Radius, Tolerance*.5f));
+            foreach (var shape in input.Phantom!)
+            {
+                var b = spec.GetProperty("shapes")[Id.Count][2];
+                Id.Add(shape, Id.Count);
+                sweep.Add(shape, SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f));
+            }
+            FootPhantomContacts cache = new() { World = new(sweep, controller) { InspectMove = Stores.Add } };
+            Scene = (input with { Phantom = cache, CollisionFilter = new() }).Apply(new(input.ControllerFilter, true));
+        }
+    }
+
     private static (ProxyScene Scene, Action<ProxyFrameResult?> Verify) StrideScene(JsonElement test,
-        SkyrimCollisionFilter? collision = null)
+        SkyrimCollisionFilter? collision = null, AttachedStride? attached = null,
+        Action<string, double, double, double>? check = null)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
         float F(string name) => test.GetProperty(name).GetSingle();
@@ -5593,7 +5621,7 @@ internal static class NativeComparison
         var floor = new ProxyHalfSpace(start, Vector3.UnitZ, jumping ? F("clearance") : .05f);
         var fixedBody = new ProxyBody(default, default, default, 5);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
-        int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0;
+        int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0, agents = 0;
         List<(int, FootRay)> visits = [];
         var local = collision == null ? null :
             RayScene(test.GetProperty("geometry"), (id, segment) => visits.Add((id, segment))) with
@@ -5608,13 +5636,29 @@ internal static class NativeComparison
             };
         InvalidDataException Error(string what) =>
             new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
-        IEnumerable<ProxyCastHit> Cast(ProxySweep q)
+        void CheckQuery(ProxySweep q)
         {
             var expected = test.GetProperty("casts")[casts++];
             if (q != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
                 throw Error($"cast {casts} {q}");
+        }
+        IEnumerable<ProxyCastHit> Cast(ProxySweep q)
+        {
+            CheckQuery(q);
             yield return floor.CastSphere(q, .075f, .25f, 0, fixedBody);
             yield return wall.CastSphere(q, .075f, .25f, 1, fixedBody);
+        }
+        IEnumerable<ProxyCastHit> Agent(FootRayShape shape, ProxyLinearCast input)
+        {
+            var target = test.GetProperty("agents")[agents++];
+            int id = attached!.Id[shape];
+            var path = target[3];
+            if (target[0].GetInt32() != casts-1 || target[1].GetInt32() != id ||
+                input.Tolerance != target[2].GetSingle() || input.Path != V(path) ||
+                input.MaxExtraPenetration != path[3].GetSingle() || input.Frame.Translation != input.Query.Start)
+                throw Error($"agent {agents} {id} {input}");
+            check!("B66385 cached agent", input.Length, path[4].GetSingle(), 0);
+            if (id < 2) yield return (id == 0 ? floor : wall).CastSphere(input.Query, .075f, .25f, id, fixedBody);
         }
         ProxyBox Box(int id)
         {
@@ -5628,6 +5672,7 @@ internal static class NativeComparison
             var ray = test.GetProperty(ground ? "probes" : "rays")[i];
             if (from != V(ray) || to != V(ray, 3)) throw Error($"ray {i} {from} -> {to}");
             if (ground) return jumping && test.GetProperty("miss").GetBoolean() ? null : 1;
+            if (attached != null) return attached.Scene.LocalTiltFraction(from, to);
             var f = test.GetProperty("fractions")[i];
             return f.ValueKind == JsonValueKind.Null ? null : f.GetSingle();
         }
@@ -5635,8 +5680,31 @@ internal static class NativeComparison
             id => id == 1 && test.GetProperty("stairs").GetBoolean() ? 899511101u : 3741512247u,
             id => id == 899511101, (a, b) => Ray(a, b, true), (a, b) => Ray(a, b, false))
             { LocalRays = local, PhantomTiltFraction = (a, b) => { phantom++; return Ray(a, b, false); } };
+        if (attached != null)
+        {
+            attached.Stores.Clear();
+            attached.Boxes.Clear();
+            scene = scene with { LocalRays = attached.Scene,
+                Broadphase = new(attached.Tolerance, .025f, Agent) { InspectCast = input => CheckQuery(input.Query) } };
+        }
         void Verify(ProxyFrameResult? frame)
         {
+            if (attached != null)
+            {
+                var cache = (FootPhantomContacts)attached.Scene.Phantom!;
+                if (!cache.Select(s => attached.Id[s]).SequenceEqual(test.GetProperty("order").Deserialize<int[]>()!) ||
+                    cache.Dirty != (test.GetProperty("dirty").GetInt32() != 0) ||
+                    !attached.Boxes.SequenceEqual(test.GetProperty("boxCalls").Deserialize<int[]>()!) ||
+                    agents != test.GetProperty("agents").GetArrayLength())
+                    throw Error("attached contacts");
+                var stores = test.GetProperty("stores");
+                if (attached.Stores.Count != stores.GetArrayLength()) throw Error("phantom move count");
+                for (int i = 0; i < attached.Stores.Count; i++)
+                {
+                    if (attached.Stores[i] != SweepBox(stores[i])) throw Error($"bounds {i} {attached.Stores[i]}");
+                    check!("B661D0 stride bounds", attached.Stores[i].Max.Z, stores[i][5].GetSingle(), 0);
+                }
+            }
             if (local != null) VerifyCasts(visits, test.GetProperty("tiltCalls"), test.GetProperty("frame").GetInt32());
             if ((frame?.Steps.Length ?? 0) != test.GetProperty("steps").GetArrayLength() ||
                 boxes != test.GetProperty("tests").GetArrayLength() || casts != test.GetProperty("casts").GetArrayLength() ||
@@ -5651,6 +5719,7 @@ internal static class NativeComparison
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
         QuadrupedProxy state = null!;
+        AttachedStride? attached = null;
         MoveFinishActor actor = new(default, -500, 100);
         foreach (var test in cases.EnumerateArray())
         {
@@ -5659,7 +5728,8 @@ internal static class NativeComparison
             bool jumping = test.TryGetProperty("jump", out var height);
             bool impulses = test.TryGetProperty("offer", out var offer);
             if (test.GetProperty("frame").GetInt32() == 0) state = StrideProxy(test);
-            var (scene, verify) = StrideScene(test);
+            if (test.TryGetProperty("attached", out var spec)) attached = new(spec, state);
+            var (scene, verify) = StrideScene(test, attached: attached, check: check);
             InvalidDataException Error(string what) =>
                 new($"Proxy scene {test.GetProperty("scene")} frame {test.GetProperty("frame")} {what}: {test}");
             var input = new ControllerFrame(F("dt"), V(test.GetProperty("move")), F("yaw"),
@@ -6574,6 +6644,7 @@ internal static class NativeComparison
         TerrainCases(data.GetProperty("terrain"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
+        StrideCases(data.GetProperty("attachedStride"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7749,7 +7820,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 703 : 681) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 705 : 683) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

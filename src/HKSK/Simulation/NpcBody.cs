@@ -44,7 +44,7 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
             if (local.Phantom == null) throw new InvalidDataException("Expected an attached phantom.");
             filter = ControllerFilterChange.Dispatch(local.ControllerFilter, NpcControllerRoute.Simulate, flags.Controller);
             local = local.Apply(filter.Value);
-            scene = scene with { PhantomTiltFraction = local.LocalTiltFraction };
+            scene = scene with { LocalRays = local, PhantomTiltFraction = local.LocalTiltFraction };
         }
         if ((flags.Controller & (1u << 18)) != 0)
             scene = scene with { TiltFraction = scene.PhantomTiltFraction ??

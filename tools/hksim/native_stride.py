@@ -1,7 +1,7 @@
 """Uninterrupted 1064D20 quadruped frames through the actor's move-finish sink."""
 import random
 import struct
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_actor import actor_frame
@@ -9,15 +9,15 @@ from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native, jumping=False, actor_call=False, impulses=False):
+def stride(native, jumping=False, actor_call=False, impulses=False, attached=False):
     if actor_call and not jumping:
         raise ValueError("Actor replay needs the attached controller and jump state manager")
     with proxy_scene(native, True) as scene, (
             actor_frame(native, scene.arena+0x400, scene.controller) if actor_call else nullcontext()) as step:
-        yield from with_materials(native, run(native, scene, jumping, step, impulses))
+        yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached))
 
 
-def run(native, scene, jumping, step, impulses, worker=None):
+def run(native, scene, jumping, step, impulses, worker=None, attached=False):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
@@ -30,6 +30,7 @@ def run(native, scene, jumping, step, impulses, worker=None):
         return (*read(c+0xa0, "3f"), read(c+0x220, "f")[0])
 
     saved = [(base+at, bytes(u.mem_read(base+at, 8))) for at in (0x17c8440, 0x31df300, 0x31df418)]
+    attachment = ExitStack()
     try:
         # bhkWorld and the phantom wrapper have a null lock target. The
         # controller still obtains the world via its actual +78 dispatch.
@@ -78,16 +79,38 @@ def run(native, scene, jumping, step, impulses, worker=None):
         def watch(u, at, size, _):
             rva = at-base
             dst = u.reg_read(x.UC_X86_REG_RDX)
-            if at == stub+16:
-                # Plane oracle: a sphere with radius already included in clearance.
-                a = read(dst, "3f")
-                b = read(u.reg_read(x.UC_X86_REG_R8), "3f")
+            if rva == 0xb661d0:
                 near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
-                casts.append((bool(near), a, b))
+                casts.append((bool(near), read(dst, "3f"), read(u.reg_read(x.UC_X86_REG_R8), "3f")))
+            elif rva == 0xb6f9f0:
+                stores.append(read(dst, "3f4x3f"))
+            elif rva == 0x1096bd0:
+                rays.append(read(dst, "3f4x3f"))
+            elif rva == 0x1096df3:
+                box_calls.append(shapes.index(u.reg_read(x.UC_X86_REG_RCX)))
+            elif at in (stub+16, stub+144):
+                # Plane oracle: a sphere with radius already included in clearance.
+                if attached:
+                    assert at == stub+144 and dst == phantom+32
+                    sweep, near = read(u.reg_read(x.UC_X86_REG_RSP)+40, "QQ")
+                    candidate = bodies.index(u.reg_read(x.UC_X86_REG_R8)-32)
+                    args = u.reg_read(x.UC_X86_REG_R9)
+                    agents.append((len(casts)-1, candidate, read(args+0x10, "f")[0],
+                                   read(args+0x60, "3f4x2f")))
+                    collect, a, b = casts[-1]
+                    assert collect == bool(near) and a == read(phantom+0x120, "3f")
+                else:
+                    a = read(dst, "3f")
+                    b = read(u.reg_read(x.UC_X86_REG_R8), "3f")
+                    sweep = u.reg_read(x.UC_X86_REG_R9)
+                    near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                    casts.append((bool(near), a, b))
                 for j, (normal, gap) in enumerate(((UP, clearance+(a[2]-1.25)), ((-1, 0, 0), wall-a[0]))):
+                    if attached and candidate != j:
+                        continue
                     approach = sum((p-q)*n for p, q, n in zip(a, b, normal))
                     for target, value in ((near, gap if near and gap <= .075 else None),
-                                          (u.reg_read(x.UC_X86_REG_R9), gap/approach if 0 < gap <= approach else None)):
+                                          (sweep, gap/approach if 0 < gap <= approach else None)):
                         if value is None:
                             continue
                         ptr, count = read(target+16, "Qi")
@@ -143,7 +166,8 @@ def run(native, scene, jumping, step, impulses, worker=None):
                 else:
                     u.reg_write(x.UC_X86_REG_RAX, 0)
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
-        for at in (stub+16, stub+64, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
+        extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0, base+0x1096bd0, base+0x1096df3) if attached else ()
+        for at in (stub+16, stub+64, *extra_hooks, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
                                                         0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0, 0x2f5860, 0x685a30))):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
@@ -159,6 +183,8 @@ def run(native, scene, jumping, step, impulses, worker=None):
             top = rng.choice((1, 1.25, 1.5, 1.75, 2))
             stairs = i // 4 % 2 == 0
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
+            if attached:
+                flags |= 1 << 18
             put(c+0x218, "Iiffff", flags, 11, 0, .75, .065, 0)
             if impulses:
                 put(c+0xa0, "4f", *ZERO, 0)
@@ -197,9 +223,14 @@ def run(native, scene, jumping, step, impulses, worker=None):
                 put(box+0xa0, "I", 899511101 if stairs and j else 3741512247)
                 put(box+0x20, "f12x4f", .025, .475, .975, .475, 0)
                 put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
+            if attached:
+                attachment.close()
+                spec, bodies, shapes = attach_world(native, scene, attachment, i, clearance, wall, top)
+                heap, = read(STUB+32, "Q")
             for k in range(40 if worker else 36 if jumping else 10):
                 if not worker:
-                    put(STUB+32, "Q", native.machine_scratch)
+                    put(STUB+32, "Q", heap if attached else native.machine_scratch)
+                stores, agents, box_calls = [], [], []
                 casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
                 if worker:
@@ -255,6 +286,13 @@ def run(native, scene, jumping, step, impulses, worker=None):
                     native.call(0x1064d20, c, frame, limit=1000000)
                 if impulses:
                     extra.update(remaining=impulse(), center=read(c+0xd0, "3f"), pushes=read(c+0x268, "I")[0])
+                if attached:
+                    array, count = read(phantom+0x1a0, "QI")
+                    order = [bodies.index(read(array+16*j+8, "Q")[0]-32) for j in range(count)]
+                    extra.update(stores=stores, agents=agents, boxCalls=box_calls, order=order,
+                                 dirty=read(phantom+0x1b0, "B")[0])
+                    if not k:
+                        extra["attached"] = spec
                 assert len(events) == 1
                 if jumping:
                     extra.update(impact=bool(read(c+0x218, "I")[0] & 128))
@@ -266,5 +304,74 @@ def run(native, scene, jumping, step, impulses, worker=None):
                            basis=read(phantom+0xf0, "3f4x3f4x3f"), tilt=read(c+0x24c, "3f"),
                            timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))
     finally:
+        attachment.close()
         for at, value in saved:
             u.mem_write(at, value)
+
+
+def attach_world(native, scene, stack, seed, clearance, wall, top):
+    """Run the actual caching phantom, including the linear cast loop.
+    The first two agents supply plane contacts. Remaining boxes only
+    participate in broadphase and orientation queries."""
+    from native_sweep import sweep
+    u, base, put = native.u, native.base, native.movement.put
+    phantom, read = scene.phantom, scene.read
+    bounds = [-8]*3+[8]*3
+    grid = [[8]*3, [8]*3, [134209536]*3]
+    a = stack.enter_context(sweep(native, bounds, grid))
+    world, group, inputs, dispatch, agent, cache = (a+j for j in (0x1000, 0x2000, 0x2800, 0x4000, 0x7000, 0x7800))
+    stack.callback(put, base+0x21a3e00, "Q", read(base+0x21a3e00, "Q")[0])
+    put(base+0x21a3e00, "Q", group)
+    native.call(0x107cbd0, group, limit=120000)
+    put(group+0x10, "Q", base+0x1a82618)
+    put(world+0x88, "Q", a)
+    put(world+0xc8, "QQ", inputs, group)
+    put(world+0x418, "II", 64, 64)
+    put(world+0xa0, "Q", world+0x500)
+    put(world+0x500+8*(2*8+1), "Q", world+0x800)
+    put(world+0x800, "Q", base+0x19f4f98)
+    tolerance = (.01, .04, 0, .125)[seed%4]
+    put(inputs, "Q8xf", dispatch, tolerance)
+    for j, vector in enumerate(grid):
+        put(inputs+0x30+j*16, "4f", *vector, 0)
+    put(dispatch+0xab0, "Q", scene.stub+160)
+    u.mem_write(scene.stub+160, b"\x48\xb8"+struct.pack("<Q", agent)+b"\xc3")
+    u.mem_write(scene.stub+144, b"\xc3\xc3")
+    put(agent, "Q", agent+8)
+    put(agent+8+0x28, "Q8xQQ", scene.stub+144, scene.stub+145, scene.stub+145)
+    put(phantom, "Q8xQ", base+0x19f4688, world)
+    put(phantom+0x49, "b2xI", -36, 0xc001e)
+    put(phantom+0x1a0, "QiiB", cache, 0, 64, 0)
+    capsule = read(phantom+0x20, "Q")[0]
+    put(capsule, "Q", base+0x19e7248)
+    bodies, shapes, geometry = [], [], []
+    for j in range(-1, 14):
+        if j == -1:
+            obj, shape, transform = phantom, capsule, phantom+0xf0
+        else:
+            obj = scene.body+j*0x400 if j < 2 else a+0x8000+j*0x100
+            shape = read(obj+32, "Q")[0] if j < 2 else obj+192
+            transform = obj+0x170 if j < 2 else obj+128
+            if j == 0:
+                center, half = (0, 0, .75-clearance), (6, 6, .475)
+            elif j == 1:
+                center, half = (wall+.75, 0, top-.5), (.475, .975, .475)
+            else:
+                center = ((j%4-1.5)*.28, (j//4-1.5)*.39, 1.22+.07*((j+seed)%7))
+                half = (.115, .16, .08)
+            mask = 1 if j < 2 else 0x90000 | (1, 2, 43, 0x4001)[j%4]
+            put(shape, "Q", base+0x19e6e00)
+            put(shape+0x18, "I4xf12x3f", 3, .025, *half)
+            put(obj+32, "Q8xQ", shape, transform)
+            put(obj+0x40, "b7xBb2xI", -32, 1, -36, mask)
+            put(transform, "16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, *center,0)
+            bodies.append(obj)
+            shapes.append(shape)
+            geometry.append((mask, read(transform, "3f4x3f4x3f4x3f"), (*half, .025)))
+        native.call(0xb3b840 if j == -1 else 0xb37190, shape, transform, 0, a+0x200, xmm2=tolerance*.5)
+        put(a+0x3000, "Qii", a+0x3010, 0, 64)
+        native.call(0xc08250, a, obj+0x44, a+0x200, a+0x3000)
+    native.call(0xb57710, world, phantom, 1, limit=200000)
+    spec = dict(bounds=bounds, grid=grid, tolerance=tolerance, filter=0xc001e, race=0, proxy=True,
+                world=False, shapes=geometry, boxes=True)
+    return spec, bodies, shapes

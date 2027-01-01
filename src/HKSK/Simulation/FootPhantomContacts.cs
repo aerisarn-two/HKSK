@@ -7,6 +7,7 @@ namespace HKSK.Simulation;
 /// Listener and agent callbacks must not mutate the sweep or contact list.</summary>
 public sealed record FootPhantomWorld(AxisSweep<FootRayShape> Sweep, FootRayShape Controller)
 {
+    public Action<SweepBounds>? InspectMove { get; init; }
     public Action<FootRayShape>? InspectPair { get; init; }
     public Func<FootRayShape, bool>? Accept { get; init; }
     public Action<FootRayShape>? Removed { get; init; }
@@ -88,6 +89,7 @@ public sealed class FootPhantomContacts : IReadOnlyList<FootRayShape>
     internal PhantomCrossings Move(SweepBounds bounds, uint word, SkyrimCollisionFilter filter)
     {
         var world = World ?? throw new InvalidDataException("Missing phantom world.");
+        world.InspectMove?.Invoke(bounds);
         List<SweepPair<FootRayShape>> added = [], removed = [];
         world.Sweep.Move(world.Controller, bounds, added, removed);
         int rawAdded = added.Count, rawRemoved = removed.Count;

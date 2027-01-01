@@ -1376,6 +1376,23 @@ factor, no `ChaseBip` and the controller's previous
 state word (`+204`) set to ground throughout. No external state manager
 changes this word in the tested calls.
 
+For a live caching phantom, set `ProxyScene.LocalRays` to the attached
+`FootRayScene` and `ProxyScene.Broadphase` to `new ProxyBroadphase(
+worldTolerance, keepContactTolerance, agent)`. The argument at proxy
+`+AC` is additional to `Body.Settings.KeepDistance` at `+A8`. Each
+`agent(shape, input)` returns collector hits for just that candidate.
+For direct `Step` calls, supply `LocalRays.LocalTiltFraction` as the tilt
+callback when bit 18 is set. `NpcBody.Move` selects it automatically.
+
+The rotation store, every predictive cast and recast, and every final
+position store update the same sweep. `B661D0` stores the start point,
+expands its padded box by the signed path, then visits the cache in
+reverse storage order **without sorting**. A step test after partial
+travel therefore sees the latest cast start. The tilt pass can sort the
+same cache for the next frame. The attached stride fixture uses real
+box intersections for tilt. Two agents supply analytical floor and wall
+contacts; twelve other boxes supply no movement contacts.
+
 For a timed velocity input, use
 `proxy = proxy with { Impulse = proxy.Impulse.Offer(gameVelocity, duration) }`.
 `1065F50` converts to Havok units and multiplies by the reciprocal
@@ -3149,6 +3166,7 @@ when `/tmp` is a RAM filesystem.
 | `106531F`, `10660B0`, `1066290`, `1098A80`, `B65E30` | [Yaw and rotation](native_proxy.py): 1,024 adjusted yaw calls, 512 direct quaternion inputs, 1,488 exact phantom stores and 48 skips. [Full controller frames](native_jump.py) with modifiers: 1,424 frames, 216 skipped, 784 cancellations, 424 active adjustments and 1,440 exact integration inputs. |
 | `1064D20`, `1098E90`, `1098C90`, `1098E20`, `2F0EF0` | [Persistent quadruped](native_stride.py): 128 ten-frame sequences, 1,545 substeps, 1,290 fresh checks, 2,770 phantom casts, 1,313 step tests, 120 unsupported-ground probes, 1,280 tilt rays. Exact through 1,280 actor positions. 244 cached frames changed phantom orientation. |
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
+| `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
 | `68A011` → `1A53D0` → `2B04B0`, `6770A0` → `1098800` | [Exterior height and correction](native_terrain.py): 2,048 cases, 1,781 queries, 1,071 exact triangles, 998 relocations including 203 from fallback heights. All 97 exact 30-unit boundaries skipped correction. [Continuous feedback](native_physical.py): 1,120 frames, 672 queries, 55 corrections, 981 substeps, 351 Fall and 24 Land calls, 1,434 graph updates. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
