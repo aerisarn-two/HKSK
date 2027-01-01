@@ -83,7 +83,7 @@ public sealed partial class RigidIslands<T> where T : class
     /// preparing dirty islands. The observer must not change topology.</summary>
     public Action<PhysicsRebase>? Rebased { get; init; }
     public RigidIsland<T> Owner(T body) => owners[body];
-    public int Pending => pending.Count;
+    public int Pending => pending.Count+requests.Count;
     public int Capacity => pending.Capacity;
     public int Retained(T body) => references.GetValueOrDefault(body);
 
@@ -167,7 +167,7 @@ public sealed partial class RigidIslands<T> where T : class
 
     private IslandBudget<T> PrepareCore(Action<RigidIsland<T>?>? cleanup, IslandActivity<T>? activity, bool joints)
     {
-        if (!joints && MinimumIslandSize > 0 && dirty.Count > 0 && (pending.Count != 0 ||
+        if (!joints && MinimumIslandSize > 0 && dirty.Count > 0 && (Pending != 0 ||
             active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
                 agents.Track(i.Key).Any(e => e.Support != null || e.PendingManager != null ||
                     !Internal(i,e.First) || !Internal(i,e.Second)))))
@@ -179,7 +179,7 @@ public sealed partial class RigidIslands<T> where T : class
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
             // B6095B leaves bit 4 set on a newly split child. Sleep,
             // veto and wake preserve it until a matching active request.
-            if ((i.Flags32&63) is not (1 or 4 or 17 or 20) || activity == null || pending.Count != 0 ||
+            if ((i.Flags32&63) is not (1 or 4 or 17 or 20) || activity == null || Pending != 0 ||
                 !joints && (i.Key is RagdollIsland ||
                     i.Members.Any(b => agents.Links(b).Any(e =>
                         agents.Collidable(e.Opposite(b)) is { Fixed: false } other && !ReferenceEquals(other.Island,i.Key)))))
@@ -340,7 +340,7 @@ public sealed partial class RigidIslands<T> where T : class
     private void RequireJoints(PhysicsSubstep step, bool deactivationEnabled)
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
-        if (pending.Count != 0 || MinimumIslandSize < 0 ||
+        if (Pending != 0 || MinimumIslandSize < 0 ||
             MinimumIslandSize > 0 && (!deactivationEnabled ||
                 active.Concat(inactive).Sum(i => i.Key is JointRagdoll r ? r.RigCount : 0) > 2) ||
             active.Concat(inactive).Any(i => i.Key is not JointRagdoll ||
@@ -482,7 +482,7 @@ public sealed partial class RigidIslands<T> where T : class
 
     private void RequireFree(bool draining = false)
     {
-        if ((!draining && pending.Count != 0) || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
+        if ((!draining && Pending != 0) || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
             i.Usage.Schema != 0 || i.Usage.Constraints != 0 || i.Actions.Count != 0 ||
             i.Bodies.Any(b => agents.Links(b).Count != 0)))
             throw new NotSupportedException("Expected isolated free islands without actions or constraints.");
@@ -494,6 +494,9 @@ public sealed partial class RigidIslands<T> where T : class
     {
         if (!owners.ContainsKey(pair.Moving) || !owners.ContainsKey(pair.Other))
             throw new ArgumentException("Both bodies must belong to this world.");
+        if (OperationDepth != 0) throw new NotSupportedException("Nested merge requests are not supported.");
+        // B7F720 removes this slot after copying it to the pair array.
+        ReserveRequest();
         if (pending.Count == pending.Capacity) pending.Capacity = Math.Max(1,2*pending.Count);
         pending.Add(pair);
         references[pair.Moving] = Retained(pair.Moving)+1;
@@ -504,7 +507,8 @@ public sealed partial class RigidIslands<T> where T : class
     /// type and current ownership at each pop. Supply activity when an
     /// endpoint sleeps. Observers must not mutate the world or queue.</summary>
     public void Drain(Func<T,bool>? stillDynamicHere = null, Action<SweepPair<T>>? visit = null,
-        Action<RigidIsland<T>,RigidIsland<T>>? merging = null, IslandActivity<T>? activity = null)
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null, IslandActivity<T>? activity = null,
+        RigidServices<T>? services = null)
     {
         if (pending.Any(p => owners[p.Moving].Sleeping || owners[p.Other].Sleeping))
         {
@@ -512,7 +516,7 @@ public sealed partial class RigidIslands<T> where T : class
                 throw new NotSupportedException("Sleeping merges require motion records and a clean dirty list.");
             RequireFree(draining:true);
         }
-        DrainCore(stillDynamicHere,visit,merging,activity);
+        DrainRequests(services,() => DrainCore(stillDynamicHere,visit,merging,activity));
     }
 
     /// <summary>B57A30(world,0,1) for ContinuousPass.Refresh. Supply an
@@ -524,25 +528,25 @@ public sealed partial class RigidIslands<T> where T : class
         Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit = null,
         Action<bool,SweepPair<T>>? listener = null, Action<bool,RigidAgent<T>>? lifetime = null)
     {
-        if (pending.Count != 0) throw new InvalidOperationException("Drain pending pairs before refresh.");
+        if (Pending != 0) throw new InvalidOperationException("Drain pending operations before refresh.");
         foreach (var island in active.Concat(inactive))
             foreach (var body in island.Members)
                 agents.RefreshFixed(body,sweep,visit,listener,lifetime);
     }
 
-    /// <summary>B6DF68 after discrete body dispatch. Use the same step
+    /// <summary>B6DF68 or 10D578B after body dispatch. Use the same step
     /// and the selection already advanced by AdvanceJoints. A mixed pair
     /// wakes the sleeping rig before transferring its agents.</summary>
     public void DrainJoints(PhysicsSubstep step, PhysicsSelection selection,
         Action<RigidIsland<T>>? changed = null, Action<SweepPair<T>>? visit = null,
-        Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null, RigidServices<T>? services = null)
     {
-        if (pending.Count == 0) return;
-        if (!(step.Duration > 0) || MinimumIslandSize < 0 || active.Count+inactive.Count != 2 || active.Count == 0 ||
+        if (OperationCount == 0) return;
+        if (pending.Count != 0 && (!(step.Duration > 0) || MinimumIslandSize < 0 || active.Count+inactive.Count != 2 || active.Count == 0 ||
             active.Concat(inactive).Any(i => i.Key is not JointRagdoll || i.Actions.Count != 0) ||
-            pending.Any(p => owners[p.Moving].Sleeping))
-            throw new NotSupportedException("Expected discrete crossings from an active rig to one other rig.");
-        DrainCore(null,visit,merging,JointActivity(step.Start,selection,changed));
+            pending.Any(p => owners[p.Moving].Sleeping)))
+            throw new NotSupportedException("Expected crossings from an active rig to one other rig.");
+        DrainRequests(services,() => DrainCore(null,visit,merging,JointActivity(step.Start,selection,changed)));
     }
 
     private void DrainCore(Func<T,bool>? stillDynamicHere, Action<SweepPair<T>>? visit,
@@ -560,10 +564,9 @@ public sealed partial class RigidIslands<T> where T : class
             var b = owners[second];
             if ((stillDynamicHere == null || stillDynamicHere(first) && stillDynamicHere(second)) && a != b)
                 Merge(a,b,merging,activity);
-            references[first]--;
-            references[second]--;
+            Release(first);
+            Release(second);
         }
-        references.Clear();
     }
 
     // B80560 and B61FA0 both swap equal keys around a copied pivot.

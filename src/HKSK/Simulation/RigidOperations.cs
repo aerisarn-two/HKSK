@@ -1,0 +1,121 @@
+namespace HKSK.Simulation;
+
+public enum RigidRequestKind : byte { Motion = 4, Filter = 19, Moved = 23 }
+
+/// <summary>Body and argument bytes copied into one B7F4E0 record.
+/// Moved requests the B4DCD0 update after a transform write.</summary>
+public readonly record struct RigidRequest<T>(RigidRequestKind Kind, T Body, byte First = 0,
+    byte Second = 0, byte Third = 0) where T : class;
+
+/// <summary>Unlocked terminal services B4D3F0, B56FD0 and B4DCD0.
+/// Only Filter checks membership before calling the service. Dispatch
+/// may queue more body requests. Visit and Releasing are observers.</summary>
+public sealed record RigidServices<T>(Func<T,bool> InWorld, Action<RigidRequest<T>> Dispatch) where T : class
+{
+    public Action<RigidRequest<T>>? Visit { get; init; }
+    public Action<T>? Releasing { get; init; }
+}
+
+public sealed partial class RigidIslands<T>
+{
+    private List<RigidRequest<T>> requests = new(1);
+    public int RequestCapacity => requests.Capacity;
+    /// <summary>World +110 while B7F9C0 owns a detached array.</summary>
+    public int OperationDepth { get; private set; }
+    /// <summary>World +F0. A recursive drain bypasses B5C3E0 so this
+    /// can remain positive even when Pending is zero.</summary>
+    public int OperationCount { get; private set; }
+
+    private void ReserveRequest()
+    {
+        if (requests.Count == requests.Capacity) requests.Capacity = Math.Max(1,2*requests.Count);
+        OperationCount++;
+    }
+
+    /// <summary>Queue AC7942 requests from a locked hard drive in order.
+    /// Supply handles in body order. AC79CF sets quality immediately on
+    /// bodies without agents. Apply the velocity writes before draining.</summary>
+    public void QueueDrive(RagdollHardDrive drive, IReadOnlyList<T> bodies)
+    {
+        foreach (var op in drive.Operations)
+        {
+            var body = bodies[op.Body];
+            if (op.MotionType is { } motion) QueueBody(new(RigidRequestKind.Motion,body,motion,1,0));
+            else
+            {
+                if (!owners.ContainsKey(body)) throw new ArgumentException("Expected a registered body.");
+                agents.KeyframeQuality(body);
+                QueueBody(new(RigidRequestKind.Filter,body,0,1));
+            }
+        }
+    }
+
+    /// <summary>Enqueue on the locked world. Repeated offers hold separate
+    /// references and remain distinct through the drain.</summary>
+    public void QueueBody(RigidRequest<T> request)
+    {
+        if (!owners.ContainsKey(request.Body)) throw new ArgumentException("Expected a registered body.");
+        if (request.Kind is not (RigidRequestKind.Motion or RigidRequestKind.Filter or RigidRequestKind.Moved))
+            throw new NotSupportedException("Expected operation 4, 19 or 23.");
+        ReserveRequest();
+        requests.Add(request);
+        references[request.Body] = Retained(request.Body)+1;
+    }
+
+    private void Release(T body)
+    {
+        if (--references[body] == 0) references.Remove(body);
+    }
+
+    // B809D0 swaps the ordinary queue out before the separate operation-13
+    // sort. New requests produced by a handler run after its release and
+    // before the next sibling. Model B80139 with an explicit stack.
+    private void DrainRequests(RigidServices<T>? services, Action merge)
+    {
+        if (OperationDepth != 0) throw new InvalidOperationException("Queue requests from a handler instead of draining.");
+        if (requests.Count != 0 && services == null)
+            throw new InvalidOperationException("Supply handlers for pending body requests.");
+        OperationCount = 0;
+        if (Pending == 0) return;
+        var saved = requests;
+        requests = [];
+        OperationDepth = 1;
+        try
+        {
+            merge();
+            if (saved.Count == 0) return;
+            Stack<(List<RigidRequest<T>> Batch,int Next)> parents = [];
+            var batch = saved;
+            int i = 0;
+            while (true)
+            {
+                if (i == batch.Count)
+                {
+                    if (!parents.TryPop(out var parent)) break;
+                    (batch,i) = parent;
+                    OperationDepth--;
+                    continue;
+                }
+                var request = batch[i++];
+                services!.Visit?.Invoke(request);
+                if (request.Kind != RigidRequestKind.Filter || services.InWorld(request.Body))
+                    services.Dispatch(request);
+                services.Releasing?.Invoke(request.Body);
+                Release(request.Body);
+                if (requests.Count == 0) continue;
+                parents.Push((batch,i));
+                batch = requests;
+                requests = [];
+                OperationDepth++;
+                i = 0;
+            }
+        }
+        finally
+        {
+            OperationDepth = 0;
+            if (pending.Count == 0) references.Clear();
+            saved.Clear();
+            requests = saved;
+        }
+    }
+}

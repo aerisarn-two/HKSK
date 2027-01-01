@@ -674,6 +674,9 @@ class Native:
                            (0xb5448e, 0xb35320), (0xb7b50b, 0xc07010), (0xb7ed9c, 0xb5eea0),
                            (0xb5eecf, 0xb5c280), (0xb7f6bb, 0xaa26b0), (0xb7f6e8, 0xaa3780),
                            (0xb7f9fa, 0xb809d0), (0xb7fa30, 0xb80560), (0xb7faba, 0xb5eea0),
+                           (0xb5c287, 0xb7f4e0), (0xb5c3f1, 0xb7f9c0), (0xb7f8fa, 0xaa26b0),
+                           (0xb7fb7d, 0xb4d3f0), (0xb7fe2c, 0xb56fd0), (0xb7fea5, 0xb4dcd0),
+                           (0xb80126, 0xaa2770), (0xb80139, 0xb7f9c0), (0xb8016a, 0xb809d0),
                            (0xb7fac2, 0xaa2770), (0xb5efc7, 0xc05aa0), (0xb5efd4, 0xc05aa0),
                            (0xc05afe, 0xc06f60), (0xc05be7, 0xc07540), (0xb5f184, 0xb7c160),
                            (0xb5f27f, 0xb61f30), (0xb7c19f, 0xb7bb50),
@@ -983,6 +986,10 @@ class Native:
         if (pe.qword(base+0x20c5b40) != base+0x1a06298 or
                 pe.qword(base+0x1a062a0) != base+0xbc9810 or pe.qword(base+0x1a062a8) != base+0xbc9920):
             raise ValueError("GraphPhysicsStepListener")
+        for op,handler in ((4,0xb7fb6c),(19,0xb7fe11),(23,0xb7fea2)):
+            for table,expected in ((0xb7f91c,0xb7f8f5),(0xb801cc,handler)):
+                if struct.unpack_from("<I",pe.d,pe.va2off(base+table+4*(op-1)))[0] != expected:
+                    raise ValueError(f"World operation {op} at {table:x}")
         self.stack = STACK
         self.tls = TLS
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
@@ -1493,6 +1500,7 @@ def collect(native, args, output):
     result["keyframeVelocities"] = list(keyframes(native))
     result["hardDrive"] = list(hard_drive(native))
     result["lockedDrive"] = list(hard_drive(native, locked=True))
+    result["queuedDrive"] = list(hard_drive(native, locked=True, queued=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators
     result["accumulators"] = list(accumulators(native))
     result["solverSteps"] = list(accumulators(native, solve=True))
@@ -1559,6 +1567,7 @@ def collect(native, args, output):
     from native_islands import merges, sleep, sleep_world, splits
     result["islandMerges"] = list(merges(native))
     result["islandActions"] = list(merges(native,scheduling=True))
+    result["bodyOperations"] = list(merges(native,cases=256,operations=True))
     result["islandSleep"] = list(sleep(native))
     result["agentWake"] = list(sleep(native,agents=True))
     result["sleepWorld"] = list(sleep_world(native))

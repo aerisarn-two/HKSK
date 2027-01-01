@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_machine import STUB
 
 
-def merges(native, cases=128, scheduling=False):
+def merges(native, cases=128, scheduling=False, operations=False):
     """Supply active islands, counted bodies, constraint headers and
     type-2 track entries. Run the real queue, sort, drain and destructor."""
     u, base, put = native.u, native.base, native.movement.put
@@ -17,6 +17,44 @@ def merges(native, cases=128, scheduling=False):
 
     def get(ptr, fmt="Q"):
         return struct.unpack("<"+fmt, u.mem_read(ptr, struct.calcsize("<"+fmt)))
+
+    def operation(u,at,size,_):
+        nonlocal follow
+        reg = u.reg_read
+        depth = get(world+0x110,"I")[0]
+        if not depth: return
+        if at==base+0xb7fb10:
+            ptr = reg(x.UC_X86_REG_RSI)
+            body = get(ptr)[0]
+            assert not get(queue+8,"I")[0] and not get(queue+32,"I")[0]
+            seen.append([get(ptr-8,"B")[0],index[body],depth,get(body+10,"H")[0]-2,
+                         get(owner(index[body])+44,"H")[0],len(visits)])
+            return
+        if at==base+0xb80126:
+            body = reg(x.UC_X86_REG_RCX)
+            released.append([index[body],depth,get(body+10,"H")[0]-2])
+            return
+        body = reg(x.UC_X86_REG_RCX)
+        if at==base+0xb4d3f0:
+            item = [4,index[body],reg(x.UC_X86_REG_DL),reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B)]
+        elif at==base+0xb56fd0:
+            assert body==world
+            item = [19,index[reg(x.UC_X86_REG_RDX)],reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B)]
+        else:
+            item = [23,index[body]]
+        delivered.append(item)
+        # Supply terminal handlers. Some issue another request before
+        # returning. Use the actual enqueue path and recursive B80139.
+        if follow < len(children):
+            kind,j,*args = children[follow]
+            ptr = world+0xc00
+            put(ptr,"B7xQ"+"B"*len(args),kind,bodies[j],*args)
+            u.reg_write(x.UC_X86_REG_RCX,world)
+            u.reg_write(x.UC_X86_REG_RDX,ptr)
+            u.reg_write(x.UC_X86_REG_RIP,base+0xb5c280)
+            follow += 1
+        else:
+            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
 
     def watch(u, at, size, _):
         if at in (base+0xaa2af0,base+0xaa2b50):
@@ -45,6 +83,12 @@ def merges(native, cases=128, scheduling=False):
         put(0x121090,"Q",STUB+8)
         for r in (0xaa2af0,0xaa2b50,0xb7fa83,0xb5ef36,0xb7c190):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if operations:
+            assert not scheduling
+            stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+            u.reg_write(x.UC_X86_REG_GS_BASE,world+0xd00)
+            for r in (0xb7fb10,0xb80126,0xb4d3f0,0xb56fd0,0xb4dcd0):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,operation,begin=base+r,end=base+r))
         if scheduling:
             for at in (base+0xb61bf3,callback):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
@@ -180,6 +224,21 @@ def merges(native, cases=128, scheduling=False):
                 rng.shuffle(cross)
                 added = []
                 put(world+0xf8,"I",1)
+                if operations:
+                    seen,delivered,released = [],[],[]
+                    def request(k):
+                        j = (seed+k*7+step)%len(bodies)
+                        return ([4,j,1 if k%2 else 4,k%2,(k//2)%2],[19,j,k%2,1-k%2],[23,j])[(seed+k)%3]
+                    def enqueue(item):
+                        kind,j,*args = item
+                        if kind==19: native.call(0xb56fd0,world,bodies[j],*args)
+                        else: native.call(0xb4d3f0 if kind==4 else 0xb4dcd0,bodies[j],*args)
+                    commands = [request(k) for k in range(3+(seed+step)%14)]
+                    children = [request(k+17) for k in range((seed+step)%4)]
+                    put(world+0xd10,"Q",0x100000)
+                    follow = 0
+                    prefix = (seed+step)%(len(commands)+1)
+                    for item in commands[:prefix]: enqueue(item)
                 offers = 1+seed%4 if not step else 24
                 if scheduling and not step and seed%4 == 0:
                     offers = 0  # equal largest budgets, no merge yet
@@ -195,7 +254,15 @@ def merges(native, cases=128, scheduling=False):
                     native.call(0xb5eea0,world,bodies[a],bodies[b])
                     accepted.append([a,b])
                 ptr,n,cap = get(queue+24,"QII")
-                assert n == len(accepted) == get(world+0xf0,"I")[0] and not get(queue+8,"I")[0]
+                assert n == len(accepted)
+                if operations:
+                    for item in commands[prefix:]: enqueue(item)
+                    ptr0,count0,capacity0 = get(queue,"QII")
+                    assert count0==len(commands) and get(world+0xf0,"I")[0]==count0+n
+                    for k,(kind,j,*args) in enumerate(commands):
+                        assert get(ptr0+40*k,"B7xQ"+"B"*len(args))==(kind,bodies[j],*args)
+                else:
+                    assert n == get(world+0xf0,"I")[0] and not get(queue+8,"I")[0]
                 for j,(a,b) in enumerate(accepted):
                     assert get(ptr+40*j,"B7xQQ") == (13,bodies[a],bodies[b])
                 refs = [get(b+10,"H")[0]-2 for b in bodies]
@@ -209,14 +276,28 @@ def merges(native, cases=128, scheduling=False):
                         put(bodies[j]+16,"Q",0)
                     else:
                         put(bodies[j]+0x160,"B",5)
+                if operations:
+                    detached = blocked.copy() if seed%5<=2 else []
+                    if step and seed%2:
+                        j = next(cmd[1] for cmd in commands if cmd[0]==19)
+                        put(bodies[j]+16,"Q",0)
+                        if j not in detached: detached.append(j)
+                        if j not in blocked: blocked.append(j)
                 put(world+0xf8,"I",0)
                 native.call(0xb5c3e0,world,limit=500000)
                 assert not accepted or decisions or blocked
+                if operations:
+                    residual = get(world+0xf0,"I")[0]
+                    assert not get(queue+8,"I")[0] and get(queue+12,"I")[0]==capacity0
+                    if residual: native.call(0xb5c3e0,world)
                 assert not any(get(world+0xf0,"3I")) and not get(world+0x110,"I")[0]
                 assert not get(queue+32,"I")[0] and all(get(b+10,"H")[0] == 2 for b in bodies)
                 assert retired == [d[1] for d in decisions]
                 rounds.append(dict(added=added,queued=accepted,blocked=blocked,refs=refs,capacity=cap&0x3fffffff,
                                    visits=visits,merges=decisions,active=snapshot()))
+                if operations:
+                    rounds[-1].update(commands=commands,prefix=prefix,children=children,detached=detached,
+                        seen=seen,delivered=delivered,released=released,residual=residual,storage=capacity0&0x3fffffff)
                 if scheduling:
                     ptr,n = get(world+0x60,"QI")
                     dirty = [islands.index(p) if p else -1 for p in get(ptr,f"{n}Q")]

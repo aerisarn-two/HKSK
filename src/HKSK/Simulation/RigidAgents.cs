@@ -277,6 +277,13 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
+    public byte Quality(T handle) => bodies[handle].Quality;
+    internal void KeyframeQuality(T handle)
+    {
+        if (links[handle].Count != 0)
+            throw new NotSupportedException("Changing the quality of an existing agent requires replacement.");
+        bodies[handle] = bodies[handle] with { Quality = 9 };
+    }
     internal RigidCollidable Collidable(T handle) => bodies[handle];
     internal void TrackUsage(RigidIsland<T> island)
     {

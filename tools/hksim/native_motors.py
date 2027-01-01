@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def hard_drive(native, locked=False, rigid=False):
+def hard_drive(native, locked=False, rigid=False, queued=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
     from native_machine import STUB
@@ -23,12 +23,28 @@ def hard_drive(native, locked=False, rigid=False):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
 
     def watch(u, at, size, _):
+        if queued and at in (base+0xaa2af0,base+0xaa2b50):
+            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
+            return
+        if queued and at in (base+0xb4d3f0,base+0xb56fd0):
+            if get(world+0xf8,"I")[0]: return
+            reg = u.reg_read
+            if at==base+0xb4d3f0:
+                body = reg(x.UC_X86_REG_RCX)
+                op = [4,bodies.index(body),reg(x.UC_X86_REG_DL),reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B)]
+            else:
+                assert reg(x.UC_X86_REG_RCX)==world
+                body = reg(x.UC_X86_REG_RDX)
+                op = [19,bodies.index(body),reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B),0]
+            row["drain"].append([*op,get(body+10,"H")[0]-2,get(body+0x4a,"B")[0],*get(body+0x230,"3f4x3f")])
+            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
+            return
         if at == base+0xb5c280:
             assert u.reg_read(x.UC_X86_REG_RCX) == world
             op, body, kind, a, b = get(u.reg_read(x.UC_X86_REG_RDX), "B7xQ3B")
             assert (op == 4 and (a, b) == (1, 0)) or (op, kind, a) == (19, 0, 1)
             row["operations"].append((op, bodies.index(body), kind))
-            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+            if not queued: u.reg_write(x.UC_X86_REG_RIP, STUB+8)
             return
         if at == base+0xb64290:
             row["changes"].append((joints.index(u.reg_read(x.UC_X86_REG_RCX)), u.reg_read(x.UC_X86_REG_DL)))
@@ -53,6 +69,18 @@ def hard_drive(native, locked=False, rigid=False):
             put(driver+0x58, "Q", world+0x200)
         for r in ((0xb5c280, 0xb64290, 0xb9a9c0) if locked else (0xb4d3f0, 0xb9a9c0)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        if queued:
+            assert locked and not rigid
+            for addr in (base+0x325a808,0x121090):
+                stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,8)))
+            put(base+0x325a808,"Q",world+0x600)
+            put(0x121090,"Q",STUB+8)
+            queue = world+0x400
+            put(world+0xe8,"Q",queue)
+            put(queue,"QIIQ",queue+0x80,0,0x80000008,world)
+            for b in bodies: put(b+8,"HH",0x300,2)
+            for r in (0xaa2af0,0xaa2b50,0xb4d3f0,0xb56fd0):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         put(driver+0x80, "QQ", character, instance)
         put(character+0x50, "Q", setup)
         put(character+0x88, "Q", setup+0x80)
@@ -163,6 +191,15 @@ def hard_drive(native, locked=False, rigid=False):
                 row["qualities"] = [get(b+0x4a, "B")[0] for b in bodies[:count]]
                 assert row["kinds"] == [get(b+0x160, "B")[0] for b in bodies[:count]]
             row.update(velocities=[get(b+0x230, "3f4x3f") for b in bodies[:count]], flags=get(driver+0xc7, "5B"))
+            if queued:
+                row["drain"] = []
+                assert get(queue+8,"I")[0]==len(row["operations"])==get(world+0xf0,"I")[0]
+                # The protected map at world+100 is dead after AC6FB0.
+                put(world+0x110,"I",0)
+                put(world+0xf8,"I",0)
+                native.call(0xb5c3e0,world)
+                assert not get(queue+8,"I")[0] and all(get(b+10,"H")[0]==2 for b in bodies)
+                put(world+0xf8,"I",1)
             yield row
 
 

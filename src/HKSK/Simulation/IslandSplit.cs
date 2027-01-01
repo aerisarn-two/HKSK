@@ -28,7 +28,7 @@ public sealed partial class RigidIslands<T>
         Action<IReadOnlyList<int>>? remap = null)
     {
         if (!enabled) return;
-        if (pending.Count != 0) throw new InvalidOperationException("Drain queued pairs before maintenance.");
+        if (Pending != 0) throw new InvalidOperationException("Drain queued operations before maintenance.");
         for (int j = active.Count-1; j >= 0; j--)
         {
             var island = active[j];
@@ -85,7 +85,7 @@ public sealed partial class RigidIslands<T>
                 RigidIsland<T> Largest()
                 {
                     var part = budget.Largest;
-                    if (part == null || (uint)part.Slot >= active.Count || active[part.Slot] != part || pending.Count != 0)
+                    if (part == null || (uint)part.Slot >= active.Count || active[part.Slot] != part || Pending != 0)
                         throw new InvalidOperationException("Expected an active largest island and no pending pairs.");
                     return part;
                 }

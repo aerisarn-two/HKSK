@@ -4423,6 +4423,31 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Hard velocity {index}:{i}.");
                 check("B9A9C0 hard body", velocities[i].Angular.Z, v[5].GetSingle(), 0);
             }
+            if (row.TryGetProperty("drain",out var drain))
+            {
+                var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+                var world = new RigidIslands<object>(agents);
+                var key = new object();
+                var bodies = sweeps.Select(_ => new object()).ToArray();
+                foreach (var body in bodies)
+                    agents.Register(body,new(key,4,3,new(1,.125f,default),() => Matrix4x4.Identity));
+                world.Add(key,bodies,default);
+                world.QueueDrive(drive,bodies);
+                int visited = 0;
+                world.Drain(services:new(_ => true,request =>
+                {
+                    var item = drain[visited++];
+                    int slot = Array.IndexOf(bodies,request.Body);
+                    int[] actual = [(int)request.Kind,slot,request.First,request.Second,request.Third,
+                        world.Retained(request.Body),agents.Quality(request.Body)];
+                    for (int j = 0; j < actual.Length; j++)
+                        check("AC79CF queued drive",actual[j],item[j].GetInt32(),0);
+                    if (velocities[slot] != (SweepVector(item,7),SweepVector(item,10)))
+                        throw new InvalidDataException($"Velocity at drain {index}:{slot}.");
+                }));
+                if (visited != drain.GetArrayLength() || bodies.Any(b => world.Retained(b) != 0))
+                    throw new InvalidDataException("Locked drive drain count.");
+            }
             index++;
         }
     }
@@ -7781,6 +7806,14 @@ internal static class NativeComparison
                     foreach (var mark in marks.EnumerateArray()) world.RequestActive(registered[mark.GetInt32()]);
                 var queued = row.GetProperty("queued");
                 var added = row.GetProperty("added");
+                bool mixed = row.TryGetProperty("commands",out var commands);
+                int prefix = mixed ? row.GetProperty("prefix").GetInt32() : 0;
+                void Enqueue(JsonElement command)
+                {
+                    byte Arg(int index) => command.GetArrayLength() > index ? command[index].GetByte() : (byte)0;
+                    world.QueueBody(new((RigidRequestKind)Arg(0),bodies[command[1].GetInt32()],Arg(2),Arg(3),Arg(4)));
+                }
+                for (int i = 0; i < prefix; i++) Enqueue(commands[i]);
                 int offered = 0;
                 agents.Dispatch([],added.EnumerateArray().Select(Pair),merge:pair =>
                 {
@@ -7789,15 +7822,58 @@ internal static class NativeComparison
                 });
                 if (offered != added.GetArrayLength()) throw new InvalidDataException("Missing agent merge.");
                 while (offered < queued.GetArrayLength()) world.Queue(Pair(queued[offered++]));
+                if (mixed)
+                    for (int i = prefix; i < commands.GetArrayLength(); i++) Enqueue(commands[i]);
                 check("B7F71D operation capacity",world.Capacity,row.GetProperty("capacity").GetInt32(),0);
                 Match("B7F6BB retained endpoints",row.GetProperty("refs"),bodies.Select(world.Retained).ToArray());
                 var blocked = row.GetProperty("blocked").EnumerateArray().Select(e => bodies[e.GetInt32()]).ToHashSet();
                 var visits = row.GetProperty("visits");
                 var merges = row.GetProperty("merges");
                 int v = 0, m = 0;
+                int seen = 0, delivered = 0, released = 0, child = 0;
+                RigidServices<object>? services = null;
+                if (mixed)
+                {
+                    var detached = row.GetProperty("detached").EnumerateArray().Select(e => bodies[e.GetInt32()]).ToHashSet();
+                    var children = row.GetProperty("children");
+                    check("B7F51D request storage",world.RequestCapacity,row.GetProperty("storage").GetInt32(),0);
+                    check("B7F54E outstanding operations",world.OperationCount,commands.GetArrayLength()+offered,0);
+                    services = new(body => !detached.Contains(body),request =>
+                    {
+                        int op = (int)request.Kind, id = bodies.IndexOf(request.Body);
+                        int[] actual = request.Kind switch
+                        {
+                            RigidRequestKind.Motion => [op,id,request.First,request.Second,request.Third],
+                            RigidRequestKind.Filter => [op,id,request.First,request.Second],
+                            RigidRequestKind.Moved => [op,id],
+                            _ => throw new InvalidDataException()
+                        };
+                        Match("B7FB2B body dispatch",row.GetProperty("delivered")[delivered++],actual);
+                        if (child < children.GetArrayLength()) Enqueue(children[child++]);
+                    })
+                    {
+                        Visit = request =>
+                        {
+                            if (world.Pending != 0) throw new InvalidDataException("Expected a detached operation array.");
+                            Match("B7FB10 detached requests",row.GetProperty("seen")[seen++],(int)request.Kind,
+                                bodies.IndexOf(request.Body),world.OperationDepth,world.Retained(request.Body),
+                                world.Owner(request.Body).Slot,v);
+                        },
+                        Releasing = body => Match("B80126 request release",row.GetProperty("released")[released++],
+                            bodies.IndexOf(body),world.OperationDepth,world.Retained(body))
+                    };
+                }
                 world.Drain(body => !blocked.Contains(body),
                     p => Match("B7FA83 operation order",visits[v++],bodies.IndexOf(p.Moving),bodies.IndexOf(p.Other)),
-                    (a,b) => Match("B5EF36 merge choice",merges[m++],keys.IndexOf(a.Key),keys.IndexOf(b.Key)));
+                    (a,b) => Match("B5EF36 merge choice",merges[m++],keys.IndexOf(a.Key),keys.IndexOf(b.Key)),services:services);
+                if (mixed)
+                {
+                    if (seen != row.GetProperty("seen").GetArrayLength() || delivered != row.GetProperty("delivered").GetArrayLength() ||
+                        released != seen || world.OperationDepth != 0) throw new InvalidDataException("Body dispatch count.");
+                    check("B80139 residual operations",world.OperationCount,row.GetProperty("residual").GetInt32(),0);
+                    check("B7F51D request storage",world.RequestCapacity,row.GetProperty("storage").GetInt32(),0);
+                    if (world.OperationCount != 0) world.Drain();
+                }
                 var active = row.GetProperty("active");
                 if (v != visits.GetArrayLength() || m != merges.GetArrayLength() || world.Pending != 0 ||
                     bodies.Any(b => world.Retained(b) != 0) || world.Active.Count != active.GetArrayLength())
@@ -13964,6 +14040,7 @@ internal static class NativeComparison
         KeyframeVelocityCases(data.GetProperty("keyframeVelocities"), Check);
         HardDriveCases(data.GetProperty("hardDrive"), Check);
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
+        HardDriveCases(data.GetProperty("queuedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
@@ -14021,6 +14098,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
+        IslandMergeCases(data.GetProperty("bodyOperations"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
         IslandSleepCases(data.GetProperty("agentWake"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
@@ -14482,7 +14560,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1177 : 1155) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1184 : 1162) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

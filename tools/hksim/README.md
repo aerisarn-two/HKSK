@@ -3301,6 +3301,23 @@ in that order. Apply every write, including repeats. `Operations` are
 queue requests; a refresh request follows an immediate quality-9 write.
 `Changes` uses the original motion types, before queue execution.
 
+Call `RigidIslands.QueueDrive` with handles in body order for the locked
+pass (quality writes currently require unlinked bodies). Apply velocity
+writes before `Drain` or `DrainJoints`. For explicit requests use
+`QueueBody` with a `RigidRequest`: motion type, activation and filter
+mode for 4, filter modes for 19, no extra arguments for 23 (body moved).
+Supply `RigidServices` for unlocked dispatch. `InWorld` gates only 19;
+4 and 23 reach their handlers even after detachment.
+
+`B7F9C0` takes the ordinary queue out of service, drains the sorted
+merge pairs first, then walks the detached records in insertion order.
+`Dispatch` may queue body requests. The current reference is released
+before the nested batch runs, and the next sibling waits for that batch.
+`Pending` counts live entries; `OperationCount` models world `+F0`,
+including increments left by nested calls. A subsequent outer drain
+clears these even when `Pending` is zero. Keep merge and release
+observers read-only. Nested pair offers are unsupported.
+
 Retain a `RagdollHierarchy` for each initialized rigid controller.
 Supply current body origins, local centers of mass, end-of-sweep
 motions, expanded controls and optional gains in **body order**.
@@ -5035,6 +5052,7 @@ in memory for comparisons that use several groups together.
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
+| `B7F4E0`, `B7FB10`, `B80126`, `B80139` | [Mixed operations](native_islands.py): 512 drains, 5,087 pair visits, 998 merges and 5,596 ordinary visits including 768 nested requests down to depth four. Late detachment skipped 178 filter calls while 41 motion and 46 moved calls still reached the supplied services. |
 | `B5F074`, `B61B50`, `B58080`, `B6E800` | [Dirty islands and actions](native_islands.py): 1,033 requests, 498 merges, 743 dirty slots including 275 holes, 440 action holes before cleanup, 3,806 ordered calls and 256 memory estimates exact. Includes 32 tied largest budgets and constraint counts around 80 and 160. |
 | `B6E640`, `B61CBB`, `B869C0`, `C02DC0`, `B5EAE0` | [Island sleep](native_islands.py): 768 schedules, 36 cancellations, 1,285 speed checks, 140 vetoes, 275 sleeps and wakes with 984 frozen sweeps, 117 promotions. Ordered notifications, budgets and body records exact. |
 | `104AF64`, `B6E1B0`, `B838A0` | [Free sleep worlds](native_islands.py): 24 worlds with three islands each, 1,152 frames, 1,462 positive intervals, 3,440 solves, 116 sleeps, 97 wakes and 6,912 exact final body states. Includes 53 intervals with no active islands and 125 zero-only frames with pending requests. Wake offers are supplied. |
@@ -5068,6 +5086,7 @@ in memory for comparisons that use several groups together.
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
+| `AC79CF`, `B7FB7D`, `B7FE2C` | [Queued drive](native_motors.py): same 512 inputs through the native queue. All 884 dispatch arguments, qualities, reference counts and velocity pairs exact at handler entry. 239 motion requests already saw quality 9 and two retained references. Handlers supplied. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
 | `BF0BB0`, `BF0ED0`, `BF103C` | [Controller construction](native_rigid.py): 256 lifetimes, 191 compressed hierarchies, 51 repeated mappings, 1,888 initial motion records and first default velocity pairs exact. Native teardown released the instance reference and cleared all four arrays. |
 | `ACA320`, `AC96D0`, `BF4310`, `BF45A0`, `C03070` | [Reactivation](native_rigid.py): 384 calls, 240 zero-velocity placements, 96 restored-velocity placements, 1,344 refresh requests, 192 replacements and 1,536 exact body, sweep, velocity and controller-history records. |
