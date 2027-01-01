@@ -1953,8 +1953,9 @@ def collect(native, args, output):
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
     result["trees"].extend(nested_deltas(native))
-    from native_tree import cyclic_vectors, jump_vectors, split_attacks, moving_attacks, single_children
+    from native_tree import cyclic_vectors, jump_vectors, split_attacks, moving_attacks, single_children, compass_paths
     result["singleChildren"] = list(single_children(native))
+    result["compassPaths"] = list(compass_paths(native))
     result["cyclicTrees"] = list(cyclic_vectors(native))
     result["cyclicDurations"] = list(cyclic_vectors(native, bound_duration=True))
     result["jumpTrees"] = list(jump_vectors(native))

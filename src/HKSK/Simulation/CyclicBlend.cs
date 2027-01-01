@@ -29,21 +29,23 @@ public sealed partial class BlenderPlayer
             static bool Supported(Node child) => child.Wrapper == null && child switch
             {
                 Leaf l => !l.Clip.Additive,
-                Branch { Saved: hkbBlenderGenerator { m_flags: (short)ladder, m_indexOfSyncMasterChild: -1,
+                Branch { Saved: hkbBlenderGenerator { m_flags: (short)ladder or (short)BlenderFlags.Parametric, m_indexOfSyncMasterChild: -1,
                     m_subtractLastChild: false } } group => group.Children.All(Supported),
                 _ => false
             };
             if (node.m_pBlenderGenerator is not hkbBlenderGenerator
-                { m_flags: (short)(ladder | BlenderFlags.Cyclic), m_indexOfSyncMasterChild: -1 or 0, m_subtractLastChild: false } b ||
-                b.m_indexOfSyncMasterChild == 0 && live.Children.Any(c => c is not Leaf) ||
+                { m_flags: (short)(ladder | BlenderFlags.Cyclic) or (short)(BlenderFlags.Parametric | BlenderFlags.Cyclic),
+                  m_indexOfSyncMasterChild: -1 or 0, m_subtractLastChild: false } b ||
+                b.m_indexOfSyncMasterChild == 0 && (!live.Synchronized || live.Children.Any(c => c is not Leaf)) ||
                 b.m_variableBindingSet?.m_bindings.Count > 0 ||
                 b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0) ||
                 !live.Children.All(Supported) || !float.IsFinite(node.m_fTransitionDuration) ||
                 node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
-                throw new NotSupportedException($"Expected an unbound synchronized compass with ordinary speed ladders: {node.m_name}.");
+                throw new NotSupportedException($"Expected an unbound cyclic compass with ordinary speed ladders: {node.m_name}.");
             var clone = new Branch(id-1, b.m_name, (BlenderFlags)b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
                 b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
             live.Compass = true;
+            live.FrozenCompass = clone;
             return new Branch(id, node.m_name, BlenderFlags.Synchronize, -1, 0, 0,
                 new(0, node.m_fBlendParameter, [], [1, 1]) { TransitionDuration = node.m_fTransitionDuration }, new(node, variables))
                 { Children = [live, clone], Cyclic = new(node, live, clone) };

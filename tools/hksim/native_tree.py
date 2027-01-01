@@ -89,11 +89,13 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             continue
         if kinds[i] is not None:
             world.append([1]*n)
-            selector_node(native, node, [nodes[child] for child in children])
+            selector_node(native, node, [bound[-1-child] if child < 0 else nodes[child] for child in children])
             continue
         world.append([1]*n if n in (1, 4) else [.7, 1, .25] if n == 3 else ([.7, .6] if not i else [1, .3]))
         blender_node(native, node, [bound[-1-child] if child < 0 else nodes[child] for child in children],
                      flags[i], world[i])
+        if not cyclic and flags[i] & 32:
+            put(node+0x50, "ff", 0, n)
         if masters:
             put(node+0x58, "h", masters[i])
         if subtract and i == 1:
@@ -245,7 +247,11 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                     if (masters and masters[compass] == j) or (active[clone_index][3+j] and live[3+j]):
                         rec = records+144*next(i for i, a in enumerate(active) if a[0] == child)
                         parents, owner = struct.unpack("<i8xi", u.mem_read(rec+0x6c, 16))
-                        assert parents == 2 and owner == clone_index
+                        live_index = next(i for i, a in enumerate(active) if a[0] == -1-compass)
+                        assert parents == sum(a[3+k] > 0 or bool(masters and masters[compass] == k)
+                                              for a in (live, active[clone_index])
+                                              for k, c in enumerate(groups[compass]) if c == child)
+                        assert owner == (clone_index if flags[compass] & 1 else live_index)
         if overlays:
             assert length <= 10  # eight contiguous outputs, one spill and the root
             # Generate in native active-record order. Feed the child output
@@ -273,7 +279,7 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
                 elif node == wrapper:
                     put(inputs, "QQ", outputs[-1-compass], outputs.get(clone_id, 0))
                     native.call(0xbb42e0, wrapper, CONTEXT, inputs, output)
-                elif not cyclic and kinds[-1-index] is not None:
+                elif (not cyclic or index != clone_id) and kinds[-1-index] is not None:
                     # B03820 flattens selector aliases; B037F0 receives the
                     # current arm, not all descriptors with a live pointer.
                     source = outputs[groups[-1-index][active[j][4]]]
@@ -392,9 +398,11 @@ def moving_attacks(native, nested=False):
                          cyclic=dict(events=events, duration=.2, compass=2))
 
 
-def cyclic_vectors(native, bound_duration=False):
+def cyclic_vectors(native, bound_duration=False, ladder_flags=None):
     """63130–40: live direction, freeze, arm, cross-fade and re-cross."""
     for nested, marked, dt, mode in itertools.product((False, True), (False, True), (1/30, .0625), range(8)):
+        if ladder_flags and not nested:
+            continue
         groups = [[-2, -3], [0, 1], [2, 3]] if nested else [[0, 1, 2]]
         n = 4 if nested else 3
         specs = [(d, 1, [(0, .125+i*.025), (1, .7*d)] if marked else [])
@@ -424,11 +432,61 @@ def cyclic_vectors(native, bound_duration=False):
             events[15] = [40, 41]
         if mode == 7:
             events[5] = [41]  # reflect at zero age
-        yield tree_steps(native, specs, groups, [49]+[17]*(len(groups)-1), values(0),
+        yield tree_steps(native, specs, groups, ladder_flags or [49]+[17]*(len(groups)-1), values(0),
                          [(values(i+1), dt) for i in range(len(events))],
                          overlays=[(False, [0, 1, 2, 3])]*n,
-                          cyclic=dict(events=events, duration=0 if mode == 2 else .2,
-                                      **({"boundDuration": True} if bound_duration else {})))
+                         cyclic=dict(events=events, duration=0 if mode == 2 else .2,
+                                     **({"boundDuration": True} if bound_duration else {})))
+
+
+def compass_paths(native):
+    """Masked parents, selector aliases, mixed clocks and an independent seam."""
+    for flags in ([49, 17, 16], [48, 16, 16]):
+        yield from cyclic_vectors(native, ladder_flags=flags)
+    # The same synchronized ladder is reachable directly, through a
+    # directional selector, and through one of that selector's masks.
+    for marked, dt, loop in itertools.product((False, True), (1/30, .0625), (False, True)):
+        specs = [(d, 1, [(0, .125), (1, .7*d)] if marked else []) for d in (.75, 1, 1.25, 1.5)]
+        groups = [[-2, -4], [-3, 3], [-4, -5, -4], [0, 1], [-4, 2]]
+        def choices(i):
+            return ([int(i % 5 == 4), [0, .5, 1, 1.85][i % 4], i % 3, [0, .3, 1][(i//2) % 3], 0],
+                    [1, .75, 1.25, .875], [0]*4)
+        yield tree_steps(native, specs, groups, [0, 48, 0, 17, 0], choices(0),
+                         [(choices(i+1), dt) for i in range(24)], loop=loop, selectors=[3, None, 3, None, None],
+                         overlays=[(False, [0, 1, 2, 3])]*4, keys=[None, [0, 1], None, [0, 1], None],
+                         masks=[None, None, None, None, [[0, .25, 1, 0], [1, .75, 0, 1]]])
+    for path, marked, dt, recross in itertools.product(
+            ("master", "selector", "seam"), (False, True), (1/30, .0625), (False, True)):
+        specs = [(d, 1, [(0, .125), (1, .7*d)] if marked else []) for d in (.75, 1, 1.25, 1.5)]
+        masks = [[0, .25, 1, 0], [1, .75, 0, 1]]
+        selectors = None
+        if path == "selector":
+            groups, flags, compass = [[-2, -3, -3], [0, -3], [1, 2, 3]], [0, 0, 49], 2
+            selectors = [3, None, None]
+            edges, keys = [None, masks, None], [None, None, [0, 1, 2]]
+        elif path == "seam":
+            groups, flags, compass = [[-2, 3], [-3, 2, -3], [0, 1]], [0, 48, 16], 1
+            edges, keys = [masks, None, None], [None, [.15, 1.5, 2.85], [0, 1]]
+        else:
+            groups, flags, compass = [[0, -2], [1, 2, 3]], [0, 49], 1
+            edges, keys = [masks, None], [None, [0, 1, 2]]
+        events = [[] for _ in range(24)]
+        events[2], events[5], events[16] = [40], [41], [40, 41]
+        if recross:
+            events[8] = [41]
+        def values(i):
+            direction = [0, .125, 1, 1.75, 2.9, .75, .5][i%7]
+            params = [0, direction]
+            if path == "selector":
+                params = [[0, 1, 2, 1, 0][i%5], 0, direction]
+            if path == "seam":
+                params.append([.25, .625, 0, 1][i%4])
+            return (params, [1, .75, 1.25, .875], [0]*4)
+        yield tree_steps(native, specs, groups, flags, values(0),
+                         [(values(i+1), dt) for i in range(len(events))], selectors=selectors,
+                         overlays=[(False, [0, 1, 2, 3])]*4, masks=edges, keys=keys,
+                         masters=[0, -1] if path == "master" else None,
+                         cyclic=dict(events=events, duration=.2, compass=compass))
 
 
 def jump_vectors(native):

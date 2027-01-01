@@ -231,6 +231,7 @@ public sealed partial class BlenderPlayer
         public bool SkipSwitchUpdate;
         public CyclicBlend? Cyclic;
         public bool Compass;
+        public Branch? FrozenCompass;
         public bool Split;
         public int[] PreviousSlots = [];
         public PoseMatcher? Matcher;
@@ -375,11 +376,12 @@ public sealed partial class BlenderPlayer
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
     public PoseMatcher? Matcher => root.Matcher;
-    private readonly Branch? cyclicWrapper;
-    public bool HasCyclicTransition => cyclicWrapper != null;
-    public CyclicState? Cyclic => cyclicWrapper is { Active: true } ? cyclicWrapper.Cyclic!.State : null;
-    internal IEnumerable<CyclicState> CyclicTransitions => Cyclic is { } state ? [state] :
-        Machines.SelectMany(m => m.Player.CyclicTransitions);
+    public bool HasCyclicTransition { get; }
+    public CyclicState? Cyclic => HasCyclicTransition ?
+        (active.Find(n => n is Branch { Cyclic: not null }) as Branch)?.Cyclic?.State : null;
+    internal IEnumerable<CyclicState> CyclicTransitions =>
+        active.OfType<Branch>().Where(b => b.Cyclic != null).Select(b => b.Cyclic!.State)
+            .Concat(Machines.SelectMany(m => m.Player.CyclicTransitions));
     public IEnumerable<MatchState> Matches => Machines.SelectMany(m => m.Player.Matches)
         .Concat(active.OfType<Branch>().Select(b => b.State).OfType<MatchState>());
     internal Skeleton Rig => rig;
@@ -691,11 +693,12 @@ public sealed partial class BlenderPlayer
                 }).ToArray();
                 return matching;
             }
-            if (node is BSCyclicBlendTransitionGenerator cyclic && (node == root || split != null) &&
+            if (node is BSCyclicBlendTransitionGenerator cyclic &&
                 cyclic.m_pBlenderGenerator is hkbBlenderGenerator compass)
             {
-                var live = (Branch)Visit(compass, null, -1);
+                var live = (Branch)Visit(compass, null, -1, new(ReferenceEqualityComparer.Instance));
                 var wrapped = CyclicBlend.Wrap(cyclic, variables, live, --group);
+                controls?.Add(cyclic, wrapped);
                 group--; // private compass clone
                 return wrapped;
             }
@@ -728,7 +731,8 @@ public sealed partial class BlenderPlayer
             // A selector may reach the same synchronized ladder directly
             // or under a masked blender. Keep the whole timing parent;
             // its individual controls are private to the ladder.
-            if (controls != null && flags == (BlenderFlags.Synchronize | BlenderFlags.Parametric) && b.m_indexOfSyncMasterChild == -1 &&
+            if (controls != null && flags == (BlenderFlags.Synchronize | BlenderFlags.Parametric) &&
+                b.m_indexOfSyncMasterChild == -1 &&
                 !b.m_subtractLastChild && b.m_children.All(c => c.m_generator is hkbClipGenerator &&
                     c.m_variableBindingSet == null))
             {
@@ -736,10 +740,11 @@ public sealed partial class BlenderPlayer
                 controls.Add(b, branch);
                 return branch;
             }
-            if ((flags is BlenderFlags.None or BlenderFlags.Parametric && b.m_indexOfSyncMasterChild == -1 ||
+            if ((flags == (BlenderFlags.Parametric | BlenderFlags.Cyclic) && controls != null ||
+                 flags is BlenderFlags.None or BlenderFlags.Parametric && b.m_indexOfSyncMasterChild == -1 ||
                  flags == BlenderFlags.Synchronize && controls != null) &&
                 !b.m_subtractLastChild &&
-                b.m_children.All(c => (flags == BlenderFlags.Parametric || c.m_weight > 0) &&
+                b.m_children.All(c => (branch.Parametric || c.m_weight > 0) &&
                     c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
                 controls ??= new(ReferenceEqualityComparer.Instance);
             else controls = null;
@@ -750,6 +755,9 @@ public sealed partial class BlenderPlayer
                 wrappers ??= new(ReferenceEqualityComparer.Instance);
             else wrappers = null;
             branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls, wrappers)).ToArray();
+            // Both seam descriptors can point to the same speed ladder.
+            if (flags == BlenderFlags.Parametric && branch.Children.All(c => c is Leaf))
+                controls?.Add(b, branch);
             return branch;
         }
         var top = (Branch)Visit(root, null, -1);
@@ -773,8 +781,7 @@ public sealed partial class BlenderPlayer
         MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false, bool directional = false)
     {
         this.root = root;
-        cyclicWrapper = root.Cyclic != null ? root :
-            root.Split && root.Children[1] is Branch { Children: [_, Branch { Cyclic: not null } nested] } ? nested : null;
+        bool hasCyclic = false;
         TransfersControls = transfersControls;
         Directional = directional;
         createModifiers = modifiers;
@@ -783,6 +790,7 @@ public sealed partial class BlenderPlayer
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             b.Validate(needsSync);
+            hasCyclic |= b.Cyclic != null;
             if (b.SubtractLast && b.Children.Any(c => c is MachineArm or Branch { Matching: not null } ||
                 c is Branch { Wrapper: not null }))
                 throw new NotSupportedException($"Expected clip or unwrapped group inputs for subtraction: {b.Name}.");
@@ -811,12 +819,14 @@ public sealed partial class BlenderPlayer
                 IEnumerable<Leaf> descendants = child is Branch group
                     ? Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)child];
                 foreach (var c in descendants)
-                    if (!visited.Add(c) && !c.Independent && !b.Split && b.Selector == null && b.Matching == null)
+                    if (!visited.Add(c) && !c.Independent && !b.Split && b.Selector == null && b.Matching == null &&
+                        !(b.Compass && !b.Synchronized && child.SharedPath))
                         throw new NotSupportedException($"Simultaneous synchronized parents for {c.Name} on {b.Name}.");
             }
             return visited;
         }
         leaves = Validate(root).OrderBy(l => l.Index).ToArray();
+        HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
         if (Directional)
         {
@@ -947,7 +957,7 @@ public sealed partial class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
-                    if (c.Alias != null || (c.SharedPath || cyclicWrapper?.Cyclic?.Crossing == true) && !(visited ??= []).Add(c)) continue;
+                    if (c.Alias != null || (c.SharedPath || HasCyclicTransition) && !(visited ??= []).Add(c)) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -1008,10 +1018,9 @@ public sealed partial class BlenderPlayer
                     // both descriptors contribute. The masked pair updates
                     // the attack only when the direct weight is zero.
                     if (root.Split && b == root.Children[1] && i == 0 && root.Slots[0] == 0) continue;
-                    // Both compass paths consume the pose. Record +78
-                    // points to the frozen clone for their shared children.
-                    if (b.Compass && cyclicWrapper?.Cyclic?.Crossing == true && b == cyclicWrapper.Children[0] &&
-                        ((Branch)cyclicWrapper.Children[1]).Slots.Contains(i)) continue;
+                    // AF175D replaces the live delta parent with the frozen
+                    // clone only for a synchronized compass.
+                    if (b.Synchronized && b.FrozenCompass is { Active: true } frozen && frozen.Slots.Contains(i)) continue;
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
@@ -1639,7 +1648,7 @@ public sealed partial class BlenderPlayer
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
         var (pose, delta) = Generate(root, 1, weights, samples);
-        if (root.Cyclic?.Crossing == true)
+        if (HasCyclicTransition && Machines.Length == 0 && samples.Count != active.Count(n => n is Leaf))
             samples = active.OfType<Leaf>().Select(c =>
                 new ClockSample(c.Name, c.Clock.Local, weights[c.Index], c.Speed)).ToList();
         if (advance)

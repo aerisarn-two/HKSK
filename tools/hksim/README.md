@@ -134,6 +134,11 @@ Shared machine handoff and single-child blenders add NetchProject,
 MammothProject and SlaughterfishProject. Both immediate events selected a
 transition in each of the three runs (169 complete, 112 with an immediate
 transition, 18,587 validated frames and 26,535 clock samples overall).
+Nested compasses and shared directional ladders add three locomotion
+runs (AtronachStormProject, ChaurusProject and HMDaedra) and stagger
+on DefaultFemale, DefaultMale and FirstPerson. Of 196 runs, 175 completed,
+118 of those selected an immediate transition, six lacked a requested
+event name and 15 stopped at an unsupported operation.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -4829,9 +4834,11 @@ schedules: 1,088 snapshots, 8,736 ordered operations, 1,216 movement
 entries and 2,816 valid locals.
 
 `BSCyclicBlendTransitionGenerator` accepts graph-local REAL bindings for
-`fBlendParameter` and `fTransitionDuration`, an unbound synchronized cyclic compass (flags 49,
-master −1) and ordinary clips or synchronized parametric speed ladders.
-Direct clips also support master 0. In [jump-direction.json](cases/jump-direction.json)
+`fBlendParameter` and `fTransitionDuration`, an unbound cyclic compass
+(flags 48 or 49, master −1) and ordinary clips or parametric speed
+ladders. A synchronized compass may mix independent and synchronized
+ladders. With direct clips it also supports master 0.
+In [jump-direction.json](cases/jump-direction.json)
 the forward clip remains active as the clock source even at zero pose
 weight. It does not contribute movement at zero weight. The character's
 rightward jump freezes on row 7, starts crossing on row 11 and reaches
@@ -4854,10 +4861,16 @@ duration on a new effect. `BB3EAE` reflects a running effect using
 effect's duration. `native_tree.cyclic_vectors(bound_duration=True)`
 checks 64 schedules, 1,600 snapshots (232 crossing), 8,880 active records
 and 4,088 movement entries, including duration changes around event delivery.
-The clone shares
-descendants with the live compass. Shared controls update once and take
-their delta and seek phase from the clone (`+78`, `ACE0F2`), while the
-movement visitor takes their first path. External seeks into a running
+The clone shares descendants with the live compass. Shared controls
+update once. A synchronized compass takes their delta and seek phase
+from the clone (`+78`, `ACE0F2`); independent edges leave the first
+parent in `+78`. The movement visitor takes the first path in both cases.
+The same ladder can appear at both ends of an independent compass.
+`native_tree.compass_paths` checks 96 schedules including masked parents,
+direct and indirect selector aliases, and a shared ladder at the seam.
+Across 2,400 snapshots it checks 45,922 ordered operations, 438 crossing
+frames, 7,356 visitor entries and 9,600 valid local transforms.
+External seeks into a running
 cross-blend and arbitrary wrapped or additive compass arms are unsupported.
 
 ### Split attacks
