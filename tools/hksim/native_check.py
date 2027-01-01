@@ -1208,6 +1208,7 @@ def collect(native, args, output):
     from native_registration import registrations
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
+    result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))
     from native_drive import routes
     result["driveRoutes"] = list(routes(native))
     from native_channels import channels

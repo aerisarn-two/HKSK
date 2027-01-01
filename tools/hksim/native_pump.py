@@ -31,12 +31,16 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
     assert 1 <= bones <= 4 or bones == 13
     tracks = Tracks(native, [IDENTITY]*bones)
     writers = manager.get("writers") if manager else None
+    powered = manager.get("powered") if manager else None
 
     def output(address):
         tracks.output(address, [IDENTITY]*(2+bones))
-        if writers:
+        if writers or powered:
             from native_scene_foot import extend_output
             extend_output(native, address, bones)
+        if powered:
+            from native_drive import extend_powered
+            extend_powered(native, address)
     passes, steps, events, discarded, updates = [], [], [], [], []
     deltas = []
     if manager:
@@ -105,7 +109,7 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             options = {}
         graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
                     payloads=manager["payloads"] if manager else None,
-                    foot_writers=(writers, (bones-1)//3) if writers else None, **options)
+                    foot_writers=(writers, (bones-1)//3) if writers else None, powered=powered, **options)
         if fade:
             # graph_steps offsets non-marker trigger IDs by the clip index.
             route = (1, 3, 45, 45) if nested else (1, 45, 45, 45) if pairs else (1, 2, 3, 45)

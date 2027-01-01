@@ -54,11 +54,11 @@ def listener(native):
         assert not blocks, blocks
 
 
-def dispatch(native, world, start, end):
+def dispatch(native, world, start, end, delta=.03125):
     u, base = native.u, native.base
     for reg, value in ((x.UC_X86_REG_R14, world), (x.UC_X86_REG_RBX, world+0xc5a0),
                        (x.UC_X86_REG_RBP, 0), (x.UC_X86_REG_RSP, native.stack-0x88),
-                       (x.UC_X86_REG_XMM8, bits(.625)), (x.UC_X86_REG_XMM7, bits(.03125))):
+                       (x.UC_X86_REG_XMM8, bits(.625)), (x.UC_X86_REG_XMM7, bits(delta))):
         u.reg_write(reg, value)
     u.emu_start(base+start, base+end, count=500000)
     assert u.reg_read(x.UC_X86_REG_RIP) == base+end
@@ -134,6 +134,7 @@ def registrations(native):
 
 class LiveRegistration:
     """One shared world. C6 is clear: no constraint drive or pose insertion."""
+    powered = False
     def __init__(self, native, wrappers, get, stack, seed):
         from native_capture import game_units
         from native_tracks import transform
@@ -172,6 +173,8 @@ class LiveRegistration:
                 count, offset = get(p+0x32, "hh")
                 self.tracks.append(dict(world=get(p+get(p+20, "h")[0], "12f"),
                                         locals=[get(p+offset+48*j, "12f") for j in range(count)]))
+                if self.powered:
+                    self.tracks[-1]["controls"] = self.controls(p)
         for r in (0xaca000, 0xac8590, 0xac6fb0, 0xac8b80):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
 
@@ -192,12 +195,16 @@ class LiveRegistration:
             put(w+0x8656, "B", k%5)
             put(w+0x8690, "Q", s+0x500 if k%7 else 0)
             flags = [k%2, k//2%2, 9, 1, 1] if step == 0 or k%4 != 2 else None
+            if self.powered:
+                put(w+0x8690, "Q", s+0x500)
+                put(w+0x8650, "3h", 0, 1, 2)
+                flags = [0, 0, 0, 0, 0] if not step else None
             if flags:
                 put(w+0x86c7, "5B", *flags)
             bodies = []
             for j in range(3):
                 addr = s+0x1000+0x300*j
-                present = first if not j else (k+j)%6 != 0
+                present = first if not j else self.powered or (k+j)%6 != 0
                 put(w+0x8800+8*j, "Q", addr if present else 0)
                 if not present:
                     bodies.append(None)
@@ -209,7 +216,7 @@ class LiveRegistration:
                 put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
                     *transform(0, .125*k, (j+1)%3)[4:8], .25, 0, -.125, 0)
                 bodies.append(get(addr+0x170, "36f"))
-            row = dict(flags=flags, bodies=bodies, cache=bool(k%7), mode=k%5, time=time if k%3 else None)
+            row = dict(flags=flags, bodies=bodies, cache=self.powered or bool(k%7), mode=k%5, time=time if k%3 else None)
             if not step:
                 row.update(parents=get(s+0x100, "4h"), mapping=get(s+0x200, "4i"),
                            reference=[get(s+0x300+48*j, "12f") for j in range(4)])
@@ -224,12 +231,27 @@ class LiveRegistration:
         for w in self.wrappers:
             assert get(w+8, "I")[0] == 7+(self.wrappers.index(w) in pending)
         a, b = len(events), len(writes)
-        dispatch(self.native, world, 0x104b11e, 0x104b173)
+        extra = {}
+        dt = .03125
+        if self.powered:
+            # A cleared older buffer selects AC6FB0; cover its zero-step
+            # branch without substituting a fake motor solve.
+            if any(get(get(get(self.wrappers[i]+0x228)[0])[0]+0x78, "f")[0] <= 0 for i in pending):
+                dt = 0
+            extra.update(delta=dt, initialCache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
+                         controls=[[self.controls(get(out)[0]) for out in get(w+0x220, "QQ")] for w in self.wrappers])
+        dispatch(self.native, world, 0x104b11e, 0x104b173, dt)
+        if self.powered:
+            extra.update(pre=[get(w+0x86c7, "5B") for w in self.wrappers],
+                         modes=[get(w+0x8650, "3hb") for w in self.wrappers])
         dispatch(self.native, world, 0x104b2e0, 0x104b32c)
         dispatch(self.native, world, 0x104b3e5, 0x104b40d)
         assert get(self.registry+16, "I") == get(world+0xc540, "I") == (0,)
         assert all(get(w+8, "I") == (7,) for w in self.wrappers)
-        return dict(pending=pending, calls=self.calls.copy(), tracks=self.tracks.copy(), events=events[a:], writes=writes[b:],
+        if self.powered:
+            extra.update(flags=[get(w+0x86c7, "5B") for w in self.wrappers],
+                         fractions=[get(w+0x86b4, "ff") for w in self.wrappers])
+        return dict(**extra, pending=pending, calls=self.calls.copy(), tracks=self.tracks.copy(), events=events[a:], writes=writes[b:],
                     cache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
                     locals=[[get(w+0xa00+48*j, "12f") for j in range(bones)] for w in self.wrappers],
                     worlds=[get(w+0x900, "12f") for w in self.wrappers])
@@ -237,3 +259,58 @@ class LiveRegistration:
     def close(self):
         if self.get(self.world+0xc530)[0]:
             self.native.call(0xce0ed0, self.world+0xc530)
+
+
+class PassiveRegistration(LiveRegistration):
+    """Enabled driver, supplied dynamic bodies and no constraints."""
+    powered = True
+
+    def controls(self, p):
+        get = self.get
+        active = get(p+0x38, "f")[0] > 0
+        force, mode = get(p+0x78, "f")[0], get(p+0x88, "f")[0]
+        assert mode in (0, force)
+        if not force:
+            return [active, force]
+        palette = p+get(p+0x74, "h")[0]
+        return [active, force, get(p+get(p+0x84, "h")[0], "3hb") if mode else None,
+                [get(palette+32*k, "5f") for k in get(palette+128, "4B")]]
+
+    def __init__(self, native, wrappers, get, stack, seed):
+        super().__init__(native, wrappers, get, stack, seed)
+        from native_tracks import transform
+        put = native.movement.put
+        self.specs = []
+        for w, s in zip(wrappers, self.states):
+            put(w+0x86c6, "B", 1)
+            put(w+0x8614, "3hb", 0, 1, 2, 1)
+            for j in range(3):
+                put(s+0x1160+0x300*j, "B", 1)
+            put(w+0x418, "QI", s+0x2000, 4)
+            put(w+0x428, "Q", s+0x2100)
+            put(s+0x2000, "4h", -1, 0, 1, 2)
+            put(s+0x28, "Q", s+0x2200)
+            put(get(w+0x340)[0]+48, "4f", 0, 0, 1, 0)
+            specs = {}
+            for j, key in enumerate(("reverse", "forward")):
+                src, dst = (s, w+0x400) if not j else (w+0x400, s)
+                mapper = s+0x2400+j*0x400
+                put(w+0x328+j*8, "Q", mapper)
+                put(mapper+16, "QQQI", src, dst, mapper+256, 4)
+                pairs = []
+                for b in range(4):
+                    offset = transform(.16*b, .09*b, (j+b)%3)
+                    offset[2] += b*b*.25
+                    put(mapper+256+64*b, "hh12x12f", b, b, *offset)
+                    pairs.append((b,b,get(mapper+272+64*b, "12f")))
+                specs[key] = dict(parents=get(get(src+24)[0], "4h"), target=get(get(dst+24)[0], "4h"),
+                                  locks=[0]*4, pairs=pairs, missing=[], chains=[], keep=False,
+                                  reference=[get(get(dst+56)[0]+48*b, "12f") for b in range(4)])
+            self.specs.append(specs)
+
+    def prepare(self, step, links):
+        rows = super().prepare(step, links)
+        if not step:
+            for row, specs in zip(rows, self.specs):
+                row.update(specs)
+        return rows

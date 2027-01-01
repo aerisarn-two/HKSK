@@ -28,6 +28,8 @@ def wrap_feet(native, clips, writers, count):
             continue
         node = 0x134010+0x300*i
         control, leg = node+0x100, node+0x200
+        # Clear prior writer state, including powered palette pointers.
+        native.u.mem_write(node, bytes(0x300))
         put(node, "Q", native.base+0x19de798)
         put(node+0x28, "B", 1)
         put(node+0x48, "QQ", control, clips[i])

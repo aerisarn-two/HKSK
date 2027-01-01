@@ -57,6 +57,9 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     public SceneFootPass? Feet { get; init; }
     /// <summary>Track 11 in the current prediction buffer, before interpolation.</summary>
     public FootControlTrack? BufferedFoot { get; init; }
+    /// <summary>Prediction tracks 4–9, before physics route selection.</summary>
+    public RagdollControls? BufferedDrives { get; init; }
+    public RagdollControls? OlderDrives { get; init; }
     /// <summary>Temporary track consumed by AD2300 and the resulting private solve.</summary>
     public FootControlTrack? DriverInput { get; init; }
     public FootFrame? FootResult { get; init; }
@@ -68,7 +71,7 @@ public sealed class GraphCadence
 {
     private readonly int bones;
     private readonly BoneLod[] levels;
-    internal sealed record Buffered(GeneratorPose Pose, FootControlTrack? Foot);
+    internal sealed record Buffered(GeneratorPose Pose, FootControlTrack? Foot, RagdollControls? Drives);
     private Buffered? older, current;
     private Vector2 offsets = new(float.MinValue);
     private Vector2 weights;
@@ -143,12 +146,12 @@ public sealed class GraphCadence
         track == null ? null : new(track.Gains.ToArray(), track.Fraction);
 
     internal GraphPublication Publish(Plan plan, GeneratorPose? generated, BoneTransform input,
-        FootControlTrack? track = null, SceneFootBinding? scene = null)
+        FootControlTrack? track = null, SceneFootBinding? scene = null, RagdollControls? drives = null)
     {
         var (update, count, times, previous, feet, suppressed, register) = plan;
         if (update.HasValue != (generated != null) || generated != null && generated.Local.Length != count)
             throw new InvalidDataException("Generated pose does not match the scheduled request.");
-        var output = generated == null ? current : new Buffered(generated, Copy(track));
+        var output = generated == null ? current : new Buffered(generated, Copy(track), drives?.CopyFor(drives.Generator));
         if (output == null) throw new InvalidOperationException("Missing graph output.");
         var next = output.Pose;
         var result = suppressed ? null : PosePublication.Publish(input, previous?.Pose ?? next, next, times, count,
@@ -188,27 +191,45 @@ public sealed class GraphCadence
         {
             Weights = weights, RegisterRagdoll = register, CharacterLocals = locals,
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
+            BufferedDrives = output.Drives?.CopyFor(""), OlderDrives = previous?.Drives?.CopyFor(""),
             BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
         };
     }
 
-    internal RagdollPose RagdollPose(float? fraction)
+    internal RagdollDrivePlan DrivePlan(float fraction)
+    {
+        var drives = current?.Drives ?? throw new InvalidOperationException("Expected live powered controls.");
+        // Both output objects are allocated. Clearing the older pose
+        // leaves an empty track table for BDA2C0, not a null pointer.
+        return RagdollDrivePlan.Select(drives, older?.Drives ?? new("", drives.BoneCount),
+            weights, fraction, older != null);
+    }
+
+    internal RagdollPose RagdollPose(float? fraction, RagdollDrivePlan? plan = null)
     {
         var next = current?.Pose ?? throw new InvalidOperationException("Missing graph output.");
         float weight = fraction is float t ? weights.Y + (weights.X-weights.Y)*t : weights.X;
         // BCAC09 uses both buffered counts, not +240 or the IK-corrected
         // character prefix. BCACAE restores the incoming character scale.
-        var pose = older != null ? PosePublication.Blend(older.Pose, next, weight, short.MaxValue)
+        bool blend = older != null && (plan == null || plan.Interpolated);
+        var pose = blend ? PosePublication.Blend(older!.Pose, next, weight, short.MaxValue)
             : next with { Local = next.Local.ToArray() };
         var root = pose.World;
         if (fraction == null)
             root = older == null && pose.Local.Length == 0 ? Character : root with { Scale = Character.Scale };
-        return new(root, pose.Local, older != null);
+        var controls = plan?.Controls ?? current.Drives;
+        if (fraction == null)
+        {
+            if (older != null)
+                controls = RagdollControls.Combine([(new(older.Drives, null), 1-weight),
+                    (new(current.Drives, null), weight)], 1);
+            else if (pose.Local.Length == 0) controls = null; // BCAC41 skips AECA70
+        }
+        return new(root, pose.Local, blend) { Controls = controls?.CopyFor("") };
     }
 
-    internal RagdollPublication PublishUndriven()
+    internal RagdollPublication PublishPhysics(RagdollPose pose)
     {
-        var pose = RagdollPose(null);
         var world = WorldPublication.Publish(Character, pose.World);
         Character = world.Character;
         return new(world, pose);

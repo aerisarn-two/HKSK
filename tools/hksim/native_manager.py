@@ -160,8 +160,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
     probe = feedback = notify = actions = movt = feet = None
     try:
         if "registration" in config:
-            from native_registration import LiveRegistration
-            physics = LiveRegistration(native, wrappers, get, stack, config["registration"])
+            from native_registration import LiveRegistration, PassiveRegistration
+            cls = PassiveRegistration if config.get("powered") else LiveRegistration
+            physics = cls(native, wrappers, get, stack, config["registration"])
             stack.callback(physics.close)
         if "writers" in config:
             from native_scene_foot import LiveFeet

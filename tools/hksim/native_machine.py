@@ -255,7 +255,7 @@ def resolved_effects(native):
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
-                trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False):
+                trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not (tree and tree.get("stayOnEntry")):
@@ -397,6 +397,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if foot_writers:
         from native_scene_foot import wrap_feet
         states = wrap_feet(native, states, *foot_writers)
+    if powered:
+        from native_drive import wrap_powered
+        states = wrap_powered(native, states, powered)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or

@@ -221,7 +221,7 @@ public sealed class GraphManager
                 generated = new(world, delta, update.Pose.Local[..plans[i].Count]);
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character,
-                updates[i]?.FinalFootTrack, graphs[i].SceneFeet);
+                updates[i]?.FinalFootTrack, graphs[i].SceneFeet, updates[i]?.FinalDrives);
             if (publications[i].Output is { } output) inputs[i].TransformSink?.Invoke(output.World);
         }
         return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };

@@ -8,7 +8,12 @@ public sealed record GraphPhysicsInput(RagdollStepListener<RagdollGraph> Listene
     RagdollBodies Bodies, bool HasCache);
 
 /// <summary>Temporary tracks 0 and 2 at the ragdoll driver boundary.</summary>
-public sealed record RagdollPose(BoneTransform World, BoneTransform[] Locals, bool Interpolated);
+public sealed record RagdollPose(BoneTransform World, BoneTransform[] Locals, bool Interpolated)
+{
+    public RagdollControls? Controls { get; init; }
+}
+
+public sealed record RagdollDriveFrame(RagdollDrivePlan Plan, RagdollPreStep Step, RagdollPose Pose);
 
 /// <summary>BCAB40 publishes after the physics step, independently of the
 /// suppressed animation pass. Pose.Locals is the actual scene prefix.</summary>
@@ -19,6 +24,7 @@ public sealed class RagdollGraph
 {
     private readonly GraphCadence cadence;
     private Action<WorldPublication>? sink;
+    private ModelMode? activeMode;
     public int Index { get; }
     public RagdollDriveState State { get; set; }
     public RagdollCapture? LastCapture { get; private set; }
@@ -29,6 +35,7 @@ public sealed class RagdollGraph
     {
         var (next, capture) = State.Prepare(input.Bodies, cadence.Character, input.HasCache);
         State = next;
+        activeMode = null;
         if (capture != null) LastCapture = capture;
         sink = transformSink;
         input.Listener.Register(this, input.World);
@@ -38,12 +45,43 @@ public sealed class RagdollGraph
     /// interpolates the last two publication weights, not the clip times.</summary>
     public RagdollPose BeforePhysics(float fraction) => cadence.RagdollPose(fraction);
 
+    /// <summary>BCA840 with initialized dynamic bodies and no constraints.
+    /// Supply the driver mode before the first substep. Subsequent substeps
+    /// use the mode selected by the preceding one.</summary>
+    public RagdollDriveFrame Drive(float fraction, float delta, ModelMode mode, ModelMode fallback)
+    {
+        var plan = cadence.DrivePlan(fraction);
+        var step = plan.Advance(State, activeMode ?? mode, fallback, 0, delta, true, cadence.Character, []);
+        State = step.State;
+        activeMode = step.Mode;
+        return new(plan, step, cadence.RagdollPose(fraction, plan));
+    }
+
+    /// <summary>AC8B80 with enabled drive. Supply fresh body snapshots and
+    /// one persistent recovery object per wrapper. The output is inserted
+    /// into a private pose, never into either prediction buffer.</summary>
+    public RagdollPublication PublishDriven(RagdollBodies bodies, RagdollRecovery recovery,
+        out RagdollPose animation)
+    {
+        var mode = activeMode ?? throw new InvalidOperationException("Expected a pre-physics drive.");
+        animation = cadence.RagdollPose(null);
+        var f = animation.Controls?.Fractions ?? default;
+        var state = State;
+        var result = recovery.Insert(ref state, bodies with { ModelMode = mode.Mode }, cadence.Character,
+            animation, new(f.Rigid, f.Powered), mode);
+        LastCapture = recovery.Cache;
+        State = state;
+        return Publish(result.Pose);
+    }
+
     /// <summary>BCAB40 with the driver disabled (+C6 clear) and the same
     /// world still attached. Call from the listener's After callback.
     /// Sends the transform even if the scene prefix is empty.</summary>
-    public RagdollPublication PublishUndriven()
+    public RagdollPublication PublishUndriven() => Publish(cadence.RagdollPose(null));
+
+    private RagdollPublication Publish(RagdollPose pose)
     {
-        var result = cadence.PublishUndriven();
+        var result = cadence.PublishPhysics(pose);
         sink?.Invoke(result.World);
         return result;
     }
