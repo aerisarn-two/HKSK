@@ -189,6 +189,24 @@ public static class ActiveGenerators
             m_ChildrenA: [{ m_pGenerator: var arm }] } &&
         (arm is hkbClipGenerator || SelectsClips(arm)) ? basis : null;
 
+    // A clip-only blender subtree contributes no state descriptor to
+    // AD03A0, even when a sibling selector slot leads to a machine.
+    private static bool BlendsClips(hkbBlenderGenerator root)
+    {
+        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        Stack<hkbBlenderGenerator> pending = new();
+        pending.Push(root);
+        while (pending.TryPop(out var blend))
+        {
+            if (!seen.Add(blend)) continue;
+            if (blend.GetType() != typeof(hkbBlenderGenerator)) return false;
+            foreach (var descriptor in blend.m_children)
+                if (descriptor.m_generator is hkbBlenderGenerator child) pending.Push(child);
+                else if (descriptor.m_generator is not hkbClipGenerator) return false;
+        }
+        return true;
+    }
+
     // A selector DAG may expose the same machine through several pose
     // paths. Follow the default edges as well as override descriptors,
     // but never descend into the machine's own states here.
@@ -218,6 +236,7 @@ public static class ActiveGenerators
                 case BSOffsetAnimationGenerator offset:
                     pending.Push(offset.m_pDefaultGenerator);
                     break;
+                case hkbBlenderGenerator blend when BlendsClips(blend): break;
                 case hkbClipGenerator: break;
                 default: return null;
             }

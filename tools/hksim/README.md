@@ -142,6 +142,10 @@ event name and 15 stopped at an unsupported operation. Selector handoff
 then added Dragon_Priest locomotion: `MT_Idle` continues through the
 change at frame 3 and the return at 78. The 176 completed schedules
 include 42 locomotion, 45 turn, 44 weapon and 45 stagger runs.
+Allowing a clip-only blend tree opposite a selected machine adds
+DefaultFemale, DefaultMale and FirstPerson locomotion. This brings
+the total to 179 completions (122 with an immediate transition),
+six missing event names and 11 unsupported executions.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -739,6 +743,14 @@ A selector may also alternate between one machine and one direct clip.
 Multiple slots can point to either generator. Selecting another slot
 with the same pointer preserves the active machine, including its
 current state and any transitions.
+
+An alternative composed entirely of blenders and clips contributes
+no nested machine index. `selectedLadders` alternates a machine and
+two synchronized speed ladders under an independent parent, including
+duplicate selector slots and a second ladder with zero movement weight.
+The 112 schedules compare 3,136 frames, 6,704 clocks and movement entries,
+5,624 event deliveries and 4,376 machine updates. The parent exits to
+a separate clip.
 
 An alternative may be a clip selector or a masked base clip with a
 selector override. If it bypasses a machine to reach the same controls,

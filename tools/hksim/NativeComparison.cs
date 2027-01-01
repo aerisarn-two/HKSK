@@ -1079,6 +1079,25 @@ internal static class NativeComparison
                             selector.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
                             hkbGenerator alternative = selectedOverlay ? Overlay(nodes[3], "overlay") : hand;
                             hkbGenerator primary = child;
+                            if (config.TryGetProperty("ladders", out var parameter))
+                            {
+                                hkbBlenderGenerator Ladder(float at, params hkbGenerator[] clips) => new()
+                                {
+                                    m_flags = (short)(BlenderFlags.Synchronize | BlenderFlags.Parametric),
+                                    m_blendParameter = at, m_indexOfSyncMasterChild = -1,
+                                    m_children = clips.Select((g, j) => new hkbBlenderGeneratorChild
+                                        { m_generator = g, m_weight = j, m_worldFromModelWeight = 1 }).ToList()
+                                };
+                                alternative = new hkbBlenderGenerator
+                                {
+                                    m_indexOfSyncMasterChild = -1,
+                                    m_children = [
+                                        new() { m_generator = Ladder(parameter.GetSingle(), nodes[3], nodes[4]),
+                                            m_weight = 1, m_worldFromModelWeight = 1 },
+                                        new() { m_generator = Ladder(0, nodes[5]), m_weight = 1 }
+                                    ]
+                                };
+                            }
                             if (repeatedMachine)
                             {
                                 bool sharedBase = config.GetProperty("repeated").GetBoolean();
@@ -1203,7 +1222,8 @@ internal static class NativeComparison
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
                 if (selectedMachine || switchMachines)
-                    graph.m_states[2].m_generator = nodes[5];
+                    graph.m_states[2].m_generator = nodes[selectedMachine &&
+                        hierarchy.GetProperty("parallel").TryGetProperty("ladders", out _) ? 0 : 5];
                 else if (hierarchy.TryGetProperty("arm", out _))
                 {
                     var owner = (hkbBlenderGenerator)states[1];
@@ -1807,6 +1827,7 @@ internal static class NativeComparison
                         defaultTurn ? "58510 switch default turn" : commonPair ? "58510 common destinations" : commonChild ?
                             hierarchy.GetProperty("parallel").TryGetProperty("branchExit", out _) ?
                                 "58510 common branch exit" : "58510 common child" : switchMachines ? "58510 switch machines" :
+                        mixedMachine && hierarchy.GetProperty("parallel").TryGetProperty("ladders", out _) ? "58510 selected ladders" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
                         parallel ? "58510 parallel arms" :
                         hierarchy.TryGetProperty("wild", out var lookup) && lookup.TryGetProperty("initiate", out _) ?
@@ -14856,6 +14877,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("directSiblings"), rig, Check);
         Graphs(data.GetProperty("siblingClips"), rig, Check);
         Graphs(data.GetProperty("clipHandoffs"), rig, Check);
+        Graphs(data.GetProperty("selectedLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
@@ -16092,7 +16114,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1275 : 1253) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1276 : 1254) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -1935,6 +1935,7 @@ def collect(native, args, output):
     result["sharedGroups"] = list(parallel_arms(native, inner=True, borrow_group=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
+    result["selectedLadders"] = list(selected_machines(native, mixed=True, ladders=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     from native_blender import vectors as blenders, overlay_vectors, mask_vectors

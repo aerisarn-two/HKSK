@@ -576,6 +576,16 @@ def install(native, graph, states, spec, tracks):
                     put(other+0x28, "Q", 1)
                     put(other+0x30, "Q", 1)
             if selector:
+                if "ladders" in config:
+                    from native_tree import blender_node
+                    other, first, second = 0x13b800, 0x13ac20, 0x134d00
+                    for addr in (other, first, second):
+                        native.u.mem_write(addr, bytes(704))
+                    blender_node(native, first, states[3:5], 17, [1, 1])
+                    put(first+0x4c, "f", config["ladders"])
+                    blender_node(native, second, [states[5]], 17, [1])
+                    blender_node(native, other, [first, second], 0, [1, 0])
+                    put(other+384+64, "f", 1)
                 if "overlay" in config:
                     from native_switch import install as switch_node
                     other = 0x13b800
@@ -676,7 +686,7 @@ def install(native, graph, states, spec, tracks):
                     machine(native, COMMON+4096, states[3:5], 95, 18, 72, False)
                     put(0x13be50, "f", config["first"])
                     put(0x13bf50, "f", config["second"])
-            destination = states[0] if directions else states[5]
+            destination = states[0] if directions or "ladders" in config else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
                 # tree. The blend itself still owns the input binding.
@@ -1604,7 +1614,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None):
+def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None, ladders=False):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -1621,6 +1631,8 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
         frames = [(events.get(i, []), dt, [initial ^ (5 <= i < 12 or i >= 20)]) for i in range(28)]
         if mixed:
             config["mixed"] = True
+            if ladders:
+                config["ladders"] = .375 if markers else .75
             if overlay:
                 # The default stays active when the selector adds or drops
                 # the switch, including during an inner machine fade.
