@@ -1549,6 +1549,7 @@ def collect(native, args, output):
     result["filterCasts"] = list(conversions(native,linked=True,contacts=True,predictive=True))
     result["crossingCasts"] = list(conversions(native,linked=True,contacts=True,predictive=True,crossings=True))
     result["solvedConversions"] = list(conversions(native,linked=True,contacts=True,solving=True))
+    result["timedSupports"] = list(conversions(native,linked=True,contacts=True,solving=True,timed=True))
     result["liveConversions"] = list(hard_drive(native,locked=True,queued=True,live=True))
     result["timedDrive"] = list(hard_drive(native,locked=True,queued=True,live=True,timed=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators

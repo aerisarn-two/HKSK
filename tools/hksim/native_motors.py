@@ -7,7 +7,8 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False, solving=False):
+def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False, solving=False,
+                timed=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -23,6 +24,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     assert not predictive or contacts
     assert not crossings or predictive
     assert not solving or contacts and not predictive
+    assert not timed or solving
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -90,6 +92,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
         return [get(world+0x8100+144*j+40,"B")[0] for j in range(get(world+0x8048,"I")[0])]
 
     def integrate():
+        nonlocal outer
         # B6E1B0 selects the free or constrained path from live membership.
         # Publish the refitted sweep before revisiting the actual manifolds.
         info = world+0x2c0
@@ -105,6 +108,10 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
         put(island+0x60,"QII",world+0x710,1,1)
         put(world+0x710,"Q",body)
         result = dict(steps=steps,micro=micro,gravity=get(world+32,"3f"),frames=[])
+        if timed:
+            result.update(start=33.3125,tolerance=(0,.0001,.00390625)[seed%3])
+            clock.start(True,result["start"],result["start"],result["tolerance"])
+            native.call(0xaa69f0,clock.sim+80,world+0x1800,128)
         for j in range(15):
             events.clear()
             target = 4 if j==3 else 1 if j==5 else 0
@@ -115,10 +122,21 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             if j in (8,10,12):
                 speed = (32+seed%5*2) * {8:1,10:-1,12:0}[j]
                 put(m+0xe0,"3f",.125,speed,-.125)
-            start = 33.3125+j*.03125
-            put(inputs+96,"4f",start,start+.03125,.03125,32)
             frame = dict(target=target,before=snapshot(),masters=get(body+0x108,"H")[0])
             if j in (8,10,12): frame["linear"] = get(m+0xe0,"3f")
+            if timed:
+                outer = frame
+                frame.update(passes=[],clears=[])
+                interval = (.004,.055,.016,.0078125,.0625,.03125,.004,.046875)[(seed+j)%8]
+                fixed = (.03125,.016,1/60)[seed//3%3]
+                frame["timing"] = clock.run(interval,fixed)
+                assert len(frame["passes"])==len(frame["timing"]["steps"]) and not get(clock.sim+72,"I")[0]
+                frame.update(final=snapshot(),events=events.copy())
+                result["frames"].append(frame)
+                outer = None
+                continue
+            start = 33.3125+j*.03125
+            put(inputs+96,"4f",start,start+.03125,.03125,32)
             native.call(0xb6e1b0,world+0x8000,inputs+96,limit=1000000)
             frame.update(after=snapshot(),selection=get(world+0x3e5,"3B"),solved=support())
             put(world+0xf8,"I",1)
@@ -207,6 +225,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
         native.call(0x107cae0,group,4,4,1)
         return result
 
+    outer = None
     def watch(u,at,size,_):
         reg = u.reg_read
         if at in (base+0xaa2af0,base+0xaa2b50):
@@ -263,6 +282,15 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             events.append([16])
         elif at==base+0xb838a0:
             events.append([17])
+        elif at==base+0x10d574c:
+            outer["passes"].append(dict(after=snapshot(),selection=get(world+0x3e5,"3B"),
+                                        solved=support(),interval=get(inputs+96,"4f")))
+        elif at==base+0x10d57f9:
+            outer["passes"][-1]["published"] = support()
+        elif at==base+0x10d57fe:
+            outer["passes"][-1]["collided"] = support()
+        elif at in (base+0x104b238,base+0x104b27a):
+            outer["clears"].append(at==base+0x104b27a)
         else:
             assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
             events.append([5])
@@ -277,7 +305,23 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
         stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
         u.reg_write(x.UC_X86_REG_GS_BASE,world+0x800)
         put(world+0x810,"Q",0x100000)
-        for r in (0xaa2af0,0xaa2b50,0xb56fd0,0xb6a420,0xb68560,0xb57117,0xb61784,0xb4c373):
+        if timed:
+            from native_registration import listener, WorldClock
+            registry,arena = stack.enter_context(listener(native))
+            wrapper,tls = arena+0x10000,arena+0x30000
+            u.reg_write(x.UC_X86_REG_GS_BASE,tls)
+            put(tls+16,"Q",0x100000)
+            put(tls+88,"Q",tls+256)
+            put(tls+256,"Q",tls+512)
+            put(tls+0x968,"I",23)
+            native.call(0x104fa60,wrapper,registry)
+            stack.callback(native.call,0xce0ed0,wrapper+0xc530)
+            clock = WorldClock(native,stack,wrapper,world,get,integrate=True,simulation=world+0x8000)
+            queue = world+0x2c00
+            for r in (0x10d574c,0x10d57f9,0x10d57fe,0x104b238,0x104b27a):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        locks = () if timed else (0xaa2af0,0xaa2b50)
+        for r in (*locks,0xb56fd0,0xb6a420,0xb68560,0xb57117,0xb61784,0xb4c373):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         put(world+0xe8,"Q",queue)
         put(queue,"QIIQ",queue+0x80,0,0x80000008,world)

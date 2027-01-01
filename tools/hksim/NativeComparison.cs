@@ -4389,15 +4389,14 @@ internal static class NativeComparison
                         foreach (var pair in added) Event(ConversionEvent.Offer,Id(pair.Other));
                         agents.Dispatch([],added,Notice,lifetime:Lifetime);
                     });
-                if (at != events.GetArrayLength()) throw new InvalidDataException("Broadphase callbacks.");
                 Support(expected);
             }
-            void Collide(JsonElement expected)
+            void Collide(JsonElement expected, ToiInterval? interval = null)
             {
                 var gsk = schedule[0].GetProperty("gsk");
                 float start = 33+step++*.03125f;
                 agents.ProcessFixedSupports(body,state.Current,.05f,
-                    new(new(start,start+.03125f),gsk[0].GetSingle(),gsk[1].GetSingle(),gsk[2].GetSingle()),
+                    new(interval ?? new(start,start+.03125f),gsk[0].GetSingle(),gsk[1].GetSingle(),gsk[2].GetSingle()),
                     queue,schedule[0].GetProperty("fast").GetBoolean());
                 if (queue.Pending.Count != 0) throw new InvalidDataException("Unexpected discrete TOI.");
                 Support(expected);
@@ -4494,6 +4493,31 @@ internal static class NativeComparison
                         .01f,.6f,.9f,1,.6f,new(1,.5f,.875f,.001f),FrictionScale:.95f,FrictionGain:.4f)
                         { ImpactThreshold = 1 };
                     var gravity = SweepVector(solve.GetProperty("gravity"));
+                    PhysicsClock? clock = null;
+                    if (solve.TryGetProperty("start",out var origin))
+                    {
+                        clock = new(origin.GetSingle(),origin.GetSingle(),solve.GetProperty("tolerance").GetSingle());
+                        queue = new(1,clock.Current);
+                    }
+                    void Integrate(PhysicsSubstep substep,JsonElement pass)
+                    {
+                        Event(island.Usage.Constraints == 0 ? ConversionEvent.Free : ConversionEvent.Constrained);
+                        world.IntegrateFixedSupports(substep,ref selection,_ => state,solver,gravity);
+                        var expected = pass.GetProperty("selection");
+                        if (selection != new PhysicsSelection(expected[0].GetByte(),expected[1].GetByte(),expected[2].GetByte()))
+                            throw new InvalidDataException("Contact integration schedule.");
+                        var output = pass.GetProperty("after");
+                        Match(state.Current,agents.Quality(body),output,"B889C0 contact writeback");
+                        if ((state.Saved != null) != output.TryGetProperty("saved",out var savedSlot))
+                            throw new InvalidDataException("Saved box lifetime during integration.");
+                        if (state.Saved is { } held) Match(held.Slot,held.Quality,savedSlot,"B61800 saved motion");
+                        Support(pass.GetProperty("solved"));
+                    }
+                    void Detect(JsonElement pass,ToiInterval interval)
+                    {
+                        Publish(pass.GetProperty("published"));
+                        Collide(pass.GetProperty("collided"),interval);
+                    }
                     foreach (var frame in solve.GetProperty("frames").EnumerateArray())
                     {
                         events = frame.GetProperty("events");
@@ -4505,20 +4529,59 @@ internal static class NativeComparison
                         Match(state.Current,agents.Quality(body),frame.GetProperty("before"),"B6E1B0 contact input");
                         int count = island.Usage.Constraints;
                         check("B6E609 contact masters",count,frame.GetProperty("masters").GetInt32(),0);
-                        Event(ConversionEvent.Reserve,world.Prepare().PeakBytes);
-                        Event(count == 0 ? ConversionEvent.Free : ConversionEvent.Constrained);
-                        float start = 33+step*.03125f;
-                        world.IntegrateFixedSupports(new(1,.03125f,start,start,start+.03125f),ref selection,_ => state,solver,gravity);
-                        var expected = frame.GetProperty("selection");
-                        if (selection != new PhysicsSelection(expected[0].GetByte(),expected[1].GetByte(),expected[2].GetByte()))
-                            throw new InvalidDataException("Contact integration schedule.");
-                        Match(state.Current,agents.Quality(body),frame.GetProperty("after"),"B889C0 contact writeback");
-                        if ((state.Saved != null) != frame.GetProperty("after").TryGetProperty("saved",out var savedSlot))
-                            throw new InvalidDataException("Saved box lifetime during integration.");
-                        if (state.Saved is { } held) Match(held.Slot,held.Quality,savedSlot,"B61800 saved motion");
-                        Support(frame.GetProperty("solved"));
-                        Publish(frame.GetProperty("published"));
-                        Collide(frame.GetProperty("collided"));
+                        if (clock == null)
+                        {
+                            Event(ConversionEvent.Reserve,world.Prepare().PeakBytes);
+                            float start = 33+step*.03125f;
+                            Integrate(new(1,.03125f,start,start,start+.03125f),frame);
+                            Detect(frame,new(start,start+.03125f));
+                        }
+                        else
+                        {
+                            var timing = frame.GetProperty("timing");
+                            var passes = frame.GetProperty("passes");
+                            int calls = 0, solved = 0, cleared = 0;
+                            void Before(float fraction,float delta)
+                            {
+                                var visit = timing.GetProperty("before")[calls++];
+                                check("BC9810 supported listener",fraction,visit[0].GetSingle(),0);
+                                if (delta != visit[1].GetSingle() || clock.Current != visit[2].GetSingle() ||
+                                    clock.Discrete != visit[3].GetSingle()) throw new InvalidDataException("Support clock.");
+                            }
+                            void VerifyInterval(JsonElement native,ToiInterval actual)
+                            {
+                                if (actual != new ToiInterval(native[0].GetSingle(),native[1].GetSingle()) ||
+                                    actual.Duration != native[2].GetSingle() || actual.InverseDuration != native[3].GetSingle())
+                                    throw new InvalidDataException("Support interval.");
+                            }
+                            clock.AdvanceContinuous(timing.GetProperty("interval").GetSingle(),timing.GetProperty("fixed").GetSingle(),
+                                new(queue,0,Before,substep =>
+                                {
+                                    VerifyInterval(timing.GetProperty("steps")[solved],new(substep.Start,substep.End));
+                                    Integrate(substep,passes[solved]);
+                                },interval =>
+                                {
+                                    var pass = passes[solved++];
+                                    VerifyInterval(pass.GetProperty("interval"),interval);
+                                    Detect(pass,interval);
+                                    return true;
+                                },_ => throw new InvalidDataException("Discrete impact."),() => throw new InvalidDataException("Unexpected retry."))
+                                {
+                                    Memory = new(_ => world.Prepare().PeakBytes,bytes => { Event(ConversionEvent.Reserve,bytes); return true; })
+                                });
+                            var clears = frame.GetProperty("clears");
+                            world.FinishFixedFrame(_ => state,_ => null,(_,angular) =>
+                            {
+                                if (angular != clears[cleared++].GetBoolean()) throw new InvalidDataException("Support clear order.");
+                            });
+                            var times = timing.GetProperty("times");
+                            if (calls != timing.GetProperty("before").GetArrayLength() || solved != passes.GetArrayLength() ||
+                                cleared != clears.GetArrayLength() || clock.Current != times[0].GetSingle() ||
+                                clock.Discrete != times[1].GetSingle() || clock.LastDelta != times[2].GetSingle() ||
+                                clock.Marker != times[3].GetSingle()) throw new InvalidDataException("Support marker.");
+                            Match(state.Current,agents.Quality(body),frame.GetProperty("final"),"104B296 supported motion");
+                        }
+                        if (at != events.GetArrayLength()) throw new InvalidDataException("Fixed support callbacks.");
                     }
                 }
                 if (row.TryGetProperty("replace",out var replacement))
@@ -4580,6 +4643,7 @@ internal static class NativeComparison
                     events = visit.GetProperty("events");
                     at = 0;
                     Publish(visit.GetProperty("after"));
+                    if (at != events.GetArrayLength()) throw new InvalidDataException("Broadphase callbacks.");
                     if (!Pending().SequenceEqual(visit.GetProperty("pending").Deserialize<int[]>()!))
                         throw new InvalidDataException("Broadphase changed pending records.");
                 }
@@ -14908,6 +14972,7 @@ internal static class NativeComparison
         ConversionCases(data.GetProperty("filterCasts"), Check);
         ConversionCases(data.GetProperty("crossingCasts"), Check);
         ConversionCases(data.GetProperty("solvedConversions"), Check);
+        ConversionCases(data.GetProperty("timedSupports"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15435,7 +15500,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1224 : 1202) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1226 : 1204) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

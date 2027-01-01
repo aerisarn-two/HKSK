@@ -91,16 +91,10 @@ public sealed record MotionServices<T>(Func<T,RigidMotionState> State, Action<T,
 
 public sealed partial class RigidIslands<T>
 {
-    /// <summary>B6E1B0 after admission for single-body islands with fixed
-    /// box partners. The same selection drives free and constrained paths.
-    /// Publish bounds and process the agent tracks after this call.</summary>
-    public void IntegrateFixedSupports(PhysicsSubstep step, ref PhysicsSelection selection,
-        Func<T,RigidMotionState> state, JointSolver solver, Vector3 gravity)
+    private void RequireFixedSupports(Func<T,RigidMotionState> state)
     {
-        if (!(step.Duration > 0) || solver.Steps <= 0 || solver.Microsteps <= 0 || !(solver.Tau > 0))
-            throw new ArgumentException("Expected a positive solver interval and iteration settings.");
-        if (Pending != 0 || inactive.Count != 0 || dirty.Count != 0 || step.Rebase != null)
-            throw new NotSupportedException("Expected prepared awake islands with no pending operations or rebase.");
+        if (Pending != 0 || inactive.Count != 0 || dirty.Count != 0)
+            throw new NotSupportedException("Expected prepared awake islands with no pending operations.");
         foreach (var island in active)
         {
             if (island.Bodies.Count != 1 || island.Key is RagdollIsland || island.Actions.Count != 0 || !island.ActiveRequested)
@@ -116,6 +110,27 @@ public sealed partial class RigidIslands<T>
                 agents.Links(handle).Any(e => e.Route.Quality != CollisionClass.Discrete || e.Support?.Manager == null))
                 throw new NotSupportedException("Expected always-active box motion with discrete fixed contacts or an unlinked keyframe.");
         }
+    }
+
+    /// <summary>104B173 after the last callback on a fixed-support world.
+    /// Call even on zero-only frames. Supply the layer resolved through +18.</summary>
+    public void FinishFixedFrame(Func<T,RigidMotionState> state, Func<T,uint?> filter,
+        Action<T,bool>? clearing = null)
+    {
+        RequireFixedSupports(state);
+        FinishKeyframes(state,filter,clearing);
+    }
+
+    /// <summary>B6E1B0 after admission for single-body islands with fixed
+    /// box partners. The same selection drives free and constrained paths.
+    /// Publish bounds and process the agent tracks after this call.</summary>
+    public void IntegrateFixedSupports(PhysicsSubstep step, ref PhysicsSelection selection,
+        Func<T,RigidMotionState> state, JointSolver solver, Vector3 gravity)
+    {
+        if (!(step.Duration > 0) || solver.Steps <= 0 || solver.Microsteps <= 0 || !(solver.Tau > 0))
+            throw new ArgumentException("Expected a positive solver interval and iteration settings.");
+        if (step.Rebase != null) throw new NotSupportedException("Fixed support integration requires an unshifted interval.");
+        RequireFixedSupports(state);
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
         {

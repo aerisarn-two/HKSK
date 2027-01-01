@@ -186,6 +186,11 @@ public sealed partial class RigidIslands<T>
         Action<T,bool>? clearing = null)
     {
         RequireFree();
+        FinishKeyframes(state,filter,clearing);
+    }
+
+    private void FinishKeyframes(Func<T,RigidMotionState> state, Func<T,uint?> filter, Action<T,bool>? clearing)
+    {
         foreach (var island in active)
         {
             if (!island.ActiveRequested)
