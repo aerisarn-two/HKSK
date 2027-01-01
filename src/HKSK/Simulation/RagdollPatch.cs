@@ -254,6 +254,29 @@ public sealed class RagdollPatch
         return new(new(impulse, error), bounce > 0 ? error + point.Distance : 0);
     }
 
+    // B89EE3/B89F22. Restitution reads the fixed delta; recovery
+    // reads the remaining interval. B8A530 does not export impulses.
+    internal JointRow[] CompileToi(SolverMotion[] bodies, ToiStep timing, int microsteps, float threshold)
+    {
+        Prepare(bodies,timing.Delta,threshold,[],null,toi:true);
+        var a = bodies[Body];
+        var b = Partner is { } j ? bodies[j] : default;
+        var query = new AngularConstraint(a.Accumulator!.Value,b.Accumulator ?? VelocityAccumulator.Fixed,
+            a.Damped.Frame.Current,Partner == null ? Matrix4x4.Identity : b.Damped.Frame.Current,
+            timing.InverseDelta,timing.ScaledDelta,timing.TauOverDamping,timing.Damping,
+            timing.Remaining.Duration,timing.Delta,0);
+        var config = new JointSolver(1,microsteps,0,0,timing.Damping,0,.5f,default,FrictionGain:.1785714328289032f);
+        var rows = new JointRow[Points.Length+1];
+        int count = Compile(rows,query,config);
+        if (Manager != null)
+        {
+            for (int i = 0; i < History.Length; i++) Manager.Points[i].History = History[i];
+            Manager.Friction = Friction;
+        }
+        if (count != rows.Length) Array.Resize(ref rows,count);
+        return rows;
+    }
+
     internal int Compile(Span<JointRow> rows, AngularConstraint query, JointSolver solver)
     {
         int a = Body+1, b = PartnerSlot;

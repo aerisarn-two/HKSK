@@ -267,7 +267,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             endpoints[0] = first with { Body = left };
             endpoints[1] = second with { Body = right };
             for (int j = 2; j < endpoints.Length; j++) endpoints[j] = read((T)sockets.Members[j].Handle);
-            sockets.Solve(endpoints,selected,step,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),Resources,
+            sockets.Solve(endpoints,selected,step,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),Resources,Microsteps,
                 (j,m,acc) => Integrate((T)sockets.Members[j].Handle,m,endpoints[j].Settings,acc),
                 (j,m) => write((T)sockets.Members[j].Handle,m));
         }
@@ -316,29 +316,17 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         if (manager.Friction.Rolling.Coefficient != 0 ||
             manager.Points.Any(p => p.Geometry.Disabled || p.Geometry.ImpulseLimit != null))
             throw new NotSupportedException("Expected enabled, uncapped contacts without rolling friction.");
-        // B8D310 uses fixed delta for restitution. C24634 instead
-        // caps penetration recovery at the remaining duration.
         SolverMotion[] bodies = [prepared];
-        patch.Prepare(bodies,timing.Delta,threshold,[],null,toi:true);
+        var rows = patch.CompileToi(bodies,timing,Microsteps,threshold);
         var acc = bodies[0].Accumulator!.Value;
-        var query = new AngularConstraint(acc,VelocityAccumulator.Fixed,prepared.Damped.Frame.Current,
-            Matrix4x4.Identity,timing.InverseDelta,timing.ScaledDelta,timing.TauOverDamping,timing.Damping,
-            timing.Remaining.Duration,timing.Delta,0);
-        var rows = new JointRow[patch.Points.Length+1];
-        var config = new JointSolver(1,Microsteps,0,0,timing.Damping,0,.5f,default,FrictionGain:.1785714328289032f);
-        int count = patch.Compile(rows,query,config);
-        // There is no C263A0 export. Persist the compiler's property
-        // edits but leave the iteration impulses in local scratch.
-        for (int i = 0; i < patch.History.Length; i++) manager.Points[i].History = patch.History[i];
-        manager.Friction = patch.Friction;
         var solver = new SolverIsland(new(1,default,0,1,1),[VelocityAccumulator.Fixed,acc],[default,default]);
-        var impulses = new AngularImpulse[count];
+        var impulses = new AngularImpulse[rows.Length];
         // 10D807C solves the newly appended stream once. 10D8144
         // rewinds the stream without clearing old results.
         void Pass(int i)
         {
-            solver.Microstep(rows.AsSpan(0,count),impulses,timing.Damping);
-            AfterPass?.Invoke(i,acc.Center,rows.AsSpan(0,count),solver.States[1],impulses);
+            solver.Microstep(rows,impulses,timing.Damping);
+            AfterPass?.Invoke(i,acc.Center,rows,solver.States[1],impulses);
         }
         Pass(0);
         for (int i = 0; i < Resources.Sweeps; i++) Pass(i+1);

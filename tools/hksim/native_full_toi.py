@@ -12,7 +12,7 @@ from native_tracks import transform
 from native_sweep import sweep
 
 
-def full(native, cases=1024, detach=False, sockets=False):
+def full(native, cases=1024, detach=False, sockets=False, contact=False):
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -22,13 +22,17 @@ def full(native, cases=1024, detach=False, sockets=False):
     handles = [b+0x44 for b in bodies]+[w+0x16000+16*k for k in range(8)]
     island,inputs,records,buffer = w+0x2000,w+0x2400,w+0x3000,w+0x4000
     table,instances,entries = w+0x18000,w+0x1b000,w+0x1c000
+    atom = w+0x1c600
+    sockets = sockets or contact
     count = 3 if sockets else 2
+    workspace = None
     rng = random.Random(0x10d70c0)
     def vector(r):
         return [rng.uniform(-r,r) for _ in range(3)]
     def indices(p,n):
         return [bodies.index(b) for b in get(p,"Q"*n)]
     def watch(u,at,size,_):
+        nonlocal workspace
         reg = u.reg_read
         a,b,c = (reg(r) for r in (x.UC_X86_REG_RCX,x.UC_X86_REG_RDX,x.UC_X86_REG_R8))
         if at==stub:
@@ -36,7 +40,8 @@ def full(native, cases=1024, detach=False, sockets=False):
             put(b,"I",allocated)
             u.reg_write(x.UC_X86_REG_RAX,buffer+offset)
             return
-        assert get(w+0xf8,"I")[0]==2
+        if at==base+0xb6b0a0 and get(b+32,"I")[0]!=1: return
+        assert get(w+0xf8,"I")[0]==2,hex(at-base)
         if at==stub+1:
             assert (b,c)==(buffer+offset,allocated)
             row["calls"].append("free")
@@ -61,6 +66,7 @@ def full(native, cases=1024, detach=False, sockets=False):
             row["layout"] = [get(b+i)[0]-buffer for i in (24,32,56,72,104,136,176)]
             row["times"] = get(get(b)[0],"4f")+get(get(b+16)[0],"5f")
             row["factors"] = get(get(b+16)[0]+32,"3f")
+            if contact: workspace = b
         elif at==base+0x10d7c69:
             p,n = get(reg(x.UC_X86_REG_RBP)+0x1a0,"QI")
             row["selected"] = indices(p,n)
@@ -69,6 +75,20 @@ def full(native, cases=1024, detach=False, sockets=False):
             row["waves"].append(indices(*get(reg(x.UC_X86_REG_R9),"QI")))
         elif at==base+0xb89f34:
             end = get(reg(x.UC_X86_REG_RSP)+0x140)[0]
+            if reg(x.UC_X86_REG_RDI)==mgr+120:
+                first = get(reg(x.UC_X86_REG_R15)+reg(x.UC_X86_REG_R13)+0x50)[0]
+                assert get(first,"B3xHH")== (1,1,2)
+                p = first+32
+                normals = []
+                while len(normals)<12*points:
+                    op = get(p,"B")[0]
+                    assert op in (17,21)
+                    normals.extend(get(p,"24f" if op==21 else "12f"))
+                    p += 112 if op==21 else 48
+                row["compiled"].append([len(row["sockets"]),normals])
+                row["friction"] = get(p,"B")[0] if p<end else 0
+                assert end-p=={0:0,23:112,24:160}[row["friction"]]
+                return
             assert get(end-176,"B")[0]==1
             row["compiled"].append([(reg(x.UC_X86_REG_RDI)-instances)//512,get(end-144,"36f")])
         elif at==base+0xb8a470:
@@ -79,8 +99,25 @@ def full(native, cases=1024, detach=False, sockets=False):
             p,n = get(b,"QI")
             for j in range(n):
                 record,point,props = get(p+24*j,"3Q")
+                if record==mgr+120:
+                    slot = (point-atom-48)//32
+                    assert 0<=slot<points and props==properties+slot*32
+                    row["reports"].append([len(row["sockets"]),slot])
+                    continue
                 assert not point and not props
                 row["reports"].append((record-instances)//512)
+        elif at==base+0xb6b0a0:
+            if get(b+24)[0]==mgr and get(b+32,"I")[0]==1:
+                speed = get(b+64)[0]
+                row["notices"].append([(get(b+40)[0]-atom-48)//32,get(speed,"f")[0] if speed else None])
+        elif at==base+0xc1ab60:
+            assert not active
+            active.append(reg(x.UC_X86_REG_R9))
+        elif at in (base+0xb8a503,base+0x10d81e6):
+            if active:
+                scratch = active.pop()
+                n = (get(workspace+0xb8)[0]-scratch)//4
+                row["scratch"].append(get(scratch,f"{n}f"))
         elif at==base+0x10d8459:
             row["affected"] = indices(reg(x.UC_X86_REG_R9),get(reg(x.UC_X86_REG_RSP)+32,"I")[0])
         elif at==base+0x10d8469:
@@ -144,6 +181,11 @@ def full(native, cases=1024, detach=False, sockets=False):
         if detach:
             for r in (0xaa2870,0xaa2890,0x10d76b3,0x10d7694):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if contact:
+            active = []
+            put(inputs+128,"Q",w+0x1c800)
+            for r in (0xb6b0a0,0xc1ab60,0xb8a503,0x10d81e6):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         if sockets:
             put(inputs,"Q",table)
             for r in (0x10d8b10,0xb89f34,0xb8a470,0x10d81e1,0x10d8459,0x10d8469,0x1107690):
@@ -187,6 +229,7 @@ def full(native, cases=1024, detach=False, sockets=False):
             available = i%5!=0
             put(base+0x3271428,"I",0)
             scale = (.5,.75,1,1.25)[i%4]
+            if contact: scale = 1/(1+i%4)
             put(w+0x2c0+0x11c,"f",scale)
             requested = rng.randrange(8192,65520)
             allocated = (requested+255)&~255
@@ -279,6 +322,40 @@ def full(native, cases=1024, detach=False, sockets=False):
                     put(slave+0x118,"I",n+1)
                     row["sockets"].append(dict(a=a,b=b,master=moving.index(master),priority=priority,
                         anchors=get(data+48,"3f4x3f"),factor=get(base+0x19ba8c0+4*code,"f")[0],limit=limit))
+            if contact:
+                row.update(notices=[],scratch=[],microsteps=1+i%4)
+                put(w+0x1c870,"f",.25)
+                owner = i//3%2
+                priority = 3+i%3
+                master,slave = moving[owner],moving[1-owner]
+                points = 1+i//5%3
+                properties = atom+48+32*points
+                size = 48+64*points
+                u.mem_write(atom,bytes(size))
+                put(atom,"4H2xB",25,size,points,points,32)
+                put(atom+16,"HHf8x4f",4,i%3,.25,.125,.015,-.03,.04)
+                patch = row["contact"] = dict(master=owner,priority=priority,points=[],manifold=get(atom+16,"HHf8x4f"))
+                for j in range(points):
+                    p = atom+48+32*j
+                    code = (0,24,55,75)[(i+j)%4]
+                    restitution = (0,24,38,64,100)[(i//2+j)%5]
+                    flags = int((i//3+j)%3!=0)+2*int(j==1)
+                    put(p,"3f4x4f",*vector(.5),0,.6,.8,-.0125*(1+j))
+                    put(properties+32*j,"2f8x4B4xf",.125*(1+j),-.003125*j,code,restitution,0,flags,.005*(j-1))
+                    patch["points"].append(dict(point=get(p,"3f4x4f"),prior=get(properties+32*j,"2f16xf"),
+                        coefficient=get(base+0x19ba8c0+4*code,"f")[0],fresh=bool(flags&1),restitution=restitution))
+                ptr,n = get(master+0x100,"QH")
+                entry = ptr+64*n
+                put(master+0x108,"H",n+1)
+                put(entry,"4QHBB3HB5xQ",mgr+120,*moving[:2],atom,size,1,priority,
+                    (192,304,352)[points-1],2+points+int(points>1),3+points+int(points>1),owner,0)
+                put(mgr+104,"Q",atom)
+                put(mgr+144,"Q",mgr+40)
+                put(mgr+176,"B",priority)
+                put(mgr+216,"Q",entry)
+                ptr,n = get(slave+0x110,"QI")
+                put(ptr+8*n,"Q",mgr+120)
+                put(slave+0x118,"I",n+1)
             put(sim+64,"QII",records,6,0x80000006)
             for k,(a,b) in enumerate(((0,1),(2,3),(2,1),(0,2),(3,2))):
                 manager = w+0x15000+k*0x100
@@ -288,6 +365,9 @@ def full(native, cases=1024, detach=False, sockets=False):
                 put(records+144*k+16,"3QI",bodies[a],bodies[b],manager,k+1)
             u.mem_write(records+144*5,bytes(u.mem_read(event,144)))
             native.call(0x10d4310,sim,limit=250000)
+            if contact:
+                patch.update(final=[get(properties+32*j,"2f16xf") for j in range(points)],
+                    friction=get(atom+16,"HHf8x4f"))
             assert get(w+0xf8,"I")[0]==0 and all(get(b+10,"H")[0]==2 for b in bodies)
             status = get(sim+56,"I")[0]
             assert status==u.reg_read(x.UC_X86_REG_EAX)==3*get(base+0x3271428,"I")[0]

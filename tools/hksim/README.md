@@ -1988,7 +1988,9 @@ This models traversal with supplied narrowphase and linear rows;
 
 `ToiStreams` runs the three priority streams for a shared `SolverIsland`.
 Append one constraint at a time in compilation order, using socket rows
-5/6 or contact rows 17/19/21. `Solve(true)` starts at each stream's
+5/6 or contact rows 17/19/21 and optional friction 23/24. Pass the
+master's scratch count to `Append` when it includes reserved slots.
+`Solve(true)` starts at each stream's
 previous end. `Solve(false)` rewinds all three. Every nonempty visit
 starts at **scratch slot zero**, even when the schema cursor starts
 partway through the stream. Only newly allocated scratch is cleared.
@@ -2011,6 +2013,16 @@ no additional collision agents and the default resource decisions.
 observes each wave, including newly affected bodies after a full sweep.
 The refit batch contains all selected members in wave order. Unselected
 candidates recover their sweep endpoints and solved velocities.
+
+For an already attached contact between those two moving endpoints,
+set `ToiSocketIsland.Contact` to a `ToiMovingContact`. Its `RagdollPatch`
+uses body 0 and partner 1. Put it last in its owner's master list.
+Supply one to three enabled, uncapped points without rolling friction.
+Fresh confirmations, restitution and history updates use the same
+`CompileToi` path as the fixed support. `AfterStream` exposes the
+shared scalar scratch: a friction block uses three consecutive slots
+for U, V and fraction, or four for U, V, spin and fraction. A later
+stream can reinterpret those slots as individual normal impulses.
 
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
@@ -4889,6 +4901,7 @@ in memory for comparisons that use several groups together.
 | `10D8B10`, `10D95F0`, `10D9100`, `10D91B0`, `10D8690`, `10D9270` | [TOI frontier](native_toi_frontier.py): 256 eight-body topologies, 671 waves, 1,160 agent visits, 962 sampled neighbors, 2,448 constraints. 1,354 tests of supplied socket and normal rows, 1,611 projections, 631 selections, up to six waves. Agent and constraint order, flags, partitions, projected speeds and pending velocity reload exact. Narrowphase output and solver inputs supplied. |
 | `B8A470`, `B8A4EF`, `C1AB60`, `10D9310` | [Mixed TOI streams](native_toi_frontier.py): 256 topologies, 669 waves, 1,117 incremental stream visits, 1,440 rewound visits and 615 critical retries. Checked 43,334 scratch values, 3,199 critical projections and 270 ordered reports (112 contact points and 158 sockets). Supplied schemas and wave schedules, native solver and report dispatch. |
 | `10D4310`, `B65B50`, `B89F2F`, `C1F640`, `10D8459` | [Socket islands](native_full_toi.py): 512 three-body chains and triangles, 137 breaches, 442 initial selections, 687 waves, 864 compiled sockets and 900 reintegrations. Six schedules select more bodies after a full sweep. 580 critical retries and 189 unresolved reports. Exact rows, selection order, reports, motion, cancellation, refits and broadphase pairs. Supplied topology and allocation, no attached agents. |
+| `B89EE3`, `B89F22`, `C1B999`, `C1BADC` | [Moving contacts and sockets](native_full_toi.py): 512 three-body schedules, 367 compiled endpoint manifolds, 485 fresh notifications, 31 immediate restitution responses and 67 friction blocks. Exact histories, 48,390 scratch values across 3,873 visits, 170 residual reports (six contact points), 879 reintegrations. Supplied attached contacts, no discovery. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

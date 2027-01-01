@@ -4,7 +4,8 @@ using System.Runtime.InteropServices;
 namespace HKSK.Simulation;
 
 /// <summary>After C1AB60. Start is the byte offset in the priority
-/// stream. Impulses covers the allocated prefix of the shared scratch.</summary>
+/// stream. Each Total holds one native float in the allocated scratch,
+/// including tangent, spin, fraction and reserved slots.</summary>
 public delegate void ToiStreamPass(int priority, int start, ReadOnlySpan<SolverVelocities> velocities,
     ReadOnlySpan<AngularImpulse> impulses);
 
@@ -20,15 +21,16 @@ public sealed class ToiStreams(SolverIsland solver)
 
     private readonly Stream[] streams = [new(),new(),new()];
     private readonly List<AngularImpulse> impulses = [];
+    private AngularImpulse[] packed = [];
     public ToiStreamPass? AfterStream { get; init; }
 
     /// <summary>Append one constraint header and its socket or contact
     /// rows. Use accumulator indices, including fixed slot zero.</summary>
-    public void Append(int priority, ReadOnlySpan<JointRow> rows)
+    public void Append(int priority, ReadOnlySpan<JointRow> rows, int reservedSlots = 0)
     {
         if (priority is < 3 or > 5 || rows.IsEmpty) throw new ArgumentException("Expected a priority 3–5 constraint.");
         var stream = streams[priority-3];
-        int bytes = 32;
+        int bytes = 32, slots = rows.Length;
         var first = rows[0];
         if (first.First == first.Second || (uint)first.First >= solver.States.Length ||
             (uint)first.Second >= solver.States.Length) throw new ArgumentException("Invalid TOI body slots.");
@@ -37,7 +39,12 @@ public sealed class ToiStreams(SolverIsland solver)
             var row = rows[i];
             if (row.First != first.First || row.Second != first.Second)
                 throw new ArgumentException("All rows must use the constraint's accumulators.");
-            if (row.Opcode is 5 or 6 or 17 or 19) bytes += 48;
+            if (row.Friction is { Opcode: 23 or 24 } friction && i == rows.Length-1)
+            {
+                bytes += friction.Spin.HasValue ? 160 : 112;
+                slots += friction.Spin.HasValue ? 3 : 2;
+            }
+            else if (row.Opcode is 5 or 6 or 17 or 19) bytes += 48;
             else if (row.Opcode == 21 && row.Coupling.HasValue && i+1 < rows.Length &&
                 rows[i+1].Opcode == 21 && !rows[i+1].Coupling.HasValue &&
                 rows[i+1].First == row.First && rows[i+1].Second == row.Second)
@@ -47,12 +54,10 @@ public sealed class ToiStreams(SolverIsland solver)
             }
             else throw new NotSupportedException("Expected linear TOI rows and complete coupled pairs.");
         }
+        if (reservedSlots != 0 && reservedSlots < slots) throw new ArgumentException("Insufficient impulse slots.");
         stream.Bytes += bytes;
-        foreach (var row in rows)
-        {
-            stream.Rows.Add(row);
-            impulses.Add(default);
-        }
+        foreach (var row in rows) stream.Rows.Add(row);
+        for (int i = 0; i < Math.Max(slots,reservedSlots); i++) impulses.Add(default);
     }
 
     /// <summary>10D807C visits only new rows. 10D8144 rewinds all
@@ -97,7 +102,29 @@ public sealed class ToiStreams(SolverIsland solver)
         // B8A4EF loads +A8 for *every* nonempty stream. The schema
         // cursor may advance, but the result pointer always starts at zero.
         var scratch = CollectionsMarshal.AsSpan(impulses);
-        solver.Microstep(rows,scratch[..rows.Length],1.4f);
+        // A tangent block occupies three or four adjacent floats. Another
+        // stream may use any of them as independent scalar impulses.
+        if (packed.Length < rows.Length) packed = new AngularImpulse[rows.Length];
+        int cursor = 0;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            packed[i] = scratch[cursor++];
+            if (rows[i].Friction is not { } f) continue;
+            float y = scratch[cursor++].Total;
+            float z = f.Spin.HasValue ? scratch[cursor++].Total : 0;
+            packed[i] = packed[i] with { TangentAndSpin = new(y,z), Fraction = scratch[cursor++].Total };
+        }
+        solver.Microstep(rows,packed.AsSpan(0,rows.Length),1.4f);
+        cursor = 0;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var value = packed[i];
+            scratch[cursor++] = new(value.Total);
+            if (rows[i].Friction is not { } f) continue;
+            scratch[cursor++] = new(value.TangentAndSpin.X);
+            if (f.Spin.HasValue) scratch[cursor++] = new(value.TangentAndSpin.Y);
+            scratch[cursor++] = new(value.Fraction);
+        }
         AfterStream?.Invoke(index+3,incremental ? stream.Start : 0,solver.States,scratch);
         stream.Cursor = stream.Rows.Count;
         stream.Start = stream.Bytes;

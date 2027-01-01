@@ -9039,6 +9039,7 @@ internal static class NativeComparison
             int retained = 0, detached = 0;
             var full = new FullToi<object>(queue,Read,(h,m) => motions[Index(h)] = m)
             {
+                Microsteps = row.TryGetProperty("microsteps",out var steps) ? steps.GetInt32() : 1,
                 Breached = (_,_) => calls.Add("breach"),
                 Invalidate = h => calls.Add("invalidate"+Index(h)),
                 ReferenceChanged = !detach ? null : (h,add) =>
@@ -9119,6 +9120,40 @@ internal static class NativeComparison
             ToiImpact result = default;
             ToiSocketIsland? island = null;
             int compiled = 0, waves = 0;
+            int visits = 0, notices = 0;
+            ToiMovingContact? contact = null;
+            static FrictionHistory Manifold(JsonElement h) => new(h[0].GetUInt16(),h[1].GetUInt16(),
+                h[2].GetSingle(),h[3].GetSingle(),h[4].GetSingle(),h[5].GetSingle(),h[6].GetSingle());
+            if (row.TryGetProperty("contact",out var manifold))
+            {
+                var points = manifold.GetProperty("points").EnumerateArray().ToArray();
+                var normals = points.Select(point =>
+                {
+                    var q = point.GetProperty("point");
+                    return new ContactNormal(SweepVector(q),SweepVector(q,3),q[6].GetSingle(),
+                        Coefficient:point.GetProperty("coefficient").GetSingle());
+                }).ToArray();
+                var history = points.Select(point =>
+                {
+                    var v = point.GetProperty("prior");
+                    return new ContactHistory(new(v[0].GetSingle(),v[1].GetSingle()),v[2].GetSingle());
+                }).ToArray();
+                var observers = new ContactObservers();
+                observers.World.Add(notice =>
+                {
+                    var expected = row.GetProperty("notices")[notices++];
+                    if (!notice.IsToi || notice.Point != expected[0].GetInt32() || notice.Speed == null)
+                        throw new InvalidDataException($"TOI contact notice {index}.");
+                    check("B8D4F4 moving TOI speed",notice.Speed.Value,expected[1].GetSingle(),0);
+                });
+                int priority = manifold.GetProperty("priority").GetInt32();
+                var patch = new RagdollPatch(0,priority,normals,history,Manifold(manifold.GetProperty("manifold")),
+                    Enumerable.Range(0,points.Length).Select(i => i == 1).ToArray()) { Partner = 1, Observers = observers };
+                for (int i = 0; i < points.Length; i++)
+                    if (points[i].GetProperty("fresh").GetBoolean()) patch.MarkNew(i,points[i].GetProperty("restitution").GetByte());
+                contact = new(new(0,1,manifold.GetProperty("master").GetInt32(),priority,
+                    row.GetProperty("allowed").GetSingle(),row.GetProperty("factorsOut")[priority-3].GetSingle()),patch,.25f);
+            }
             List<ToiViolation> reports = [];
             if (row.TryGetProperty("sockets",out var sockets))
             {
@@ -9135,6 +9170,19 @@ internal static class NativeComparison
                 }).ToArray();
                 island = new(members,links)
                 {
+                    Contact = contact,
+                    AfterStream = contact == null ? null : (_,_,_,scratch) =>
+                    {
+                        var data = row.GetProperty("scratch")[visits++];
+                        if (scratch.Length != data.GetArrayLength()) throw new InvalidDataException($"TOI scratch size {index}.");
+                        for (int j = 0; j < scratch.Length; j++)
+                        {
+                            float y = data[j].GetSingle();
+                            if (scratch[j].Total != y)
+                                throw new InvalidDataException($"TOI scratch {index}:{visits}:{j} {scratch[j].Total} vs {y}.");
+                            check("C1AB60 mixed TOI scratch",scratch[j].Total,y,0);
+                        }
+                    },
                     Selected = batch =>
                     {
                         if (!batch.SequenceEqual(row.GetProperty("waves")[waves++].Deserialize<int[]>()!))
@@ -9167,8 +9215,24 @@ internal static class NativeComparison
             {
                 check("10D7E7D socket waves",waves,row.GetProperty("waves").GetArrayLength(),0);
                 check("B89F2F socket order",compiled,row.GetProperty("compiled").GetArrayLength(),0);
-                if (!reports.SequenceEqual(row.GetProperty("reports").EnumerateArray().Select(k => new ToiViolation(k.GetInt32(),null))))
+                if (!reports.SequenceEqual(row.GetProperty("reports").EnumerateArray().Select(k => k.ValueKind == JsonValueKind.Array
+                    ? new ToiViolation(k[0].GetInt32(),k[1].GetInt32()) : new ToiViolation(k.GetInt32(),null))))
                     throw new InvalidDataException($"TOI socket reports {index}.");
+            }
+            if (contact != null)
+            {
+                var patch = contact.Patch;
+                if (patch.Friction != Manifold(manifold.GetProperty("friction")) ||
+                    visits != row.GetProperty("scratch").GetArrayLength() || notices != row.GetProperty("notices").GetArrayLength())
+                    throw new InvalidDataException($"TOI manifold {index}.");
+                for (int i = 0; i < patch.History.Length; i++)
+                {
+                    var h = patch.History[i];
+                    var v = manifold.GetProperty("final")[i];
+                    check("C24688 moving TOI history",h.Result.Impulse,v[0].GetSingle(),0);
+                    check("C24688 moving TOI history",h.Result.Error,v[1].GetSingle(),0);
+                    check("C24688 moving TOI history",h.Offset,v[2].GetSingle(),0);
+                }
             }
             if (retained != 0 || !calls.SequenceEqual(row.GetProperty("calls").EnumerateArray().Select(t => t.ToString())) ||
                 !refits.SequenceEqual(row.GetProperty(island == null ? "selected" : "affected").Deserialize<int[]>()!) ||
@@ -13445,6 +13509,7 @@ internal static class NativeComparison
         FullToiCases(data.GetProperty("fullToi"), Check);
         FullToiCases(data.GetProperty("detachedToi"), Check);
         FullToiCases(data.GetProperty("socketToi"), Check);
+        FullToiCases(data.GetProperty("mixedToi"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
@@ -13984,7 +14049,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1145 : 1123) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1148 : 1126) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
