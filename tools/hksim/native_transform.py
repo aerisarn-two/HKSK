@@ -478,11 +478,12 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         impacts = internal or powered == "impacts"
         responses = powered == "responses"
         edits = responses or powered == "edits"
-        capsules = impacts or edits or powered in ("capsules","sleepingSupport")
+        continuous_sweep = powered in ("continuousLinks","continuousSupport")
+        capsules = impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
         articulated = capsules or powered == "articulated"
         cluster = articulated or powered == "cluster"
         discover = cluster or powered == "discovery"
-        body_links = powered == "links" or discover
+        body_links = powered in ("links","continuousLinks") or discover
         sweep = powered == "sweep" or body_links
         refit = powered == "refit" or sweep
         growing = powered == "growing"
@@ -525,6 +526,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["growing"] = growing
                         config["refit"] = refit
                         config["sweep"] = sweep
+                        config["continuousSweep"] = continuous_sweep
                         config["bodyLinks"] = body_links
                         config["discovery"] = discover
                         config["cluster"] = cluster

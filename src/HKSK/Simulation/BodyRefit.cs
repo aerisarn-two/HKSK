@@ -44,4 +44,18 @@ public readonly record struct BodyRefit(SweepBounds Current, SweepBounds Expande
         shift = Math.Max(0, BitOperations.Log2((uint)mask)-7);
         for (int i = 0; i < 6; i++) expansion[i] = (byte)(delta[i] >> shift);
     }
+
+    /// <summary>10D49D2: expand a copy of the six current integer
+    /// keys in place for continuous broadphase. Truncation during
+    /// compression makes this different from encoding Expanded.</summary>
+    public static void ExpandKeys(Span<int> keys, ReadOnlySpan<byte> expansion, int shift)
+    {
+        if (keys.Length < 6 || expansion.Length < 6 || (uint)shift > 23)
+            throw new ArgumentException("Expected six keys, six deltas and a 31-bit grid shift.");
+        for (int i = 0; i < 3; i++)
+        {
+            keys[i] -= expansion[i] << shift;
+            keys[i+3] += expansion[i+3] << shift;
+        }
+    }
 }

@@ -288,9 +288,9 @@ public sealed class AxisSweep<T> where T : class
         MoveKeys(handle,next,added,removed);
     }
 
-    /// <summary>B6D390 → C0B130. Supply six current 31-bit keys in
-    /// body order, without expanding the sweep deltas. Cancel matching
-    /// pairs after the entire island, before dispatching removals.</summary>
+    /// <summary>C0B130. Supply six 31-bit keys in body order. Use
+    /// current keys for B6D390 or BodyRefit.ExpandKeys for 10D4790.
+    /// Cancel matching pairs after the entire island before dispatch.</summary>
     public void MoveBody(T handle, ReadOnlySpan<int> current, List<SweepPair<T>> added, List<SweepPair<T>> removed)
     {
         Span<ushort> next = stackalloc ushort[6];

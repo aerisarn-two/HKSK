@@ -8825,6 +8825,7 @@ internal static class NativeComparison
         private readonly bool fast;
         private readonly float? tolerance;
         public readonly int[][] Keys;
+        public readonly bool Expanded;
         private readonly List<float[]> edits = [];
         private readonly List<int[]> growth = [];
         private readonly List<float?[]> responses = [];
@@ -8908,6 +8909,7 @@ internal static class NativeComparison
             var boxes = spec.GetProperty("initial");
             handles = new object[boxes.GetArrayLength()];
             Keys = new int[handles.Length][];
+            Expanded = spec.TryGetProperty("expanded",out _);
             if (spec.TryGetProperty("matrix",out var matrix))
             {
                 SkyrimCollisionFilter filter = new();
@@ -9060,6 +9062,12 @@ internal static class NativeComparison
                 {
                     int body = batch[k].GetInt32();
                     if (topology == null && body != j) throw new InvalidDataException("Body sweep order.");
+                    if (Expanded)
+                    {
+                        var expanded = row.GetProperty("expanded")[k];
+                        for (int axis = 0; axis < 6; axis++)
+                            check("10D49D2 expanded keys",Keys[body][axis],expanded[axis].GetInt32(),0);
+                    }
                     sweep.MoveBody(handles[body],Keys[body],added,removed);
                     var expected = row.GetProperty("keys")[k];
                     for (int axis = 0; axis < 6; axis++)
@@ -9153,6 +9161,9 @@ internal static class NativeComparison
             responses.Clear();
             if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
                 throw new InvalidDataException("Missing entity callbacks.");
+            int queries = 0;
+            if (Expanded && islands.Sum(i => agents.Track(i).Count) != Count("queries"))
+                throw new InvalidDataException("Continuous agent query count.");
             for (int i = 0; i < (topology?.Active.Count ?? islands.Length); i++)
             {
                 var owner = topology?.Active[i].Key ?? islands[i];
@@ -9166,6 +9177,8 @@ internal static class NativeComparison
                         throw new InvalidDataException("Broken agent links.");
                     Match("C06DE0 agent tracks",expected[k],Id(e.First),Id(e.Second),e.FirstIndex,e.SecondIndex,
                         e.Route.Command,e.Route.Slot,e.Route.Quality);
+                    if (Expanded)
+                        Match("10D53F5 continuous agent",pass.GetProperty("queries")[queries++],Id(e.First),Id(e.Second));
                 }
                 if (tolerance is not { } margin) continue;
                 var island = (JointRagdoll)owner;
@@ -9319,8 +9332,8 @@ internal static class NativeComparison
     private static RigidPrimitive ReadPrimitive(JsonElement shape) =>
         new(shape[0].GetByte(),shape[2].GetSingle(),shape[0].GetByte() == 1 ? default : SweepVector(shape,3),SweepVector(shape,6));
 
-    private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record, int[]? currentKeys,
-        Action<string, double, double, double> check)
+    private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record, int[]? sweepKeys,
+        bool expanded, Action<string, double, double, double> check)
     {
         var g = spec.GetProperty("grid");
         SweepGrid grid = new(SweepVector(g[0]), SweepVector(g[1]), SweepVector(g[2]));
@@ -9331,7 +9344,6 @@ internal static class NativeComparison
         Span<int> keys = stackalloc int[6];
         Span<byte> expansion = stackalloc byte[6];
         refit.Encode(grid,keys,expansion,out int shift);
-        if (currentKeys != null) keys.CopyTo(currentKeys);
         for (int k = 0; k < 6; k++)
         {
             int offset = k < 3 ? k : k+4;
@@ -9342,6 +9354,8 @@ internal static class NativeComparison
             check("B67DA2 sweep expansion",expansion[k],record[offset+3].GetByte(),0);
         }
         check("B67D9F sweep shift",shift,record[6].GetByte(),0);
+        if (expanded) BodyRefit.ExpandKeys(keys,expansion,shift);
+        if (sweepKeys != null) keys.CopyTo(sweepKeys);
     }
 
     private static void CheckProperties(ContactManifold manager, JsonElement expected,
@@ -9758,7 +9772,8 @@ internal static class NativeComparison
                 {
                     var m = island.Motions[j];
                     if (expected.TryGetProperty("slot", out _) && expected.TryGetProperty("refit",out var refit))
-                        CheckRefit(m,rigs[i].GetProperty("refit"),j,refit[j],bodySweep?.Keys[i*4+j],check);
+                        CheckRefit(m,rigs[i].GetProperty("refit"),j,refit[j],bodySweep?.Keys[i*4+j],
+                            bodySweep?.Expanded == true,check);
                     var v = expected.GetProperty("velocities")[j];
                     if (m.Frame != ReadBody(expected.GetProperty("bodies")[j]) ||
                         m.Linear != SweepVector(v) || m.Angular != SweepVector(v, 3))
@@ -12197,6 +12212,8 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
+        RagdollManagerCases(data.GetProperty("continuousLinks"), Check);
+        RagdollManagerCases(data.GetProperty("continuousSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
@@ -12658,7 +12675,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1051 : 1029) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1053 : 1031) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -702,6 +702,8 @@ class Native:
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
                            (0x10d57f9, 0x10d5280), (0x10d53f5, 0xc05d80), (0x10d5449, 0x10d5be0),
+                           (0x10d49c9, 0xb67210), (0x10d4baf, 0xc03d90),
+                           (0x10d4ca7, 0xc042b0), (0x10d4dd1, 0xc04200),
                            (0xb7f23e, 0xc07070), (0xb7db90, 0xb6c9a0), (0xb7dba7, 0xb68c30),
                            (0xb7dbbe, 0xb68c30), (0x10d6522, 0xc03870), (0x10d65f7, 0xc05d80),
                            (0x10d664c, 0x10d5be0), (0x10d6666, 0xaa6960), (0x10d6673, 0xaa26b0),
@@ -1466,6 +1468,8 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
+    for mode in ("continuousLinks","continuousSupport"):
+        result[mode] = list(synced(native, ragdoll=True, managed=True, powered=mode))
     from native_islands import merges, sleep, sleep_world, splits
     result["islandMerges"] = list(merges(native))
     result["islandActions"] = list(merges(native,scheduling=True))

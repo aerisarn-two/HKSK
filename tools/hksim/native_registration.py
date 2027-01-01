@@ -130,7 +130,7 @@ class WorldClock:
         for r in (0xb67210, 0xb6de30, 0x10d5600):
             if refit and r == 0xb67210:
                 continue
-            if sweep and r == 0xb6de30:
+            if sweep and r in (0xb6de30,0x10d5600):
                 continue
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, skip, begin=base+r, end=base+r))
 
@@ -1128,11 +1128,12 @@ class SweepRegistration(RefitRegistration):
     dispatcher calls without creating agents. Both agent tracks empty."""
     sweep = True
     linked = False
+    continuous_sweep = False
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         from native_sweep import sweep
         super().__init__(native, wrappers, get, stack, seed, hinges)
-        self.clock.start(False, 0, 0, self.tolerance)
+        self.clock.start(self.continuous_sweep, 0, 0, self.tolerance)
         put, u, base, world = native.movement.put, native.u, native.base, self.physics
         grid = self.specs[0]["refit"]["grid"]
         bounds = [-x for x in grid[0]] + list(grid[0])
@@ -1161,6 +1162,8 @@ class SweepRegistration(RefitRegistration):
             initial.append(get(p,"3f4x3f"))
             native.call(0xc08250, a, h, p, plus)
         self.specs[0]["sweep"] = dict(bounds=bounds,grid=grid,initial=initial)
+        if self.continuous_sweep:
+            self.specs[0]["sweep"]["expanded"] = True
         if self.linked:
             self.dispatcher(stack,handles)
         def watch(u, at, size, _):
@@ -1169,10 +1172,14 @@ class SweepRegistration(RefitRegistration):
                 count = u.reg_read(x.UC_X86_REG_R9D)
                 assert count == 4 or self.joined and count == 8
                 batch = [handles.index(h) for h in get(ptr, f"{count}Q")]
-                self.passes[-1].setdefault("sweep", []).append(dict(batch=batch,added=[],removed=[]))
+                item = dict(batch=batch,added=[],removed=[])
+                if self.continuous_sweep:
+                    keys = u.reg_read(x.UC_X86_REG_R8)
+                    item["expanded"] = [get(keys+32*k,"3I4x3I") for k in range(count)]
+                self.passes[-1].setdefault("sweep", []).append(item)
                 return
             row = self.passes[-1]["sweep"][-1]
-            if at == base+0xb6d6c3:
+            if at == base+endpoints:
                 nodes = get(a+0xb0)[0]
                 axes = [get(a+0xc0+16*i)[0] for i in range(3)]
                 row["keys"] = []
@@ -1188,7 +1195,8 @@ class SweepRegistration(RefitRegistration):
                 [handles.index(h) for h in get(ptr+16*k,"2Q")] for k in range(count)]
             if not self.linked:
                 u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
-        for r in (0xc0b130,0xb6d6c3,0xc042b0,0xc04200):
+        endpoints = 0x10d4aca if self.continuous_sweep else 0xb6d6c3
+        for r in (0xc0b130,endpoints,0xc042b0,0xc04200):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
@@ -1260,7 +1268,7 @@ class LinkedRegistration(SweepRegistration):
                     (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
                 if self.joined:
                     return
-            elif at == base+0xb6e021:
+            elif at == base+finished:
                 i = tracks.index(reg(x.UC_X86_REG_RBP)+0x98)
                 if self.obstacles != 1:
                     self.cluster(i,row)
@@ -1295,8 +1303,8 @@ class LinkedRegistration(SweepRegistration):
                 assert get(s+0x5014,"3I") == tuple(b+count*d for b,d in zip((0x900,0,128),sizes))
                 row.setdefault("discovery",[]).append(record)
                 return
-            elif at == base+0xc066e0:
-                track = reg(x.UC_X86_REG_RDX)
+            elif at == base+visit:
+                track = reg(x.UC_X86_REG_RDX)+(0x98 if self.continuous_sweep else 0)
                 if track in tracks:
                     used, ptr, count = get(track,"H6xQI")
                     agents = []
@@ -1311,6 +1319,12 @@ class LinkedRegistration(SweepRegistration):
                                 assert slot<n and get(links+16*slot,"QQ") == (p,other)
                             agents.append([bodies.index(first),bodies.index(second),*indices,*get(p,"BB14xB")])
                     row.setdefault("agents",[]).append(agents)
+                if self.discover or self.continuous_sweep:
+                    return
+            elif at == base+0xc05d80:
+                p = reg(x.UC_X86_REG_RCX)
+                a,b = get(p+24,"QQ")
+                row.setdefault("queries",[]).append([bodies.index(a),bodies.index(b)])
                 if self.discover:
                     return
             elif at == base+0xb7b480 or at == base+0xb7b4f0:
@@ -1334,10 +1348,13 @@ class LinkedRegistration(SweepRegistration):
                     *[bodies.index(p) for p in get(entry+24,"QQ")],op,slot,quality,*state])
                 return
             u.reg_write(x.UC_X86_REG_RIP,world+0x2800)
-        for r in (0xb5eea0,0xc066e0,0xb7b480,0xb7b4f0,0xc0589e,0xc0594a):
+        visit,finished = (0x10d5280,0x10d57fe) if self.continuous_sweep else (0xc066e0,0xb6e021)
+        for r in (0xb5eea0,visit,0xb7b480,0xb7b4f0,0xc0589e,0xc0594a):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if self.continuous_sweep:
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+0xc05d80,end=base+0xc05d80))
         if self.discover:
-            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+0xb6e021,end=base+0xb6e021))
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+finished,end=base+finished))
 
 
 class SphereRegistration(LinkedRegistration):
@@ -1485,6 +1502,14 @@ class ArticulatedRegistration(ClusterRegistration):
 class CapsuleRegistration(ArticulatedRegistration):
     """C84B20 retains three feature IDs independently of manager slots."""
     capsules = True
+
+
+class ContinuousLinksRegistration(LinkedRegistration):
+    continuous_sweep = True
+
+
+class ContinuousSupportRegistration(CapsuleRegistration):
+    continuous_sweep = True
 
 
 class SleepingSupportRegistration(SleepingRegistration,CapsuleRegistration):
