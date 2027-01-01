@@ -55,7 +55,7 @@ internal static class GskManifold
         }
         else if (retry || force || point.Distance < create)
         {
-            if (stored.Count == 4) throw new NotSupportedException("Full GSK manifold replacement.");
+            if (stored.Count == 4) return GskReduction.Replace(stored,cache,point,add,remove).Output;
             int id = add(point);
             if (id != ushort.MaxValue)
             {

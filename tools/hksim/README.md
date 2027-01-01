@@ -1486,9 +1486,12 @@ creation distances, manager `add` and `remove`, and `retryInvalid`
 for cache flag `0x80`. Return the manager's point ID from `add`, or
 `65535` to reject it. Use the returned order for process callbacks:
 the persistent `GskContacts` order puts the matched or new feature
-first, whereas process output puts it last. Call `ClearGskContacts`
-on link destruction. This covers unwelded manifolds through four
-points. Full four-point replacement remains unverified.
+first, whereas ordinary process output puts it last. On a full
+manifold, `GskReduction.Replace` selects among five positions with a
+separate depth test. Keeping the incoming feature replaces the old
+output slot but puts the new feature first in storage. Removal precedes
+the add callback: rejection leaves three points and compacts each
+order separately. Call `ClearGskContacts` on link destruction.
 
 For automatic class-1 capsule support against fixed boxes, register
 both materials, the moving `Body` index and its `MotionRadius`
@@ -4685,6 +4688,7 @@ in memory for comparisons that use several groups together.
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
+| `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

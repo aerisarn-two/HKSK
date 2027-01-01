@@ -634,6 +634,67 @@ def planes(native, cases=256):
             yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)
 
 
+def reductions(native, cases=2048):
+    """C99EB0 when all four old points passed verification. Exercise
+    ties, duplicate positions and the alternative depth comparison."""
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    arena = 0x2180000
+    mgr,stub,output,points,cache = [arena+i for i in (0x100,0x200,0x300,0x400,0x600)]
+    def watch(u,at,size,_):
+        if at==base+0xc9a61d:
+            row["depth"] = True
+        elif at==base+0xc99ef7:
+            row["choice"] = u.reg_read(x.UC_X86_REG_EAX)
+        else:
+            assert u.reg_read(x.UC_X86_REG_RCX)==mgr
+            if at==base+0xb7d3b0:
+                row["events"].append(row["id"])
+                u.reg_write(x.UC_X86_REG_EAX,row["id"])
+            else:
+                row["events"].append(u.reg_read(x.UC_X86_REG_EDX)&65535)
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+    with ExitStack() as stack:
+        u.mem_map(arena,4096)
+        stack.callback(u.mem_unmap,arena,4096)
+        u.mem_write(stub,b"\xc3")
+        for r in (0xb7d3b0,0xb7d730,0xc99ef7,0xc9a61d):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        put(mgr,"Q",base+0x19f6168)
+        put(cache,"4H3B",16,0,7,6,2,2,0xf2)
+        rng = random.Random(0xc9a3a0)
+        for seed in range(cases):
+            row = dict(id=65535 if seed%3==0 else 37,events=[],points=[])
+            put(arena,"4B",2,5,4,0)
+            put(arena+36,"7H",16,0,0,1,2,3,4)
+            for i in range(4):
+                put(arena+4+i*8,"BBH4B",2,2,10+i,0,16,48+16*i,32+16*i)
+            for i in range(5):
+                x0,y,z = [rng.uniform(-1,1) for _ in range(3)]
+                if seed%8==0: y,z = 0,0
+                if seed%8==1: x0,y,z = ((0,0,0),(1,0,0),(0,1,0),(1,1,0),(.5,.5,0))[i]
+                if seed%8==2 and i==4: x0,y,z = row["points"][seed//8%4][:3]
+                if seed%8==3: x0,y,z = 0,0,0
+                gap = rng.uniform(-.25,.04) if seed%5 else -.03125
+                p = points+48*i
+                put(p,"3f4x4fI",x0,y,z,0,0,1,gap,10+i)
+                row["points"].append(get(p,"3f16xf"))
+            put(output,"QQ",points+192,0)
+            put(native.stack+40,"6Q",output,cache,points+192,points,mgr,0)
+            native.call(0xc99eb0,arena,arena+0x800,arena+0x900,arena+0xa00)
+            result = u.reg_read(x.UC_X86_REG_EAX)
+            count = get(arena+2,"B")[0]
+            assert count==(3 if result==6 else 4)
+            row.update(result=result,stored=[],output=[])
+            for i in range(count):
+                p = arena+4+8*i
+                row["stored"].append([get(p+2,"H")[0],*[get(arena+4+8*count+(o>>3),"H")[0]
+                    for o in get(p+4,"4B")]])
+                row["output"].append(get(points+48*i,"3f16xfI"))
+            yield row
+
+
 def manifolds(native, cases=512):
     """Persistent discrete command-4 tracks. Only manager add/remove are
     supplied; record solver output order separately from feature order."""

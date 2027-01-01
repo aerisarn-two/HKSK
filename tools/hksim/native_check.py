@@ -709,6 +709,7 @@ class Native:
                            (0xc9a905, 0xc977d0), (0xc9aa6c, 0xc99170), (0xc9acea, 0xc99eb0),
                            (0xc2f9b2, 0xc9a310), (0xc9a92f, 0xc9a310), (0xc9ac42, 0xc99320),
                            (0xc99e53, 0xc9a740), (0xc2f7db, 0xc99320),
+                           (0xc99ef2, 0xc9a3a0), (0xc99f4b, 0xc9a740),
                            (0xc9ad92, 0xc9a2a0), (0xc9a303, 0xc9a740),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
@@ -1420,8 +1421,9 @@ def collect(native, args, output):
     result["toiCasts"] = list(toi_casts(native))
     result["toiFrozen"] = list(toi_casts(native,512,integrated=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
-    from native_toi import manifolds as gsk_manifolds
+    from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))
+    result["gskReduction"] = list(gsk_reductions(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

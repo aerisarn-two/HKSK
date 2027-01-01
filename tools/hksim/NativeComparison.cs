@@ -8034,6 +8034,44 @@ internal static class NativeComparison
         }
     }
 
+    private static void GskReductionCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var row in cases.EnumerateArray())
+        {
+            seed++;
+            var points = row.GetProperty("points");
+            ProxyClosestPoint Point(int i) => new(SweepVector(points[i]),Vector3.UnitZ,points[i][3].GetSingle());
+            List<GskContact> stored = [];
+            for (int i = 0; i < 4; i++)
+                stored.Add(new((ushort)(10+i),new(16,0,1+i,i,2,2),Point(i)));
+            int id = row.GetProperty("id").GetInt32();
+            List<int> events = [];
+            var reduced = GskReduction.Replace(stored,new(16,0,7,6,2,2),Point(4),
+                _ => { events.Add(id); return id; },events.Add);
+            var output = reduced.Output;
+            int result = reduced.Discard == 4 ? 5 : output.Count == 3 ? 6 : reduced.Discard;
+            if (!events.SequenceEqual(row.GetProperty("events").Deserialize<int[]>()!) ||
+                stored.Count != row.GetProperty("stored").GetArrayLength() ||
+                output.Count != row.GetProperty("output").GetArrayLength() ||
+                reduced.UsedDepth != row.TryGetProperty("depth",out _))
+                throw new InvalidDataException($"Reduction {seed}: {reduced}.");
+            check("C9A3A0 discard",reduced.Discard,row.GetProperty("choice").GetInt32(),0);
+            check("C99EB0 replacement",result,row.GetProperty("result").GetInt32(),0);
+            for (int i = 0; i < stored.Count; i++)
+            {
+                var f = stored[i].Features;
+                int[] ids = [stored[i].Id,f.V0,f.V1,f.V2,f.V3];
+                var p = row.GetProperty("output")[i];
+                for (int k = 0; k < 5; k++)
+                    check("C99EB0 replacement",ids[k],row.GetProperty("stored")[i][k].GetInt32(),0);
+                if (output[i].Point.Position != SweepVector(p) || output[i].Point.Distance != p[3].GetSingle())
+                    throw new InvalidDataException($"Reduction geometry {seed}:{i}.");
+                check("C99EB0 replacement",output[i].Id,p[4].GetInt32(),0);
+            }
+        }
+    }
+
     private static void GskManifoldCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int seed = -1;
@@ -12548,6 +12586,7 @@ internal static class NativeComparison
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
+        GskReductionCases(data.GetProperty("gskReduction"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -13070,7 +13109,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1080 : 1058) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1082 : 1060) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
