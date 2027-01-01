@@ -4784,6 +4784,42 @@ internal static class NativeComparison
         }
     }
 
+    private static void SceneImportCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static SceneLocal Node(JsonElement entry)
+        {
+            var a = entry.Deserialize<float[]>()!;
+            return new(new(a[0], a[3], a[6], 0, a[1], a[4], a[7], 0, a[2], a[5], a[8], 0,
+                a[9], a[10], a[11], 1), a[12]);
+        }
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var locals = row.GetProperty("initial").EnumerateArray().Select(Read).ToArray();
+            var character = Read(row.GetProperty("character"));
+            var root = row.GetProperty("root");
+            if (row.GetProperty("present").GetBoolean())
+                character = SceneBones.Import(locals, row.GetProperty("targets").Deserialize<int[]>()!,
+                    row.GetProperty("scene").EnumerateArray().Select(Node).ToArray(), character,
+                    root.ValueKind == JsonValueKind.Null ? null : Node(root));
+            for (int i = 0; i < locals.Length; i++)
+            {
+                var expected = Read(row.GetProperty("locals")[i]);
+                if (locals[i] != expected)
+                    throw new InvalidDataException($"Scene import {index}:{i}: {locals[i]} vs {expected}.");
+                check("BD02F0 local import", locals[i].Rotation.W, expected.Rotation.W, 0);
+            }
+            if (character != Read(row.GetProperty("world")))
+                throw new InvalidDataException($"Character import {index}: {character} vs {row.GetProperty("world")}.");
+            var exported = SceneBones.Export(character);
+            var output = Node(row.GetProperty("exported"));
+            if (exported != output)
+                throw new InvalidDataException($"Character export {index}: {exported} vs {output}.");
+            check("BD3000 character export", exported.Scale, output.Scale, 0);
+            index++;
+        }
+    }
+
     private static void SceneCases(JsonElement cases, Action<string, double, double, double> check)
     {
         var scene = InitialScene();
@@ -7958,6 +7994,7 @@ internal static class NativeComparison
         CadenceCases(data.GetProperty("cadence"), Check);
         CadenceCases(data.GetProperty("zeroCadence"), Check);
         SceneCases(data.GetProperty("sceneBones"), Check);
+        SceneImportCases(data.GetProperty("sceneImport"), Check);
         PumpCases(data.GetProperty("pump"), Check);
         PumpCases(data.GetProperty("fadingPump"), Check);
         PumpCases(data.GetProperty("pairPump"), Check);
@@ -8366,7 +8403,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 773 : 751) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 775 : 753) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

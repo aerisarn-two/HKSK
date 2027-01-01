@@ -2679,7 +2679,23 @@ maps. It supplies condition failures and controller outputs. It excludes
 paired actions, sequential IDLEs, synchronized interaction checks,
 player policy, and construction of runtime tables from plugins.
 
-#### Scene bone writes
+#### Scene bone import and publication
+
+`SceneBones.Import(locals, targets, scene, character, rootWorld)` reads
+the resolved slots into an existing Havok pose and returns the character
+frame. `BD02F0` reads every mapped local independently, including aliases.
+Missing slots and the unmapped tail retain their values. `EF9250` converts
+each NiMatrix to a quaternion. A zero trace takes the largest diagonal
+branch, keeping the first tie. Only local rotations get the subsequent
+reciprocal-square-root refinement. A present root supplies its **world**
+rotation and translation; otherwise the character frame survives. Both
+paths preserve all three Havok scale components.
+
+The wrapper setup path calls this at `BD02BC`. The visitor at `5492F0`
+also imports non-null wrappers in manager order (`24B8F3`, `2E1D70`,
+`69AAD1`). These are explicit imports, not a rule to reload every frame.
+Use `SceneBones.Export(character)` for `BD3000` world readback. `551C60`
+normalizes the quaternion and takes scale from X, unlike local publication.
 
 `GraphPublication.WriteScene(targets, scene)` applies the published prefix
 to persistent `SceneLocal` slots. Resolve each skeleton index to a slot,
@@ -3588,6 +3604,7 @@ when `/tmp` is a RAM filesystem.
 | `BCEDB0`, `AF2690`, `AF2940`, `BCF480` | [Child-machine fades](native_pump.py): 144 schedules, 5,760 frames, 4,414 updates, 5,701 clip steps, 3,028 root and 1,857 child deliveries. Matched 4,038 live child states and clocks, including 217 forced zero updates and 72 simultaneous parent/child fades. |
 | `BC0680`, `AF0470`, `AFDBA0`, `BCF360`, `2FA4B0`, `BCF480` | 30 paired schedules × 40 frames, repeated with job generation. Per route: 1,725 updates, 720 batches, 1,218 internal deliveries, 337 subscriber events (166 across wrappers), 2,400 poses and 28,800 exact transform components. |
 | `BCB612`, `BCF541` → `BDFA20` | [Scene slots](native_scene.py): 512 isolated calls and 1,536 scheduled publications, 9,943 writes. All 106,496 components exact, including untouched slots, scales, alias order and 209 shortened prefixes. |
+| `5492F0` → `BD02F0`, `EF9250`, `BD3000` | [Scene import](native_scene.py): 512 visitor calls, 465 present wrappers, 1,380 local reads, 399 root imports, 140 zero traces. All 3,584 final locals, 512 character frames and 512 exported NiTransforms exact. |
 | `BCC3DA`, `BCC855`, `BCF480` | Zero limits: 1,536 scheduled publications with direct, flattened, forwarded and absent first slots. 642 zero requests, 294 one-bone rescues, 1,099 empty published prefixes. Two live graphs: 1,280 publications, 1,016 empty prefixes including 776 nonzero translation events. Synchronous and job routes identical. |
 | `BCF207`, `BCF20F`, `BCC9D1` | [Partial manager LOD](native_manager.py): two four-bone machines, 1,280 publications, 656 updates, 500 buffered counts different from the request and 436 shortened publications. All 3,120 buffered transforms and 5,120 persistent local slots exact, including 2,344 published transforms. Both generation routes identical. |
 | `BCF2FF`, `BCCAB6`, `BCCC1F`, `BCCD0C` | [Scene foot dispatch](native_scene_foot.py): 1,280 publications, 1,096 timing writes, 184 driver calls, 1,096 resets and 265 solver releases. 80 driver frames differed from the published world. Synchronous and job routes identical. |

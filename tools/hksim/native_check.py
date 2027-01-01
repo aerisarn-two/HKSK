@@ -671,6 +671,10 @@ class Native:
                            (0xbc0999, 0xbcf480), (0xbccf40, 0xafdba0), (0xbcf3dc, 0x2fa4b0),
                            (0xbcb53a, 0xc41730), (0xbcb566, 0xbf9330), (0xbcb582, 0xad1920),
                            (0xbcb612, 0xbdfa20), (0xbcf541, 0xbdfa20),
+                           (0x24b8f3, 0x5492f0), (0x2e1d70, 0x5492f0), (0x69aad1, 0x5492f0),
+                           (0x549301, 0xbd02f0), (0xbd02bc, 0xbd02f0), (0xbd030a, 0xad7d00),
+                           (0xbd03aa, 0xef9250), (0xbd050f, 0xef9250),
+                           (0x6b1e70, 0xbd3000), (0xbd3011, 0x551c60),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -871,7 +875,7 @@ class Native:
                        (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
                        (0x1866000, 0x1867000),
                        (0x17f3000, 0x17f5000), (0xaa4000, 0xaa5000),
-                       (0x1a49000, 0x1a4a000), (0xef8000, 0xef9000), (0xfde000, 0xfdf000),
+                       (0x1a49000, 0x1a4a000), (0xef8000, 0xefa000), (0xfde000, 0xfdf000),
                        (0xaeb000, 0xaf0000), (0xaa2000, 0xaa3000), (0xaa8000, 0xaa9000),
                        (0x17e2000, 0x17e3000), (0x1864000, 0x1865000), (0x18ea000, 0x18eb000),
                        (0x1867000, 0x1868000), (0x17ed000, 0x17ee000),
@@ -1087,8 +1091,9 @@ def collect(native, args, output):
     result["deadlines"] = list(deadlines(native))
     result["cadence"] = list(cadence(native))
     result["zeroCadence"] = list(cadence(native, zero=True))
-    from native_scene import scene_bones
+    from native_scene import scene_bones, scene_import
     result["sceneBones"] = list(scene_bones(native))
+    result["sceneImport"] = list(scene_import(native))
     import native_foot
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:
