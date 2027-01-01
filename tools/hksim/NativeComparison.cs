@@ -10525,6 +10525,8 @@ internal static class NativeComparison
         private readonly AxisSweep<object> sweep;
         private readonly ToiQueue? placementQueue;
         private readonly SweepGrid placementGrid;
+        private readonly bool autoWake;
+        private readonly List<int[]> inactiveMoves = [];
         private readonly object[] handles;
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
@@ -10772,6 +10774,17 @@ internal static class NativeComparison
                 };
                 for (int i = 0; i < islands.Length; i++)
                     topology.Add(islands[i],handles[(4*i)..(4*i+4)],new(spec.TryGetProperty("separate",out _) ? 768 : 0,0x900,0,128,3),flags32:5);
+                if (spec.TryGetProperty("autoWake",out var enabled))
+                {
+                    autoWake = enabled.GetBoolean();
+                    foreach (int slot in Enumerable.Range(0,3))
+                        topology.InactiveMoved.Add(body =>
+                        {
+                            int id = Id(body);
+                            var m = islands[id/4].Motions[id%4];
+                            inactiveMoves.Add([slot,topology.Owner(body).Flags32,m.Fast.Counter,m.Slow.Counter,topology.Dirty.Count]);
+                        });
+                }
             }
         }
 
@@ -10842,7 +10855,7 @@ internal static class NativeComparison
 
         public bool PlaceBodies => placementQueue != null;
 
-        public void Move(int rig, int bone, JsonElement row, Action<string,double,double,double> check)
+        public void Move(int rig, int bone, JsonElement row, LiveJointSleep? sleeping, Action<string,double,double,double> check)
         {
             int id = 4*rig+bone;
             check("B4DD15 placed body",id,row.GetProperty("body").GetInt32(),0);
@@ -10897,9 +10910,18 @@ internal static class NativeComparison
             topology!.ApplyMoved(handles[id],new(tolerance!.Value,_ => islands[rig].Motions[bone],Publish)
             {
                 Continuous = placementQueue,
+                AutoWake = autoWake ? sleeping!.Selection : null,
+                ActivationRequested = _ => sleeping!.Offer(rig,bone,true),
                 Invalidated = e => Match("invalidated",invalidations++,Id(e.First),Id(e.Second))
             });
             int Count(string key) => row.TryGetProperty(key,out var list) ? list.GetArrayLength() : 0;
+            if (inactiveMoves.Count != Count("notices")) throw new InvalidDataException("Inactive placement notices.");
+            for (int i = 0; i < inactiveMoves.Count; i++)
+            {
+                Match("notices",i,inactiveMoves[i]);
+                check("B6C5DF inactive placement",inactiveMoves[i][0],row.GetProperty("notices")[i][0].GetInt32(),0);
+            }
+            inactiveMoves.Clear();
             if (reserved != row.TryGetProperty("reserve",out _) || invalidations != Count("invalidated") ||
                 lives != Count("lifetimes") || notices != Count("listeners") || !reserved && Count("added")+Count("removed") != 0)
                 throw new InvalidDataException("Placement callbacks.");
@@ -11516,11 +11538,14 @@ internal static class NativeComparison
             foreach (var i in frame.GetProperty("wake").EnumerateArray()) world.RequestActive(world.Owner(roots[i.GetInt32()]));
         }
 
-        public void Apply(int i,RagdollDriveFrame drive) => world.ApplyDrive(world.Owner(roots[i]),drivers[i],drive,selection,(body,requested) =>
+        public void Apply(int i,RagdollDriveFrame drive,Action<int>? moved) =>
+            world.ApplyDrive(world.Owner(roots[i]),drivers[i],drive,selection,(body,requested) => Offer(i,body,requested),moved);
+
+        public void Offer(int i,int body,bool requested)
         {
             offers.Add((i,body));
             if (requested) requests.Add((i,body));
-        });
+        }
 
         public void CheckDrive(JsonElement pass)
         {
@@ -12086,9 +12111,10 @@ internal static class NativeComparison
                         }
                         if (islands != null)
                         {
-                            if (sleeping != null) sleeping.Apply(i,drive);
-                            else islands[i].Apply(drive,bodySweep?.PlaceBodies == true
-                                ? j => bodySweep.Move(i,j,pass.GetProperty("moves")[moves++],check) : null);
+                            Action<int>? placed = bodySweep?.PlaceBodies == true
+                                ? j => bodySweep.Move(i,j,pass.GetProperty("moves")[moves++],sleeping,check) : null;
+                            if (sleeping != null) sleeping.Apply(i,drive,placed);
+                            else islands[i].Apply(drive,placed);
                             motions = islands[i].Bodies.ToArray();
                             bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                         }
@@ -14407,6 +14433,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("continuousLinks"), Check);
         RagdollManagerCases(data.GetProperty("continuousSupport"), Check);
         RagdollManagerCases(data.GetProperty("movedRigs"), Check);
+        RagdollManagerCases(data.GetProperty("movedSleep"), Check);
         RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
@@ -14872,7 +14899,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1198 : 1176) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1199 : 1177) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

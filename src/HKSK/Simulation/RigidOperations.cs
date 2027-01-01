@@ -25,6 +25,9 @@ public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion
     public ToiQueue? Continuous { get; init; }
     public Action<RigidAgent<T>>? Invalidated { get; init; }
     public Action<T>? BoundsInvalidated { get; init; }
+    /// <summary>Set to the preceding solver selection if world +156 is enabled.</summary>
+    public PhysicsSelection? AutoWake { get; init; }
+    public Action<T>? ActivationRequested { get; init; }
     public Action? Flush { get; init; }
 }
 
@@ -39,17 +42,21 @@ public sealed partial class RigidIslands<T>
     public int OperationCount { get; private set; }
 
     /// <summary>B4DCD0 after the caller has written the transform. For a
-    /// locked world queue Moved and call this at dispatch. Active bodies
+    /// locked world queue Moved and call this at dispatch. Moving bodies
     /// with slot-10/12 or discrete capsule links. Only change link
     /// membership during publication, after both invalidation passes.</summary>
     public void ApplyMoved(T body, MovedServices<T> services)
     {
         var collidable = agents.Collidable(body);
         var links = agents.Links(body);
-        if ((Owner(body).Flags32&12) == 0 || collidable.MotionRadius is not float radius ||
+        var island = Owner(body);
+        if (collidable.MotionRadius is not float radius ||
             links.Any(link => link.Route.Slot is not (10 or 12) &&
                 link.Route is not { Slot: 1, Child: 36, Quality: 1 }))
-            throw new NotSupportedException("Expected an awake primitive with motion radius and supported links.");
+            throw new NotSupportedException("Expected a moving primitive with motion radius and supported links.");
+        if ((island.Flags32&12) == 0 && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
+            collidable.Body == null || collidable.Shape != 5))
+            throw new NotSupportedException("Inactive placement requires a capsule on an intact joint rig.");
         // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
         // the invalidation. Do not clear the simplex or contact history.
         foreach (var link in links)
@@ -63,8 +70,25 @@ public sealed partial class RigidIslands<T>
         var motion = services.Motion(body);
         var bounds = collidable.Geometry.Bounds(motion.Frame.Current,services.Tolerance*.5f);
         services.Publish(body,BodyRefit.Create(motion,bounds,radius,services.Tolerance));
+        // B4B240 tests requested activity, not the physical list slot.
+        // An automatic activation does not suppress this write's notices.
+        if ((island.Flags32&12) == 0)
+        {
+            if (services.AutoWake is { } selection)
+            {
+                ((JointRagdoll)island.Key).ResetCounters(collidable.Body!.Value,selection);
+                RequestActive(island);
+                services.ActivationRequested?.Invoke(body);
+            }
+            for (int i = InactiveMoved.Count-1; i >= 0; i--) InactiveMoved[i]?.Invoke(body);
+            InactiveMoved.RemoveAll(listener => listener == null);
+        }
         services.Flush?.Invoke();
     }
+
+    /// <summary>B6C550: slot +10 of the world's post-simulation listeners.
+    /// Use null for removed slots during dispatch.</summary>
+    public List<Action<T>?> InactiveMoved { get; } = [];
 
     private void ReserveRequest()
     {

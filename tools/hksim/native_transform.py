@@ -467,7 +467,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         filtering = powered == "filterRetry"
         retry = filtering or powered == "retry"
         pressure = retry or powered == "pressure"
-        sleeping = grouped or pressure or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate")
+        sleeping = grouped or pressure or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate","movedSleep")
         reports = powered == "reports"
         moving = powered == "moving"
         limited = moving or powered == "limited"
@@ -483,7 +483,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         responses = powered == "responses"
         edits = responses or powered == "edits"
         gsk = powered == "gskSupport"
-        moved = powered == "movedRigs"
+        moved = powered in ("movedRigs","movedSleep")
         continuous_sweep = moved or gsk or pressure or powered in ("continuousLinks","continuousSupport","guardedContinuous")
         capsules = moved or gsk or pressure or impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
         articulated = capsules or powered == "articulated"

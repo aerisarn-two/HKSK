@@ -1626,6 +1626,32 @@ class SleepingSupportRegistration(SleepingRegistration,CapsuleRegistration):
         stack.callback(self.native.u.hook_del,self.native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
+class SleepingMovedRegistration(MovedRegistration,SleepingSupportRegistration):
+    """Keep actual deactivation and observe the inactive-body slot of
+    the world post-simulation listeners, with and without auto-wake."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,w,base = native.movement.put,self.physics,native.base
+        stub = w+0x6300
+        put(w+0x156,"B",seed%2)
+        self.specs[0]["sweep"]["autoWake"] = bool(seed%2)
+        native.u.mem_write(stub,b"\xc3")
+        put(stub+24,"QQ",w+0x2800,stub)
+        for i in range(3): put(stub+64+8*i,"Q",stub+16)
+        put(stub+128,"3Q",*(stub+64+8*i for i in range(3)))
+        put(w+0x208,"QII",stub+128,3,3)
+        def watch(u,at,size,_):
+            reg = u.reg_read
+            body = reg(x.UC_X86_REG_RDX)
+            j = self.placing["body"]
+            assert body==self.states[j//4]+0x1000+0x300*(j%4)
+            assert get(w+0xf8,"I")[0]==1
+            island = get(body+0x130)[0]
+            self.placing.setdefault("notices",[]).append([(reg(x.UC_X86_REG_RCX)-stub-64)//8,
+                get(island+50,"B")[0],*get(body+0x162,"HH"),get(w+0x68,"I")[0]])
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=stub,end=stub))
+
+
 class PressureRegistration(SleepingSupportRegistration):
     """Keep live drives, capsule contacts and both articulated solvers
     through status-1 retries. Only refuse solver memory (+38)."""

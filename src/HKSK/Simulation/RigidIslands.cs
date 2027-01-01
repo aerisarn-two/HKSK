@@ -288,22 +288,22 @@ public sealed partial class RigidIslands<T> where T : class
     /// each drive, including zero-step placements, before AdvanceJoints.
     /// The observer receives body index and whether activation was requested.</summary>
     public void ApplyDrive(RigidIsland<T> island, RagdollDriveFrame drive, PhysicsSelection selection,
-        Action<int,bool>? offer = null)
+        Action<int,bool>? offer = null, Action<int>? moved = null)
     {
         if (island.Key is not JointRagdoll rig)
             throw new ArgumentException("Expected a joint island.");
-        ApplyDrive(island,rig,drive,selection,offer);
+        ApplyDrive(island,rig,drive,selection,offer,moved);
     }
 
     /// <summary>After a merge, supply the current owner and the original
-    /// driver rig. Setter indices are relative to that rig.</summary>
+    /// driver rig. Setter indices are relative to that rig. The moved
+    /// callback runs before each placement's two activation checks.</summary>
     public void ApplyDrive(RigidIsland<T> island, JointRagdoll rig, RagdollDriveFrame drive,
-        PhysicsSelection selection, Action<int,bool>? offer = null)
+        PhysicsSelection selection, Action<int,bool>? offer = null, Action<int>? moved = null)
     {
         if (island.Key is not JointRagdoll solver || !solver.Drives(rig) || island.Slot < 0 ||
             owners[island.Bodies[0]] != island)
             throw new ArgumentException("Expected a driver rig belonging to this island.");
-        rig.Apply(drive);
         void Write(int index)
         {
             for (int j = 0; j < 2; j++)
@@ -317,8 +317,11 @@ public sealed partial class RigidIslands<T> where T : class
                 offer?.Invoke(index,request);
             }
         }
-        if (drive.Reactivation != null)
-            for (int j = 0; j < rig.Bodies.Length; j++) Write(j);
+        rig.Apply(drive,index =>
+        {
+            moved?.Invoke(index);
+            Write(index);
+        });
         if (drive.Rigid?.Hierarchy is { } hierarchy)
             foreach (var write in hierarchy.Writes) Write(write.Body);
     }

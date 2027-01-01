@@ -3369,8 +3369,19 @@ Dispatch removals and additions through the same `RigidAgents` used
 by the island solver. The discrete path checks **640 bytes per addition**
 after removals, even requesting zero bytes if all raw crossings cancel.
 The continuous integration path checks 1,024 and skips an empty result.
-This placement path covers awake moving capsules and fixed capsule
-supports, with memory available and no pending merges.
+This placement path covers moving capsules and fixed capsule supports,
+with memory available and no pending merges.
+
+For an intact rig with deactivation, pass the same callback to
+`RigidIslands.ApplyDrive`. Set `MovedServices.AutoWake` to the current
+selection when world `+156` is enabled. After publishing bounds,
+`B4B240` tests requested activity, including a pending sleep. If it is
+zero, auto-wake resets the writer's counters and requests activity.
+`InactiveMoved` then visits the world's `+208` listeners in reverse
+through slot `+10`, even if auto-wake already requested activity.
+With auto-wake disabled, listeners see the old counters before the
+first velocity setter requests activity. The physical island changes
+lists during preparation.
 
 Retain a `RagdollHierarchy` for each initialized rigid controller.
 Supply current body origins, local centers of mass, end-of-sweep
@@ -5107,6 +5118,7 @@ in memory for comparisons that use several groups together.
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `BF44FD`, `BF494D`, `B4CF0E`, `B6D7F0` | [Live graph placement](native_registration.py): 344 transform writes across 73 frames, 1,434 invalidations, 213 reservations (75 zero), 566 removals, 503 additions, 133 agents created and 92 destroyed including 21 with a contact. 1,238 solves and 10,344 continuous queries. Against `continuousSupport` with movement requests intercepted, 113 local-pose frames and nine transform-event frames changed at identical clocks. |
+| `B4DD84`, `B6C550`, `B6C5DF` | [Placement with deactivation](native_registration.py): 344 writes, nine inactive placements, 27 listener calls, three immediate activation requests and six deferred to the linear setter. 19 sleeps, 17 wakes, 1,172 solves and 9,745 agent queries. Listener order, counters, dirty counts, island membership and publication exact. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
 | `B7F4E0`, `B7FB10`, `B80126`, `B80139` | [Mixed operations](native_islands.py): 512 drains, 5,087 pair visits, 998 merges and 5,596 ordinary visits including 768 nested requests down to depth four. Late detachment skipped 178 filter calls while 41 motion and 46 moved calls still reached the supplied services. |
