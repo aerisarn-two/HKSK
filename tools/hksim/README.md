@@ -2485,6 +2485,17 @@ once at `clock.Current`. The marker snaps to the discrete time only
 **inside** the tolerance. Fractions use the original rounded endpoint.
 This models successful serial steps without time-of-impact interruptions.
 
+For the default maintenance manager pass `epoch: PhysicsEpoch.Default`
+and initialize a fresh world at current and discrete time 33 (`B80A60`).
+At a positive step whose start is at least 63, `B80D60` shifts the
+origin to 33 after the listener. `ListenerStart` is the old discrete
+time. `Rebase` records the shift. The solver keeps the rounded duration
+from the old interval, but `B6CF54` adds the fixed delta to the new
+start for collision detection. Use `CollisionEnd` for that endpoint.
+Later listener fractions in the same frame can be zero because they
+still subtract the original frame time. Omit the epoch for a world
+without this maintenance routine.
+
 For an unconstrained island, keep a `FreeMotion` per body. On positive
 steps call `PhysicsSelection.Next()` once per world, then `Step` on
 each body with the shared selection, world gravity and decoded motion
@@ -4522,6 +4533,7 @@ in memory for comparisons that use several groups together.
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
+| `B80A30`, `B80A60`, `B80D60`, `B6CF8E` | [Rebased clocks](native_registration.py): 128 shifts across 2,048 frames, 3,484 listener calls and 3,062 solver and collision intervals. The endpoints differed in 32 intervals. All 44 subsequent listeners in the same frame received fraction zero. Three target/limit pairs, both simulation vtables, no pending impacts. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

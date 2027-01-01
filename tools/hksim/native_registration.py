@@ -161,7 +161,7 @@ class WorldClock:
                     times=self.get(self.sim+0x24, "4f"))
 
 
-def world_clocks(native):
+def world_clocks(native, rebase=False):
     u, put = native.u, native.movement.put
     def get(at, fmt="Q"):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -177,17 +177,46 @@ def world_clocks(native):
         put(tls+0x968, "I", 23)
         native.call(0x104fa60, world, registry)
         clock = WorldClock(native, stack, world, physics, get)
+        if rebase:
+            manager = physics+0x2000
+            native.call(0xb80a30,manager)
+            native.call(0xb80a60,manager,physics)
+            assert get(manager+16,"ff") == (33.,63.) and get(clock.sim+36,"ff") == (33.,33.)
+            def watch(u,at,size,_):
+                if at == native.base+0xb80d60:
+                    old = get(u.reg_read(x.UC_X86_REG_R8),"4f")
+                    assert old == get(physics+0x2b0,"4f") == get(physics+0x2260,"4f")
+                    shifts.append([len(clock.steps),*old,*get(clock.sim+36,"4f")])
+                elif at == native.base+0xb6cf8e:
+                    collision.append(get(u.reg_read(x.UC_X86_REG_RDX),"4f"))
+                else:
+                    current = get(u.reg_read(x.UC_X86_REG_RSP)+32,"4f")
+                    assert current == get(physics+0x2b0,"4f") == get(physics+0x2260,"4f")
+                    after.append([*current,*get(clock.sim+36,"4f")])
+            for r in (0xb80d60,0xb6ce74,0xb6cf8e):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=native.base+r,end=native.base+r))
         for i in range(128):
             fixed = (.016, 1/60, .015625, .03125)[i%4]
             start = (0, .00390625, 16, 1024)[i//4%4]
             lead = (0, .00390625, .015625, .0234375)[i//16%4]
             tolerance = (0, .0001, .00390625, .0078125)[(i+i//4)%4]
+            if rebase:
+                target,limit = ((33,63),(33,63),(8,64),(1,128))[i//16%4]
+                start = limit-(0,.015625,.0625,.125)[i//4%4]
+                put(manager+16,"ff",target,limit)
             clock.start(i >= 64, start, start+lead, tolerance)
             rows = []
             for frame in range(16):
+                shifts,after,collision = [],[],[]
                 dt = (.00390625, .0078125, fixed, fixed*2, .03125, .047, .0625, .012)[(frame+i)%8]
                 rows.append(clock.run(dt, fixed))
-            yield dict(current=start, discrete=start+lead, tolerance=tolerance, continuous=i >= 64, rows=rows)
+                if rebase:
+                    assert len(collision) == len(after) == len(clock.steps)
+                    rows[-1].update(shifts=shifts,after=after,collision=collision)
+            group = dict(current=start, discrete=start+lead, tolerance=tolerance, continuous=i >= 64, rows=rows)
+            if rebase:
+                group.update(target=target,limit=limit)
+            yield group
         native.call(0xce0ed0, world+0xc530)
 
 

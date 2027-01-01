@@ -1,11 +1,32 @@
 namespace HKSK.Simulation;
 
+/// <summary>hkpDefaultWorldMaintenanceMgr +10/+14. B80A60 also
+/// initializes current and discrete time to Target for a fresh world.</summary>
+public readonly record struct PhysicsEpoch(float Target, float Limit)
+{
+    public static PhysicsEpoch Default => new(33,63);
+}
+
+/// <summary>B80D60 runs after the listener and before the solver. Agent
+/// timestamps compare against OldEnd; sweep bases are shifted by Offset.</summary>
+public readonly record struct PhysicsRebase(float OldStart, float OldEnd, float NewStart)
+{
+    public float Offset => NewStart - OldStart;
+    public float Duration => OldEnd - OldStart;
+    public float NewEnd => NewStart + Duration;
+}
+
 /// <summary>One BC9810 dispatch. Delta is the listener argument. For a
 /// positive step the solver receives the rounded interval [Start, End].</summary>
 public readonly record struct PhysicsSubstep(float Fraction, float Delta, float Current, float Start, float End)
 {
-    public float Duration => End - Start;
-    public float InverseDuration => End == Start ? 0 : 1 / Duration;
+    public PhysicsRebase? Rebase { get; init; }
+    public float ListenerStart => Rebase?.OldStart ?? Start;
+    public float Duration => Rebase?.Duration ?? End - Start;
+    public float InverseDuration => Duration == 0 ? 0 : 1 / Duration;
+    /// <summary>B6CF54 recomputes the endpoint from the fixed delta,
+    /// independently of the already rounded solver duration.</summary>
+    public float CollisionEnd => Rebase == null ? End : Start + Delta;
 }
 
 /// <summary>104AF64 serial world scheduling with successful integration
@@ -17,13 +38,17 @@ public sealed class PhysicsClock
     public float Marker { get; private set; }
     public float LastDelta { get; private set; }
     public float Tolerance { get; }
+    public PhysicsEpoch? Epoch { get; }
 
-    public PhysicsClock(float current, float discrete, float tolerance)
+    public PhysicsClock(float current, float discrete, float tolerance, PhysicsEpoch? epoch = null)
     {
         if (!(current >= 0 && current <= discrete && float.IsFinite(discrete)) ||
             !(tolerance >= 0 && float.IsFinite(tolerance)))
             throw new ArgumentException("Expected ordered world times and a nonnegative tolerance.");
+        if (epoch is { } e && !(0 <= e.Target && e.Target < e.Limit && float.IsFinite(e.Limit)))
+            throw new ArgumentException("Expected a finite maintenance limit above the new time origin.");
         (Current, Discrete, Tolerance) = (current, discrete, tolerance);
+        Epoch = epoch;
         Marker = -1;
     }
 
@@ -48,8 +73,19 @@ public sealed class PhysicsClock
             if (!(next > start && float.IsFinite(next)))
                 throw new InvalidOperationException("The fixed step cannot advance this world clock.");
             float fraction = (next - origin) * (1 / (end - origin));
-            steps.Add(new(Math.Clamp(fraction, 0, 1), fixedStep, start, start, next));
-            start = next;
+            var step = new PhysicsSubstep(Math.Clamp(fraction, 0, 1), fixedStep, start, start, next);
+            if (Epoch is { } epoch && start >= epoch.Limit)
+            {
+                var change = new PhysicsRebase(start,next,epoch.Target);
+                // XMM9 still holds the original frame origin for all
+                // subsequent listener fractions, even after the shift.
+                marker += change.Offset;
+                step = step with { Start = epoch.Target, End = change.NewEnd, Rebase = change };
+                if (marker+fixedStep == marker || !(step.CollisionEnd > step.Start))
+                    throw new InvalidOperationException("The fixed step cannot advance the rebased clock.");
+            }
+            steps.Add(step);
+            start = step.CollisionEnd;
         }
         Current = Marker = marker;
         Discrete = start;

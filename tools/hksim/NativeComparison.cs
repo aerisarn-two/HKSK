@@ -7732,11 +7732,16 @@ internal static class NativeComparison
     {
         foreach (var group in cases.EnumerateArray())
         {
+            PhysicsEpoch? epoch = group.TryGetProperty("target",out var target)
+                ? new(target.GetSingle(),group.GetProperty("limit").GetSingle()) : null;
             var clock = new PhysicsClock(group.GetProperty("current").GetSingle(),
-                group.GetProperty("discrete").GetSingle(), group.GetProperty("tolerance").GetSingle());
+                group.GetProperty("discrete").GetSingle(), group.GetProperty("tolerance").GetSingle(),epoch);
             foreach (var row in group.GetProperty("rows").EnumerateArray())
             {
-                var steps = clock.Advance(row.GetProperty("interval").GetSingle(), row.GetProperty("fixed").GetSingle());
+                float interval = row.GetProperty("interval").GetSingle();
+                float marker = clock.Current+interval;
+                int shifts = 0;
+                var steps = clock.Advance(interval, row.GetProperty("fixed").GetSingle());
                 var calls = row.GetProperty("before");
                 var solves = row.GetProperty("steps");
                 if (steps.Length != calls.GetArrayLength() || steps.Count(s => s.Delta > 0) != solves.GetArrayLength())
@@ -7744,10 +7749,27 @@ internal static class NativeComparison
                 for (int i = 0; i < steps.Length; i++)
                 {
                     var s = steps[i];
-                    Compare("104B01B listener timing", calls[i], s.Fraction, s.Delta, s.Current, s.Start);
+                    Compare("104B01B listener timing", calls[i], s.Fraction, s.Delta, s.Current, s.ListenerStart);
                     if (s.Delta > 0)
+                    {
                         Compare("B6CE7C solver timing", solves[i], s.Start, s.End, s.Duration, s.InverseDuration);
+                        if (s.Rebase is { } change)
+                        {
+                            Compare("B80D60 incoming step",row.GetProperty("shifts")[shifts++],i,change.OldStart,change.OldEnd,
+                                change.Duration,s.InverseDuration,s.Current,change.OldStart,s.Delta,marker);
+                            marker += change.Offset;
+                        }
+                        if (epoch != null)
+                        {
+                            Compare("B6CE74 rebased step",row.GetProperty("after")[i],s.Start,s.End,s.Duration,s.InverseDuration,
+                                s.Current+(s.Rebase?.Offset ?? 0),s.Start,s.Delta,marker);
+                            float dt = s.CollisionEnd-s.Start;
+                            Compare("B6CF8E collision step",row.GetProperty("collision")[i],s.Start,s.CollisionEnd,dt,1/dt);
+                        }
+                    }
                 }
+                if (epoch != null && shifts != row.GetProperty("shifts").GetArrayLength())
+                    throw new InvalidDataException("World rebase count.");
                 Compare("B6E8A0 world clocks", row.GetProperty("times"), clock.Current, clock.Discrete,
                     clock.LastDelta, clock.Marker);
             }
@@ -11772,6 +11794,7 @@ internal static class NativeComparison
         RagdollInsertionCases(data.GetProperty("ragdollAlignment"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         WorldClockCases(data.GetProperty("worldClocks"), Check);
+        WorldClockCases(data.GetProperty("rebasedClocks"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12289,7 +12312,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1031 : 1009) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1034 : 1012) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

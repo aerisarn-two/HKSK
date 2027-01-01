@@ -142,6 +142,7 @@ class Native:
                                             ("Factory@hkpSimpleConstraintContactMgr", 0x19f6140, 3, 0xb7de60),
                                             ("hkpSimulationIsland", 0x19f5e38, 0, 0xb7c190),
                                             ("hkpDefaultWorldMaintenanceMgr", 0x19f6350, 4, 0xb80a80),
+                                            ("hkpDefaultWorldMaintenanceMgr", 0x19f6350, 3, 0xb80a60),
                                             ("hkpSimulationIsland", 0x19f5e38, 3, 0xb7bd50),
                                             ("hkpSimulationIsland", 0x19f5e38, 4, 0xb7bd70),
                                             ("hkpSimulationIsland", 0x19f5e38, 5, 0xb7bd90),
@@ -156,6 +157,8 @@ class Native:
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
+                                            ("hkpSimulation", 0x19f4930, 18, 0xb53100),
+                                            ("hkpContinuousSimulation", 0x1a96198, 18, 0x10d4610),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 16, 0xb4f5d0),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 17, 0xb4f5f0),
                                             ("hkpBoxMotion", 0x19eb900, 16, 0xb4f5d0),
@@ -665,6 +668,7 @@ class Native:
                            (0xb5eca0, 0xb5eef0), (0xb5eccc, 0xb62160),
                            (0xb5ef92, 0xb5eae0),
                            (0xb80ade, 0xb60870), (0xb608a3, 0xb608c0), (0xb60900, 0xb5f3d0),
+                           (0xb80b2d, 0xb80d60), (0xb80e6c, 0xb7f270),
                            (0xb5f465, 0xc12570), (0xb5f471, 0xb7be60), (0xb5f4a8, 0xc126f0),
                            (0xb5f671, 0xc12900), (0xb5fa3e, 0xc12900),
                            (0xb7beda, 0xc125b0), (0xb7bf75, 0xc125b0), (0xb7c063, 0xc125b0),
@@ -1361,6 +1365,7 @@ def collect(native, args, output):
     result["ragdollAlignment"] = list(insertions(native, alignment=True))
     from native_registration import registrations, world_clocks
     result["worldClocks"] = list(world_clocks(native))
+    result["rebasedClocks"] = list(world_clocks(native,rebase=True))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))
