@@ -136,6 +136,14 @@ public sealed class RigidAgent<T> where T : class
     public object Island { get; internal set; }
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
+    /// <summary>Command 4's separating-normal timestamp at +28. Supply
+    /// the current cache value if another pass updated this agent.</summary>
+    public float? SeparatingTime { get; private set; }
+    public void SetSeparatingTime(float time)
+    {
+        if (Route.Command != 4 || !float.IsFinite(time)) throw new ArgumentException("Expected a finite slot-10 timestamp.");
+        SeparatingTime = time;
+    }
     public RagdollPatch? Support { get; internal set; }
     internal ContactManifold? PendingManager { get; set; }
     public ushort ProcessCountdown => Support?.Manager?.ProcessCountdown ?? 0;
@@ -155,6 +163,7 @@ public sealed class RigidAgent<T> where T : class
         Second = second;
         Island = island;
         Route = route;
+        if (route.Command == 4) SeparatingTime = -1;
         Features = route.Child switch
         {
             36 => [ushort.MaxValue,ushort.MaxValue,ushort.MaxValue],
@@ -200,6 +209,20 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     /// <summary>Exact-size relocation: endpoint, master (true) or slave
     /// (false), previous and new entry capacities, in allocation order.</summary>
     public Action<T,bool,int,int>? Growth { get; init; }
+    /// <summary>B7F270 in track order, before the activation notification.
+    /// Observers must not change the dispatcher during the visit.</summary>
+    public Action<RigidAgent<T>,float,float>? Warped { get; init; }
+
+    internal void Warp(object key, float oldTime, float newTime)
+    {
+        foreach (var e in tracks[key])
+        {
+            // C07189: exact match or invalidate. Slot 12 has no warp
+            // callback; ordinary primitive child +50 is B3F890 (ret).
+            if (e.SeparatingTime is float time) e.SetSeparatingTime(time == oldTime ? newTime : -1);
+            Warped?.Invoke(e,oldTime,newTime);
+        }
+    }
 
     public void Register(T handle, RigidCollidable body)
     {

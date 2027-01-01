@@ -161,8 +161,8 @@ public sealed partial class RigidIslands<T> where T : class
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
             if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 || i.Key is RagdollIsland ||
-                i.Members.Any(b => agents.Links(b).Count != 0))
-                throw new NotSupportedException("Sleep and wake require isolated motion records without agents.");
+                i.Members.Any(b => agents.Links(b).Any(e => !agents.Collidable(e.Opposite(b)).Fixed)))
+                throw new NotSupportedException("Sleep and wake require external motions with only fixed partners.");
         }
         uint? Id(RigidIsland<T>? i) => i == null ? null : agents.Collidable(i.Bodies[0]).EntityId;
         Sort(dirty,0,dirty.Count-1,(a,b) => Nullable.Compare(Id(a),Id(b)));
@@ -225,6 +225,7 @@ public sealed partial class RigidIslands<T> where T : class
         foreach (var body in records)
             if (wake) body.Wake(step.Selection);
             else body.Sleep(step.Time);
+        if (wake) agents.Warp(island.Key,island.SleepTime,step.Time);
         step.Changed?.Invoke(island);
         if (wake && (!allowConsolidation || !Consolidate(island,true))) Promote(island);
     }

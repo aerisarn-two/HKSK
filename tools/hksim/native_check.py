@@ -172,6 +172,10 @@ class Native:
                                             ("hkpSphereBoxAgent", 0x1a1a708, 4, 0xc86a90),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
                                             ("hkpSphereSphereAgent", 0x1a1a2e8, 7, 0xc81a90),
+                                            ("hkpSphereSphereAgent", 0x1a1a2e8, 10, 0xb3f890),
+                                            ("hkpSphereCapsuleAgent", 0x1a1a370, 10, 0xb3f890),
+                                            ("hkpSphereBoxAgent", 0x1a1a708, 10, 0xb3f890),
+                                            ("hkpCapsuleCapsuleAgent", 0x1a1a570, 10, 0xb3f890),
                                             ("hkpSphereSphereAgent", 0x1a1a2e8, 6, 0xc813f0),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 6, 0xc86710),
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 6, 0xc82b70),
@@ -651,6 +655,7 @@ class Native:
                            (0xb58090, 0xb61b50), (0xb61b7c, 0xb61fa0),
                            (0xb5ed6a, 0xb869c0), (0xb5ee27, 0xc02dc0), (0xc02f5c, 0xaa3f40),
                            (0xb5eba5, 0xc02fc0), (0xb5ec27, 0xb7f270), (0xb5ec41, 0xb6b930),
+                           (0xb7f2fd, 0xc07140), (0xb7f36c, 0xc07140),
                            (0xb6e65b, 0xb61da0), (0xb61cde, 0xb5eae0), (0xb61ce5, 0xb5ed40),
                            (0xb61d12, 0xb62160), (0xb5ec83, 0xb62160),
                            (0xb61d30, 0xb5eef0), (0xb61d53, 0xb62160),
@@ -957,7 +962,7 @@ class Native:
                        (0xc90000, 0xc91000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
                        (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
-                       (0xb34000, 0xb36000), (0xb3c000, 0xb3d000), (0xc2f000, 0xc32000),
+                       (0xb34000, 0xb36000), (0xb3c000, 0xb3d000), (0xb3f000, 0xb40000), (0xc2f000, 0xc32000),
                        (0xc33000, 0xc35000), (0xc79000, 0xc7c000), (0xc7e000, 0xc7f000),
                        (0xc80000, 0xc81000), (0xc83000, 0xc84000), (0xc87000, 0xc8c000),
                        (0xc8d000, 0xc8f000), (0x3262000, 0x3263000),
@@ -1418,6 +1423,7 @@ def collect(native, args, output):
     result["islandMerges"] = list(merges(native))
     result["islandActions"] = list(merges(native,scheduling=True))
     result["islandSleep"] = list(sleep(native))
+    result["agentWake"] = list(sleep(native,agents=True))
     result["sleepWorld"] = list(sleep_world(native))
     result["smallIslands"] = list(sleep_world(native,consolidate=True))
     result["sleepMerges"] = list(sleep_world(native,migration=True))

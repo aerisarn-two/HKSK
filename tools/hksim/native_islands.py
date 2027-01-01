@@ -401,9 +401,9 @@ def splits(native, cases=256):
                        moves=moves,visited=bool(visits),active=result,dirty=dirty)
 
 
-def sleep(native, cases=768):
+def sleep(native, cases=768, agents=False):
     """Post-solve minimum -> dirty list -> B58080, then reactivation.
-    Empty agent and observer lists, no small-island consolidation."""
+    Optional supplied type-2 track, no small-island consolidation."""
     from native_tracks import transform
     from native_rigid import motion_state
     u, base, put = native.u, native.base, native.movement.put
@@ -423,8 +423,21 @@ def sleep(native, cases=768):
             u.emu_stop()
         elif at == base+0xb869f4:
             tested.append(bodies.index(u.reg_read(x.UC_X86_REG_R9)))
+        elif at in (base+0xc07140,base+0xb3f890):
+            def scalar(reg):
+                return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+            old,new = scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2)
+            assert u.reg_read(x.UC_X86_REG_R9) == w+0xd00
+            ptr = u.reg_read(x.UC_X86_REG_RCX)
+            if at == base+0xc07140:
+                visits.append([entries.index(ptr),old,new])
+            else:
+                assert ptr == get(entries[visits[-1][0]]+48)[0] and visits[-1][1:] == [old,new]
+                children.append(visits[-1][0])
         else:
             assert u.reg_read(x.UC_X86_REG_RDX) == p
+            if agents and at == base+0xb6b930:
+                assert len(visits) == len(entries)
             callbacks.append([at-base,get(p+44,"H")[0]])
 
     def snapshot():
@@ -445,6 +458,12 @@ def sleep(native, cases=768):
         put(base+0x325a808,"Q",w+0x600)
         for r in (0xb869f4,0xb6bc60,0xb6b930,0xb6e660):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if agents:
+            from native_linear import dispatcher
+            dispatch = dispatcher(native,stack)
+            assert [get(dispatch+0x1d08+144*i)[0] for i in (1,10,12)] == [base+0xb3ca40,0,0]
+            for r in (0xc07140,0xb3f890):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for seed in range(cases):
             u.mem_write(w,bytes(0x6000))
             bodies = [w+0x2000+0x400*j for j in range(1+seed%6)]
@@ -490,6 +509,35 @@ def sleep(native, cases=768):
             cancel = seed%13 == 0
             row = dict(initial=snapshot(),radii=radii,time=time,selection=selection,tested=tested,callbacks=callbacks,
                        counts=[get(a+0x68,"I")[0] for a in islands], minimum=minimum,enabled=enabled,cancel=cancel)
+            if agents:
+                # Preserve the non-time payload verbatim through the real
+                # dispatcher and ordinary child warpTime virtual.
+                entries,visits,children,spec = [],[],[],[]
+                put(w+0xc8,"Q",w+0xd00)
+                put(w+0xd00,"Q",dispatch)
+                n = (1,5,6,7,12,13,17)[seed%7]
+                put(p+0x98,"HB5xQII",160*((n-1)%6+1),2,w+0xe00,(n+5)//6,3)
+                put(w+0xe00,"3Q",w+0x4000,w+0x4400,w+0x4800)
+                kinds = [(1,4,5)[(seed+j)%3] for j in range(len(bodies))]
+                for j in range(n):
+                    e = w+0x4000+0x400*(j//6)+160*(j%6)
+                    entries.append(e)
+                    a = j%len(bodies)
+                    first = kinds[a]
+                    second = ((1,4,5) if first == 1 else (4,5))[(seed+j//len(bodies))%(3 if first==1 else 2)]
+                    vt = {(1,1):0x1a1a2e8,(1,4):0x1a1a708,(1,5):0x1a1a370,(5,5):0x1a1a570}.get((first,second))
+                    command,slot = (6,1) if vt else (2,12) if first==second else (4,10)
+                    stamp = (time,-1,time+.125,f(time+2**-22))[(seed+j)%4]
+                    u.mem_write(e,bytes([j+1])*160)
+                    put(e,"4B",command,slot,255,160)
+                    put(e+40,"f",stamp)
+                    if vt:
+                        child = w+0x5000+64*j
+                        put(e+48,"Q",child)
+                        put(child,"Q",base+vt)
+                    spec.append([a,second,slot,stamp])
+                before = [bytes(u.mem_read(e,160)) for e in entries]
+                row.update(kinds=kinds,agents=spec,visits=visits,children=children)
             put(w+0x155,"B",enabled)
             for _ in range(2):
                 u.reg_write(x.UC_X86_REG_RSP,native.stack-0x88)
@@ -514,6 +562,11 @@ def sleep(native, cases=768):
                 for _ in range(2):
                     native.call(0xb61ea0,w,p)
                 row["awake"] = prepare()
+            if agents:
+                row["stamps"] = [get(e+40,"f")[0] for e in entries]
+                for e,old in zip(entries,before):
+                    actual = bytes(u.mem_read(e,160))
+                    assert old[:40] == actual[:40] and old[44:] == actual[44:]
             yield row
 
 

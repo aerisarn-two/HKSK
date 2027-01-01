@@ -7317,22 +7317,49 @@ internal static class NativeComparison
         int index = 0;
         foreach (var scene in cases.EnumerateArray())
         {
-            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            bool linked = scene.TryGetProperty("agents",out var entries);
+            List<(RigidAgent<object> Entry,float Old,float New)> warped = [];
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false)
+            {
+                Warped = (entry,oldTime,newTime) => warped.Add((entry,oldTime,newTime))
+            };
             var world = new RigidIslands<object>(agents);
             var islands = new List<RigidIsland<object>>();
             var initial = scene.GetProperty("initial").GetProperty("states");
             var records = initial.EnumerateArray().Select((r,j) =>
                 new IslandMotion(ReadFree(r),scene.GetProperty("radii")[j].GetSingle())).ToArray();
+            static RigidPrimitive Shape(int kind) => kind switch
+            {
+                1 => new(1,.125f,default),
+                4 => new(4,.125f,Vector3.One),
+                5 => new(5,.125f,Vector3.UnitZ,-Vector3.UnitZ),
+                _ => throw new InvalidDataException("Agent shape.")
+            };
             foreach (var size in scene.GetProperty("counts").EnumerateArray())
             {
                 var key = new object();
                 var members = Enumerable.Range(0,size.GetInt32()).Select(_ => new object()).ToArray();
-                foreach (var b in members)
-                    agents.Register(b,new(key,4,2,new(1,.125f,default),() => Matrix4x4.Identity));
+                for (int k = 0; k < members.Length; k++)
+                {
+                    int kind = linked && islands.Count == 1 ? scene.GetProperty("kinds")[k].GetInt32() : 1;
+                    agents.Register(members[k],new(key,0x10004,2,Shape(kind),() => Matrix4x4.Identity));
+                }
                 islands.Add(world.Add(key,members,default,flags32:5));
             }
             var item = islands[1];
             var handles = item.Bodies.ToList();
+            var track = agents.Track(item.Key);
+            if (linked)
+            {
+                foreach (var e in entries.EnumerateArray())
+                {
+                    var target = new object();
+                    agents.Register(target,new(new(),0x20004,0,Shape(e[1].GetInt32()),() => Matrix4x4.Identity) { Fixed = true });
+                    agents.Dispatch([],[new(handles[e[0].GetInt32()],target)]);
+                    check("C07140 wake slot",track[^1].Route.Slot,e[2].GetInt32(),0);
+                    if (track[^1].Route.Slot == 10) track[^1].SetSeparatingTime(e[3].GetSingle());
+                }
+            }
             var tested = scene.GetProperty("tested");
             var calls = scene.GetProperty("callbacks");
             int visits = 0, called = 0;
@@ -7355,6 +7382,27 @@ internal static class NativeComparison
             }
             if (called != calls.GetArrayLength() || visits != tested.GetArrayLength())
                 throw new InvalidDataException($"Missing activity calls in scene {index}.");
+            if (linked)
+            {
+                var visitsByEntry = scene.GetProperty("visits");
+                if (warped.Count != visitsByEntry.GetArrayLength() ||
+                    !warped.Where(w => w.Entry.Route.Slot == 1).Select(w => w.Entry.TrackIndex)
+                        .SequenceEqual(scene.GetProperty("children").Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Agent wake dispatch {index}.");
+                for (int j = 0; j < warped.Count; j++)
+                {
+                    var (entry,oldTime,newTime) = warped[j];
+                    var visit = visitsByEntry[j];
+                    if (entry != track[visit[0].GetInt32()] || oldTime != visit[1].GetSingle())
+                        throw new InvalidDataException($"Agent wake order {index}:{j}.");
+                    check("B7F270 wake time",newTime,visit[2].GetSingle(),0);
+                }
+                for (int j = 0; j < track.Count; j++)
+                    if (track[j].SeparatingTime is float stamp)
+                        check("C07189 separating timestamp",stamp,scene.GetProperty("stamps")[j].GetSingle(),0);
+                    else if (scene.GetProperty("stamps")[j].GetSingle() != entries[j][3].GetSingle())
+                        throw new InvalidDataException("Unexpected change at +28 on an untimed agent.");
+            }
             index++;
 
             void Prepare(JsonElement row)
@@ -7368,6 +7416,7 @@ internal static class NativeComparison
                 {
                     var call = calls[called++];
                     if (i != item || i.Slot != call[1].GetInt32()) throw new InvalidDataException("Activity slot.");
+                    if (warped.Count != (i.Sleeping ? 0 : track.Count)) throw new InvalidDataException("Wake notification order.");
                     check("B6B930 activity notification",i.Sleeping ? 0xb6bc60 : 0xb6b930,call[0].GetInt32(),0);
                 }));
                 if (!world.Active.Select(i => islands.IndexOf(i)).SequenceEqual(row.GetProperty("active").Deserialize<int[]>()!) ||
@@ -11444,6 +11493,7 @@ internal static class NativeComparison
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
+        IslandSleepCases(data.GetProperty("agentWake"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
@@ -11897,7 +11947,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1004 : 982) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1007 : 985) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

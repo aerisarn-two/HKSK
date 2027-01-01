@@ -1483,8 +1483,16 @@ body against its longer history (slow on ties) and can veto sleep.
 `C02DC0` freezes the sweep at or after its base time, interpolating
 through a polynomial quaternion midpoint. Waking restores neither
 velocity nor the old count. `Inactive` has its own slot numbering.
-These requests require empty agent lists, no queued merges and
-external motion records; live `RagdollIsland` drivers use phase 255.
+These requests require external motion records and no pending merges.
+`agentWake` also covers type-2 tracks against fixed partners. `B7F270`
+visits each entry in order after resetting body counters and before the
+wake notification. `RigidAgents.Warped` receives the old sleep time
+and new step start. For slot 10 supply `SetSeparatingTime` when
+importing a previously updated cache. `C07189` changes an exact match
+to the new time, otherwise it invalidates the timestamp with −1.
+Slot 12 has no callback. Ordinary sphere and capsule children use an
+empty `+50` virtual. This comparison supplies the entries and timestamps;
+it does not run the slot-10 narrowphase.
 
 `AdvanceFree` combines preparation, selection, reverse-order free
 integration and `AfterSolve` for these bodies without actions or
@@ -2747,7 +2755,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4481,6 +4489,7 @@ in memory for comparisons that use several groups together.
 | `104AF64`, `B6E1B0`, `B838A0` | [Free sleep worlds](native_islands.py): 24 worlds with three islands each, 1,152 frames, 1,462 positive intervals, 3,440 solves, 116 sleeps, 97 wakes and 6,912 exact final body states. Includes 53 intervals with no active islands and 125 zero-only frames with pending requests. Wake offers are supplied. |
 | `B62160`, `B61D30`, `B5ECA0` | [Small free islands](native_islands.py): 122 searches across thresholds 3–10, 29 absorptions including eight double merges, 2,333 solves and 6,912 exact body records with current owners and slots. |
 | `B7F9C0`, `B5EF92`, `B5F1A2` | [Sleeping merges](native_islands.py): 44 queued absorptions including 17 sleeping survivors, 17 sleeping sources and 10 sleeping pairs. Half occurred on zero-only frames. All 2,221 solves and 6,912 body records exact. |
+| `B7F270`, `C07140`, `B3CA40` | [Agent wake](native_islands.py): 768 schedules, 2,375 ordered visits, 1,297 ordinary child calls, 353 box entries and 725 timed entries (172 exact matches and 553 invalidations). |
 | `B80A80`, `B60870`, `B5F3D0`, `B7BE60` | [Island separation](native_islands.py): 256 worlds, 236 visits, 195 splits, 3,414 ordered unions, 1,122 action queries and 2,062 track copies. All 712 resulting slots, 3,298 body indices and 3,365 agent records exact. |
 | `B6CE71`, `B5FF62`, `B6011A`, `B889C0` | [Live separation](native_registration.py): 166 checks, 26 splits, 33 joins including 13 in the same interval as a split. 364 four-body and 437 eight-body solves, 7,322 agent visits, 6,993 point histories and 93 impacts exact. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
