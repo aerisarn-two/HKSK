@@ -88,10 +88,8 @@ public sealed partial class RigidAgents<T> where T : class
         var attached = links[handle];
         foreach (var e in attached)
         {
-            if (e.Support?.Manager == null) return false;
-            if (e.Route.Quality is CollisionClass.Discrete or CollisionClass.SimpleToi) continue;
-            // A full response must gather every attached constraint.
-            if (attached.Count != 1 || e.Route.Quality is < CollisionClass.FullToi or > CollisionClass.Character)
+            if (e.Support?.Manager == null || e.Route.Quality != attached[0].Route.Quality ||
+                e.Route.Quality is < CollisionClass.Discrete or > CollisionClass.Character)
                 return false;
         }
         return true;
@@ -127,11 +125,34 @@ public sealed partial class RigidAgents<T> where T : class
         GskDiscrete config, ToiQueue queue, bool fast = false)
     {
         if (link.Route.Quality is < CollisionClass.FullToi or > CollisionClass.Character ||
-            links[link.First].Count != 1 || queue != continuous ||
+            queue != continuous ||
             config.Interval.Duration != 0 || config.Interval.Start != queue.ResponseInterval?.Start)
-            throw new InvalidOperationException("Expected one class-3–6 support at the current impact time.");
+            throw new InvalidOperationException("Expected a class-3–6 support at the current impact time.");
         ProcessFixedSupport(link,motion,tolerance,config,queue,fast,null,CollisionClass.Impact);
         return link.Support!.Manager!.Points.Count != 0;
+    }
+
+    /// <summary>10D8C84: visit the collidable's links before reading
+    /// FixedMasters. Empty managers can attach and old contacts can detach.</summary>
+    public bool QueryFixedImpacts(T handle, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, bool fast = false)
+    {
+        if (!SupportsFixedSolve(handle)) throw new NotSupportedException("Expected fixed capsule supports.");
+        foreach (var link in links[handle]) QueryFixedImpact(link,motion,tolerance,config,queue,fast);
+        return FixedMasters(handle).Count != 0;
+    }
+
+    /// <summary>10D63D0 after publishing the shortened sweep. The moving
+    /// collidable supplies link order, not the island's agent track.</summary>
+    public void RecastFixedSupports(T handle, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, PredictiveSupports<T> prediction, bool fast = false)
+    {
+        if (queue != continuous || queue.ResponseInterval != config.Interval ||
+            prediction.Class is < CollisionClass.FullToi or > CollisionClass.Character ||
+            !SupportsFixedSolve(handle) || links[handle].Any(e => e.Route.Quality != prediction.Class))
+            throw new InvalidOperationException("Expected full-response links and the remaining impact interval.");
+        foreach (var link in links[handle])
+            ProcessFixedSupport(link,motion,tolerance,config,queue,fast,prediction);
     }
 
     private void ProcessFixedSupport(RigidAgent<T> link, MotionSlot motion, float tolerance,

@@ -8,7 +8,7 @@ from native_tracks import transform
 
 
 def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False, solving=False,
-                timed=False, simple=False, full=False):
+                timed=False, simple=False, full=False, multiple=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -27,6 +27,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     assert not timed or solving
     continuous = simple or full
     assert not continuous or timed and not (simple and full)
+    assert not multiple or full
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -138,15 +139,16 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             result.update(simple=simple,levels=get(table+0x3510+4*(min(level,5)-2),"f")[0],
                           speed=get(table+0x350c,"f")[0])
             if full: result["class"] = level
+            if multiple: result["multiple"] = True
         for j in range(15):
             events.clear()
             target = 4 if j==3 else 1 if j==5 else 0
             if target:
                 native.call(0xb4d3f0,body,target,1,0,limit=500000)
             if continuous and j==8:
-                # Full response admits one fixed support. Keep the other
-                # three broadphase handles present but filter their layer.
-                if full: native.call(0x107cae0,group,4,4,0)
+                # The single-support control keeps the other three
+                # broadphase handles present but filters their layer.
+                if full and not multiple: native.call(0x107cae0,group,4,4,0)
                 put(body+0x4a,"B",quality)
                 native.call(0xb56fd0,world,body,0,1,limit=500000)
             # Two steps out, two back, then let the new contacts settle.
@@ -348,11 +350,25 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             outer["responses"][-1]["tests"].append(dict(
                 duration=struct.unpack("<f",struct.pack("<I",reg(x.UC_X86_REG_XMM0)&0xffffffff))[0],
                 allowed=get(reg(x.UC_X86_REG_RDX)+16,"f")[0],speed=get(reg(x.UC_X86_REG_R8),f"{count}f")))
+            if multiple:
+                constraint = get(reg(x.UC_X86_REG_RDX))[0]
+                outer["responses"][-1]["tests"][-1].update(
+                    partner=bodies.index(get(constraint+0x30)[0]),reporting=bool(reg(x.UC_X86_REG_RDI)))
         elif at==base+0x10d93ba:
             slot = reg(x.UC_X86_REG_EAX)
             outer["responses"][-1]["tests"][-1]["slot"] = -1 if slot==0xffffffff else slot
         elif at==base+0x1107690:
-            assert get(reg(x.UC_X86_REG_RDX)+8,"I")[0]==1
+            ptr,count = get(reg(x.UC_X86_REG_RDX),"QI")
+            if multiple:
+                reports = []
+                for j in range(count):
+                    constraint,point,prop = get(ptr+24*j,"3Q")
+                    atom = get(constraint-16)[0]
+                    slot = (point-atom-48)//32
+                    assert 0<=slot<get(atom+4,"H")[0] and prop==point+32*get(atom+6,"H")[0]
+                    reports.append([bodies.index(get(constraint+0x30)[0]),slot])
+                outer["responses"][-1]["reports"] = reports
+            else: assert count==1
             outer["responses"][-1]["failed"] = True
         elif at==base+0x10d76f1:
             assert reg(x.UC_X86_REG_R8D)==1
@@ -605,6 +621,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 if full and get(body+0x4a,"B")[0]==9:
                     native.call(0x107cae0,group,4,6,0)
                     rows[-1]["disable"] = 6
+                    if multiple: native.call(0x107cae0,group,4,4,0)
                 put(world+0xf8,"I",1)
                 put(body+0x4a,"B",9)
                 native.call(0xb56fd0,world,body,0,1)

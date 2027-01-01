@@ -2009,7 +2009,7 @@ microstep count. With default resources, the newly compiled stream
 runs once and then three more times with the same scratch. `AfterPass`
 exposes rows, velocities and impulses. The manager keeps compiler
 edits to history; the solver does not export the iteration impulses.
-This path covers one type-3 capsule, one fixed box, priority 3–5,
+This path covers one type-3 capsule, fixed boxes with a common priority 3–5,
 uncapped normal and friction rows, and storage for the initial bodies.
 
 For priority 5 pass `ToiCritical` with the smaller allowed penetration
@@ -2052,8 +2052,8 @@ angular delta times inverse duration, without an angular basis change.
 Socket rows test either sign; normal rows test only closing motion.
 Repeat with the selected slots until empty. `Reload` reads the remaining
 candidates' world velocities and saved axes before critical checks.
-This models traversal with supplied narrowphase and linear rows;
-`ResolveSupport` still handles a single fixed support.
+This models traversal with supplied narrowphase and linear rows.
+`ResolveSupport` handles live fixed boxes separately.
 
 `ToiStreams` runs the three priority streams for a shared `SolverIsland`.
 Append one constraint at a time in compilation order, using socket rows
@@ -3461,10 +3461,22 @@ steps. Use `PredictiveSupports` with the actual pair class and pass
 on the sampled transform with damped velocities, before sweep shortening.
 Pass the persistent patch to `ResolveSupport`, including critical limits
 for priority 5. Invalidate the separating plane, publish the reintegrated
-bounds and run `ProcessFixedSupports` again at the original quality over
+bounds and run `RecastFixedSupports` at the original quality over
 `ResponseInterval`. This recast can enqueue another impact in the same
 solver interval. The tests use a supplied 32 KiB workspace and no
 rolling friction or impulse caps.
+
+With multiple fixed boxes, pass `supports: agents` to `ResolveSupport`
+and use `QueryFixedImpacts` inside `ImpactQuery`. `10D962E` and `10D6522`
+both call `C03870`, which preserves moving link order (`C03930` sorts
+only fixed collidables). The first visit refreshes every eligible manifold
+at the sampled transform. Only then read `FixedMasters`: some links have
+no points, and the master list can differ from both query and track order.
+The contacts share one accumulator, priority stream and solver scratch.
+Invalidate every affected plane before the remaining-interval recast.
+`multiSupports` uses common critical limits. Its 201 critical checks
+passed on the first scan; retries with multiple fixed contacts remain
+unverified.
 
 On always-active free islands, build `RagdollHardDrive.Locked` from
 the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
@@ -5332,6 +5344,7 @@ in memory for comparisons that use several groups together.
 | `104AF64`, `10D574C`, `10D57F9`, `104B173` | [Timed fixed supports](native_motors.py): 1,920 frames, 464 without integration and 786 with multiple steps. 2,862 intervals (2,234 rounded), 1,251 constrained solves, 5,082 solved point histories and 256 frame-end clears including 82 on zero-only frames. Per-step motion, refits, contacts, listener fractions, markers and final motion exact. |
 | `10D5BE0`, `10D6D90`, `B7DB50`, `10D6810` | [Recurring simple impacts](native_motors.py): 1,299 class-2 intervals, 237 offers, 77 responses (27 in a later frame), 156 sibling cancellations, 308 deferred queries and 286 constrained integrations. 28 responses used recreated links. Changing only the B35320 maximum velocity from 150 to 30 eliminated all offers and changed 242 final motions and 243 contact snapshots at identical clocks. |
 | `10D70C0`, `10D7820`, `10D93B5`, `10D76F1` | [Recurring full impacts](native_motors.py): 97 initial offers and six recasts produced 103 responses across classes 3–6, 27 in a later frame and 46 on recreated links. All 412 solver passes, 58 critical checks, shortened sweeps, published bounds and contact histories matched across 1,299 predictive intervals including 235 constrained integrations. |
+| `10D962E`, `10D8C84`, `10D9310`, `10D6522` | [Four fixed boxes](native_motors.py): 309 initial offers and seven replacements, 101 impacts, 214 cancellations and one record left at the final marker. 404 sampled queries and 404 recasts. Master order differed from nonempty link order in 86 responses. Exact motion, 201 critical checks, 214 projected speeds and 625 point histories across 198 subsequent constrained integrations. |
 | `10D5D44`, `B7F018`, `10D46D0` | [Filter after predictive casts](native_motors.py): 512 natural class-3 offers and 172 endpoint contacts after conversion. Added 512 duplicate records and 512 controls with identical bodies but a different manager. Two refreshes per world discarded 1,024 records across 512 teardowns, preserving all controls in exact slot order without removal notices. |
 | `10D49C9`, `10D4CA7`, `B7B51C`, `10D4DD1` | [Predictive crossings](native_motors.py): 512 refits, 398 reservations, 512 removals and 512 recreations. Each generation produced 512 TOIs and 172 endpoint contacts; offer order changed in 96 of 128 worlds. The filter discarded only the 512 new offers, preserving all 1,536 earlier records including synthetic duplicates and controls. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |

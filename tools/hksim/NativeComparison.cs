@@ -4261,6 +4261,7 @@ internal static class NativeComparison
             object[] handles = [body,new(),new(),new(),new()];
             bool observeToi = schedule[schedule.GetArrayLength()-1].TryGetProperty("solve",out var solution) &&
                 solution.TryGetProperty("simple",out _);
+            bool multiple = observeToi && solution.TryGetProperty("multiple",out _);
             var agents = new RigidAgents<object>(filter,linked)
             {
                 Listeners = (_,_) =>
@@ -4581,7 +4582,7 @@ internal static class NativeComparison
                         if (frame.TryGetProperty("quality",out var quality))
                         {
                             var next = (BodyQuality)quality.GetByte();
-                            if (prediction?.Class >= CollisionClass.FullToi) filter.SetPair(4,4,false);
+                            if (!multiple && prediction?.Class >= CollisionClass.FullToi) filter.SetPair(4,4,false);
                             Event(ConversionEvent.Filter,(byte)FilterUpdate.FullCheck,(byte)CollectionFilter.Process,
                                 (byte)state.Settings.Type,(byte)next,0);
                             Event(ConversionEvent.Query);
@@ -4630,13 +4631,13 @@ internal static class NativeComparison
                                 }
                                 var response = frame.GetProperty("responses")[hits++];
                                 var queries = response.GetProperty("queries");
-                                var link = agents.Track(key).Single();
-                                int iterations = 0, tests = 0, reports = 0;
+                                var link = agents.Links(body).Single(e => e.Second == hit.Contact.Pair.Second.Handle);
+                                int iterations = 0, tests = 0, reports = 0, visits = 0, master = 0;
                                 var checks = response.GetProperty("tests");
-                                void Query(int i,CollisionClass level,ToiInterval interval)
+                                void Query(RigidAgent<object> entry,CollisionClass level,ToiInterval interval)
                                 {
-                                    var query = queries[i];
-                                    if (query.GetProperty("partner").GetInt32() != Id(link.Second) ||
+                                    var query = queries[visits++];
+                                    if (query.GetProperty("partner").GetInt32() != Id(entry.Second) ||
                                         (CollisionClass)query.GetProperty("quality").GetByte() != level)
                                         throw new InvalidDataException("Full support query.");
                                     VerifyInterval(query.GetProperty("interval"),interval);
@@ -4647,8 +4648,8 @@ internal static class NativeComparison
                                 {
                                     ImpactQuery = (_,interval) =>
                                     {
-                                        Query(0,CollisionClass.Impact,interval);
-                                        return agents.QueryFixedImpact(link,state.Current,.05f,Discrete(interval),queue,fast);
+                                        foreach (var e in agents.Links(body)) Query(e,CollisionClass.Impact,interval);
+                                        return agents.QueryFixedImpacts(body,state.Current,.05f,Discrete(interval),queue,fast);
                                     },
                                     Microsteps = solver.Microsteps,
                                     AfterPass = (_,_,_,_,_) => iterations++,
@@ -4656,16 +4657,36 @@ internal static class NativeComparison
                                     {
                                         var test = checks[tests++];
                                         var expected = test.GetProperty("speed");
+                                        if (multiple)
+                                        {
+                                            var masters = agents.FixedMasters(body);
+                                            check("10D9310 support master",Id(masters[master].Second),test.GetProperty("partner").GetInt32(),0);
+                                            master = slot >= 0 && !reporting ? 0 : (master+1)%masters.Count;
+                                        }
                                         if (duration != test.GetProperty("duration").GetSingle() ||
                                             limits.AllowedPenetration != test.GetProperty("allowed").GetSingle() ||
                                             speeds.Length != expected.GetArrayLength() || slot != test.GetProperty("slot").GetInt32() ||
-                                            reporting != (tests == checks.GetArrayLength() && response.TryGetProperty("failed",out _)))
+                                            reporting != (multiple ? test.GetProperty("reporting").GetBoolean() :
+                                                tests == checks.GetArrayLength() && response.TryGetProperty("failed",out _)))
                                             throw new InvalidDataException("Critical support check.");
                                         for (int j = 0; j < speeds.Length; j++)
                                             check("10D93B5 supported speed",speeds[j],expected[j].GetSingle(),0);
                                     },
-                                    Unresolved = (_,_) => reports++,
-                                    Invalidate = _ => link.SetSeparation(-1,default)
+                                    Unresolved = (patch,slot) =>
+                                    {
+                                        if (multiple)
+                                        {
+                                            var report = response.GetProperty("reports")[reports];
+                                            var entry = agents.FixedMasters(body).Single(e => e.Support == patch);
+                                            if (Id(entry.Second) != report[0].GetInt32() || slot != report[1].GetInt32())
+                                                throw new InvalidDataException("Support violation order.");
+                                        }
+                                        reports++;
+                                    },
+                                    Invalidate = h =>
+                                    {
+                                        foreach (var e in agents.Links(h)) e.SetSeparation(-1,default);
+                                    }
                                 };
                                 bool Refit(IReadOnlyList<object> batch)
                                 {
@@ -4678,19 +4699,20 @@ internal static class NativeComparison
                                 void Recast(IReadOnlyList<object> batch)
                                 {
                                     var interval = queue.ResponseInterval!.Value;
-                                    if (batch.Single() != body || queries.GetArrayLength() != 2 || agents.Track(key).Single() != link)
+                                    foreach (var e in agents.Links(body)) Query(e,e.Route.Quality,interval);
+                                    if (batch.Single() != body || visits != queries.GetArrayLength())
                                         throw new InvalidDataException("Full support recollision.");
-                                    Query(1,link.Route.Quality,interval);
-                                    agents.ProcessFixedSupports(body,state.Current,.05f,Discrete(interval),queue,fast,prediction);
+                                    agents.RecastFixedSupports(body,state.Current,.05f,Discrete(interval),queue,prediction!,fast);
                                     Support(response.GetProperty("after"));
                                     CheckPending(response);
                                 }
                                 ToiCritical? critical = prediction!.Class >= CollisionClass.Critical ?
                                     new(prediction.AllowedPenetration,prediction.Levels) : null;
                                 bool success = full.ResolveSupport(hit,ToiWorkspace.Default(32768),link.Support!,1,
-                                    (_,_) => {},Refit,Recast,out _,critical);
+                                    (_,_) => {},Refit,Recast,out _,critical,agents);
                                 if (iterations != response.GetProperty("passes").GetInt32() || tests != checks.GetArrayLength() ||
-                                    reports != (response.TryGetProperty("failed",out _) ? 1 : 0))
+                                    reports != (response.TryGetProperty("reports",out var failures) ? failures.GetArrayLength() :
+                                        response.TryGetProperty("failed",out _) ? 1 : 0))
                                     throw new InvalidDataException("Full support solver passes.");
                                 return success;
                             }
@@ -4754,7 +4776,11 @@ internal static class NativeComparison
                 {
                     events = replacement;
                     at = 0;
-                    if (row.TryGetProperty("disable",out var disabled)) filter.SetPair(4,disabled.GetInt32(),false);
+                    if (row.TryGetProperty("disable",out var disabled))
+                    {
+                        filter.SetPair(4,disabled.GetInt32(),false);
+                        if (multiple) filter.SetPair(4,4,false);
+                    }
                     world.QueueKeyframeFilter(body);
                     world.Drain(services:new(_ => true,Dispatch));
                     if (at != events.GetArrayLength() || world.Retained(body) != 0)
@@ -15143,6 +15169,7 @@ internal static class NativeComparison
         ConversionCases(data.GetProperty("timedSupports"), Check);
         ConversionCases(data.GetProperty("impactSupports"), Check);
         ConversionCases(data.GetProperty("fullSupports"), Check);
+        ConversionCases(data.GetProperty("multiSupports"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15670,7 +15697,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1232 : 1210) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1233 : 1211) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

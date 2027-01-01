@@ -75,8 +75,7 @@ public readonly record struct ToiCritical(float AllowedPenetration, float Levels
 public delegate void ToiVelocityCheck(float duration, ToiCritical critical, ReadOnlySpan<float> speeds,
     int slot, bool reporting);
 
-/// <summary>10D70C0 for an impact without additional
-/// narrowphase agents. Supply primitive refit and post-solve broadphase
+/// <summary>10D70C0. Supply primitive refit and post-solve broadphase
 /// services. Both moving endpoints must belong to the same island.</summary>
 public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<T,FreeMotion> write)
     where T : class
@@ -95,8 +94,8 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     /// the friction budget, independently of the four TOI passes.</summary>
     public int Microsteps { get; init; } = 1;
     /// <summary>10D8C84 for one moving endpoint against a fixed partner.
-    /// Query the link with class 7 at the sampled pose after damping.
-    /// Return true if a solver constraint was attached; ResolveFree
+    /// Query the eligible links with class 7 at the sampled pose after damping.
+    /// Return true if any solver constraint is attached; ResolveFree
     /// cannot continue in that case.</summary>
     public Func<T,ToiInterval,bool>? ImpactQuery { get; init; }
     public Action<T>? Invalidate { get; init; }
@@ -127,12 +126,13 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         return Resolve(hit,workspace,null,0,refit,bounds,recollide,out result,sockets:island);
     }
 
-    /// <summary>Single class-3–6 capsule link to a fixed box. Pass the
-    /// link's persistent patch and the collision input +80 → +70 threshold.
-    /// ImpactQuery must update the manifold at the sampled pose.</summary>
+    /// <summary>Class-3–6 capsule against fixed boxes. Pass the hit link's
+    /// patch and the collision input +80 → +70 threshold. For several
+    /// links supply the registry and query every link in ImpactQuery.
+    /// Use the same priority and critical limits across all supports.</summary>
     public bool ResolveSupport(ToiResolution hit, ToiWorkspace workspace, RagdollPatch patch, float threshold,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
-        out ToiImpact result, ToiCritical? critical = null)
+        out ToiImpact result, ToiCritical? critical = null, RigidAgents<T>? supports = null)
     {
         if (ImpactQuery == null || patch is not { Body: 0, Partner: null, Priority: 3 or 4 or 5, Manager: not null } ||
             Microsteps < 1 || !(threshold >= 0 && float.IsFinite(threshold)))
@@ -144,12 +144,22 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         if ((patch.Priority == 5) != critical.HasValue || critical is { } c &&
             !(c.AllowedPenetration > 0 && float.IsFinite(c.AllowedPenetration) && c.Levels > 1 && float.IsFinite(c.Levels)))
             throw new ArgumentException("Supply critical penetration and levels only for priority 5.");
-        return Resolve(hit,workspace,patch,threshold,refit,bounds,recollide,out result,critical);
+        if (supports != null)
+        {
+            var pair = hit.Contact.Pair;
+            if (pair.First.Handle is not T handle || supports.Continuous != queue || !supports.SupportsFixedSolve(handle) ||
+                !supports.Links(handle).Any(e => e.Support == patch && ReferenceEquals(e.Second,pair.Second.Handle) &&
+                    e.ManagerIdentity == pair.Manager) || supports.Links(handle).Any(e => e.Support!.Priority != patch.Priority ||
+                    e.Route.Quality < CollisionClass.FullToi))
+                throw new NotSupportedException("Expected live full-response supports sharing one priority.");
+        }
+        return Resolve(hit,workspace,patch,threshold,refit,bounds,recollide,out result,critical,supports:supports);
     }
 
     private bool Resolve(ToiResolution hit, ToiWorkspace workspace, RagdollPatch? patch, float threshold,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
-        out ToiImpact result, ToiCritical? critical = null, ToiSocketIsland? sockets = null)
+        out ToiImpact result, ToiCritical? critical = null, ToiSocketIsland? sockets = null,
+        RigidAgents<T>? supports = null)
     {
         var e = hit.Contact;
         if (e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
@@ -216,24 +226,35 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
                 write(handle,prepared.Damped);
                 // 10D966D compares the agent class, 10D8D9F the
                 // constraint priority. A class-6 link can pass only the first.
-                bool attached = (int?)patch?.AgentQuality < Resources.MinimumPriority
-                    ? patch.Manager!.Points.Count != 0 : ImpactQuery(handle,new(e.Time,e.Time));
+                bool skip = (int?)patch?.AgentQuality < Resources.MinimumPriority;
+                bool attached = !skip && ImpactQuery(handle,new(e.Time,e.Time));
                 if (attached && patch == null)
                     throw new NotSupportedException("Impact query attached a constraint to the free body.");
                 if (patch != null)
                 {
-                    if (attached != (patch.Manager!.Points.Count != 0))
+                    // The impact query can replace the entire master list.
+                    // Read it after discovery, independently of link order.
+                    RagdollPatch[] masters = supports != null
+                        ? supports.FixedMasters(handle).Select(link => link.Support!).ToArray()
+                        : patch.Manager!.Points.Count != 0 ? [patch] : [];
+                    if (!skip && attached != (masters.Length != 0))
                         throw new InvalidDataException("Inconsistent TOI support attachment.");
-                    bool included = attached && patch.Priority >= Resources.MinimumPriority;
-                    var size = included ? patch.Manager.MasterSize() : default;
-                    ToiFailure? failure = !workspace.Fits(patch.Priority,size.Schema,size.Scratch) ? ToiFailure.Storage :
-                        included && Resources.Constraints == 0 ? ToiFailure.Constraints :
+                    if (patch.Priority < Resources.MinimumPriority) masters = [];
+                    int schema = 0, scratch = 0;
+                    foreach (var master in masters)
+                    {
+                        var size = master.Manager!.MasterSize();
+                        schema += size.Schema;
+                        scratch += size.Scratch;
+                    }
+                    ToiFailure? failure = !workspace.Fits(patch.Priority,schema,scratch) ? ToiFailure.Storage :
+                        masters.Length > Resources.Constraints ? ToiFailure.Constraints :
                         Resources.Bodies == 0 ? ToiFailure.Bodies :
                         Resources.Selected == 0 ? ToiFailure.Selected : null;
                     if (failure.HasValue)
                         freeze = FreezeOnFailure?.Invoke(failure.Value) == true;
-                    else if (included)
-                        acc = SolveSupport(prepared,patch,threshold,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical,out freeze);
+                    else if (masters.Length != 0)
+                        acc = SolveSupports(prepared,masters,threshold,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical,out freeze);
                 }
             }
             Integrate(handle,prepared,settings,acc);
@@ -310,16 +331,26 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         }
     }
 
-    private VelocityAccumulator SolveSupport(SolverMotion prepared, RagdollPatch patch, float threshold,
+    private VelocityAccumulator SolveSupports(SolverMotion prepared, RagdollPatch[] masters, float threshold,
         ToiStep timing, ToiCritical? critical, out bool freeze)
     {
         freeze = false;
-        var manager = patch.Manager!;
-        if (manager.Friction.Rolling.Coefficient != 0 ||
-            manager.Points.Any(p => p.Geometry.Disabled || p.Geometry.ImpulseLimit != null))
-            throw new NotSupportedException("Expected enabled, uncapped contacts without rolling friction.");
+        foreach (var patch in masters)
+        {
+            var manager = patch.Manager!;
+            if (manager.Friction.Rolling.Coefficient != 0 ||
+                manager.Points.Any(p => p.Geometry.Disabled || p.Geometry.ImpulseLimit != null))
+                throw new NotSupportedException("Expected enabled, uncapped contacts without rolling friction.");
+        }
         SolverMotion[] bodies = [prepared];
-        var rows = patch.CompileToi(bodies,timing,Microsteps,threshold);
+        var starts = new int[masters.Length];
+        var stream = new List<JointRow>();
+        for (int i = 0; i < masters.Length; i++)
+        {
+            starts[i] = stream.Count;
+            stream.AddRange(masters[i].CompileToi(bodies,timing,Microsteps,threshold));
+        }
+        var rows = stream.ToArray();
         var acc = bodies[0].Accumulator!.Value;
         var solver = new SolverIsland(new(1,default,0,1,1),[VelocityAccumulator.Fixed,acc],[default,default]);
         var impulses = new AngularImpulse[rows.Length];
@@ -336,29 +367,38 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         {
             // 10D81E1 retries just the third stream, retaining scratch.
             // For a fixed partner the expansion list at 10D9270 is empty.
-            int slot = Check(limits,false);
-            for (int i = 0; slot >= 0 && i < Resources.Retries; i++)
+            bool failed = Check(limits,false);
+            for (int i = 0; failed && i < Resources.Retries; i++)
             {
                 Pass(Resources.Sweeps+1+i);
-                slot = Check(limits,false);
+                failed = Check(limits,false);
             }
-            if (slot >= 0)
+            if (failed)
             {
-                slot = Check(limits,true);
-                Unresolved?.Invoke(patch,slot);
+                Check(limits,true);
                 freeze = FreezeOnFailure?.Invoke(ToiFailure.Critical) == true;
             }
         }
         return acc with { Linear = solver.States[1].Linear, Angular = solver.States[1].Angular };
 
-        int Check(ToiCritical limits, bool report)
+        bool Check(ToiCritical limits, bool report)
         {
-            Span<float> speeds = stackalloc float[patch.Points.Length];
-            for (int i = 0; i < speeds.Length; i++)
-                speeds[i] = rows[i].Linear.ToiSpeed(solver.States[1],solver.States[0]);
-            int slot = ToiFrontier.Violation(speeds,timing.Remaining.Duration,limits.Factor*limits.AllowedPenetration);
-            AfterCheck?.Invoke(timing.Remaining.Duration,limits,speeds,slot,report);
-            return slot;
+            Span<float> values = stackalloc float[256];
+            List<(RagdollPatch Patch,int Slot)>? reports = report ? [] : null;
+            for (int k = 0; k < masters.Length; k++)
+            {
+                var speeds = values[..masters[k].Points.Length];
+                for (int i = 0; i < speeds.Length; i++)
+                    speeds[i] = rows[starts[k]+i].Linear.ToiSpeed(solver.States[1],solver.States[0]);
+                int slot = ToiFrontier.Violation(speeds,timing.Remaining.Duration,limits.Factor*limits.AllowedPenetration);
+                AfterCheck?.Invoke(timing.Remaining.Duration,limits,speeds,slot,report);
+                if (slot < 0) continue;
+                if (reports == null) return true;
+                reports.Add((masters[k],slot));
+            }
+            if (reports == null) return false;
+            foreach (var failure in reports) Unresolved?.Invoke(failure.Patch,failure.Slot);
+            return reports.Count != 0;
         }
     }
 }
