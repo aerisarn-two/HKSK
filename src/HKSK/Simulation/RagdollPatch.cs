@@ -1,4 +1,30 @@
+using static HKSK.Simulation.RagdollMapper;
+
 namespace HKSK.Simulation;
+
+/// <summary>Source 2 is the world, 0 the body, 1 the fixed partner.
+/// Only new points carry a separating velocity.</summary>
+public readonly record struct ContactNotice(RagdollPatch Patch, int Point, int Source, bool Full, float? Speed)
+{
+    public bool First => Point == 0;
+    public bool Last => Point == Patch.Points.Length-1;
+}
+
+/// <summary>Serial observers. Share World across islands and Fixed
+/// across patches that reference the same fixed collidable.</summary>
+public sealed class ContactObservers
+{
+    public List<Action<ContactNotice>?> World { get; init; } = [];
+    public List<Action<ContactNotice>?> Body { get; init; } = [];
+    public List<Action<ContactNotice>?> Fixed { get; init; } = [];
+
+    internal void Dispatch(ContactNotice notice)
+    {
+        JointReports.Notify(World, notice);
+        JointReports.Notify(Body, notice with { Source = 0 });
+        JointReports.Notify(Fixed, notice with { Source = 1 });
+    }
+}
 
 /// <summary>One persistent, uncapped contact manifold against the fixed
 /// accumulator. Body is a zero-based skeleton index. Refresh world-space
@@ -11,7 +37,11 @@ public sealed class RagdollPatch
     public ContactNormal[] Points { get; }
     public ContactHistory[] History { get; }
     public FrictionHistory Friction { get; private set; }
+    public ContactObservers? Observers { get; init; }
+    public bool RequestFullManifold { get; set; }
     private readonly bool[] paired;
+    private readonly byte?[] fresh;
+    private bool pending;
 
     public RagdollPatch(int body, int priority, ReadOnlySpan<ContactNormal> points,
         ReadOnlySpan<ContactHistory> history, FrictionHistory friction, ReadOnlySpan<bool> paired = default)
@@ -27,7 +57,54 @@ public sealed class RagdollPatch
         Points = points.ToArray();
         History = history.ToArray();
         Friction = friction;
+        fresh = new byte?[points.Length];
         this.paired = paired.IsEmpty ? new bool[points.Length] : paired.ToArray();
+    }
+
+    /// <summary>Set the new-point bit for the next positive solve.
+    /// Restitution is the raw properties byte at +11.</summary>
+    public void MarkNew(int point, byte restitution)
+    {
+        if (restitution > 38)
+            throw new NotSupportedException("High restitution may require the separate impact solver.");
+        fresh[point] = restitution;
+        pending = true;
+    }
+
+    // B88E08 runs in body order even for deferred-priority constraints.
+    internal void Prepare(SolverMotion motion, float iterationDuration)
+    {
+        if (!pending && !RequestFullManifold) return;
+        var body = motion.Damped;
+        var accumulator = motion.Accumulator!.Value;
+        for (int j = 0; j < Points.Length; j++)
+        {
+            if (fresh[j] is not { } code)
+            {
+                if (RequestFullManifold) Observers?.Dispatch(new(this, j, 2, true, null));
+                continue;
+            }
+            var point = Points[j];
+            var velocity = body.Linear + Cross(body.Angular, point.Position - accumulator.Center);
+            float speed = Dot(velocity, point.Normal);
+            Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
+            History[j] = InitialResponse(point, speed, accumulator.Inverse.W, iterationDuration, code);
+            fresh[j] = null;
+        }
+        pending = RequestFullManifold = false;
+    }
+
+    /// <summary>B8D671 before C243C0 updates the offset. The fixed
+    /// partner contributes zero inverse mass and zero velocity.</summary>
+    public static ContactHistory InitialResponse(ContactNormal point, float speed, float inverseMass,
+        float iterationDuration, byte restitution)
+    {
+        if (point.Disabled) return default;
+        if (restitution > 38) throw new NotSupportedException("High restitution requires an impact threshold.");
+        float bounce = restitution * (1f/128);
+        float impulse = (1f / (inverseMass + 1e-10f)) * -.2f * speed * (bounce + 1);
+        float error = bounce * speed * iterationDuration * -1.3f;
+        return new(new(impulse, error), bounce > 0 ? error + point.Distance : 0);
     }
 
     internal int Compile(Span<JointRow> rows, AngularConstraint query, JointSolver solver)

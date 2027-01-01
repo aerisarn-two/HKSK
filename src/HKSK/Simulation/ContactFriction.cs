@@ -89,7 +89,7 @@ public readonly partial record struct AngularConstraint
         ref FrictionHistory history, float gain, int steps, int microsteps, out RollingFriction? rolling)
     {
         rolling = null;
-        if (points.Length == 0 || points.Length != previous.Length || history.Axis > 2 || steps < 1 || microsteps < 1)
+        if (points.Length == 0 || points.Length != previous.Length || history.Axis > 3 || steps < 1 || microsteps < 1)
             throw new ArgumentException("Expected points, matching history, a basis axis and positive step counts.");
         float coefficients = 0, impulses = 0;
         Vector3 n = default, center = default;
@@ -115,7 +115,8 @@ public readonly partial record struct AngularConstraint
                 limit = 0;
             }
         }
-        var v = Cross(Axis(Matrix4x4.Identity, history.Axis), n);
+        // B8CB00 seeds index 3, the zero XYZ vector at +325A8B0.
+        var v = history.Axis == 3 ? default : Cross(Axis(Matrix4x4.Identity, history.Axis), n);
         if (Dot(v,v) <= .1f)
         {
             var abs = Vector3.Abs(n);

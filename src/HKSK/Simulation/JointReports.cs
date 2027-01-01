@@ -30,7 +30,7 @@ public sealed class JointReports(float maximumErrorSquared)
         Queued = 0;
     }
 
-    private static void Notify<T>(List<Action<T>?> observers, T value)
+    internal static void Notify<T>(List<Action<T>?> observers, T value)
     {
         for (int i = observers.Count-1; i >= 0; i--) observers[i]?.Invoke(value);
         observers.RemoveAll(observer => observer == null);

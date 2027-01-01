@@ -34,6 +34,7 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly AngularImpulse[] scratch;
     private readonly (int Joint, int Slot)[] slots;
     private readonly RagdollPatch[] patches;
+    private readonly RagdollPatch[] callbackOrder;
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     public JointReports? Reports { get; init; }
 
@@ -64,6 +65,7 @@ public sealed class JointRagdoll : RagdollIsland
             constraints[j] = c;
         }
         this.patches = patches.ToArray();
+        callbackOrder = this.patches.OrderBy(p => p.Body).ToArray();
         if (this.patches.Any(p => p.Body >= n) || this.patches.Distinct().Count() != patches.Length)
             throw new ArgumentException("Expected distinct patches on bodies in this island.");
         order = SolverIsland.Order(Enumerable.Range(0,n-1+patches.Length),
@@ -140,6 +142,8 @@ public sealed class JointRagdoll : RagdollIsland
             prepared[i] = SolverMotion.Prepare(motions[i], settings[i], step, inverseMass[i], 0);
             accumulators[i+1] = prepared[i].Accumulator!.Value;
         }
+        foreach (var patch in callbackOrder)
+            patch.Prepare(prepared[patch.Body], step.Duration * (1f / solver.Steps));
         int count = 0;
         foreach (int j in order)
         {

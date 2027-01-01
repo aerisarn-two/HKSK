@@ -462,7 +462,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         reports = powered == "reports"
-        patches = powered == "patches"
+        callbacks = powered == "callbacks"
+        patches = powered == "patches" or callbacks
         if reports or patches:
             powered = "joint"
         for k in range(12 if reports or patches else 24):
@@ -489,6 +490,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["joint"] = True
                         config["reports"] = reports
                         config["patches"] = patches
+                        config["callbacks"] = callbacks
                     config["rigid"][1] = "release"
                     config["rigid"][3] = "release"
                     # Longer than the first active interval. With a retained

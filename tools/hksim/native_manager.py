@@ -178,8 +178,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     from native_registration import JointRegistration, ReportRegistration
                     cls = ReportRegistration if config.get("reports") else JointRegistration
                     if config.get("patches"):
-                        from native_registration import ContactRegistration
-                        cls = ContactRegistration
+                        from native_registration import ContactRegistration, CallbackRegistration
+                        cls = CallbackRegistration if config.get("callbacks") else ContactRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

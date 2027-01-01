@@ -784,6 +784,8 @@ class JointRegistration(FreeRegistration):
 class ContactRegistration(JointRegistration):
     """Two persistent support patches per island. Supply planar point
     geometry at solver entry, preserving all native property writes."""
+    callbacks = False
+
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         put, u = native.movement.put, native.u
@@ -813,6 +815,11 @@ class ContactRegistration(JointRegistration):
                 put(entry, "4QHBB12xQ", c, body, fixed, atom, length, 0, priority, 0)
                 put(atom, "4H2xB", 25, length, count, count, 32)
                 put(atom+16, "HHfH", 4, k%3, 0, bits(.125 if k%4 else 0) >> 16)
+                if self.callbacks:
+                    put(atom+18, "H", 3)
+                    put(c+0x60, "Q", entry)
+                    put(c+0x18, "Q", c+0x228)
+                    put(c+0x268, "Q", atom)
                 points = []
                 for j in range(count):
                     props = atom+48+32*(count+j)
@@ -822,6 +829,10 @@ class ContactRegistration(JointRegistration):
                     put(props+16, "B2xB", coef, 2 if paired else 0)
                     points.append(dict(offset=[.0625*(j-1), .03125*(j%2), -.125], paired=bool(paired),
                         coefficient=get(native.base+0x19ba8c0+4*coef, "f")[0], impulse=get(props, "f")[0]))
+                    if self.callbacks:
+                        restitution = (0, 1, 10, 25, 38)[(k+j)%5]
+                        put(props+17, "B", restitution)
+                        points[-1]["restitution"] = restitution
                 spec["patches"].append(dict(owner=owner, priority=priority, height=(0, .125, -.25)[k%3],
                     manifold=get(atom+16, "HHf4H4f"), points=points))
                 patches.append((atom,count))
@@ -838,6 +849,72 @@ class ContactRegistration(JointRegistration):
                     put(v+16, "4f", 0, 0, 1, get(v+8, "f")[0]-patch["height"])
         at = native.base+0xb889c0
         stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, place, begin=at, end=at))
+
+
+class CallbackRegistration(ContactRegistration):
+    """Run B8D310 on new points and retained full-manifold callbacks.
+    Record world and body observers without changing the responses."""
+    callbacks = True
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        put(world+0x2280, "Q", world+0x3000)
+        put(world+0x3070, "f", 1)
+        vt, stub = world+0x3300, world+0x3340
+        put(vt, "Q", stub)
+        u.mem_write(stub, b"\xc3")
+        for j in range(4):
+            put(world+0x3400+16*j, "Q", vt)
+        put(world+0x258, "QI", world+0x3500, 3)
+        put(world+0x3500, "3Q", world+0x3400, 0, world+0x3410)
+        put(world+0x3520, "2Q", world+0x3420, world+0x3430)
+        lookup = {}
+        for i,s in enumerate(self.states):
+            for h,(p,count) in enumerate(self.patches[i]):
+                for j in range(count):
+                    lookup[p+48+32*j] = (i,h,j)
+        current = None
+        def watch(u, at, size, _):
+            nonlocal current
+            if at == native.base+0xb889c0:
+                i = self.states.index(u.reg_read(x.UC_X86_REG_R9)-0x5000)
+                current = dict(slot=i, calls=[], fresh=[], requests=[], prepared=[])
+                self.passes[-1].setdefault("callbacks", []).append(current)
+                for h,(p,count) in enumerate(self.patches[i]):
+                    patch = self.specs[i]["patches"][h]
+                    body = self.states[i]+0x1000+0x300*patch["owner"]
+                    put(body+0x290, "QH", world+0x3520, 1)
+                    put(self.states[i]+0x8290, "QH", world+0x3528, 1)
+                    mask = 0
+                    for j in range(count):
+                        props = p+48+32*(count+j)
+                        assert not get(props+19, "B")[0] & 1
+                        if self.step == 0 or (self.step+seed+i+h+j)%7 == 0:
+                            mask |= 1 << j
+                            put(props+19, "B", get(props+19, "B")[0] | 1)
+                    current["fresh"].append(mask)
+                    entry = get(p-0x100+0x60)[0]
+                    assert not get(entry+0x22, "B")[0] & 9
+                    request = int(bool(mask)) | (8 if (self.step+i+h+seed)%3 else 0)
+                    put(entry+0x22, "B", request)
+                    current["requests"].append(request)
+            elif at == stub:
+                event = u.reg_read(x.UC_X86_REG_RDX)
+                listener = (u.reg_read(x.UC_X86_REG_RCX)-world-0x3400)//16
+                i,h,j = lookup[get(event+40)[0]]
+                assert i == current["slot"] and get(event+32, "I") == (2,)
+                speed = get(event+64)[0]
+                current["calls"].append([h,j,listener,get(event, "I")[0],*get(event+56,"3B"),
+                    get(speed,"f")[0] if speed else None])
+            else:
+                p = u.reg_read(x.UC_X86_REG_RCX)
+                i,h,_ = lookup[p+48]
+                count = self.patches[i][h][1]
+                assert not get(get(p-0x100+0x60)[0]+0x22, "B")[0] & 9
+                current["prepared"].append([h,[get(p+48+32*(count+j), "2f11xB4xf") for j in range(count)]])
+        for at in (native.base+0xb889c0, stub, native.base+0xc243c0):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
 
 class ReportRegistration(JointRegistration):

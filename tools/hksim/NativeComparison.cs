@@ -7422,14 +7422,85 @@ internal static class NativeComparison
         h[2].GetSingle(), h[7].GetSingle(), h[8].GetSingle(), h[9].GetSingle(), h[10].GetSingle())
         { Rolling = new(h[3].GetUInt16(), h[4].GetUInt16(), h[5].GetUInt16(), h[6].GetUInt16()) };
 
-    private static RagdollPatch ReadPatch(JsonElement patch)
+    private sealed class LiveContactCallbacks
+    {
+        private readonly List<(int Listener, ContactNotice Notice)> calls = [];
+        private readonly List<Action<ContactNotice>?> world;
+        private ContactHistory[][] before = [];
+
+        public LiveContactCallbacks() => world = [n => calls.Add((0,n)), null, n => calls.Add((1,n))];
+        public ContactObservers Observers() => new()
+        {
+            World = world, Body = { n => calls.Add((2,n)) }, Fixed = { n => calls.Add((3,n)) }
+        };
+
+        public void Request(JointRagdoll island, JsonElement rig, JsonElement input)
+        {
+            calls.Clear();
+            before = new ContactHistory[island.Patches.Length][];
+            for (int h = 0; h < before.Length; h++)
+            {
+                var patch = island.Patches[h];
+                before[h] = patch.History.ToArray();
+                patch.RequestFullManifold = (input.GetProperty("requests")[h].GetInt32() & 8) != 0;
+                var points = rig.GetProperty("patches")[h].GetProperty("points");
+                int mask = input.GetProperty("fresh")[h].GetInt32();
+                for (int j = 0; j < points.GetArrayLength(); j++)
+                    if ((mask & (1 << j)) != 0) patch.MarkNew(j, points[j].GetProperty("restitution").GetByte());
+            }
+        }
+
+        public void Check(JointRagdoll island, JsonElement rig, JsonElement input, float duration,
+            Action<string, double, double, double> check)
+        {
+            var expected = input.GetProperty("calls");
+            if (calls.Count != expected.GetArrayLength()) throw new InvalidDataException("Contact notice count.");
+            float delta = duration * (1f / rig.GetProperty("solver").GetProperty("steps").GetInt32());
+            for (int i = 0; i < calls.Count; i++)
+            {
+                var (observer, notice) = calls[i];
+                var r = expected[i];
+                int h = r[0].GetInt32(), j = r[1].GetInt32();
+                if (notice.Patch != island.Patches[h] || notice.Point != j || observer != r[2].GetInt32() ||
+                    notice.Source != r[3].GetInt32() || notice.Full != (r[4].GetInt32() != 0) ||
+                    notice.First != (r[5].GetInt32() != 0) || notice.Last != (r[6].GetInt32() != 0) ||
+                    notice.Speed != r[7].Deserialize<float?>())
+                    throw new InvalidDataException($"Contact observer {observer} {notice} vs {r}.");
+                check("B8D310 contact notice", observer, r[2].GetInt32(), 0);
+                if (observer == 1 && notice.Speed is { } speed)
+                {
+                    var point = rig.GetProperty("patches")[h].GetProperty("points")[j];
+                    float inverse = rig.GetProperty("inertia")[notice.Patch.Body][3].GetSingle();
+                    before[h][j] = RagdollPatch.InitialResponse(notice.Patch.Points[j], speed, inverse, delta,
+                        point.GetProperty("restitution").GetByte());
+                    check("B53110 separating velocity", speed, r[7].GetSingle(), 0);
+                }
+            }
+            foreach (var group in input.GetProperty("prepared").EnumerateArray())
+            {
+                int h = group[0].GetInt32();
+                if (island.Patches[h].RequestFullManifold) throw new InvalidDataException("Unconsumed contact request.");
+                for (int j = 0; j < before[h].Length; j++)
+                {
+                    var r = group[1][j];
+                    if (before[h][j] != new ContactHistory(new(r[0].GetSingle(), r[1].GetSingle()), r[3].GetSingle()) ||
+                        (r[2].GetInt32() & 1) != 0)
+                        throw new InvalidDataException($"Contact initialization {before[h][j]} vs {r}.");
+                    check("B8D671 point initialization", before[h][j].Offset, r[3].GetSingle(), 0);
+                }
+            }
+        }
+    }
+
+    private static RagdollPatch ReadPatch(JsonElement patch, LiveContactCallbacks? callbacks)
     {
         var points = patch.GetProperty("points").EnumerateArray().ToArray();
         return new(patch.GetProperty("owner").GetInt32(), patch.GetProperty("priority").GetInt32(),
             points.Select(p => new ContactNormal(default, Vector3.UnitZ, 0,
                 Coefficient: p.GetProperty("coefficient").GetSingle())).ToArray(),
             points.Select(p => new ContactHistory(new(p.GetProperty("impulse").GetSingle(), 0), 0)).ToArray(),
-            ReadManifold(patch.GetProperty("manifold")), points.Select(p => p.GetProperty("paired").GetBoolean()).ToArray());
+            ReadManifold(patch.GetProperty("manifold")), points.Select(p => p.GetProperty("paired").GetBoolean()).ToArray())
+            { Observers = callbacks?.Observers() };
     }
 
     private static void PlacePatches(JointRagdoll island, JsonElement patches)
@@ -7448,7 +7519,8 @@ internal static class NativeComparison
         }
     }
 
-    private static RagdollIsland ReadIsland(JsonElement rig, RagdollMotors motors, JointReports? reports)
+    private static RagdollIsland ReadIsland(JsonElement rig, RagdollMotors motors, JointReports? reports,
+        LiveContactCallbacks? callbacks)
     {
         bool constrained = rig.TryGetProperty("inertia", out var inertia);
         var settings = rig.GetProperty("free").EnumerateArray().Select((a,j) =>
@@ -7471,7 +7543,7 @@ internal static class NativeComparison
         if (s.TryGetProperty("friction", out var friction))
         {
             solver = solver with { FrictionScale = friction[0].GetSingle(), FrictionGain = friction[1].GetSingle() };
-            patches = rig.GetProperty("patches").EnumerateArray().Select(ReadPatch).ToArray();
+            patches = rig.GetProperty("patches").EnumerateArray().Select(p => ReadPatch(p, callbacks)).ToArray();
         }
         var joints = rig.GetProperty("constraints").EnumerateArray().Select((c,j) =>
         {
@@ -7533,6 +7605,7 @@ internal static class NativeComparison
         PhysicsClock? clock = null;
         RagdollIsland[]? islands = null;
         LiveJointReports? reports = null;
+        LiveContactCallbacks? callbacks = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -7571,8 +7644,10 @@ internal static class NativeComparison
                         }).ToArray())).ToArray();
                 reports = clock != null && rigs[0].TryGetProperty("reports", out var spec)
                     ? new(spec, motors!) : null;
+                callbacks = clock != null && rigs[0].TryGetProperty("patches", out var support) &&
+                    support[0].GetProperty("points")[0].TryGetProperty("restitution", out _) ? new() : null;
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
-                    ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World)).ToArray() : null;
+                    ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -7944,7 +8019,10 @@ internal static class NativeComparison
                                 check("B6E530 live island", i, expected.GetProperty("slot").GetInt32(), 0);
                                 if (rigs[i].TryGetProperty("patches", out var patches))
                                     PlacePatches((JointRagdoll)islands[i], patches);
+                                var requests = callbacks == null ? default : pass.GetProperty("callbacks")[islands.Length-1-i];
+                                callbacks?.Request((JointRagdoll)islands[i], rigs[i], requests);
                                 islands[i].Advance(step, SweepVector(rigs[i].GetProperty("gravity")));
+                                callbacks?.Check((JointRagdoll)islands[i], rigs[i], requests, step.Duration, check);
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                             }
@@ -10007,6 +10085,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
+        RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10438,7 +10517,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 895 : 873) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 898 : 876) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
