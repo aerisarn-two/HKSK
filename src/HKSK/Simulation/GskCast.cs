@@ -4,10 +4,32 @@ using static HKSK.Simulation.MovementArbiter;
 
 namespace HKSK.Simulation;
 
+/// <summary>B7D9F0 shares one event among the world (2) and bodies
+/// (0, 1). The editable time is private to discovery; C9C4B1 publishes
+/// the original cast time. The features are sorted for the listener.</summary>
+public sealed class ToiDiscovery
+{
+    public ToiEvent Contact { get; }
+    public CapsuleBoxFeatures? Features { get; }
+    public float Time { get; set; }
+    public bool Reject { get; set; }
+    public int Source { get; internal set; }
+
+    internal ToiDiscovery(ToiEvent contact, CapsuleBoxFeatures? features)
+    {
+        Contact = contact;
+        Time = contact.Time;
+        Features = features;
+    }
+}
+
 /// <summary>Unkeyed C9B230 candidate, before material listeners.</summary>
 public readonly record struct GskHit(float Time, float Speed, Vector3 Position, Vector4 Normal)
 {
-    /// <summary>B7E370 → 10D5BE0 without material listeners.</summary>
+    public CapsuleBoxFeatures? Features { get; init; }
+
+    /// <summary>B7E370 → B7D9F0 → 10D5BE0. A rejected candidate sends
+    /// removal notices before returning false. Queue overflow does not.</summary>
     public bool Offer(ToiQueue queue, ToiPair pair, ContactMaterial first, ContactMaterial second)
     {
         if (first.KeyCount != 0 || second.KeyCount != 0)
@@ -16,7 +38,18 @@ public readonly record struct GskHit(float Time, float Speed, Vector3 Position, 
         properties.Clear();
         (properties[16],properties[17]) = first.Combine(second);
         BitConverter.TryWriteBytes(properties[24..],321f);
-        return queue.TryAdd(pair,Time,Speed,new(Position,0),Normal,properties);
+        var listeners = pair.Listeners;
+        if (listeners.World.Count == 0 && listeners.First.Count == 0 && listeners.Second.Count == 0)
+            return queue.TryAdd(pair,Time,Speed,new(Position,0),Normal,properties);
+        var contact = new ToiEvent(pair,Time,Speed,new(Position,0),Normal,properties);
+        var discovery = new ToiDiscovery(contact,Features);
+        listeners.Discover(discovery);
+        if (discovery.Reject)
+        {
+            listeners.RemoveToi(contact);
+            return false;
+        }
+        return queue.TryAdd(pair,Time,contact.Speed,contact.Position,contact.Normal,contact.Properties.Span);
     }
 }
 
@@ -202,7 +235,8 @@ internal sealed partial class GskCast(RigidPrimitive left, RigidPrimitive right,
                 if (time >= step.End-minTime) return null;
                 var axis = Rotate(sample.LocalPlane.AsVector3(),frame);
                 var point = ProxyStep.Raised(frame,sample.Point,0)+axis*(-left.Radius-gap);
-                return new(time,Speed(time,point,axis,slope),point,new(axis,gap));
+                return new GskHit(time,Speed(time,point,axis,slope),point,new(axis,gap))
+                    { Features = features.Store(default) };
             }
             if (gap < limits.Target) (high,distance) = (fraction,gap);
             else (low,prior) = (fraction,gap);

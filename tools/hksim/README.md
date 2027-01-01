@@ -1468,9 +1468,17 @@ bracket with either the current simplex or a fresh support search.
 inverse duration, which matters for short steps late in an epoch.
 Keep the resulting agent plane separate from the refined contact normal.
 `GskHit.Offer` writes the candidate to a bounded `ToiQueue` for unkeyed
-materials without add listeners. Supply the pair in link order with
+materials. Supply the pair in link order with
 `Simple` set for class 2. A hit can have zero speed. The end manifold
 is a separate pass.
+
+`ContactListener.AddToi` runs before queue insertion, in reverse list
+order within the world, first body and second body. The listeners share
+`ToiDiscovery`: speed, geometry and property edits on `Contact` reach
+the queue. Edits to `Time` are visible to later listeners but the queue
+receives the original time. A later listener can clear `Reject`. Final
+rejection sends `RemoveToi` and returns false from `Offer`. `Confirm`
+is a separate callback during the subsequent horizon drain.
 
 On `Manifold` or `SearchThenManifold`, call `FinishCapsuleBox` with
 the current frames and the two creation distances (ordinary and
@@ -4658,6 +4666,7 @@ in memory for comparisons that use several groups together.
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
+| `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

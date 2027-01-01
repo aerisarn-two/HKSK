@@ -7905,10 +7905,12 @@ internal static class NativeComparison
                 for (int i = 0; i < 7; i++)
                     Exact("C9BC26 local contact",i < 4 ? sample.LocalPlane[i] : sample.Point[i-4],values[i].GetSingle());
             }
+            bool discovery = row.TryGetProperty("events",out var events);
+            bool queued = row.TryGetProperty("hit",out var native);
             if (trace.AdjustedSpeed != (row.TryGetProperty("calls",out var calls) &&
                 calls.EnumerateArray().Any(x => x.GetString() == "0xc9c970")) ||
                 prediction.Search.HasValue != row.TryGetProperty("search",out _) ||
-                hit.HasValue != row.TryGetProperty("hit",out var native))
+                hit.HasValue != (discovery ? events.GetArrayLength() > 0 : queued))
                 throw new InvalidDataException($"TOI cast path {seed}.");
             void Cache(JsonElement state, string name)
             {
@@ -7930,7 +7932,56 @@ internal static class NativeComparison
             }
             var queue = new ToiQueue(1,interval.Start);
             ToiPair pair = new(new(left,1),new(right,2),new(),link.Route.Quality == 2);
-            hit.Value.Offer(queue,pair,Material(0),Material(1));
+            int cursor = 0;
+            if (discovery)
+            {
+                var lists = new[] { pair.Listeners.World,pair.Listeners.First,pair.Listeners.Second };
+                for (int i = 0; i < lists.Length; i++)
+                {
+                    lists[i].Add(Listener(i*2));
+                    lists[i].Add(null);
+                    lists[i].Add(Listener(i*2+1));
+                }
+            }
+            ContactListener Listener(int index) => new(AddToi:edit =>
+            {
+                var c = edit.Contact;
+                var record = events[cursor++];
+                Exact("B7DAC3 TOI discovery",index,record[0].GetInt32());
+                Exact("B7DAC3 TOI discovery",edit.Source,record[1].GetInt32());
+                Exact("B7DAC3 TOI discovery",c.Speed,record[2].GetSingle());
+                Exact("B7DAC3 TOI discovery",edit.Reject ? 1 : 0,record[3].GetInt32());
+                Exact("B7DAC3 TOI discovery",edit.Time,record[4].GetSingle());
+                for (int k = 0; k < 7; k++)
+                    Exact("B7DAC3 TOI discovery",k < 3 ? c.Position[k] : c.Normal[k-3],record[5+k].GetSingle());
+                for (int k = 0; k < 60; k++)
+                    Exact("B7DAC3 TOI discovery",c.Properties.Span[k],record[12+k].GetByte());
+                var f = edit.Features!.Value;
+                int[] feature = [f.CountA,f.CountB,f.V0,f.V1,f.V2,f.V3];
+                for (int k = 0; k < 2+f.CountA+f.CountB; k++)
+                    Exact("C9C3D7 TOI features",feature[k],row.GetProperty("feature")[k].GetInt32());
+                c.Speed = c.Speed*.5f+index*.25f;
+                edit.Time += .125f;
+                c.Position = c.Position with { Y = c.Position.Y+(index+1)/32f };
+                c.Normal = c.Normal with { X = c.Normal.X-.25f, W = c.Normal.W+.03125f };
+                c.Properties.Span[16] = unchecked((byte)(c.Properties.Span[16]+index+1));
+                c.Flags ^= (byte)(1<<index);
+                BitConverter.TryWriteBytes(c.Properties.Span[56..],0x12340000+index);
+                if (index == row.GetProperty("reject").GetInt32()) edit.Reject = true;
+                if (index == row.GetProperty("restore").GetInt32()) edit.Reject = false;
+            }, RemoveToi:(c,source) =>
+            {
+                var record = events[cursor++];
+                Exact("B7DB0D rejected TOI",index,record[0].GetInt32());
+                Exact("B7DB0D rejected TOI",source,record[1].GetInt32());
+                for (int k = 0; k < 60; k++)
+                    Exact("B7DB0D rejected TOI",c.Properties.Span[k],record[2+k].GetByte());
+            });
+            bool offered = hit.Value.Offer(queue,pair,Material(0),Material(1));
+            if (offered != queued || queue.Pending.Count != (queued ? 1 : 0) ||
+                discovery && cursor != events.GetArrayLength())
+                throw new InvalidDataException($"TOI offer {seed}.");
+            if (!queued) continue;
             var e = queue.Pending.Single();
             Exact("C9C4B1 collision output",e.Time,native[0].GetSingle());
             Exact("C9C4B1 collision output",e.Speed,native[1].GetSingle());
@@ -12377,6 +12428,7 @@ internal static class NativeComparison
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
+        ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12898,7 +12950,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1069 : 1047) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1072 : 1050) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

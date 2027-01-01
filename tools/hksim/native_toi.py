@@ -633,9 +633,9 @@ def planes(native, cases=256):
             yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)
 
 
-def casts(native, cases=2048, integrated=False):
+def casts(native, cases=2048, integrated=False, listeners=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
-    No material listeners. In integrated mode traverse the island track,
+    Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
     manager's ID and process callback; otherwise skip the end manifold."""
     from native_linear import dispatcher
@@ -655,6 +655,33 @@ def casts(native, cases=2048, integrated=False):
     island = world+0x600
     def cache():
         return dict(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
+    owners = (bodies[0]-32,bodies[1]-32,0)
+    def notify(u,at,size,_):
+        index = (u.reg_read(x.UC_X86_REG_RCX)-stub-96)//8
+        p = u.reg_read(x.UC_X86_REG_RDX)
+        if at==stub+2:
+            assert get(p,"H")[0]==65535
+            prop,left,right,source,manager,owner = get(p+8,"6Q")
+            assert (left,right,manager,owner)==(*owners[:2],mgr,island)
+            row["events"].append([index,owners.index(source),*get(prop,"60B")])
+            return
+        source,point,features,prop = get(p+24,"4Q")
+        assert get(p,"QQI")==(*bodies,0)
+        assert get(p+64,"3Q")== (mgr,inputs,output)
+        row["events"].append([index,owners.index(source),*get(p+56,"fI"),*get(p+88,"f"),
+                              *get(point,"3f4x4f"),*get(prop,"60B")])
+        na,nb = get(features+8,"BB")
+        row["feature"] = [na,nb,*get(features,f"{na+nb}H")]
+        put(p+56,"f",get(p+56,"f")[0]*.5+index/4)
+        put(p+88,"f",get(p+88,"f")[0]+.125)
+        put(point+4,"f",get(point+4,"f")[0]+(index+1)/32)
+        put(point+16,"f",get(point+16,"f")[0]-.25)
+        put(point+28,"f",get(point+28,"f")[0]+.03125)
+        put(prop+16,"B",(get(prop+16,"B")[0]+index+1)%256)
+        put(prop+19,"B",get(prop+19,"B")[0]^(1<<index))
+        put(prop+56,"I",0x12340000+index)
+        if index==row["reject"]: put(p+60,"I",1)
+        if index==row["restore"]: put(p+60,"I",0)
     def watch(u,at,size,_):
         if at==base+0xc9a890:
             if integrated:
@@ -696,6 +723,15 @@ def casts(native, cases=2048, integrated=False):
         put(mgr+160,"QQ",*(b-32 for b in bodies))
         put(sim+24,"Q",world)
         put(world+0xd8,"Q",table)
+        if listeners:
+            assert not integrated
+            u.mem_write(stub+1,b"\xc3\xc3")
+            put(stub+64,"QQ",stub+1,stub+2)
+            for i in range(6):
+                put(stub+96+8*i,"Q",stub+32)
+            for at in (stub+1,stub+2):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,notify,begin=at,end=at))
+            put(output+8,"Q",island)
         if integrated:
             stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
             stack.callback(u.mem_write,STUB+32,bytes(u.mem_read(STUB+32,8)))
@@ -744,6 +780,12 @@ def casts(native, cases=2048, integrated=False):
             put(entry,"4B4xQB7xQQf",4,10,0,160,mgr,quality,*bodies,-1)
             row = dict(levels=levels,speed=speed,quality=quality,step=[start,end],shapes=[],materials=[],
                        motions=[],steps=[],refine=[],local=[])
+            if listeners:
+                row.update(events=[],reject=seed%8,restore=seed//8%8)
+                for i,addr in enumerate((world+0x258,owners[0]+0x290,owners[1]+0x290)):
+                    ptr = stub+144+i*24
+                    put(ptr,"3Q",stub+96+16*i,0,stub+104+16*i)
+                    put(addr,"QII",ptr,3,0x80000003)
             if integrated:
                 put(STUB+32,"Q",native.machine_scratch)
                 put(sim+36,"5fI",start,end,end-start,-1,0,0)
