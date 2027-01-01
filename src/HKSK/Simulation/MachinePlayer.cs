@@ -435,27 +435,16 @@ public sealed class MachinePlayer
             return;
         }
         var (target, inputs) = Clip(state);
-        bool same = player.Destination == target;
-        if (same && inputs != null && fade != null)
-            throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
-        if (same && (saved is hkbModifierGenerator || player.DestinationModifiers != null))
-            throw new NotSupportedException("Cannot share a live wrapped clip.");
-        if ((!same || player.ActiveTransitions > 0) && player.IsActive(target) && !player.ReturningClip(target) &&
-            !(saved is hkbClipGenerator && inputs == null && player.CanTakeControl(target, fade)))
-            throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
-        // AF133C publishes new outputs before B2A240 clears retiring branches.
-        var modifiers = Activate(saved);
-        // B1BB97 copies the child's sync record. Blend re-entry resets the
-        // control after that child computed its sync time. Explicit reset
-        // instead reactivates the child during enumeration (B1B81D).
-        if (same && fade != null && fade.Reentry != Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock!.Local, returning: player.DestinationClock.Returning);
-        // A cut between states that keep the very same generator active
-        // does not activate a new clip or rewind the control.
-        if (fade != null || !same)
-            player.Transition(target, fade, modifiers, edge.m_toStateId, inputs: inputs);
-        if (same && fade?.Reentry == Reentry.Reset)
-            sharedClock = GraphClock.From(target, player.DestinationClock!.Local, returning: player.DestinationClock.Returning);
+        if (player.Destination == target)
+            sharedClock = player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
+        else
+        {
+            if (player.IsActive(target) && !player.ReturningClip(target) &&
+                !(saved is hkbClipGenerator && inputs == null && player.CanTakeControl(target, fade)))
+                throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
+            // AF133C publishes new outputs before B2A240 clears retiring branches.
+            player.Transition(target, fade, Activate(saved), edge.m_toStateId, inputs: inputs);
+        }
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
 

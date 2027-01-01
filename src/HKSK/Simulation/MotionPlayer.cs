@@ -212,7 +212,7 @@ public sealed class MotionPlayer
         public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip || UnwrappedBy != null ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
         public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?[0] ?? SharedGroup?.Published ?? Nested?.Player.PublishedClock ?? (UnwrappedBy ?? this).Tree?.Sync ??
+            SeekClocks?[0] ?? SharedGroup?.Published ?? Nested?.PublishedClock ?? (UnwrappedBy ?? this).Tree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public long BeforeCycles;
@@ -728,6 +728,25 @@ public sealed class MotionPlayer
         double? entry = null, int? targetState = null) =>
         Transition(destination, fade, null, targetState, markers, entry);
 
+    // Both ends name the same active record. A cut retains the control.
+    // B1BB97 copies the sync clock before a blend restarts playback; an
+    // explicit reset instead reactivates during enumeration (B1B81D).
+    internal GraphClock? ReenterClip(Fade? fade, bool wrapped, BlenderBindings? inputs)
+    {
+        if (layers is not [{ Leaf: { } clip, Borrowed: false, Modifiers: null } source] || wrapped)
+            throw new NotSupportedException("Clip re-entry requires one direct, independently owned control.");
+        if (fade == null) return null;
+        if (inputs != null || source.Inputs != null || fade.Live?.UsesClock == true)
+            throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
+        var clock = source.Clock!;
+        var before = GraphClock.From(clip, clock.Local, returning: clock.Returning);
+        if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, false);
+        clock.Reenter(fade.Reentry, (float)fade.Seconds, source.Start, (float)source.Rate);
+        if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, true);
+        source.Time = clock.Local;
+        return fade.Reentry == Reentry.Reset ? GraphClock.From(clip, clock.Local, returning: clock.Returning) : before;
+    }
+
     internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,
         IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
     {
@@ -789,13 +808,8 @@ public sealed class MotionPlayer
         }
         if (nativeClocks && layers.Count == 1 && destination == previous.Leaf && entry == null && markers == null)
         {
-            if (fade.Live?.UsesClock == true)
-                throw new NotSupportedException("End-of-source timing needs distinct active generators.");
             // B1B875/B1BB43: one child, no destination seek, even with flag 2.
-            if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, false);
-            previous.Clock!.Reenter(fade.Reentry, (float)fade.Seconds, previous.Start, (float)previous.Rate);
-            if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(destination, true);
-            previous.Time = previous.Clock.Local;
+            ReenterClip(fade, modifiers != null, inputs);
             return;
         }
         var next = Create(destination, entry, inputs);

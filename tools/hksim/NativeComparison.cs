@@ -911,6 +911,20 @@ internal static class NativeComparison
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
                     trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                if (hierarchy.TryGetProperty("repeatClip", out var wildcardClip))
+                {
+                    var first = child.m_states[0];
+                    var edge = first.m_transitions!.m_transitions[0];
+                    edge.m_toStateId = first.m_stateId;
+                    if (wildcardClip.GetBoolean())
+                    {
+                        child.m_wildcardTransitions = first.m_transitions;
+                        first.m_transitions = null;
+                        edge.m_flags = (short)(TransitionFlags.FLAG_IS_LOCAL_WILDCARD |
+                            TransitionFlags.FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE |
+                            TransitionFlags.FLAG_DISABLE_CONDITION);
+                    }
+                }
                 if (linkedNotifications) InstallPayloads(child, childPayloads);
                 if (hierarchy.TryGetProperty("wild", out var wild))
                 {
@@ -1831,6 +1845,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
                     check(hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
+                        hierarchy.TryGetProperty("repeatClip", out _) ? "B1BB97 child clip reentry" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
@@ -14918,6 +14933,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("blendLatches"), rig, Check);
         Graphs(data.GetProperty("sharedOverlays"), rig, Check);
         Graphs(data.GetProperty("machineReentry"), rig, Check);
+        Graphs(data.GetProperty("childClipReentry"), rig, Check);
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
@@ -16141,7 +16157,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1279 : 1257) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1280 : 1258) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -152,6 +152,10 @@ transition). Its `State` assignment has no corresponding variable.
 Independent cyclic machine arms add FalmerProject stagger (181 complete,
 124 with an immediate transition, six missing names and nine unsupported
 executions). The 20,015 validated frames contain 28,900 clock samples.
+Child clip re-entry adds HighlandCowProject locomotion and weapon, and
+MammothProject weapon. Of 184 completed runs, 125 selected an immediate
+transition. Six names were absent and six executions remain unsupported
+(20,216 validated frames and 29,690 clock samples across all runs).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -569,6 +573,17 @@ cuts and independent fades. Across 224 native schedules it compares
 6,720 frames, 11,776 clocks and movement entries, 13,986 deliveries,
 11,008 machine updates and the generated pose. Falmer's `Stagger_Blend`
 uses the cyclic form with keys 0 and 0.5.
+
+Local and wildcard edges can re-enter a child machine's current direct
+clip. The machine retains one control and the parent sees the sync clock
+copied at `B1BB97`, even if `AE9230` has restarted that control. Explicit
+reset (`B1B81D`) publishes the reactivated clock instead. The stock tail
+and ear idle graphs use wildcard flags `0xB00`. `childClipReentry` compares
+400 native schedules with both event passes, single and looping playback,
+all four re-entry modes, cuts and independent or synchronized effects:
+13,200 updates, 17,200 clocks and visitor entries, 20,648 deliveries and
+1,508 echo records. This requires an independently owned, unwrapped
+control and no interrupted fade or changing clip inputs.
 
 A fixed blender may instead have **two simultaneous machine children**,
 each with pose weight 1 and an optional fixed bone mask. Use independent

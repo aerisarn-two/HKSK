@@ -987,7 +987,7 @@ public sealed partial class BlenderPlayer
     {
         var arm = liveArms[index];
         if (arm.Previous is { Wrapper: not null, Live: not null } previous) arm = previous;
-        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, [], zeroGraphStep) ?? arm.Step;
+        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.PublishedClock, [], zeroGraphStep) ?? arm.Step;
         return arm.Live!.MapReferenceStep(step, zeroGraphStep);
     }
 
@@ -1200,7 +1200,7 @@ public sealed partial class BlenderPlayer
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed && !OrderedRetirement) live.Live!.Player.RetainArm();
-            if (PublishesMachineClock) live.Sync = live.Live!.Player.PublishedClock;
+            if (PublishesMachineClock) live.Sync = live.Live!.PublishedClock;
         }
         else if (node is Branch b)
         {

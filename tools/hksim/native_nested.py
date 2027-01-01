@@ -479,6 +479,14 @@ def install(native, graph, states, spec, tracks):
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
     machine(native, CHILD, states[1:3], 98, 2, 60, spec["childFade"])
+    if "repeatClip" in spec:
+        put(CHILD+0x2d4, "i", 22)
+        if spec["repeatClip"]:
+            # Move the first state's transition array to the local wildcard
+            # slot, with the flags used by the stock idle machines.
+            put(CHILD+0x250, "Q", 0)
+            put(CHILD+0xa0, "Q", CHILD+0x280)
+            put(CHILD+0x2e2, "H", 0xb00)
     if "stateManager" in spec:
         from native_istate import Manager
         return Manager(native, graph, states, CHILD, spec["stateManager"])
@@ -1925,6 +1933,27 @@ def common_child(native, branch_exit=False):
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def child_clip_reentry(native):
+    """Re-enter one child control through a local or wildcard edge."""
+    for wildcard, dt, loop, mode, (fade, effect, synced), cue in itertools.product(
+            (False, True), (1/30, .0625), (False, True), (1, 2, 3),
+            [(False, 0, False)] + list(itertools.product([True], range(4), (False, True))), (False, True)):
+        if not fade and mode != 1:
+            continue
+        spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=fade,
+                    wrapper=None, timers=None, repeatClip=wildcard,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        events = {1: [1], 24: [4]}
+        if not cue:
+            events.update({11: [2], 13: [2], 16: [2]})
+        frames = [(events.get(i, []), dt) for i in range(33)]
+        yield graph_steps(native, [(.45, 1 if cue else 40), (.5, 50)], frames, [0, .125, .2, .25],
+                          seconds=.25, mode=mode, flags=[0, 0, 0, 2*synced], sync=shapes, nested=spec,
+                          trace_modes=True, reentry=effect, loop=loop)
 
 
 def machine_reentry(native):

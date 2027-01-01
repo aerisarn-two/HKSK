@@ -39,7 +39,7 @@ internal sealed class NestedMachine
     internal float MapReferenceStep(float step, bool zeroGraphStep)
     {
         if (!Referenced || zeroGraphStep) return step;
-        var clock = Player.PublishedClock;
+        var clock = PublishedClock;
         return clock.ChildStep(clock, clock.ChildStep(clock, step));
     }
     private readonly List<NestedLifetime> lifetimes;
@@ -54,6 +54,7 @@ internal sealed class NestedMachine
     private bool reenter;
     private int? forcedState;
     private GraphClock? sharedClock;
+    internal GraphClock PublishedClock => sharedClock ?? Player.PublishedClock;
     internal bool ReentryChange { get; private set; }
     internal bool PendingRebuild => pending != null || Player.PendingChildren;
     internal bool ChangingState => pending != null;
@@ -189,6 +190,8 @@ internal sealed class NestedMachine
     {
         var pending = this.pending!;
         var fade = Runtime.StartedFade;
+        if (sharedClock.HasValue)
+            throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
         if (Player.Borrowed && fade != null && !SharesDirectChild)
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         if (Runtime.Current.m_stateId != pending.m_toStateId)
@@ -258,6 +261,11 @@ internal sealed class NestedMachine
         else
         {
             var (target, inputs) = clip(Runtime.Current);
+            if (Player.Destination == target)
+            {
+                sharedClock = Player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
+                return;
+            }
             if (root.IsActive(target) && !Player.ReturningClip(target))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
             Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
