@@ -6710,8 +6710,10 @@ internal static class NativeComparison
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("attachedStride"), Check);
-        SphereBoxCases(data.GetProperty("sphereBoxes"), Check);
+        LinearCastCases(data.GetProperty("sphereBoxes"), Check);
         CornerCases(data.GetProperty("solidCorners"), Check);
+        LinearCastCases(data.GetProperty("capsulePairs"), Check);
+        LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7887,7 +7889,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 709 : 687) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 713 : 691) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8167,7 +8169,7 @@ internal static class NativeComparison
         }
     }
 
-    private static void SphereBoxCases(JsonElement cases, Action<string, double, double, double> check)
+    private static void LinearCastCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
         foreach (var row in cases.EnumerateArray())
@@ -8175,23 +8177,54 @@ internal static class NativeComparison
             float F(string key) => row.GetProperty(key).GetSingle();
             var m = row.GetProperty("frame").Deserialize<float[]>()!;
             Matrix4x4 basis = new(m[0],m[1],m[2],0, m[3],m[4],m[5],0, m[6],m[7],m[8],0, m[9],m[10],m[11],1);
-            ProxyBox box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            bool capsules = row.TryGetProperty("a", out var first);
+            bool targetCapsule = row.TryGetProperty("moving", out var moving);
             var samples = row.GetProperty("samples");
             var start = SweepVector(samples[0][0]);
             var path = SweepVector(row.GetProperty("path"));
-            ProxyLinearCast cast = new(Matrix4x4.CreateTranslation(start),
+            var initial = Matrix4x4.CreateTranslation(start);
+            ProxyBox box = default;
+            ProxyCapsule a = default, b = default;
+            if (targetCapsule)
+            {
+                var r = moving.Deserialize<float[]>()!;
+                initial = new(r[0],r[1],r[2],0, r[3],r[4],r[5],0, r[6],r[7],r[8],0, start.X,start.Y,start.Z,1);
+                static ProxyCapsule Shape(JsonElement s) => new(SweepVector(s), SweepVector(s, 3), s[6].GetSingle());
+                if (capsules) a = Shape(first);
+                b = Shape(row.GetProperty("b"));
+            }
+            else box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            ProxyLinearCast cast = new(initial,
                 new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
             int count = 0;
             ProxyClosestPoint? Sample(Matrix4x4 frame, float range)
             {
                 var target = samples[count++];
-                var value = ProxyClosestPoint.SphereBox(frame.Translation, F("radius"), box, range);
+                ProxyClosestPoint? value;
+                if (capsules)
+                {
+                    value = a.Closest(frame, b, basis, range, out var pair);
+                    var segment = target[3][1];
+                    if (pair.First != SweepVector(segment) || pair.Delta != SweepVector(segment, 3) ||
+                        pair.Features != target[3][0].GetInt32())
+                        throw new InvalidDataException($"Segment pair {index}:{count}: {pair} vs {target[3]}: {row}");
+                    check("C01870 segment pair", pair.SquaredDistance, segment[6].GetSingle(), 0);
+                }
+                else if (targetCapsule)
+                {
+                    value = b.Sphere(frame.Translation, F("radius"), basis, range, out var point, out int feature);
+                    if (point != SweepVector(target[3][1]))
+                        throw new InvalidDataException($"Segment projection {index}:{count}: {point} vs {target[3]}: {row}");
+                    check("C01AC0 point on segment", feature, target[3][0].GetInt32(), 0);
+                }
+                else value = ProxyClosestPoint.SphereBox(frame.Translation, F("radius"), box, range);
                 var p = target[2];
                 ProxyClosestPoint? expected = p.ValueKind == JsonValueKind.Null ? null :
                     new(SweepVector(p), SweepVector(p, 3), p[6].GetSingle());
                 if (frame.Translation != SweepVector(target[0]) || value != expected)
-                    throw new InvalidDataException($"Sphere-box {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
-                check("C86A90 sphere-box closest", range, target[1].GetSingle(), 0);
+                    throw new InvalidDataException($"Closest {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
+                check(capsules ? "C84390 capsule closest" : targetCapsule ? "C81C70 sphere-capsule closest" :
+                    "C86A90 sphere-box closest", range, target[1].GetSingle(), 0);
                 return value;
             }
             var hit = cast.Iterate(0, new(default, default, default, 5), Sample,

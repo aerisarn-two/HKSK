@@ -1202,6 +1202,17 @@ This comparison covers the instance path, with matching geometric and
 reported normals. The separate static dispatch at `CC2120` has different
 termination rules.
 
+For capsule targets, construct `ProxyCapsule` with local endpoints and
+radius, and supply absolute frames to the closest-point callback.
+`moving.Closest(frame, target, targetFrame, range)` casts a capsule;
+`target.Sphere(frame.Translation, radius, targetFrame, range)` casts a
+sphere. The squared range comparison includes equality for capsule pairs
+but excludes it for a sphere against a capsule. The `out` overloads expose
+the segment projection even on a miss. For crossing shafts, the oriented
+cross product can set the normal; coincident endpoints instead use a
+perpendicular to the moving axis. Do not substitute a zero-length capsule
+for a sphere.
+
 For spherical movement, initialize the sweep with `SweepBounds.Sphere`
 at half the world tolerance. Pass `q => broadphase.CastSphere(scene,
 radius, settings.KeepDistance, q)` to `ProxyIntegration.Step`, then
@@ -3196,6 +3207,8 @@ when `/tmp` is a RAM filesystem.
 | `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
+| `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
+| `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
 | `68A011` → `1A53D0` → `2B04B0`, `6770A0` → `1098800` | [Exterior height and correction](native_terrain.py): 2,048 cases, 1,781 queries, 1,071 exact triangles, 998 relocations including 203 from fallback heights. All 97 exact 30-unit boundaries skipped correction. [Continuous feedback](native_physical.py): 1,120 frames, 672 queries, 55 corrections, 981 substeps, 351 Fall and 24 Land calls, 1,434 graph updates. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |
