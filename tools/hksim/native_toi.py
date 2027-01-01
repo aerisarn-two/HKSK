@@ -134,3 +134,76 @@ def queues(native, cases=192):
                 rows.append(dict(end=end,calls=calls,accepted=accepted,pending=pending(),
                                  current=get(sim+36,"f")[0],count=get(sim+104,"I")[0]))
             yield dict(ids=ids,shift=shift,inputs=inputs,rows=rows)
+
+
+def responses(native, cases=2048):
+    """Run the real manager slot 18. Retain the two mixed velocities
+    evaluated against sweep motion before B6F414 selects bodies."""
+    from native_rigid import motion_state
+    from native_tracks import transform
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    world = 0x2180000
+    mgr,event,out = world+0x800,world+0xa00,world+0xc00
+    bodies = [world+0x1000,world+0x1400]
+    rng = random.Random(0xb6f2f0)
+    def vector(r):
+        return [rng.uniform(-r,r) for _ in range(3)]
+    def watch(u,at,size,_):
+        reg = u.reg_read
+        if at == base+0xc27bc0:
+            row["impulse"] = get(reg(x.UC_X86_REG_RDX),"3f")
+        elif at == base+0xc27e45:
+            row["sliding"] = True
+        elif at == base+0xb6c6b0:
+            assert reg(x.UC_X86_REG_R8D) == 1
+            assert get(reg(x.UC_X86_REG_RDX),"HH4x3Q") == (2,1,mgr+0x78,event+40,event+112)
+            row["breach"] = True
+        else:
+            row["mixed"] = get(reg(x.UC_X86_REG_RBP)-9,"3f")
+    with ExitStack() as stack:
+        for addr,size in ((world,0x2000),(base+0x3271000,4096)):
+            u.mem_map(addr,size)
+            stack.callback(u.mem_unmap,addr,size)
+        for r in (0xc27bc0,0xc27e45,0xb6c6b0,0xb6f3db):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        put(mgr,"Q",base+0x19f6168)
+        put(mgr+24,"Q8xQ",world,base+0x19f6090)
+        put(mgr+0x60,"Q",mgr+0x78)
+        put(mgr+0xa0,"QQ",*bodies)
+        put(event+16,"3Q",*bodies,mgr)
+        for i in range(cases):
+            kinds = ((3,3),(3,4),(3,5),(4,3),(5,3),(3,3),(3,3),(3,3))[i%8]
+            row = dict(kinds=kinds,bodies=[],inverse=[])
+            for j,(b,kind) in enumerate(zip(bodies,kinds)):
+                m = b+0x150
+                put(b+16,"Q",world)
+                put(m,"Q8xB",base+{3:0x19eb900,4:0x19eb528,5:0x19eb738}[kind],kind)
+                q = transform(0,.1*(i%17+j),(i+j)%3)[4:8]
+                start = vector(1)
+                end = start if kind==5 else vector(1)
+                inv = 0 if kind==5 else (8,16,32)[(i+j)%3]
+                put(m+0x60,"20f",*start,.75,*end,inv,*q,*q,0,0,0,0)
+                native.call(0xaa3f40,m+32,m+0x90)
+                put(m+0x50,"4f",*end,0)
+                put(m+0xb0,"4f",*vector(.375),.5)
+                put(m+0xd0,"4f",*((.75+j,.5,1.25,1-.25*j) if kind==3 else (0,0,0,0)))
+                put(m+0xe0,"3f4x3f",*(vector(10)+vector(3) if kind!=5 else [0]*6))
+                row["bodies"].append(motion_state(get,m))
+                row["inverse"].append(get(m+0xd0,"4f"))
+            time = .75+(i%13)/128
+            speed = -rng.uniform(.1,14)
+            rotation = (0,.125,.25,.5)[i//8%4]
+            normal = ((0,0,1),(0,.6,.8),(.8,0,-.6),(-1,0,0))[i//7%4]
+            codes = [(0,25,44,52,68)[i//15%5],(0,20,38,64,100,128)[i//11%6],(0,1,39,58,77,120,255)[i//5%7]]
+            put(event,"ff",time,speed)
+            put(event+56,"4B",*codes,1)
+            put(event+112,"3f4x4f",*vector(1),*normal,-.125)
+            put(out,"QII",out+16,0,0x80000002)
+            row.update(time=time,speed=get(event+4,"f")[0],rotation=rotation,codes=codes,
+                       point=get(event+112,"3f4x4f"))
+            native.call(0xb7dcf0,mgr,event,0,out,xmm2=rotation)
+            row["selected"] = [bodies.index(b) for b in get(out+16,"Q"*get(out+8,"I")[0])]
+            row["final"] = [get(b+0x230,"3f4x3f") for b in bodies]
+            yield row

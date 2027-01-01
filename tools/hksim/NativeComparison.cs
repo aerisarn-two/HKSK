@@ -7750,6 +7750,45 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiResponseCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        var pair = new ToiPair(new(new object(),1),new(new object(),2),new(),true);
+        foreach (var row in cases.EnumerateArray())
+        {
+            ToiMotion Body(int i)
+            {
+                var inv = row.GetProperty("inverse")[i];
+                return new(row.GetProperty("kinds")[i].GetByte(),ReadFree(row.GetProperty("bodies")[i]),
+                    new(SweepVector(inv),inv[3].GetSingle()));
+            }
+            var point = row.GetProperty("point");
+            var properties = new byte[60];
+            for (int j = 0; j < 3; j++) properties[16+j] = row.GetProperty("codes")[j].GetByte();
+            properties[19] = 1;
+            var queue = new ToiQueue(1,.75f);
+            queue.Add(pair,row.GetProperty("time").GetSingle(),row.GetProperty("speed").GetSingle(),
+                new(SweepVector(point),0),new(SweepVector(point,3),point[6].GetSingle()),properties);
+            var result = ContactImpact.SolveToi(queue.Pending[0],row.GetProperty("rotation").GetSingle(),Body(0),Body(1));
+            var hit = result.Impact;
+            var mixed = row.GetProperty("mixed");
+            var final = row.GetProperty("final");
+            var selected = row.GetProperty("selected");
+            int mask = selected.EnumerateArray().Sum(i => 1 << i.GetInt32());
+            if (hit.Sliding != row.TryGetProperty("sliding",out _) || hit.Breached != row.TryGetProperty("breach",out _) ||
+                hit.Impulse != SweepVector(row.GetProperty("impulse")) ||
+                hit.Linear != SweepVector(final[0]) || hit.Angular != SweepVector(final[0],3) ||
+                hit.Second.Linear != SweepVector(final[1]) || hit.Second.Angular != SweepVector(final[1],3) ||
+                (int)result.Selected != mask || result.FirstSpeed != mixed[1].GetSingle() || result.SecondSpeed != mixed[2].GetSingle())
+                throw new InvalidDataException($"TOI {index} {result} vs {row.GetProperty("impulse")} {mixed} {final} {selected}.");
+            check("B8AB84 TOI impulse",hit.Impulse.X,mixed[0].GetSingle(),0);
+            check("B8ABD7 TOI first speed",result.FirstSpeed,mixed[1].GetSingle(),0);
+            check("B8ABDC TOI second speed",result.SecondSpeed,mixed[2].GetSingle(),0);
+            check("B6F414 TOI selection",(int)result.Selected,mask,0);
+            index++;
+        }
+    }
+
     private static void ToiQueueCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var group in cases.EnumerateArray())
@@ -11904,6 +11943,7 @@ internal static class NativeComparison
         WorldClockCases(data.GetProperty("worldClocks"), Check);
         WorldClockCases(data.GetProperty("rebasedClocks"), Check);
         ToiQueueCases(data.GetProperty("toiQueues"), Check);
+        ToiResponseCases(data.GetProperty("toiResponses"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12423,7 +12463,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1040 : 1018) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1044 : 1022) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

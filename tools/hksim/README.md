@@ -1752,6 +1752,16 @@ discrete time, plus the original delta. `toiQueues` supplies both
 response handlers and collision outputs. This verifies queue dispatch
 independently of continuous geometry and impact response.
 
+`ContactImpact.SolveToi` implements the manager's accepted-event
+response (`B7DCF0`) for approaching contacts with a type-3 motion and
+a type-3, keyframed or fixed partner, in either order, without modifiers.
+Pass the edited event and rotation. Inertia uses the current orientation
+but contact arms use the swept centers at impact. Sliding includes
+rotation gain on the remaining tangent speed. Apply the returned world
+velocities. `FirstSpeed` and `SecondSpeed` each combine one original
+sweep with the opposite updated velocity. `Selected` gives the bodies
+to revisit; a breach requests a type-2 report instead.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -4562,6 +4572,7 @@ in memory for comparisons that use several groups together.
 | `B80E42`, `B6E286`, `B838A0` | [Rebased free worlds](native_islands.py): 24 worlds, 1,152 frames, 192 shifts, 8,772 pre-preparation sweep bases, 116 sleeps, 97 wakes and 3,440 solves. |
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
+| `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

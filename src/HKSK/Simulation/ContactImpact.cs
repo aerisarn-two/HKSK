@@ -49,7 +49,7 @@ public readonly record struct ImpactVelocity(Vector3 Linear, Vector3 Angular, Ve
 /// <summary>B8AC70 response before constraint compilation. Impulse is in
 /// contact coordinates (normal, two tangents). Angular is in world axes,
 /// CoreAngular in accumulator axes.</summary>
-public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vector3 Linear,
+public readonly partial record struct ContactImpact(Vector3 Impulse, bool Sliding, Vector3 Linear,
     Vector3 Angular, Vector3 CoreAngular)
 {
     /// <summary>B8D634 requests one immediate report if any stage
@@ -69,11 +69,11 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
         public Vector3 Change(Vector3 impulse) => (Dx*impulse.X+Dy*impulse.Y)+Dz*impulse.Z;
 
         public static Side Prepare(VelocityAccumulator a, ContactNormal point, Vector3 u, Vector3 v,
-            ImpactModifiers? modifiers, bool second)
+            ImpactModifiers? modifiers, bool second, bool worldAngular = false)
         {
             var arm = point.Position-a.Center;
             var world = Matrix4x4.Transpose(a.WorldToCore);
-            var omega = Rotate(a.Angular,world);
+            var omega = worldAngular ? a.Angular : Rotate(a.Angular,world);
             var inverse = a.Inverse;
             var scaled = Matrix4x4.CreateScale(inverse.X,inverse.Y,inverse.Z);
             var inertia = Append(Append(world,scaled),a.WorldToCore);
@@ -164,12 +164,18 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
             !(speed < 0 && point.Coefficient >= 0) || restitution <= 38)
             throw new ArgumentException("Expected a high-restitution impact on a dynamic body.");
         if (modifiers?.Chain.Length > 16) throw new NotSupportedException("External modifier stack.");
+        return SolveCore(a,b,point,speed,restitution,modifiers,null,out _,out _);
+    }
+
+    private static ContactImpact SolveCore(VelocityAccumulator a, VelocityAccumulator b, ContactNormal point,
+        float speed, byte restitution, ImpactModifiers? modifiers, float? rotation, out Side first, out Side second)
+    {
         var n = point.Normal;
         var u = ProxyCapsule.Perpendicular(n);
         u *= ReciprocalRoot(Dot(u,u));
         var v = Cross(n,u);
-        var first = Side.Prepare(a,point,u,v,modifiers,false);
-        var second = Side.Prepare(b,point,u,v,modifiers,true);
+        first = Side.Prepare(a,point,u,v,modifiers,false,rotation.HasValue);
+        second = Side.Prepare(b,point,u,v,modifiers,true,rotation.HasValue);
         float mass = first.InverseMass + second.InverseMass;
         var col0 = new Vector3(mass,0,0) + first.Project(first.Dx) + second.Project(second.Dx);
         var col1 = new Vector3(0,mass,0) + first.Project(first.Dy) + second.Project(second.Dy);
@@ -181,7 +187,7 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
             new Vector3(Dot(n,delta),Dot(u,delta),Dot(v,delta));
         float approach = -MathF.Min(relative.X,speed);
         float bounce = approach*(restitution*(1f/128));
-        var rhs = new Vector3(approach+bounce,-relative.Y,-relative.Z);
+        var rhs = new Vector3(approach+(bounce+(rotation.HasValue ? .1f : 0)),-relative.Y,-relative.Z);
         var impulse = (adj*invDet*rhs.X + Cross(col2,col0)*invDet*rhs.Y) + Cross(col0,col1)*invDet*rhs.Z;
         float cap = point.ImpulseLimit ?? 3.40282e38f;
         bool breached = impulse.X > cap;
@@ -220,6 +226,15 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
                 breached = true;
             }
             normal += extra;
+            if (rotation is float gain)
+            {
+                // C27F98: limit residual slip by the original tangent
+                // speed before rotating the response into the normal.
+                residual -= col0*extra;
+                float slip = residual.Y*residual.Y+residual.Z*residual.Z;
+                float original = rhs.Y*rhs.Y+rhs.Z*rhs.Z;
+                normal += MathF.Sqrt(MathF.Min(slip,original))*normalMass*gain;
+            }
             if (normal > cap)
             {
                 normal = cap;
