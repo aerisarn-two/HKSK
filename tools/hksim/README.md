@@ -752,6 +752,16 @@ The 112 schedules compare 3,136 frames, 6,704 clocks and movement entries,
 5,624 event deliveries and 4,376 machine updates. The parent exits to
 a separate clip.
 
+The exit can also target an unbound clip on one of those ladders.
+The effect owns its update, visitor entry and suppression byte, while
+the synchronized source edge supplies the delta as long as it exists.
+The selector can enter that source path during the fade: the new
+ladder seeks its children using the existing destination clock.
+`overlapLadders` checks the native record count, parent and suppression
+alongside 224 schedules, 6,272 frames, 12,928 clocks and visitor entries,
+1,296 seeks, 11,064 deliveries and 8,752 machine updates. This covers
+cuts and independent fades from a stable tree with zero start fraction.
+
 An alternative may be a clip selector or a masked base clip with a
 selector override. If it bypasses a machine to reach the same controls,
 `AF14B1` retains those clocks in both directions. The outgoing machine

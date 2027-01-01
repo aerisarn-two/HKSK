@@ -193,6 +193,7 @@ public sealed class MotionPlayer
         // owning path enumerates, updates and retires the shared records.
         public MotionPlayer? ClipOwner;
         public Layer? ClipPeer;
+        public BlenderPlayer? ControlSource;
         public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
         public void TransferTo(Layer other)
@@ -553,6 +554,9 @@ public sealed class MotionPlayer
     internal bool IsActive(MotionClip clip) => layers.Any(l => l.Leaf == clip ||
         l.Tree?.ActiveClips.Contains(clip) == true || l.Nested?.Player.IsActive(clip) == true);
     internal bool ReturningClip(MotionClip clip) => Destination != clip && layers.Exists(l => l.Leaf == clip);
+    internal bool CanTakeControl(MotionClip clip, Fade? fade) =>
+        layers is [{ Tree: { } source, Modifiers: null }] && source.CanYieldControl(clip) &&
+        (fade == null || fade is { Timing: Timing.Independent, StartFraction: 0, Live: null });
     internal bool OwnsArm(MotionClip clip) => layers.Any(l => l.Tree?.Clips.Contains(clip) == true &&
         l.Tree.ActiveClips.Contains(clip));
 
@@ -737,6 +741,30 @@ public sealed class MotionPlayer
             throw new ArgumentException("Marker selection requires marker synchronization.");
         if (entry.HasValue && (fade?.Timing != Timing.Independent || !(entry >= 0 && entry <= destination.Duration)))
             throw new ArgumentException("Invalid independent destination time.");
+        if (nativeClocks && markers == null && entry == null && modifiers == null && inputs == null &&
+            CanTakeControl(destination, fade))
+        {
+            var source = layers[0].Tree!;
+            var direct = Create(destination, null);
+            var retained = source.YieldControl(destination, direct.Clock!);
+            if (retained != null)
+            {
+                direct.Clock = retained;
+                direct.Time = retained.Local;
+            }
+            if (fade == null)
+            {
+                Deactivate(1);
+                layers[0] = direct;
+                if (retained == null) ActivationChanged?.Invoke(destination, true);
+                return;
+            }
+            direct.ControlSource = source;
+            direct.Fade = fade;
+            direct.TargetState = targetState;
+            Append(direct, notify: retained == null);
+            return;
+        }
         if (fade == null)
         {
             if (nativeClocks && ReturningClip(destination))
@@ -1202,6 +1230,7 @@ public sealed class MotionPlayer
         layers[0].Fade = null;
         layers[0].CarriedOverlay = null;
         layers[0].ClipPeer = null;
+        layers[0].ControlSource = null;
         layers[0].SavedPose = layers[0].SourcePose = null;
         layers[0].CapturePose = false;
         layers[0].FixedWeight = null;
@@ -1451,7 +1480,13 @@ public sealed class MotionPlayer
             effects[i - 1] = new(l.TargetState, l.FixedWeight == null && l.Remaining <= 0);
         }
         int retire = RetiredPrefix(effects);
-        foreach (var l in layers) l.Before = l.Time;
+        foreach (var l in layers)
+        {
+            // A newly contributing ladder can seek a direct destination
+            // during the preceding rebuild, after its own update.
+            if (l.ControlSource != null) l.Time = l.Clock!.Local;
+            l.Before = l.Time;
+        }
         List<Crossing> events = [];
         List<(BlenderPlayer Owner, List<BlenderOperation> Order, List<Crossing> Events)>? deferred = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
@@ -1510,7 +1545,7 @@ public sealed class MotionPlayer
                 layer.BeforeCycles = layer.RepeatedBy.BeforeCycles;
                 continue;
             }
-            float step = clipSteps[i];
+            float step = layer.ControlSource?.DestinationStep ?? clipSteps[i];
             bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
             bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
             bool mutedSource = i > 0 && suppressed[i-1];
@@ -1553,6 +1588,7 @@ public sealed class MotionPlayer
                 if (layer.Fraction is float fraction) clock.SetFraction(fraction, events);
                 else clock.Advance(step, (float)layer.Rate, events);
                 layer.Time = clock.Local;
+                layer.ControlSource?.UpdateDestination(clock, layer.Before, layer.BeforeCycles, frameTime ?? (float)dt);
             }
             if (layer.Tree == null) Emit(events, firstEvent, suppressed[i], CueRaised);
             ModifierRecord(i, suppressed, out bool blocked)?.Run(ModifierPass.Update, blocked);
@@ -1583,7 +1619,8 @@ public sealed class MotionPlayer
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
             if (shared == null && !work.Owner.MachineLast)
-                foreach (int j in current.Deactivated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
+                foreach (int j in current.Deactivated)
+                    if (work.Owner.Primary(j)) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)

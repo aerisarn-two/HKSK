@@ -21,6 +21,35 @@ public sealed partial class BlenderPlayer
 
     internal readonly record struct CarriedControl(ClipClock Clock, BoneTransform Delta, double Speed);
 
+    // A direct effect destination can also occur under its outgoing
+    // tree. AF14B1 keeps one control even if the selector only enters
+    // this path partway through the fade. The last synchronized edge
+    // supplies +78, but the effect still writes the destination's +84.
+    private Leaf? directDestination;
+
+    internal bool CanYieldControl(MotionClip clip) => !TransfersControls && !HasCyclicTransition &&
+        leaves.FirstOrDefault(l => l.Clip == clip) is { LadderControl: true, Wrapper: null, Alias: null };
+
+    internal ClipClock? YieldControl(MotionClip clip, ClipClock fresh)
+    {
+        var leaf = leaves.Single(l => l.Clip == clip);
+        directDestination = leaf;
+        if (leaf.Active) return leaf.Clock;
+        leaf.Clock = fresh;
+        return null;
+    }
+
+    internal float? DestinationStep => directDestination is { Active: true } leaf ? leaf.Step : null;
+
+    internal void UpdateDestination(ClipClock clock, double before, long cycles, float dt)
+    {
+        if (directDestination is not { } leaf || leaf.Clock != clock)
+            throw new NotSupportedException("Changing the shared effect destination during a fade.");
+        long wraps = clock.Cycles - cycles;
+        leaf.Delta = leaf.Clip.Travel(before, clock.Local, wraps);
+        leaf.Speed = dt == 0 ? 0 : (wraps * (double)leaf.Clip.PlayDuration + clock.Local - before) / dt;
+    }
+
     internal void SaveControls(Dictionary<MotionClip, CarriedControl> result)
     {
         foreach (var leaf in active.OfType<Leaf>())

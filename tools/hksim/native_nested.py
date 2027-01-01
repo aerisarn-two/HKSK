@@ -265,6 +265,7 @@ class ParallelJob(MachineWords):
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
+        self.ladder_exit = config.get("ladderExit")
         self.common_pair = config.get("common") == "pair"
         self.transfer = config.get("transfer")
         self.split = config.get("split")
@@ -336,7 +337,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair:
+        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -345,7 +346,21 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.common_pair and GRAND in nodes:
+            if self.ladder_exit:
+                # The effect first publishes its direct destination. A
+                # synchronized path in its source then replaces only +78.
+                shared = ptr(0x134d00+384+48)
+                if 0x134d00 in nodes:
+                    assert nodes.count(shared) == 1
+                    record = records[nodes.index(shared)]
+                    refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                    assert nodes[parent] == 0x134d00
+                    exiting = struct.unpack("<i", read(SM+0x80, 4))[0] == 2
+                    assert refs == (2 if exiting else 1)
+                    if refs == 2:
+                        assert nodes[0] == shared
+                        assert muted == (read(0x13bd49, 1)[0] == 3)
+            elif self.common_pair and GRAND in nodes:
                 # Direct machine edges override independent effects as the
                 # delta parent, regardless of descriptor order. The last
                 # visit publishes suppression independently of that choice.
@@ -581,9 +596,12 @@ def install(native, graph, states, spec, tracks):
                     other, first, second = 0x13b800, 0x13ac20, 0x134d00
                     for addr in (other, first, second):
                         native.u.mem_write(addr, bytes(704))
-                    blender_node(native, first, states[3:5], 17, [1, 1])
-                    put(first+0x4c, "f", config["ladders"])
-                    blender_node(native, second, [states[5]], 17, [1])
+                    multi = config.get("ladderExit") == "mixed"
+                    for addr, clips in ((first, [states[3]] if multi else states[3:5]),
+                                        (second, [states[5], states[4]] if multi else [states[5]])):
+                        blender_node(native, addr, clips, 17, [1]*len(clips))
+                        if len(clips) > 1:
+                            put(addr+0x4c, "f", config["ladders"])
                     blender_node(native, other, [first, second], 0, [1, 0])
                     put(other+384+64, "f", 1)
                 if "overlay" in config:
@@ -686,7 +704,8 @@ def install(native, graph, states, spec, tracks):
                     machine(native, COMMON+4096, states[3:5], 95, 18, 72, False)
                     put(0x13be50, "f", config["first"])
                     put(0x13bf50, "f", config["second"])
-            destination = states[0] if directions or "ladders" in config else states[5]
+            separate_exit = "ladders" in config and not config.get("ladderExit")
+            destination = states[0] if directions or separate_exit else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
                 # tree. The blend itself still owns the input binding.
@@ -1614,7 +1633,7 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None, ladders=False):
+def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None, ladders=False, ladder_exit=False):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -1633,6 +1652,8 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
             config["mixed"] = True
             if ladders:
                 config["ladders"] = .375 if markers else .75
+                if ladder_exit:
+                    config["ladderExit"] = ladder_exit
             if overlay:
                 # The default stays active when the selector adds or drops
                 # the switch, including during an inner machine fade.
@@ -1653,7 +1674,8 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
         for pair in (False, True) if repeated else (False,):
             variant = dict(spec, parallel=dict(config, pair=pair)) if repeated else spec
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
-                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree)
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree,
+                              trace_modes=bool(ladder_exit))
 
 
 def directional_machines(native):

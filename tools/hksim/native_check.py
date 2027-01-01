@@ -1936,6 +1936,8 @@ def collect(native, args, output):
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["selectedLadders"] = list(selected_machines(native, mixed=True, ladders=True))
+    result["overlapLadders"] = [v for layout in ("single", "mixed")
+                                for v in selected_machines(native, mixed=True, ladders=True, ladder_exit=layout)]
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     from native_blender import vectors as blenders, overlay_vectors, mask_vectors

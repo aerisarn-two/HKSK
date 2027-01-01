@@ -76,7 +76,7 @@ public sealed partial class BlenderPlayer
         public ClipClock Clock = null!;
         public BoneTransform Delta;
         public double Speed;
-        public bool Independent = true, CueSuppressed;
+        public bool Independent = true, CueSuppressed, LadderControl;
         public Leaf? Alias;
 
         public void Inherit(Leaf owner, bool sameGroup = false)
@@ -403,7 +403,7 @@ public sealed partial class BlenderPlayer
             {
                 foreach (var item in machines(live.Player)) yield return item;
             }
-            else if (node is Leaf leaf && (!primary || leaf.Alias == null)) yield return clip(leaf);
+            else if (node is Leaf leaf && leaf != directDestination && (!primary || leaf.Alias == null)) yield return clip(leaf);
     }
     internal IEnumerable<MotionClip> ActiveClips => Ordered(m => m.ActiveLeaves,c => c.Clip,false);
     internal IEnumerable<(string Clip, ClipClock Clock, float Rate)> ActiveControls =>
@@ -419,7 +419,7 @@ public sealed partial class BlenderPlayer
         leaf.Step = step;
         leaf.CueSuppressed = suppressed;
     }
-    internal bool Primary(int index) => leaves[index].Alias == null;
+    internal bool Primary(int index) => leaves[index] != directDestination && leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
 
     // Independent fixed pairs can keep the second control across a change
@@ -746,6 +746,7 @@ public sealed partial class BlenderPlayer
                     c.m_variableBindingSet == null))
             {
                 branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i)).ToArray();
+                foreach (Leaf child in branch.Children) child.LadderControl = true;
                 controls.Add(b, branch);
                 return branch;
             }
@@ -966,7 +967,7 @@ public sealed partial class BlenderPlayer
                 else
                 {
                     var c = (Leaf)b.Children[i];
-                    if (c.Alias != null || (c.SharedPath || HasCyclicTransition) && !(visited ??= []).Add(c)) continue;
+                    if (!Primary(c.Index) || (c.SharedPath || HasCyclicTransition) && !(visited ??= []).Add(c)) continue;
                     var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
                         offset, weight, world, b.KeepActive);
                     if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
@@ -1153,7 +1154,7 @@ public sealed partial class BlenderPlayer
         node.Mirror = null;
         node.Sought = null;
         node.Fresh = !node.Active;
-        if (node.Fresh)
+        if (node.Fresh && node != directDestination)
         {
             if (!(MachinePair && node == root && root.Selection != null)) node.Copy(order);
             order.Add(new(BlenderAction.Activate, node.Index));
@@ -1334,7 +1335,7 @@ public sealed partial class BlenderPlayer
         {
             if (generateModifiers) node.Controls = default;
             weights[c.Index] += weight;
-            clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
+            if (c != directDestination) clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             var local = new BoneTransform[rig.Count];
             c.Clock.Sample(local, 1);
             return (c.Clip.Output(GeneratorBlend.Compose(BoneTransform.Identity, c.Clock.Extracted),
@@ -1499,7 +1500,7 @@ public sealed partial class BlenderPlayer
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
-            if (node.Mirror != null) continue;
+            if (node.Mirror != null || node == directDestination) continue;
             if (node is MachineArm arm)
             {
                 // ACBF23 visits machines and ordinary controls in the
