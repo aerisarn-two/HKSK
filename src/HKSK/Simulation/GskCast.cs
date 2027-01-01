@@ -77,6 +77,26 @@ public sealed class GskCastTrace
 
 public sealed partial class RigidAgents<T> where T : class
 {
+    /// <summary>Bind the current motion to a material-backed class-2
+    /// link for one ProcessCapsuleBox visit. Refresh after freezing.
+    /// The manifold, delay and solver attachment belong to the link.</summary>
+    public GskManager CapsuleBoxManager(RigidAgent<T> link, ToiMotion moving, bool fast = false)
+    {
+        if (link.Route is not { Slot: 10, Quality: 2 } || link.Support is not { Manager: { } manager } patch ||
+            moving.Type != 3 || moving.Motion.Frame.Sweep is not { } sweep || Find(link.First,link.Second) != link)
+            throw new NotSupportedException("Expected a live material-backed simple capsule/box contact.");
+        var a = bodies[link.First];
+        var b = bodies[link.Second];
+        var body = new ContactBody(sweep.End,moving.Motion.Linear,moving.Motion.Angular,moving.Inverse.W,default);
+        return new(a.Material!.Value,b.Material!.Value,manager.Listeners!,
+            p => AddPoint(link,p,body,default,fast),id => RemoveContact(link,id),points =>
+            {
+                Span<(ushort Id,ProxyClosestPoint Hit)> ordered = stackalloc (ushort,ProxyClosestPoint)[points.Count];
+                for (int i = 0; i < points.Count; i++) ordered[i] = (points[i].Id,points[i].Point);
+                Publish(ordered,patch,a,b);
+            });
+    }
+
     /// <summary>10D5280 for one unwelded capsule/box entry. Discovery
     /// precedes the endpoint manifold, but queue insertion follows Process.
     /// Pass class 1 for a deferred recheck or class 7 at full impact.

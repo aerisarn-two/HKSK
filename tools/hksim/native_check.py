@@ -1441,6 +1441,7 @@ def collect(native, args, output):
     result["toiFrozen"] = list(toi_casts(native,512,integrated=True))
     result["clockedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True))
     result["fullCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True))
+    result["managedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,managed=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))

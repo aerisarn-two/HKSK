@@ -8159,9 +8159,13 @@ internal static class NativeComparison
             var capsule = ReadPrimitive(shapes[0]);
             byte q = row.GetProperty("quality").GetByte();
             bool full = row.TryGetProperty("queries",out var visits);
-            agents.Register(left,new(island,4,PredictiveBodyClass(q),capsule,() => moving.Frame.Current) { EntityId = 1 });
+            bool managed = row.TryGetProperty("managed",out var snapshots);
+            ushort Delay(int i) => managed ? row.GetProperty("delays")[i].GetUInt16() : (ushort)0;
+            agents.Register(left,new(island,4,PredictiveBodyClass(q),capsule,() => moving.Frame.Current)
+                { EntityId = 1, Material = managed ? Material(0) : null, ProcessDelay = Delay(0) });
             agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => obstacle.Frame.Current)
-                { Fixed = true, EntityId = 2 });
+                { Fixed = true, EntityId = 2, Material = managed ? Material(1) : null, ProcessDelay = Delay(1) });
+            var owner = managed ? new RigidIslands<object>(agents).Add(island,[left],default) : null;
             agents.Dispatch([],[new(left,right)]);
             var link = agents.Track(island).Single();
             ToiMotion Read(object body) => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default);
@@ -8221,17 +8225,42 @@ internal static class NativeComparison
                 var m = row.GetProperty("materials")[i];
                 return new(0,m[0].GetSingle(),m[1].GetSingle(),0);
             }
-            GskManager manager = new(Material(0),Material(1),new(),p =>
+            GskManager? bound = null;
+            GskManager manager = new(Material(0),Material(1),link.Support?.Manager?.Listeners ?? new(),p =>
             {
                 adds++;
                 Values("C99EB0 frame contact",(full ? visits[queries-1] : row).GetProperty("add"),p.Position.X,p.Position.Y,p.Position.Z,
                     p.Normal.X,p.Normal.Y,p.Normal.Z,p.Distance);
-                return row.GetProperty("id").GetInt32();
+                return bound?.Add(p) ?? row.GetProperty("id").GetInt32();
             },_ => throw new InvalidDataException("Unexpected point removal."),points =>
             {
                 processes++;
                 Match("C99EB0 frame contact",points.Single().Id,row.GetProperty("id").GetInt32());
+                bound?.Process(points);
             });
+            void CheckManager(JsonElement state)
+            {
+                var patch = link.Support!;
+                var m = patch.Manager!;
+                var u = owner!.Usage;
+                Match("B7D190 cast priority",patch.Priority,row.GetProperty("priority").GetByte());
+                Match("B7D840 cast delay",m.ProcessCountdown,state.GetProperty("delay").GetUInt16());
+                Values("B82800 cast storage",state.GetProperty("usage"),u.Peak,u.Schema,u.Results,u.Scratch);
+                bool active = state.TryGetProperty("point",out var point);
+                int count = active ? 1 : 0;
+                if (u.Constraints != count || m.Points.Count != count || agents.Constraints(right).Count != count ||
+                    link.ConstraintIndex != count-1)
+                    throw new InvalidDataException($"Cast attachment {seed}.");
+                if (!active) return;
+                var size = m.MasterSize();
+                int flags = (m.CallbackPending ? 1 : 0) | (patch.RequestFullManifold ? 8 : 0);
+                Values("B82800 cast master",state.GetProperty("master"),flags,patch.Priority,size.Schema,size.Results,size.Scratch);
+                var p = m.Points.Single();
+                var g = p.Geometry;
+                Values("B7D840 cast geometry",point,g.Position.X,g.Position.Y,g.Position.Z,g.Normal.X,g.Normal.Y,g.Normal.Z,g.Distance);
+                Values("B7D3B0 cast properties",state.GetProperty("props"),p.History.Result.Impulse,p.History.Result.Error,
+                    HavokByte.Encode(g.Coefficient),p.Restitution,HavokByte.Encode(g.ImpulseLimit ?? 0),p.Fresh ? 1 : 0,p.History.Offset);
+            }
             bool Query(ToiInterval interval, GskQuality config)
             {
                 if (full)
@@ -8248,6 +8277,7 @@ internal static class NativeComparison
                 else Values("C9A890 frame query",row.GetProperty("ends")[queries],interval.Start,interval.End,
                     interval.Duration,interval.InverseDuration);
                 queries++;
+                if (managed) bound = agents.CapsuleBoxManager(link,Read(left),row.GetProperty("fast").GetInt32() != 0);
                 bool offered = agents.ProcessCapsuleBox(link,GskBody.FromMotion(moving,settings.Radius,shapes[0][1].GetSingle()),
                     GskBody.FromMotion(obstacle,motions[1][40].GetSingle(),shapes[1][1].GetSingle()),
                     interval,.05f,config,.1f,.1f,manager,queue);
@@ -8313,6 +8343,7 @@ internal static class NativeComparison
                 Rebase = shift => moving = moving.Rebase(shift),
                 FinishDrain = () => simple.FinishDrain(Recheck)
             };
+            int marker = 0;
             foreach (var state in row.GetProperty("frames").EnumerateArray())
             {
                 frame = state;
@@ -8320,6 +8351,7 @@ internal static class NativeComparison
                 clock.AdvanceContinuous(frame.GetProperty("interval").GetSingle(),frame.GetProperty("fixed").GetSingle(),pass);
                 Values("104AF64 cast frame",frame.GetProperty("times"),clock.Current,clock.Discrete,clock.LastDelta,clock.Marker);
                 Cache(frame);
+                if (managed) CheckManager(snapshots[marker++]);
                 if (before != frame.GetProperty("before").GetArrayLength() || solved != frame.GetProperty("steps").GetArrayLength() ||
                     queue.Pending.Count != frame.GetProperty("pending").GetInt32() || queue.Processed != frame.GetProperty("processed").GetInt32() ||
                     moving != ReadFree(frame.GetProperty("motion")) || link.GskContacts.Count != frame.GetProperty("points").GetInt32())
@@ -13025,6 +13057,7 @@ internal static class NativeComparison
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
         ClockedCastCases(data.GetProperty("clockedCasts"), Check);
         ClockedCastCases(data.GetProperty("fullCasts"), Check);
+        ClockedCastCases(data.GetProperty("managedCasts"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13550,7 +13583,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1114 : 1092) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1120 : 1098) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

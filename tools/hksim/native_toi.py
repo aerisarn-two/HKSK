@@ -931,7 +931,7 @@ def manifolds(native, cases=512):
             yield scene
 
 
-def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False):
+def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False, managed=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
     Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
@@ -939,7 +939,9 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
     Clocked runs integrate a free capsule and update its broadphase handle
     with an already attached fixed-box link across four frame markers.
     In full mode the manager rejects discrete points so the real impact
-    and immediate recollision passes run without solver constraints."""
+    and immediate recollision passes run without solver constraints.
+    Managed runs use B7D190 and real constraint storage for the simple
+    link, including the deferred point's add and process callbacks."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -1024,10 +1026,12 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             addr = get(u.reg_read(x.UC_X86_REG_RSP)+56)[0]
             if full: row["queries"][-1]["add"] = get(addr,"3f4x4f")
             else: row["add"] = get(addr,"3f4x4f")
+            if managed: return
             u.reg_write(x.UC_X86_REG_EAX,row["id"])
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xb7d840:
             row["process"] = True
+            if managed: return
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xc9b230:
             row["search"] = True
@@ -1230,6 +1234,24 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                         row["motions"][0] = get(frame,"41f")
                         row["settings"] = [*factors,*(get(base+0x19ba8c0+4*j,"f")[0] for j in (128,96))]
                     row["initial"] = motion_state(get,frame-32)
+            if managed:
+                assert clocked and not full
+                left,right = owners[:2]
+                put(island,"Q",base+0x19f5e38)
+                put(island+0x10,"4I",0,0,0,0)
+                put(island+0x28,"I",0)
+                put(island+0x12c,"H",65535)
+                put(left+0x100,"QHH",world+0x3500,0,4)
+                put(right+0x110,"QII",world+0x3600,0,4)
+                put(left+0xfe,"H",seed%5)
+                put(right+0xfe,"H",seed//5%4)
+                put(inputs+0x89,"B",seed%2)
+                if seed%3==0:
+                    put(left+0xd8,"f",0)
+                    row["materials"][0] = get(left+0xd4,"ff")
+                u.mem_write(mgr,bytes(0x100))
+                native.call(0xb7d190,mgr,world,left,right)
+                row.update(id=0,managed=[],fast=seed%2,delays=[seed%5,seed//5%4],priority=get(mgr+0xb0,"B")[0])
             native.call(0xaa4460,init+48,*(get(b+16)[0] for b in bodies))
             native.call(0xc2f390,init,entry,entry+64)
             if integrated:
@@ -1243,6 +1265,17 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                         row["frames"].append(dict(timing,
                             pending=get(sim+72,"I")[0],processed=get(sim+104,"I")[0],points=get(entry+2,"B")[0],
                             motion=motion_state(get,bodies[0]+0x130),**cache()))
+                        if managed:
+                            atom = get(mgr+0x68)[0]
+                            n = get(atom+4,"H")[0]
+                            assert n==get(left+0x108,"H")[0]==get(right+0x118,"I")[0]==get(island+0x28,"I")[0]
+                            state = dict(delay=get(mgr+0x22,"H")[0],usage=get(island+0x10,"4I"))
+                            if n:
+                                assert n==1 and get(mgr+0xd8)[0]==world+0x3500
+                                props = atom+48+32*get(atom+6,"H")[0]
+                                state.update(point=get(atom+48,"3f4x4f"),props=get(props,"2f8x4B4xf"),
+                                    master=get(world+0x3522,"BB3H"))
+                            row["managed"].append(state)
                 else:
                     put(world+0x2b0,"4f",*get(inputs+96,"4f"))
                     native.call(0x10d5280,sim,island,inputs,limit=500000)

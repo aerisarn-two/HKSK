@@ -227,6 +227,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     /// <summary>Provide the shared world and body lists for each newly
     /// created automatic support manager, in manager order.</summary>
     public Func<T,T,ContactListeners?>? Listeners { get; init; }
+    /// <summary>B35320 configuration +22 for predictive classes 2 and 3.</summary>
+    public byte SimplePriority { get; init; } = 3;
     /// <summary>Exact-size relocation: endpoint, master (true) or slave
     /// (false), previous and new entry capacities, in allocation order.</summary>
     public Action<T,bool,int,int>? Growth { get; init; }
@@ -459,7 +461,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                 var moving = GskBody.FromMotion(island.Motions[patch.Body],radius,0);
                 var result = PredictCapsuleBox(e,moving,default,config.Interval,tolerance,new(1,0,config.KeepDistance));
                 var contacts = UpdateCapsuleBox(e,result.Path,tolerance,config.CreateDistance,config.CreateDistance4,
-                    point => AddPoint(island,e,point,fast),id => RemoveContact(island,e,id));
+                    point => AddPoint(island,e,point,fast),id => RemoveContact(e,id));
                 foreach (var contact in contacts) ordered[count++] = (contact.Id,contact.Point);
                 Publish(ordered[..count],patch,a,b);
                 continue;
@@ -478,7 +480,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                 int id = e.Features[k];
                 if (hits[k] is not { } p)
                 {
-                    if (id != ushort.MaxValue) RemovePoint(island,e,k);
+                    if (id != ushort.MaxValue) RemovePoint(e,k);
                     continue;
                 }
                 if (id == ushort.MaxValue) e.Features[k] = AddPoint(island,e,p,fast);
@@ -491,11 +493,16 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     private ushort AddPoint(JointRagdoll island, RigidAgent<T> e, ProxyClosestPoint p, bool fast)
     {
         var patch = e.Support!;
-        var manager = patch.Manager!;
-        if (manager.Points.Count == 0) Attach(island,e);
-        var id = manager.Add(new(p.Position,p.Normal,p.Distance),island.ContactBody(patch.Body),
-            patch.Partner is { } partner ? island.ContactBody(partner) : default,false,fast);
-        if (manager.Points.Count == 0) Detach(island,e);
+        return AddPoint(e,p,island.ContactBody(patch.Body),
+            patch.Partner is { } partner ? island.ContactBody(partner) : default,fast);
+    }
+
+    private ushort AddPoint(RigidAgent<T> e, ProxyClosestPoint p, ContactBody a, ContactBody b, bool fast)
+    {
+        var manager = e.Support!.Manager!;
+        if (manager.Points.Count == 0) Attach(e);
+        var id = manager.Add(new(p.Position,p.Normal,p.Distance),a,b,false,fast);
+        if (manager.Points.Count == 0) Detach(e);
         return (ushort)id;
     }
 
@@ -529,20 +536,20 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         }
     }
 
-    private void RemovePoint(JointRagdoll island, RigidAgent<T> e, int feature)
+    private void RemovePoint(RigidAgent<T> e, int feature)
     {
-        RemoveContact(island,e,e.Features[feature]);
+        RemoveContact(e,e.Features[feature]);
         e.Features[feature] = ushort.MaxValue;
     }
 
-    private void RemoveContact(JointRagdoll island, RigidAgent<T> e, int id)
+    private void RemoveContact(RigidAgent<T> e, int id)
     {
         var manager = e.Support!.Manager!;
         manager.Remove(id);
-        if (manager.Points.Count == 0) Detach(island,e);
+        if (manager.Points.Count == 0) Detach(e);
     }
 
-    private void Attach(JointRagdoll island, RigidAgent<T> e)
+    private void Attach(RigidAgent<T> e)
     {
         var master = constraints[e.First];
         var reverse = constraints[e.Second];
@@ -556,7 +563,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             Growth?.Invoke(e.First,true,master.MasterCapacity,next);
             master.MasterCapacity = next;
         }
-        if (e.Support!.ObstacleId.HasValue) island.AttachSupport(e.Support);
+        if (e.Support!.ObstacleId.HasValue && e.Island is JointRagdoll island) island.AttachSupport(e.Support);
         if (master.Owner != null) e.Support.Manager!.Account = master.Account;
         master.Masters++;
         if (reverse.SlaveCount == reverse.SlaveCapacity)
@@ -569,7 +576,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         reverse.Slaves.Add(e);
     }
 
-    private void Detach(JointRagdoll island, RigidAgent<T> e)
+    private void Detach(RigidAgent<T> e)
     {
         var patch = e.Support!;
         // B82D55 swaps the slave tail; B82DEF shifts the master list.
@@ -582,7 +589,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         e.ConstraintIndex = -1;
         constraints[e.First].Masters--;
         patch.Manager!.Account = null;
-        if (patch.ObstacleId.HasValue) island.DetachSupport(patch);
+        if (patch.ObstacleId.HasValue && e.Island is JointRagdoll island) island.DetachSupport(patch);
         patch.RequestFullManifold = false;
     }
 
@@ -617,9 +624,9 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             }
             lifetime?.Invoke(false,entry);
             if (entry.Support != null && entry.GskContact != null)
-                entry.ClearGskContacts(id => RemoveContact((JointRagdoll)entry.Island,entry,id));
+                entry.ClearGskContacts(id => RemoveContact(entry,id));
             for (int k = 0; k < entry.Features.Length; k++)
-                if (entry.Features[k] != ushort.MaxValue) RemovePoint((JointRagdoll)entry.Island,entry,k);
+                if (entry.Features[k] != ushort.MaxValue) RemovePoint(entry,k);
             Unlink(entry.First,entry.FirstIndex);
             Unlink(entry.Second,entry.SecondIndex);
             var track = tracks[entry.Island];
@@ -650,6 +657,15 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             ContactManifold? pending = null;
             if (support != null) support.Manager!.Restart();
+            else if (route is { Slot: 10, Quality: 2 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
+                second is { Fixed: true, Shape: 4, Material: { } box })
+            {
+                if (capsule.KeyCount != 0 || box.KeyCount != 0 || owner is JointRagdoll ||
+                    constraints[a].Owner is not { Bodies.Count: 1 })
+                    throw new NotSupportedException("Expected a single registered capsule and an unkeyed fixed box.");
+                var manager = new ContactManifold(capsule,box) { Listeners = Listeners?.Invoke(a,b) ?? new() };
+                support = new(0,SimplePriority,manager) { ObstacleId = second.EntityId };
+            }
             else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&
                 first.Island is JointRagdoll && second.Island is JointRagdoll &&
                 first.Material is { } left && second.Material is { } right)

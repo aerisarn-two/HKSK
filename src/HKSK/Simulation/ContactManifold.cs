@@ -242,7 +242,7 @@ public sealed class ContactManifold
 
     // The master entry carries the complete atom size, not the last
     // point delta or the island's historical maximum.
-    internal (int Schema,int Results,int Scratch) MasterSize()
+    public (int Schema,int Results,int Scratch) MasterSize()
     {
         if (points.Count == 0) throw new InvalidOperationException("Detached contact.");
         int rolling = (Friction.Rolling.Coefficient & 0x7fff) != 0 ? 1 : 0;
