@@ -1,4 +1,5 @@
 using System.Numerics;
+using HKFBX.Model;
 
 namespace HKSK.Simulation;
 
@@ -56,12 +57,23 @@ public sealed record RagdollHardDrive(HardKeyframe[] Commands, RagdollDriveState
         {
             Translation = animation.World.Translation * (1f / CharacterJump.ToGame), Scale = Vector3.One
         };
-        var world = forward.TargetWorld(root, locals);
+        return Resolve(forward, controls, root, locals, delta, bodies, protectedBodies,
+            state with { Powered = true, Rigid = false, PreviousRigid = 0 }, links, qualityMask);
+    }
+
+    // AC81B9 reconstructs from the same physical locals the controller
+    // and motors consumed, including any AC7F90 blend from the world cache.
+    internal static RagdollHardDrive Resolve(RagdollMapper forward, RagdollControls controls,
+        BoneTransform root, BoneTransform[] locals, float delta, ReadOnlySpan<SweptBody> bodies,
+        ReadOnlySpan<bool> protectedBodies, RagdollDriveState state, RagdollLinks? links, ReadOnlySpan<bool> qualityMask)
+    {
+        int count = forward.TargetCount;
+        BoneTransform[]? world = null;
         // AC75AD requires track 8 strictly above one. Unit masks alone
         // do not override an assigned motor. Track 9 writes in slot order.
         var targets = new KeyframeTarget?[count];
         foreach (var target in controls.Targets ?? []) targets[target.Bone] = target;
-        bool Keyed(int i) => controls.Powered![i] == null || targets[i] != null;
+        bool Keyed(int i) => controls.Powered?[i] == null && controls.Rigid?[i] == null || targets[i] != null;
         List<BodyOperation> operations = [];
         if (links != null)
             for (int i = 0; i < bodies.Length; i++)
@@ -75,20 +87,25 @@ public sealed record RagdollHardDrive(HardKeyframe[] Commands, RagdollDriveState
         {
             int body = links?.BoneToBody[i] ?? i;
             if (body < 0 || protectedBodies[body] || !Keyed(i)) continue;
-            var origin = world[i].Translation;
-            var rotation = world[i].Rotation;
+            Vector3 origin;
+            Quaternion rotation;
             if (targets[i] is { } explicitTarget)
             {
                 var p = explicitTarget.Position;
                 origin = new(p.X, p.Y, p.Z);
                 rotation = explicitTarget.Rotation;
             }
+            else
+            {
+                world ??= forward.TargetWorld(root, locals);
+                origin = world[i].Translation;
+                rotation = world[i].Rotation;
+            }
             var (linear, angular) = bodies[body].Keyframe(origin, rotation, 1 / delta);
             commands.Add(new(i, origin, rotation, linear, angular) { Body = body });
         }
         return new(commands.ToArray(), state with
         {
-            Powered = true, Rigid = false, PreviousRigid = 0,
             AllKeyframed = state.AllKeyframed || commands.Count == count
         }) { Operations = operations.ToArray(), Changes = links?.ConstraintChanges() ?? [] };
     }

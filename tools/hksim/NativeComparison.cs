@@ -3558,12 +3558,21 @@ internal static class NativeComparison
 
     private static RagdollPose DrivePose(JsonElement row, int n)
     {
-        var controls = RagdollControls.Generate(n, row.GetProperty("group").EnumerateArray().Select(s =>
+        RagdollControls Controls(JsonElement group) => RagdollControls.Generate(n, group.EnumerateArray().Select(s =>
         {
             var writer = DriveSample.Writer(s);
             writer.m_enable = true;
             return writer;
         }));
+        var controls = Controls(row.GetProperty("group"));
+        if (row.TryGetProperty("dest", out var dest))
+        {
+            controls = RagdollControls.Transition(controls, Controls(dest), row.GetProperty("weight").GetSingle())!;
+            var f = controls.Fractions;
+            float[] fractions = [f.Rigid, f.BlendDuration, f.Powered, f.WorldFromModel, f.Keyframed, f.Targets];
+            if (!fractions.SequenceEqual(row.GetProperty("fractions").Deserialize<float[]>()!))
+                throw new InvalidDataException("Mixed drive fractions.");
+        }
         return new(Read(row.GetProperty("root")), row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(),
             false) { Controls = controls };
     }
@@ -3586,9 +3595,13 @@ internal static class NativeComparison
                 history = new RigidMotion[4];
             }
             var bodies = HierarchyBodies(row);
+            bool mixed = row.TryGetProperty("mask", out var mask);
+            var links = mixed ? new RagdollLinks([1,1,1,1], new bool[4], motors.BoneToBody, [false,true,false,true],
+                [new(1,0,true), new(2,1,true), new(3,2,true)]) : null;
             var frame = driver.Step(DrivePose(row, 4), row.GetProperty("scale").GetSingle(),
                 row.GetProperty("dt").GetSingle(), bodies,
-                row.TryGetProperty("cache", out var cache) ? cache.EnumerateArray().Select(Read).ToArray() : []);
+                row.TryGetProperty("cache", out var cache) ? cache.EnumerateArray().Select(Read).ToArray() : [],
+                links, mixed ? Enumerable.Range(0, 4).Select(j => (mask.GetInt32() & (1 << j)) != 0).ToArray() : []);
             var flags = row.GetProperty("flags");
             if (driver.ResetPending != (flags[0].GetInt32() != 0) || frame.State != DriveState(flags, 2) ||
                 frame.Reset != row.GetProperty("reset").GetBoolean() || frame.Blended != row.GetProperty("blend").GetBoolean() ||
@@ -3613,15 +3626,29 @@ internal static class NativeComparison
                         frame.Physics[j].Rotation.W, Read(physical[j]).Rotation.W, 0);
                 }
             }
-            var velocities = bodies.Select(b => (b.Motion.Linear, b.Motion.Angular)).ToArray();
-            foreach (var w in frame.Hierarchy?.Writes ?? []) velocities[w.Body] = (w.Linear, w.Angular);
+            if (mixed)
+            {
+                var velocities = bodies.Select(b => (b.Motion.Linear, b.Motion.Angular)).ToArray();
+                foreach (var w in frame.Hierarchy?.Writes ?? []) velocities[w.Body] = (w.Linear, w.Angular);
+                for (int j = 0; j < bodies.Length; j++)
+                {
+                    var v = row.GetProperty("beforeHard")[j];
+                    if (velocities[j] != (SweepVector(v), SweepVector(v, 3)))
+                        throw new InvalidDataException($"Before hard override {index}:{j}.");
+                    check("AC80AD pre-keyframe velocity", velocities[j].Angular.X, v[3].GetSingle(), 0);
+                }
+                CheckLocked(row, frame.Hard!, index, bodies.Length, check);
+                CheckCommands(row, frame.Hard!, index, velocities, check);
+            }
+            frame.ApplyVelocities(bodies);
             for (int j = 0; j < 4; j++)
             {
                 var v = row.GetProperty("velocities")[j];
+                var motion = bodies[j].Motion;
                 if (history[j] != ReadMotion(row.GetProperty("history")[j], 0, 7) ||
-                    velocities[j] != (SweepVector(v), SweepVector(v, 3)))
+                    (motion.Linear, motion.Angular) != (SweepVector(v), SweepVector(v, 3)))
                     throw new InvalidDataException($"Rigid motion {index}:{j}.");
-                check("AC8055 rigid velocity", velocities[j].Linear.X, v[0].GetSingle(), 0);
+                check(mixed ? "AC8245 final mixed velocity" : "AC8055 rigid velocity", motion.Linear.X, v[0].GetSingle(), 0);
             }
             for (int j = 0; j < 3; j++)
             {
@@ -3826,34 +3853,14 @@ internal static class NativeComparison
                 var mask = row.GetProperty("mask").GetInt32();
                 drive = RagdollHardDrive.Locked(mapper, pose, scale, dt, sweeps, links,
                     skip.Select((_, i) => (mask & (1 << i)) != 0).ToArray(), default);
-                var qualities = Enumerable.Repeat(3, sweeps.Length).ToArray();
-                foreach (var op in drive.Operations)
-                    if (op.MotionType == null) qualities[op.Body] = 9;
-                if (!qualities.SequenceEqual(row.GetProperty("qualities").Deserialize<int[]>()!) ||
-                    !drive.Operations.SequenceEqual(row.GetProperty("operations").EnumerateArray().Select(op =>
-                        new BodyOperation(op[1].GetInt32(), op[0].GetInt32() == 19 ? null : op[2].GetByte()))) ||
-                    !drive.Changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c =>
-                        (c[0].GetInt32(), c[1].GetInt32() != 0))))
-                    throw new InvalidDataException($"Locked drive {index}.");
-                check("AC7942 locked operations", drive.Operations.Length, row.GetProperty("operations").GetArrayLength(), 0);
-                check("AC7A70 locked constraints", drive.Changes.Length, row.GetProperty("changes").GetArrayLength(), 0);
+                CheckLocked(row, drive, index, sweeps.Length, check);
             }
             else drive = RagdollHardDrive.Apply(mapper, pose, scale, dt, sweeps, skip, default);
             if (drive.State != DriveState(row.GetProperty("flags")) ||
                 drive.Commands.Length != row.GetProperty("commands").GetArrayLength())
                 throw new InvalidDataException($"Hard drive state {index}.");
-            int j = 0;
             var velocities = new (Vector3 Linear, Vector3 Angular)[sweeps.Length];
-            foreach (var command in drive.Commands)
-            {
-                var expected = row.GetProperty("commands")[j++];
-                if (command.Bone != expected[expected.GetArrayLength() == 4 ? 3 : 0].GetInt32() ||
-                    command.Body != expected[0].GetInt32() || command.Origin != SweepVector(expected[1]) ||
-                    command.Rotation != new Quaternion(SweepVector(expected[2]), expected[2][3].GetSingle()))
-                    throw new InvalidDataException($"Hard drive {index}:{j}: {command} vs {expected}.");
-                velocities[command.Body] = (command.Linear, command.Angular);
-                check("AC81F5 hard target", command.Origin.Z, expected[1][2].GetSingle(), 0);
-            }
+            CheckCommands(row, drive, index, velocities, check);
             for (int i = 0; i < velocities.Length; i++)
             {
                 var v = row.GetProperty("velocities")[i];
@@ -3862,6 +3869,40 @@ internal static class NativeComparison
                 check("B9A9C0 hard body", velocities[i].Angular.Z, v[5].GetSingle(), 0);
             }
             index++;
+        }
+    }
+
+    private static void CheckLocked(JsonElement row, RagdollHardDrive drive, int index, int count,
+        Action<string, double, double, double> check)
+    {
+        var qualities = Enumerable.Repeat(3, count).ToArray();
+        foreach (var op in drive.Operations)
+            if (op.MotionType == null) qualities[op.Body] = 9;
+        if (!qualities.SequenceEqual(row.GetProperty("qualities").Deserialize<int[]>()!) ||
+            !drive.Operations.SequenceEqual(row.GetProperty("operations").EnumerateArray().Select(op =>
+                new BodyOperation(op[1].GetInt32(), op[0].GetInt32() == 19 ? null : op[2].GetByte()))) ||
+            !drive.Changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c =>
+                (c[0].GetInt32(), c[1].GetInt32() != 0))))
+            throw new InvalidDataException($"Locked drive {index}.");
+        check("AC7942 locked operations", drive.Operations.Length, row.GetProperty("operations").GetArrayLength(), 0);
+        check("AC7A70 locked constraints", drive.Changes.Length, row.GetProperty("changes").GetArrayLength(), 0);
+    }
+
+    private static void CheckCommands(JsonElement row, RagdollHardDrive drive, int index,
+        (Vector3 Linear, Vector3 Angular)[] velocities, Action<string, double, double, double> check)
+    {
+        var commands = row.GetProperty("commands");
+        if (commands.GetArrayLength() != drive.Commands.Length) throw new InvalidDataException($"Hard count {index}.");
+        int j = 0;
+        foreach (var command in drive.Commands)
+        {
+            var expected = commands[j++];
+            if (command.Bone != expected[expected.GetArrayLength() == 4 ? 3 : 0].GetInt32() ||
+                command.Body != expected[0].GetInt32() || command.Origin != SweepVector(expected[1]) ||
+                command.Rotation != new Quaternion(SweepVector(expected[2]), expected[2][3].GetSingle()))
+                throw new InvalidDataException($"Hard drive {index}:{j}: {command} vs {expected}.");
+            velocities[command.Body] = (command.Linear, command.Angular);
+            check("AC81F5 hard target", command.Origin.Z, expected[1][2].GetSingle(), 0);
         }
     }
 
@@ -9023,6 +9064,7 @@ internal static class NativeComparison
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
+        RigidDriveCases(data.GetProperty("mixedDrive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9454,7 +9496,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 836 : 814) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 838 : 816) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

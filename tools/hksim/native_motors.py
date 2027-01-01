@@ -96,7 +96,8 @@ def hard_drive(native, locked=False, rigid=False):
             return
         if rigid:
             from native_rigid import drive
-            yield from drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack)
+            row = {} if locked else None
+            yield from drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack, row)
             return
         for i in range(512):
             assigned = [j for j in range(4) if (i%15+1) & (1 << j)]

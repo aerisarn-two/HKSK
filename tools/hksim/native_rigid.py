@@ -178,9 +178,9 @@ def controllers(native):
             yield row
 
 
-def drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack):
+def drive(native, driver, instance, setup, indices, world, output, bodies, joints, spec, get, stack, locked=None):
     """AC6FB0 with a persistent controller, powered joints and a world pose cache."""
-    from native_ragdoll import commands, sample
+    from native_ragdoll import commands, sample, transition
     u, base, put = native.u, native.base, native.movement.put
     c, cache, history = world+0x300, world+0x600, world+0x700
     put(driver+0x98, "Q", c)
@@ -209,6 +209,9 @@ def drive(native, driver, instance, setup, indices, world, output, bodies, joint
                        slots=get(c+0x200, "4i"), gains=get(get(c+0x40, "Q")[0], "4f"))
         elif at == base+0xac90e0:
             row.update(power=get(u.reg_read(x.UC_X86_REG_R9), "4f"))
+            if locked is not None:
+                row["beforeHard"] = [get(b+0x230, "3f4x3f") for b in bodies]
+                assert not locked["commands"]
         elif at == base+0xac80b2:
             row.update(active=u.reg_read(x.UC_X86_REG_EAX))
         else:
@@ -236,7 +239,34 @@ def drive(native, driver, instance, setup, indices, world, output, bodies, joint
         if powered:
             group.append(commands(4, 1)[1] | dict(indices=powered))
         p = output+16
-        u.mem_write(p, sample(native, 4, group, raw=True))
+        if locked is not None:
+            # Use two real modifier outputs and B1B9C0, so fractions, masks,
+            # sparse targets and powered-to-rigid replacement travel together.
+            rigid = [j for j in range(4) if (1+i%15) & (1 << j)]
+            powered = [j for j in range(4) if (1+(i//5)%15) & (1 << j)]
+            targets = [j for j in range(4) if (i//7)%16 & (1 << j)]
+            group = [group[0] | dict(indices=rigid)]
+            dest = [commands(4, 1)[1] | dict(indices=powered)]
+            (group if i%2 else dest).append(dict(kind="key", enable=True, indices=[i%4],
+                targets=[[j, True, *transform(i*.01+j, .12*i, j%3)[:8]] for j in targets]))
+            if i%3 == 0:
+                group, dest = dest, group
+            weight = (0, .125, .375, .5, .625, .75, .875, 1)[(step+seed)%8]
+            if not weight and i%3 == 0:
+                # The replacement clears the only powered track at zero;
+                # that endpoint enters release rather than active drive.
+                weight = .0625
+            blob, mix = transition(native, 4, sample(native, 4, group, raw=True),
+                                   sample(native, 4, dest, raw=True), weight)
+            locked.update(commands=[], operations=[], changes=[])
+            # All bodies start dynamic. Conversion is queued while velocity
+            # writes still use the current motion objects.
+            put(world+0x200, "I", seed%16)
+            for b in bodies:
+                put(b+0x4a, "B", 3)
+        else:
+            blob = sample(native, 4, group, raw=True)
+        u.mem_write(p, blob)
         root, local = [p+get(p+20+j*16, "h")[0] for j in (0, 2)]
         put(root, "12f", *transform(i*.18, -.07*i, i%3))
         for j in range(3):
@@ -259,7 +289,11 @@ def drive(native, driver, instance, setup, indices, world, output, bodies, joint
             row["bodies"].append(get(b+0x1a0, "3f20x3f20x7f52x3f4x3f"))
         if cached:
             row["cache"] = [get(cache+48*j, "12f") for j in range(4)]
+        if locked is not None:
+            row.update(dest=dest, weight=weight, fractions=mix["fractions"], mask=seed%16)
         native.call(0xac6fb0, driver, r8=setup, r9=output, xmm1=row["dt"], limit=500000)
+        if locked is not None:
+            row.update(**locked, qualities=[get(b+0x4a, "B")[0] for b in bodies])
         assert get(c+0x40, "Q")[0] == 0
         row.update(elapsed=get(driver+0xbc, "f")[0], flags=get(driver+0xc5, "7B"),
                    velocities=[get(b+0x230, "3f4x3f") for b in bodies],

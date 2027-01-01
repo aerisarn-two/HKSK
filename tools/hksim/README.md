@@ -2261,19 +2261,26 @@ An unassigned control skips the body; zero gain still applies damping.
 The optional stress value is written only for nonzero snap gain.
 
 `RagdollRigidDrive.Step` runs the positive `AC6FB0` path on a full
-animation pose with unit rigid and optional unit powered tracks.
+animation pose with rigid or powered tracks, including fractional
+contributions from transitions.
 It requires one dynamic body per physical bone, in skeleton order,
-attached joints and complete coverage. Supply the `+90` world cache
+and attached joints. Supply the `+90` world cache
 in game units when present. During blend-in the driver converts that
 cache to locals relative to track 0, blends toward the mapped animation
 and then converts translations to Havok units. Missing cache skips the
 fade. `Elapsed` is the rigid blend clock at `+BC`, distinct from the
 release clock at `+C0`.
 
-For these unit tracks an overlap removes the rigid assignment **and**
+For fractions in [0,1] an overlap removes the rigid assignment **and**
 leaves the powered gain at zero. Only surviving rigid assignments keep
 the controller active. Losing the last one sets `ResetPending`; the
 next active step seeds history from current body motion again.
+
+For gaps in either palette that leave a bone uncovered, or for explicit
+keyframes, supply locked-world `links` and `qualityMask`. `Hard` includes
+the queued commands and hard targets. `ApplyVelocities` applies hierarchy
+writes first and hard overrides last, without changing controller history.
+Reconstructed targets use the post-blend physical pose.
 
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
@@ -3880,6 +3887,7 @@ in memory for comparisons that use several groups together.
 | `BF0BB0`, `BF0ED0`, `BF103C` | [Controller construction](native_rigid.py): 256 lifetimes, 191 compressed hierarchies, 51 repeated mappings, 1,888 initial motion records and first default velocity pairs exact. Native teardown released the instance reference and cleared all four arrays. |
 | `ACA320`, `AC96D0`, `BF4310`, `BF45A0`, `C03070` | [Reactivation](native_rigid.py): 384 calls, 240 zero-velocity placements, 96 restored-velocity placements, 1,344 refresh requests, 192 replacements and 1,536 exact body, sweep, velocity and controller-history records. |
 | `AC790B`, `AC7F90`, `AC8055`, `AC80AD` | [Mixed rigid drive](native_rigid.py): 512 steps, 684 overlapping assignments, 384 hierarchy calls, 144 cache blends, 160 resets, 1,024 velocity pairs and 1,536 joint snapshots exact. |
+| `B1B9C0`, `AC6FB0`, `AC81B9`, `AC81F5` | [Transition drive](native_rigid.py): 512 steps including 406 partial contributions, 148 cache blends, 1,984 queued requests and 1,324 hard writes. 310 overwrote hierarchy velocities. All 2,048 velocity pairs exact before and after the hard pass. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |
