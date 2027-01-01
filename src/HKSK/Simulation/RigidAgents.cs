@@ -139,6 +139,7 @@ public sealed class RigidAgent<T> where T : class
     /// <summary>Slot-10 capsule/box support IDs. Null until the first
     /// prediction, when InitialSupport supplies the seed.</summary>
     public CapsuleBoxFeatures? GskCache { get; internal set; }
+    public GskContact? GskContact { get; internal set; }
     /// <summary>Command 4's separating-normal timestamp at +28. Supply
     /// the current cache value if another pass updated this agent.</summary>
     public float? SeparatingTime { get; private set; }

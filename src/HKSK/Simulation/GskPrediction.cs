@@ -41,6 +41,10 @@ public enum GskPath { Separated, Keep, Manifold, SearchThenManifold }
 public readonly record struct GskPrediction(GskPath Path, bool Sampled, Vector4 Travel, float Bound,
     GskThresholds? Search = null);
 
+/// <summary>First accepted C99EB0 point, with the manager's ID and
+/// features in stored order rather than solver order.</summary>
+public readonly record struct GskContact(ushort Id, CapsuleBoxFeatures Features, ProxyClosestPoint Point);
+
 public sealed partial class RigidAgents<T> where T : class
 {
     /// <summary>C05D80 → C2F850 → C2F410 for an empty capsule/box
@@ -49,6 +53,7 @@ public sealed partial class RigidAgents<T> where T : class
     public GskPrediction PredictCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second,
         ToiInterval interval, float tolerance, GskQuality quality, bool forceManifold = false)
     {
+        if (link.GskContact != null) throw new NotSupportedException("Expected an empty GSK manifold.");
         if (link.InitialSupport is not { Dimensions: 0xf2 } seed || link.Route.Slot != 10 ||
             Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live slot-10 capsule/box link.");
@@ -101,5 +106,36 @@ public sealed partial class RigidAgents<T> where T : class
             return new(GskPath.Manifold,stale,travel,bound);
         link.SetSeparation(interval.End,plane with { W = bound });
         return new(GskPath.Keep,stale,travel,bound);
+    }
+
+    /// <summary>C9A890 with an empty manifold and no welding. Use after
+    /// a manifold dispatch, even if the TOI search missed. The callback
+    /// returns a contact manager ID or 65535 on rejection.</summary>
+    public GskContact? FinishCapsuleBox(RigidAgent<T> link, float tolerance, float createDistance,
+        float createDistance4, Func<ProxyClosestPoint,int> add)
+    {
+        ArgumentNullException.ThrowIfNull(add);
+        if (link.GskCache is not { } cache || link.GskContact != null || Find(link.First,link.Second) != link)
+            throw new InvalidOperationException("Expected a live predicted capsule/box link with no points.");
+        var left = bodies[link.First];
+        var right = bodies[link.Second];
+        ProxyCapsule capsule = new(left.Geometry.Vertex0,left.Geometry.End,left.Geometry.Radius);
+        var frame = left.Frame();
+        ProxyBox box = new(right.Frame(),right.Geometry.Vertex0,right.Geometry.Radius);
+        var search = CapsuleBoxSearch.Select(capsule,frame,box,cache);
+        var solution = search.Features.Publish(capsule,frame,box,tolerance,search.PenetrationAxis);
+        if (search.Change) cache = search.Features.Store(cache);
+        link.GskCache = cache;
+        var local = solution.LocalPlane;
+        // C977D0 subtracts radii separately, unlike C2F850.
+        var normal = MovementArbiter.Rotate(local.AsVector3(),frame);
+        float gap = local.W-capsule.Radius-box.ConvexRadius;
+        link.SetSeparation(link.SeparatingTime!.Value,new(normal,gap));
+        if (solution.Hit is not { } point || gap >= (cache.CountA+cache.CountB == 4 ? createDistance4 : createDistance))
+            return null;
+        int id = add(point);
+        if (id == ushort.MaxValue) return null;
+        link.GskContact = new(checked((ushort)id),cache,point);
+        return link.GskContact;
     }
 }

@@ -1472,6 +1472,15 @@ materials without add listeners. Supply the pair in link order with
 `Simple` set for class 2. A hit can have zero speed; `SolveToi` currently
 requires an approaching pair. The end manifold is a separate pass.
 
+On `Manifold` or `SearchThenManifold`, call `FinishCapsuleBox` with
+the current frames and the two creation distances (ordinary and
+four-vertex). Return the manager's point ID from `add`, or `65535`
+to reject it. For a simple impact on a fixed box, repeat prediction
+with class 1 after the freeze, then use the recomputed point. In 484
+of 494 impacts even the position differed from the queued candidate.
+This covers the first point on an empty link without welding. Further
+processing of a nonempty feature manifold is not yet supported.
+
 For **active islands**, [`RigidIslands<T>`](../../src/HKSK/Simulation/RigidIslands.cs)
 services the separate operation-13 queue. Register the complete moving
 body lists with `Add` in world slot order. Pass `world.Queue` as the
@@ -4644,6 +4653,7 @@ in memory for comparisons that use several groups together.
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
+| `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

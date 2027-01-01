@@ -617,11 +617,15 @@ def planes(native, cases=256):
             yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)
 
 
-def casts(native, cases=2048):
+def casts(native, cases=2048, integrated=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
-    No material listeners. Skip only the independent end manifold."""
+    No material listeners. In integrated mode traverse the island track,
+    handle simple TOIs and recheck frozen bodies. Supply the discrete
+    manager's ID and process callback; otherwise skip the end manifold."""
     from native_linear import dispatcher
     from native_tracks import transform
+    from native_rigid import motion_state
+    from native_machine import STUB
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -632,8 +636,22 @@ def casts(native, cases=2048):
     bodies = (arena+0x800,arena+0xc00)
     mgr,stub = arena+0x400,arena+0x700
     world,sim,record = arena+0x5000,arena+0x5800,arena+0x5900
+    island = world+0x600
+    def cache():
+        return dict(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
     def watch(u,at,size,_):
         if at==base+0xc9a890:
+            if integrated:
+                row["ends"].append(get(inputs+96,"4f"))
+                return
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+        elif at==base+0xb7d3b0:
+            addr = get(u.reg_read(x.UC_X86_REG_RSP)+56)[0]
+            row["add"] = get(addr,"3f4x4f")
+            u.reg_write(x.UC_X86_REG_EAX,row["id"])
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+        elif at==base+0xb7d840:
+            row["process"] = True
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xc9b230:
             row["search"] = True
@@ -648,8 +666,8 @@ def casts(native, cases=2048):
         else:
             row.setdefault("calls",[]).append(hex(at-base))
     with ExitStack() as stack:
-        u.mem_map(arena,0x6000)
-        stack.callback(u.mem_unmap,arena,0x6000)
+        u.mem_map(arena,0x7000)
+        stack.callback(u.mem_unmap,arena,0x7000)
         stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
         u.reg_write(x.UC_X86_REG_GS_BASE,arena+0x4800)
         u.mem_write(stub,b"\xc3")
@@ -662,6 +680,35 @@ def casts(native, cases=2048):
         put(mgr+160,"QQ",*(b-32 for b in bodies))
         put(sim+24,"Q",world)
         put(world+0xd8,"Q",table)
+        if integrated:
+            stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+            stack.callback(u.mem_write,STUB+32,bytes(u.mem_read(STUB+32,8)))
+            put(base+0x325a808,"Q",world+0x1000)
+            put(world+0x288,"Q",world+0x1100)
+            put(world+16,"Q",sim)
+            put(world+64,"QI",world+0x500,1)
+            put(world+0x500,"QQ",island,entry)
+            put(world+0x510,"Q",bodies[0]-32)
+            put(island+0x60,"QI",world+0x510,1)
+            put(world+0xc8,"Q",inputs)
+            put(world+0x15c,"f",.25)
+            put(world+0x3d4,"I8xf",4,.25)
+            put(island+0x98,"HB5xQI",160,2,world+0x508,1)
+            put(sim,"Q",base+0x1a96198)
+            put(mgr+40,"Q",base+0x19f6090)
+            put(mgr+0x60,"Q",mgr+0x78)
+            for i,b in enumerate(bodies):
+                body = b-32
+                put(body+8,"HH4xQ",0x300,2,world)
+                put(body+0x4a,"B",0 if i else 3)
+                put(body+0x130,"Q4xI",island+0x100*i,i+1)
+                addr = world+0x1200+32*i
+                put(body+0x90,"QII",addr,1,0x80000001)
+                put(addr,"QQ",entry,bodies[1-i])
+                put(body+0x150,"Q8xB",base+(0x19eb738 if i else 0x19eb900),5 if i else 3)
+                put(body+0x220,"4f",*((0,0,0,0) if i else (.75,.5,1.25,1)))
+            for r in (0xb7d3b0,0xb7d840):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for r in (0xc9b230,0xc9a890,0xc9b751,0xc9ba47,0xc9bc26,0xc9b6f5,0xc9ae20,0xc9c970,0xb7d9f0):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for seed in range(cases):
@@ -671,7 +718,7 @@ def casts(native, cases=2048):
             speed = (30,60,150)[seed%3]
             put(table+0x3500,"8f4H4B",.02,.1,9.81,speed,*levels,1,3,4,5,1,0,0,0)
             native.call(0xb35320,table,table+0x3500)
-            quality = 2+seed%5
+            quality = 2 if integrated else 2+seed%5
             start = (0,1,33,61.25)[seed%4]
             end = start+((.03125,.0625) if grazing else (.125,.0625))[seed//4%2]
             put(inputs+96,"4fQ",start,end,end-start,1/(end-start),table+0x2750+64*quality)
@@ -681,8 +728,14 @@ def casts(native, cases=2048):
             put(entry,"4B4xQB7xQQf",4,10,0,160,mgr,quality,*bodies,-1)
             row = dict(levels=levels,speed=speed,quality=quality,step=[start,end],shapes=[],materials=[],
                        motions=[],steps=[],refine=[],local=[])
+            if integrated:
+                put(STUB+32,"Q",native.machine_scratch)
+                put(sim+36,"5fI",start,end,end-start,-1,0,0)
+                put(sim+104,"I",0)
+                native.call(0xaa69f0,sim+80,world+0x1300,128)
+                row.update(ends=[],id=65535 if seed%7==0 else seed%127)
             for i,(b,kind,vt) in enumerate(zip(bodies,(5,4),(0x19e7248,0x19e6e00))):
-                shape,frame = b+0x300,b+0x100
+                shape,frame = b+0x300,b+(0x150 if integrated else 0x100)
                 put(b,"Q8xQ8xb",shape,frame,-32)
                 put(b+104,"f",rng.uniform(.025,.15))
                 put(b-32+0xd4,"ff",rng.uniform(.1,1.25),rng.uniform(0,1))
@@ -690,7 +743,7 @@ def casts(native, cases=2048):
                 put(shape,"Q16xI4xf",base+vt,kind,rng.uniform(.065,.145))
                 put(shape+48,"3f4x3f",.25,.25,.375,-.1875,.03125,-.3125)
                 row["shapes"].append([kind,get(b+104,"f")[0],get(shape+32,"f")[0],*get(shape+48,"3f4x3f")])
-                fixed = i==1 and seed%2==0
+                fixed = i==1 and (integrated or seed%2==0)
                 def vector(r):
                     return [rng.uniform(-r,r) for _ in range(3)]
                 pos = vector(.08 if i else .45)
@@ -698,6 +751,8 @@ def casts(native, cases=2048):
                 if not i:
                     pos[0] += 1.65
                     target[0] -= rng.uniform(.25,1.6)
+                    if integrated:
+                        target[0] = -1.75
                     if grazing:
                         pos[0] = rng.uniform(.72,1.05)
                         pos[1] = rng.uniform(.1,.45)
@@ -717,10 +772,33 @@ def casts(native, cases=2048):
                     *vector(.03125),0,*omega,abs(delta),.75)
                 native.call(0xc023c0,frame+64,0,frame,xmm1=end)
                 row["motions"].append(get(frame,"41f"))
-            native.call(0xaa4460,init+48,bodies[0]+256,bodies[1]+256)
+                if integrated and not i:
+                    put(frame+0xc0,"3f4x3f",*[(x-y)/(end-start) for x,y in zip(target,pos)],
+                        *[x/(end-start) for x in omega])
+                    row["initial"] = motion_state(get,frame-32)
+            native.call(0xaa4460,init+48,*(get(b+16)[0] for b in bodies))
             native.call(0xc2f390,init,entry,entry+64)
+            if integrated:
+                put(world+0x2b0,"4f",*get(inputs+96,"4f"))
+                native.call(0x10d5280,sim,island,inputs,limit=500000)
+                assert "add" not in row
+                row.update(cache())
+                if get(sim+72,"I")[0]:
+                    row.update(hit=get(record,"ffB")+get(record+112,"3f4x4f"),properties=get(record+40,"60B"))
+                native.call(0x10d4310,sim,limit=500000)
+                assert not u.reg_read(x.UC_X86_REG_EAX) and not get(sim+72,"I")[0]
+                assert get(sim+104,"I")[0]==int("hit" in row)
+                row.update(after=cache(),final=motion_state(get,bodies[0]+0x130),points=get(entry+2,"B")[0])
+                assert row["points"]==get(entry+78,"B")[0]
+                if row["points"]:
+                    assert row["points"]==1 and get(entry+82,"H")[0]==row["id"]
+                    ids = entry+88
+                    na,nb = get(entry+80,"BB")
+                    row["feature"] = [get(ids+(off>>3),"H")[0] for off in get(entry+84,f"{na+nb}B")]
+                yield row
+                continue
             native.call(0xc05d80,entry,inputs,output,limit=500000)
-            row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
+            row.update(cache())
             if get(output+0x3030,"I")[0]!=0x7f7fffee:
                 native.call(0x10d5be0,sim,output,entry)
                 assert get(sim+72,"I")[0]==1

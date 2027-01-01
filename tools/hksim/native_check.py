@@ -705,6 +705,8 @@ class Native:
                            (0xc9b6f0, 0xc9ae20), (0xc9aecb, 0xc9c590), (0xc9b09c, 0xc9c760),
                            (0xc9c880, 0xc9c590), (0xc9c5cd, 0xc02580), (0xc9c5e5, 0xc02580),
                            (0xb7da30, 0xb7e370), (0xb7dac3, 0xb6c830),
+                           (0xc9a905, 0xc977d0), (0xc9aa6c, 0xc99170), (0xc9acea, 0xc99eb0),
+                           (0xc9ad92, 0xc9a2a0), (0xc9a303, 0xc9a740),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -1412,6 +1414,7 @@ def collect(native, args, output):
     from native_toi import planes as toi_planes, casts as toi_casts
     result["toiPlanes"] = list(toi_planes(native))
     result["toiCasts"] = list(toi_casts(native))
+    result["toiFrozen"] = list(toi_casts(native,512,integrated=True))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

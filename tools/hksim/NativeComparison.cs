@@ -7862,8 +7862,13 @@ internal static class NativeComparison
             var shapes = row.GetProperty("shapes");
             var motions = row.GetProperty("motions");
             byte q = row.GetProperty("quality").GetByte();
-            agents.Register(left,new(island,4,PredictiveBodyClass(q),ReadPrimitive(shapes[0]),() => BodyMatrix(motions[0])));
-            agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => BodyMatrix(motions[1])));
+            bool integrated = row.TryGetProperty("initial",out var initial);
+            var moving = integrated ? ReadFree(initial) : default;
+            var obstacle = new FreeMotion { Frame = ReadBody(motions[1])!.Value };
+            agents.Register(left,new(island,4,PredictiveBodyClass(q),ReadPrimitive(shapes[0]),
+                () => integrated ? moving.Frame.Current : BodyMatrix(motions[0])) { EntityId = 1 });
+            agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => obstacle.Frame.Current)
+                { Fixed = obstacle.Frame.Sweep!.Value.InverseDelta == 0, EntityId = 2 });
             agents.Dispatch([],[new(left,right)]);
             var link = agents.Track(island).Single();
             var step = row.GetProperty("step");
@@ -7905,12 +7910,18 @@ internal static class NativeComparison
                 prediction.Search.HasValue != row.TryGetProperty("search",out _) ||
                 hit.HasValue != row.TryGetProperty("hit",out var native))
                 throw new InvalidDataException($"TOI cast path {seed}.");
-            var plane = row.GetProperty("plane");
-            Exact("C9C52F cast cache",link.SeparatingTime!.Value,plane[0].GetSingle());
-            for (int i = 0; i < 4; i++) Exact("C9C52F cast cache",link.SeparatingNormal[i],plane[i+1].GetSingle());
-            var f = link.GskCache!.Value;
-            int[] ids = [f.V0,f.V1,f.V2,f.V3,f.CountA,f.CountB];
-            for (int i = 0; i < 6; i++) Exact("C9C52F cast cache",ids[i],row.GetProperty("cache")[i].GetInt32());
+            void Cache(JsonElement state, string name)
+            {
+                var plane = state.GetProperty("plane");
+                Exact(name,link.SeparatingTime!.Value,plane[0].GetSingle());
+                for (int i = 0; i < 4; i++) Exact(name,link.SeparatingNormal[i],plane[i+1].GetSingle());
+                var f = link.GskCache!.Value;
+                int[] ids = [f.V0,f.V1,f.V2,f.V3,f.CountA,f.CountB];
+                for (int i = 0; i < 6; i++) Exact(name,ids[i],state.GetProperty("cache")[i].GetInt32());
+            }
+            if (integrated)
+                agents.FinishCapsuleBox(link,.05f,.1f,.1f,_ => throw new InvalidDataException("Expected a clear endpoint."));
+            Cache(row,integrated ? "C9A905 end cache" : "C9C52F cast cache");
             if (!hit.HasValue) continue;
             ContactMaterial Material(int i)
             {
@@ -7927,6 +7938,48 @@ internal static class NativeComparison
             for (int i = 0; i < 7; i++)
                 Exact("C9C4B1 collision output",i < 3 ? e.Position[i] : e.Normal[i-3],native[3+i].GetSingle());
             for (int i = 0; i < 60; i++) Exact("B7E370 TOI material",e.Properties.Span[i],row.GetProperty("properties")[i].GetByte());
+            if (!integrated) continue;
+            var pass = new SimpleToi<object>(queue,agents,
+                body => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default),
+                (_,motion) => moving = motion);
+            int visits = 0;
+            pass.Advance(interval.End,interval.End,interval.Duration,.25f,(entry,early) =>
+            {
+                if (early || entry != link) throw new InvalidDataException("Unexpected continuous recheck.");
+                var body = Body(0);
+                var frozen = GskBody.FromMotion(moving,body.Radius,body.AllowedPenetration);
+                ToiInterval remaining = new(frozen.Sweep.BaseTime,interval.End);
+                var time = row.GetProperty("ends")[++visits];
+                Exact("10D6B4D frozen recheck",remaining.Start,time[0].GetSingle());
+                Exact("10D6B4D frozen recheck",remaining.InverseDuration,time[3].GetSingle());
+                var retry = agents.PredictCapsuleBox(entry,frozen,Body(1),remaining,.05f,new(1,0,.1f));
+                if (retry.Path != GskPath.Manifold) throw new InvalidDataException($"Frozen recheck {seed}.");
+                var accepted = agents.FinishCapsuleBox(entry,.05f,.1f,.1f,p =>
+                {
+                    var add = row.GetProperty("add");
+                    for (int i = 0; i < 3; i++)
+                    {
+                        Exact("C99EB0 frozen contact",p.Position[i],add[i].GetSingle());
+                        Exact("C99EB0 frozen contact",p.Normal[i],add[i+3].GetSingle());
+                    }
+                    Exact("C99EB0 frozen contact",p.Distance,add[6].GetSingle());
+                    return row.GetProperty("id").GetInt32();
+                });
+                if (accepted.HasValue != row.TryGetProperty("process",out _) ||
+                    accepted.HasValue != (row.GetProperty("points").GetInt32()==1))
+                    throw new InvalidDataException($"Frozen contact count {seed}.");
+                if (accepted is { } contact)
+                {
+                    Exact("C99EB0 frozen contact",contact.Id,row.GetProperty("id").GetInt32());
+                    var f = contact.Features;
+                    int[] ids = [f.V0,f.V1,f.V2,f.V3];
+                    for (int i = 0; i < f.CountA+f.CountB; i++)
+                        Exact("C99EB0 frozen contact",ids[i],row.GetProperty("feature")[i].GetInt32());
+                }
+            });
+            if (visits != 1 || queue.Pending.Count != 0 || moving != ReadFree(row.GetProperty("final")))
+                throw new InvalidDataException($"Frozen cast {seed}: {moving} vs {ReadFree(row.GetProperty("final"))}.");
+            Cache(row.GetProperty("after"),"10D6B4D frozen recheck");
         }
     }
 
@@ -12319,6 +12372,7 @@ internal static class NativeComparison
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         ToiCastCases(data.GetProperty("toiCasts"), Check);
+        ToiCastCases(data.GetProperty("toiFrozen"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12840,7 +12894,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1065 : 1043) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1068 : 1046) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
