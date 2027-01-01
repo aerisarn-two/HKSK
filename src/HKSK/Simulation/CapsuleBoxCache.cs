@@ -80,7 +80,7 @@ public readonly record struct CapsuleBoxFeatures(int V0, int V1, int V2, int V3,
             CountA+CountB > 3 ? ids[3] : previous.V3, CountA, CountB);
     }
 
-    private void Check(ReadOnlySpan<int> ids)
+    internal void Check(ReadOnlySpan<int> ids)
     {
         if (CountA is < 1 or > 2 || CountB is < 1 or > 3 || CountA + CountB > 4)
             throw new InvalidDataException("Invalid capsule-box feature counts.");
@@ -95,6 +95,22 @@ public readonly record struct CapsuleBoxFeatures(int V0, int V1, int V2, int V3,
     internal static Vector3 Corner(Vector3 half, int id) => new(
         (id & 1) == 0 ? half.X : -half.X, (id & 2) == 0 ? half.Y : -half.Y,
         (id & 4) == 0 ? half.Z : -half.Z);
+
+    internal static Vector3 Separation(int countA, int countB, Vector3 a, Vector3 other,
+        Vector3 b, Vector3 b1, Vector3 b2)
+    {
+        if (countB == 3) return Cross(b2-b1, b-b2);
+        if (countA == 2 && countB == 2)
+        {
+            var axis = Cross(other-a, b1-b);
+            return float.IsNegative(Dot(a-b, axis)) ? -axis : axis;
+        }
+        if (countA == 1 && countB == 1) return a-b;
+        var delta = countA == 2 ? other-a : b1-b;
+        // C960D0 and C961D3 use the raw reciprocal-root seed here.
+        var unit = delta * (1 / MathF.Sqrt(Dot(delta, delta)));
+        return countA == 2 ? Cross(Cross(other-b, a-b), unit) : Cross(unit, Cross(b1-a, b-a));
+    }
 
     /// <summary>Finish C95A90 and C977D0 from the selected simplex in
     /// solver order, before Store. Supply the C97D30 axis only when the
@@ -114,22 +130,7 @@ public readonly record struct CapsuleBoxFeatures(int V0, int V1, int V2, int V3,
         var b = corners[0];
         Vector3? edge = CountA == 2 && CountB == 2
             ? SegmentPair.Closest(a, other-a, b, corners[1]-b).First : null;
-        Vector3 axis;
-        if (penetrationAxis is { } supplied) axis = supplied;
-        else if (CountB == 3) axis = Cross(corners[2]-corners[1], b-corners[2]);
-        else if (edge != null)
-        {
-            axis = Cross(other-a, corners[1]-b);
-            if (float.IsNegative(Dot(a-b, axis))) axis = -axis;
-        }
-        else if (CountA == 2 || CountB == 2)
-        {
-            var delta = CountA == 2 ? other-a : corners[1]-b;
-            // C960D0 and C961D3 use the raw reciprocal-root seed here.
-            var unit = delta * (1 / MathF.Sqrt(Dot(delta, delta)));
-            axis = CountA == 2 ? Cross(Cross(other-b, a-b), unit) : Cross(unit, Cross(corners[1]-a, b-a));
-        }
-        else axis = a-b;
+        var axis = penetrationAxis ?? Separation(CountA, CountB, a, other, b, corners[1], corners[2]);
 
         float square = Dot(axis, axis);
         if (!(square > 0 && float.IsFinite(square) && tolerance >= 0 && float.IsFinite(tolerance)))

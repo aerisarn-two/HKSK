@@ -7891,7 +7891,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 717 : 695) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 719 : 697) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8199,6 +8199,14 @@ internal static class NativeComparison
 
     private static void CapsuleBoxContacts(JsonElement cases, Action<string, double, double, double> check)
     {
+        static CapsuleBoxFeatures Features(JsonElement pair)
+        {
+            var ids = pair.Deserialize<int[][]>()!;
+            int[] v = [.. ids[0], .. ids[1], 0, 0];
+            return new(v[0], v[1], v[2], v[3], ids[0].Length, ids[1].Length);
+        }
+
+        int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
             var frame = CollisionFrame(row.GetProperty("a"));
@@ -8208,12 +8216,30 @@ internal static class NativeComparison
             foreach (var sample in row.GetProperty("samples").EnumerateArray())
             {
                 frame.Translation = SweepVector(sample.GetProperty("position"));
-                var ids = sample.GetProperty("features").Deserialize<int[][]>()!;
-                int[] v = [.. ids[0], .. ids[1], 0, 0];
-                CapsuleBoxFeatures features = new(v[0], v[1], v[2], v[3], ids[0].Length, ids[1].Length);
+                var passes = sample.GetProperty("passes");
+                int pass = 0;
+                var search = CapsuleBoxSearch.Select(capsule, frame, box, cache, p =>
+                {
+                    if (pass >= passes.GetArrayLength()) throw new InvalidDataException($"Extra pass {index}: {sample}");
+                    var q = passes[pass++];
+                    var ids = q[0].Deserialize<int[][]>()!;
+                    if (!p.Capsule.SequenceEqual(ids[0]) || !p.Box.SequenceEqual(ids[1]) ||
+                        (q.GetArrayLength() == 1 ? p.Reduced != null :
+                         p.Reduced != Features(q[1]) || p.Axis != SweepVector(q[2]) || p.SkipCapsule != (q[3].GetInt32() != 0)))
+                        throw new InvalidDataException($"GSK {index}:{pass} {JsonSerializer.Serialize(p)} {p.Axis} vs {sample}");
+                    check("C95B84 GSK support", p.Capsule.Length + p.Box.Length, ids[0].Length + ids[1].Length, 0);
+                });
+                bool penetration = sample.TryGetProperty("penetration", out _);
+                if (pass != passes.GetArrayLength() || penetration != (search.Features == null) ||
+                    search.Change != sample.GetProperty("changed").GetBoolean() ||
+                    (!penetration && search.Features != Features(sample.GetProperty("features"))))
+                    throw new InvalidDataException($"GSK search {index}: {search} vs {sample}");
+                check("C95A90 GSK selection", pass, passes.GetArrayLength(), 0);
+                index++;
+                var features = search.Features ?? Features(sample.GetProperty("features"));
                 var axis = SweepVector(sample.GetProperty("axis"));
                 var result = features.Publish(capsule, frame, box, sample.GetProperty("tolerance").GetSingle(),
-                    sample.TryGetProperty("penetration", out _) ? axis : null);
+                    penetration ? axis : null);
                 var plane = sample.GetProperty("plane");
                 Vector3? edge = sample.TryGetProperty("edge", out var e) ? SweepVector(e) : null;
                 ProxyClosestPoint? expected = sample.TryGetProperty("hit", out var h)
@@ -8222,7 +8248,7 @@ internal static class NativeComparison
                     result.LocalPlane != new Vector4(SweepVector(plane), plane[3].GetSingle()))
                     throw new InvalidDataException($"GSK publication {features}: {result} vs {sample}");
                 check("C977D0 GSK publication", result.LocalPlane.W, plane[3].GetSingle(), 0);
-                if (sample.GetProperty("changed").GetBoolean()) cache = features.Store(cache);
+                if (search.Change) cache = features.Store(cache);
                 var saved = sample.GetProperty("cache").Deserialize<int[]>()!;
                 if (saved is not [_, _, _, _, _, _, 0xf2, 0] ||
                     cache != new CapsuleBoxFeatures(saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]))

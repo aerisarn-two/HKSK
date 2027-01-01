@@ -94,9 +94,20 @@ def capsule_box_seeds(native, contacts=False):
         else:
             directions.append(read(u.reg_read(x.UC_X86_REG_RDX), "3f"))
 
+    def features(p):
+        na, nb = read(p, "ii")
+        return [[read(p+offset+16*j+12, "H")[0] for j in range(count)]
+                for offset,count in ((0x20,na), (0xe0,nb))]
+
     def contact(u, at, size, _):
         sp = u.reg_read(x.UC_X86_REG_RSP)
-        if at == base+0xc97d30:
+        if at == base+0xc95b84:
+            sample["passes"].append([features(u.reg_read(x.UC_X86_REG_RBX))])
+        elif at == base+0xc96278:
+            p = u.reg_read(x.UC_X86_REG_RBX)
+            if u.reg_read(x.UC_X86_REG_EDX) == 0:
+                sample["passes"][-1].extend([features(p), read(p+0x120, "3f"), read(p+0x174, "i")[0]])
+        elif at == base+0xc97d30:
             sample["penetration"] = True
         elif at == base+0xc9671b:
             sample["axis"] = read(u.reg_read(x.UC_X86_REG_RBX)+0x120, "3f")
@@ -104,8 +115,7 @@ def capsule_box_seeds(native, contacts=False):
             assert u.reg_read(x.UC_X86_REG_EAX) == 0
             na, nb = read(sp+64, "ii")
             assert (na,nb) in ((1,1), (2,1), (1,2), (1,3), (2,2))
-            sample["features"] = [[read(sp+offset+16*j+12, "H")[0] for j in range(count)]
-                                  for offset,count in ((0x60,na), (0x120,nb))]
+            sample["features"] = features(sp+0x40)
             sample["changed"] = bool(read(sp+0x54, "i")[0])
             sample["plane"] = read(sp+0x30, "4f")
             if na == nb == 2:
@@ -124,7 +134,7 @@ def capsule_box_seeds(native, contacts=False):
             stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
             u.reg_write(x.UC_X86_REG_GS_BASE, arena+0x1800)
             put(arena+0x1810, "Q", 0x100000)
-            for r in (0xc97d30, 0xc9671b, 0xc9787f, 0xb3b650):
+            for r in (0xc95b84, 0xc96278, 0xc97d30, 0xc9671b, 0xc9787f, 0xb3b650):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, contact, begin=base+r, end=base+r))
         for r in (() if contacts else (0xc95760, 0xb3b730, 0xb37060)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
@@ -165,7 +175,7 @@ def capsule_box_seeds(native, contacts=False):
                     put(inputs+16, "f", (2, .075, 0, .5)[j])
                     put(arena+0x1400, "Qf", base+0x19568f0, 1e30)
                     put(native.stack+40, "Q", arena+0x1400)
-                    sample = dict(position=read(fa+48, "3f"), tolerance=read(inputs+16, "f")[0])
+                    sample = dict(position=read(fa+48, "3f"), tolerance=read(inputs+16, "f")[0], passes=[])
                     native.call(0xcc29a0, agent, phantom+32, body+32, inputs, limit=500000)
                     sample["cache"] = read(agent+0x18, "4H4B")
                     row["samples"].append(sample)
