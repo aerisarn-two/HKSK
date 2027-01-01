@@ -4,7 +4,10 @@ using HKX2;
 namespace HKSK.Simulation;
 
 /// <summary>Published scalar input members, before smoothing or parametric selection.</summary>
-public sealed record BlenderInputs(float Threshold, float Parameter, float[] Keys, float[] WorldWeights);
+public sealed record BlenderInputs(float Threshold, float Parameter, float[] Keys, float[] WorldWeights)
+{
+    public float TransitionDuration { get; init; }
+}
 
 internal readonly record struct StateClip(MotionClip Clip, BlenderBindings? Inputs);
 
@@ -82,7 +85,7 @@ public sealed class BlenderBindings
         if (generator is BSCyclicBlendTransitionGenerator cyclic)
         {
             clipCopies = [];
-            Add(cyclic, -1, "fBlendParameter");
+            Add(cyclic, -1, "fBlendParameter", "fTransitionDuration");
             return;
         }
         if (generator is hkbClipGenerator direct)
@@ -162,7 +165,7 @@ public sealed class BlenderBindings
 
     internal BlenderInputs Copy(BlenderInputs previous, List<BlenderOperation> order)
     {
-        float threshold = previous.Threshold, parameter = previous.Parameter;
+        float threshold = previous.Threshold, parameter = previous.Parameter, duration = previous.TransitionDuration;
         float[] keys = [.. previous.Keys], world = [.. previous.WorldWeights];
         foreach (var (index, path, child) in copies)
         {
@@ -178,12 +181,13 @@ public sealed class BlenderBindings
             {
                 case "referencePoseWeightThreshold": threshold = value; break;
                 case "blendParameter" or "fBlendParameter" or "fOffsetVariable": parameter = value; break;
+                case "fTransitionDuration": duration = value; break;
                 case "weight": keys[child] = value; break;
                 case "worldFromModelWeight": world[child] = value; break;
             }
         }
         if (threshold < 0 || world.Any(w => w is < 0 or > 1))
             throw new InvalidDataException("Invalid bound threshold or world weight.");
-        return new(threshold, parameter, keys, world);
+        return new(threshold, parameter, keys, world) { TransitionDuration = duration };
     }
 }

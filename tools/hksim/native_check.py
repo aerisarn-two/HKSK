@@ -1954,6 +1954,7 @@ def collect(native, args, output):
     result["trees"].extend(nested_deltas(native))
     from native_tree import cyclic_vectors, jump_vectors, split_attacks, moving_attacks
     result["cyclicTrees"] = list(cyclic_vectors(native))
+    result["cyclicDurations"] = list(cyclic_vectors(native, bound_duration=True))
     result["jumpTrees"] = list(jump_vectors(native))
     import native_switch
     result["boneSwitch"] = list(native_switch.vectors(native))

@@ -898,7 +898,7 @@ public sealed partial class BlenderPlayer
             if (node is Branch branch)
             {
                 branch.Matcher?.Dispatch(eventId);
-                branch.Cyclic?.Dispatch(eventId);
+                branch.Cyclic?.Dispatch(eventId, branch.Inputs.TransitionDuration);
             }
             if (node.Modifiers != null) changed |= node.Modifiers.Receive(eventId,
                 trace ?? throw new InvalidOperationException("Arm modifiers require machine event dispatch."));

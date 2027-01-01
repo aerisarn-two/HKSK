@@ -127,6 +127,9 @@ Six stopped on absent symbols and 27 reached unsupported operations.
 The 17,699 validated frames included 25,134 clock samples. In particular,
 all 44 completed weapon schedules delivered the events without selecting
 an immediate transition. This is not a weapon action acceptance test.
+Bound cyclic durations bring the total to 166 completed runs, adding the
+151-frame locomotion schedules for AtronachFlame, DraugrProject and
+DraugrSkeletonProject. All other results matched the baseline.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -4802,8 +4805,8 @@ one-element placeholder in the behavior would select none.
 `SneakMTIdle` drives movement. `MLh_Equip` still emits `Magic_Equip_Out`
 on rows 14 and 34. Dynamic mask entries and additive arms are unsupported.
 
-`BSCyclicBlendTransitionGenerator` accepts a graph-local REAL
-`fBlendParameter`, an unbound synchronized cyclic compass (flags 49,
+`BSCyclicBlendTransitionGenerator` accepts graph-local REAL bindings for
+`fBlendParameter` and `fTransitionDuration`, an unbound synchronized cyclic compass (flags 49,
 master −1) and ordinary clips or synchronized parametric speed ladders.
 Direct clips also support master 0. In [jump-direction.json](cases/jump-direction.json)
 the forward clip remains active as the clock source even at zero pose
@@ -4821,7 +4824,14 @@ resolves first, so the wrapper's new value applies one update later.
 Freeze stops writes to that field only. Cross while tracking is ignored;
 cross while frozen arms the clone for the next update when the duration
 exceeds float epsilon (2⁻²³). A repeated cross during the fade copies
-the current direction and reflects the effect age. The clone shares
+the current direction and reflects the effect age. `BB3E27` reads the last
+copied duration, before the next update's inputs. `BB3E49` latches that
+duration on a new effect. `BB3EAE` reflects a running effect using
+`(1 - age / copiedDuration) * latchedDuration`; it does not replace the
+effect's duration. `native_tree.cyclic_vectors(bound_duration=True)`
+checks 64 schedules, 1,600 snapshots (232 crossing), 8,880 active records
+and 4,088 movement entries, including duration changes around event delivery.
+The clone shares
 descendants with the live compass. Shared controls update once and take
 their delta and seek phase from the clone (`+78`, `ACE0F2`), while the
 movement visitor takes their first path. External seeks into a running

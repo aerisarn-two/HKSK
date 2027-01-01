@@ -4,7 +4,10 @@ using HKX2;
 namespace HKSK.Simulation;
 
 public enum CyclicMode { Tracking, Frozen, Crossing, Armed }
-public readonly record struct CyclicState(string Generator, CyclicMode Mode, float Parameter, float Remaining, float Age);
+public readonly record struct CyclicState(string Generator, CyclicMode Mode, float Parameter, float Remaining, float Age)
+{
+    public float? EffectDuration { get; init; }
+}
 
 public sealed partial class BlenderPlayer
 {
@@ -13,23 +16,25 @@ public sealed partial class BlenderPlayer
     private sealed class CyclicBlend(BSCyclicBlendTransitionGenerator node, Branch live, Branch clone)
     {
         private CyclicMode mode;
-        public readonly Fade Effect = new(node.m_fTransitionDuration, Timing.Markers, (BlendCurve)0);
+        public Fade Effect { get; private set; } = new(node.m_fTransitionDuration, Timing.Markers);
         public float Remaining, Age;
         public bool Crossing => mode == CyclicMode.Crossing;
-        public CyclicState State => new(node.m_name, mode, live.Inputs.Parameter, Remaining, Age);
+        public CyclicState State => new(node.m_name, mode, live.Inputs.Parameter, Remaining, Age)
+            { EffectDuration = Crossing ? Effect.CurrentSeconds : null };
         private readonly SyncPair pair = new();
 
         public static Branch Wrap(BSCyclicBlendTransitionGenerator node, Variables variables, Branch live, int id)
         {
+            const BlenderFlags ladder = BlenderFlags.Synchronize | BlenderFlags.Parametric;
             static bool Supported(Node child) => child.Wrapper == null && child switch
             {
                 Leaf l => !l.Clip.Additive,
-                Branch { Saved: hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
+                Branch { Saved: hkbBlenderGenerator { m_flags: (short)ladder, m_indexOfSyncMasterChild: -1,
                     m_subtractLastChild: false } } group => group.Children.All(Supported),
                 _ => false
             };
             if (node.m_pBlenderGenerator is not hkbBlenderGenerator
-                { m_flags: 49, m_indexOfSyncMasterChild: -1 or 0, m_subtractLastChild: false } b ||
+                { m_flags: (short)(ladder | BlenderFlags.Cyclic), m_indexOfSyncMasterChild: -1 or 0, m_subtractLastChild: false } b ||
                 b.m_indexOfSyncMasterChild == 0 && live.Children.Any(c => c is not Leaf) ||
                 b.m_variableBindingSet?.m_bindings.Count > 0 ||
                 b.m_children.Any(c => c.m_variableBindingSet?.m_bindings.Count > 0) ||
@@ -40,11 +45,11 @@ public sealed partial class BlenderPlayer
                 b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
             live.Compass = true;
             return new Branch(id, node.m_name, BlenderFlags.Synchronize, -1, 0, 0,
-                new(0, node.m_fBlendParameter, [], [1, 1]), new(node, variables))
+                new(0, node.m_fBlendParameter, [], [1, 1]) { TransitionDuration = node.m_fTransitionDuration }, new(node, variables))
                 { Children = [live, clone], Cyclic = new(node, live, clone) };
         }
 
-        public void Dispatch(int id)
+        public void Dispatch(int id, float duration)
         {
             if (mode == CyclicMode.Tracking)
             {
@@ -53,17 +58,18 @@ public sealed partial class BlenderPlayer
             }
             if (id != node.m_EventToCrossBlend.m_id) return;
             clone.Inputs = clone.Inputs with { Parameter = live.Inputs.Parameter };
-            float duration = Effect.CurrentSeconds;
             if (duration <= 1.1920929e-7f) return;
             if (Crossing)
             {
-                // BB3EAE reflects the effect age, without swapping the children.
-                Age = (1 - Age / duration) * duration;
-                Remaining = duration - Age;
+                // BB3EAE divides by the last wrapper copy, then multiplies
+                // by the duration latched on the effect at BB3E49.
+                Age = (1 - Age / duration) * Effect.CurrentSeconds;
+                Remaining = Effect.CurrentSeconds - Age;
             }
             else
             {
                 mode = CyclicMode.Armed;
+                Effect = Effect with { Seconds = duration };
                 Age = 0;
                 Remaining = duration;
             }

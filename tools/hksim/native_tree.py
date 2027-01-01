@@ -105,6 +105,9 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
         put(wrapper+0x28, "B", 1)
         put(wrapper+0x50, "Qi12xi12xff", blends[compass], 40, 41, 0, cyclic["duration"])
         fields[compass] = [0x78]
+        if cyclic.get("boundDuration"):
+            assert compass == 0
+            fields[compass] = [native.modifier_roles[k][0] for k in ("fBlendParameter", "fTransitionDuration")]
         put(blends[compass]+0x50, "ff", 0, len(groups[compass]))
     if switch:
         words, count = bind_reals(put, graph, clips, fields[1:])
@@ -226,6 +229,10 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             effect, = struct.unpack("<Q", u.mem_read(wrapper+0xa0, 8))
             row["cyclic"] = [u.mem_read(wrapper+0xa8, 1)[0], struct.unpack("<f", u.mem_read(blends[compass]+0x4c, 4))[0],
                              *struct.unpack("<ff", u.mem_read(effect+128, 8))]
+            if cyclic.get("boundDuration"):
+                row["duration"] = struct.unpack("<f", u.mem_read(wrapper+124, 4))[0]
+                if row["cyclic"][0] == 2:
+                    row["latched"] = struct.unpack("<f", u.mem_read(effect+80, 4))[0]
             size, looping = u.mem_read(wrapper_record+0x4c, 2)
             row["points"] = [struct.unpack("<if", u.mem_read(wrapper_record+8*j, 8)) for j in range(size)]
             row["looping"] = bool(looping)
@@ -385,7 +392,7 @@ def moving_attacks(native, nested=False):
                          cyclic=dict(events=events, duration=.2, compass=2))
 
 
-def cyclic_vectors(native):
+def cyclic_vectors(native, bound_duration=False):
     """63130–40: live direction, freeze, arm, cross-fade and re-cross."""
     for nested, marked, dt, mode in itertools.product((False, True), (False, True), (1/30, .0625), range(8)):
         groups = [[-2, -3], [0, 1], [2, 3]] if nested else [[0, 1, 2]]
@@ -397,8 +404,13 @@ def cyclic_vectors(native):
             params = [0, 0, 0, 1, 1, 1, 1, 1, len(groups[0])-.125, .125, 0, 1, 1.5, 0]
         def values(i):
             direction = params[i % len(params)]
-            return ([direction, .25 if i < 10 else .6, .8] if nested else [direction],
-                    [1, .75, 1.3, .9][:n], [0]*n)
+            parameters = [direction, .25 if i < 10 else .6, .8] if nested else [direction]
+            if bound_duration:
+                # Vary on the frame before the cross, on delivery itself,
+                # during the fade and before the reflection at step seven.
+                duration = {4: 0 if mode == 2 else .25, 5: .375, 7: .5, 8: .125, 15: .3125}.get(i, .1875)
+                parameters.insert(1, duration)
+            return (parameters, [1, .75, 1.3, .9][:n], [0]*n)
         events = [[] for _ in range(24)]
         if mode:
             events[0] = [41]  # ignored before freeze
@@ -415,7 +427,8 @@ def cyclic_vectors(native):
         yield tree_steps(native, specs, groups, [49]+[17]*(len(groups)-1), values(0),
                          [(values(i+1), dt) for i in range(len(events))],
                          overlays=[(False, [0, 1, 2, 3])]*n,
-                         cyclic=dict(events=events, duration=0 if mode == 2 else .2))
+                          cyclic=dict(events=events, duration=0 if mode == 2 else .2,
+                                      **({"boundDuration": True} if bound_duration else {})))
 
 
 def jump_vectors(native):

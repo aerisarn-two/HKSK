@@ -50,13 +50,14 @@ internal static class NativeTreeComparison
         {
             var groups = test.GetProperty("groups").Deserialize<int[][]>()!;
             bool cyclic = test.TryGetProperty("cyclic", out var wrapper);
+            bool durationBinding = cyclic && wrapper.TryGetProperty("boundDuration", out _);
             int compass = cyclic ? wrapper.TryGetProperty("compass", out var at) ? at.GetInt32() : 0 : -1;
             bool bones = test.TryGetProperty("switch", out var masks);
             bool masked = test.TryGetProperty("masks", out var descriptors);
             bool paths = test.TryGetProperty("switches", out var switches);
             bool keyed = test.TryGetProperty("keys", out var keys);
             bool IsSwitch(int i) => bones || paths && switches[i].ValueKind == JsonValueKind.Object;
-            int clipBase = bones ? 0 : groups.Length;
+            int clipBase = bones ? 0 : groups.Length + (durationBinding ? 1 : 0);
             var selectors = test.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<sbyte?[]>() : null;
             var flags = test.GetProperty("flags").Deserialize<short[]>()!;
             var masters = test.TryGetProperty("masters", out var masterIds) ? masterIds.Deserialize<short[]>() : null;
@@ -143,7 +144,7 @@ internal static class NativeTreeComparison
                 {
                     m_name = id.ToString(), m_flags = flags[i], m_indexOfSyncMasterChild = masters?[i] ?? -1,
                     m_subtractLastChild = overlays && i == 1 && test.GetProperty("subtract").GetBoolean(),
-                    m_variableBindingSet = fixedWeights || i == compass ? null : Bind(i, "blendParameter"),
+                    m_variableBindingSet = fixedWeights || i == compass ? null : Bind(durationBinding ? i+1 : i, "blendParameter"),
                     m_maxCyclicBlendParameter = groups[i].Length,
                     m_children = groups[i].Select((child, j) => new hkbBlenderGeneratorChild
                     {
@@ -156,7 +157,8 @@ internal static class NativeTreeComparison
                 if (i != compass) return blend;
                 return new BSCyclicBlendTransitionGenerator
                 {
-                    m_name = "cyclic", m_pBlenderGenerator = blend, m_variableBindingSet = Bind(i, "fBlendParameter"),
+                    m_name = "cyclic", m_pBlenderGenerator = blend, m_variableBindingSet = durationBinding ?
+                        Bind(i,"fBlendParameter","fTransitionDuration") : Bind(i,"fBlendParameter"),
                     m_EventToFreezeBlendValue = new() { m_id = 40 }, m_EventToCrossBlend = new() { m_id = 41 },
                     m_fTransitionDuration = wrapper.GetProperty("duration").GetSingle()
                 };
@@ -193,6 +195,11 @@ internal static class NativeTreeComparison
                 if (player.Cyclic is { } state)
                 {
                     var clock = result.Nodes.Single(n => n.Index == -1-groups.Length);
+                    if (durationBinding)
+                    {
+                        Match("BB3E49 cyclic durations", new float?[] { clock.Inputs!.TransitionDuration, state.EffectDuration },
+                            [row.GetProperty("duration").GetSingle(), row.TryGetProperty("latched", out var latched) ? latched.GetSingle() : null]);
+                    }
                     Match("63132 cyclic state", new[] { (float)state.Mode, state.Parameter, state.Remaining, state.Age },
                         expectedState.Deserialize<float[]>()!);
                     if (clock.Cyclic != row.GetProperty("looping").GetBoolean())
