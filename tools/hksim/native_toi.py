@@ -207,3 +207,167 @@ def responses(native, cases=2048):
             row["selected"] = [bodies.index(b) for b in get(out+16,"Q"*get(out+8,"I")[0])]
             row["final"] = [get(b+0x230,"3f4x3f") for b in bodies]
             yield row
+
+
+def simple(native, cases=128):
+    """10D4310 with real simple responses, removal notices and both
+    recollision passes. Supply C05D80 outputs, retaining native enqueue."""
+    from native_linear import dispatcher
+    from native_machine import STUB
+    from native_rigid import motion_state
+    from native_tracks import transform
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    w = 0x2180000
+    sim,inputs,island,stub = w+0x800,w+0xa00,w+0xc00,w+0xe00
+    output,records,entries,managers = w+0x1000,w+0x5000,w+0x7000,w+0x9000
+    bodies = [w+0xc000+0x400*i for i in range(9)]
+    qualities = [3]*6+[6,0,0]
+    def emit(p,j,time):
+        put(p+0x3010,"10f",.25*j,-.5,.75,0,0,.6,.8,-.25,time,-2-j*.125)
+        put(p+0x3050,"I12x4B",j,44,64,39 if j%4==0 else 0,8 if j%7==0 else 0)
+    def watch(u,at,size,_):
+        reg = u.reg_read
+        a = reg(x.UC_X86_REG_RCX)
+        b = reg(x.UC_X86_REG_RDX)
+        depth = get(w+0xf8,"I")[0]
+        if at == stub:
+            assert depth == 1
+            calls.append(["confirm",get(get(b+48)[0],"I")[0],get(b,"I")[0]])
+        elif at == stub+1:
+            assert depth == 2 and get(b,"H")[0]==65535
+            prop,left,right,source,mgr,owner = get(b+8,"6Q")
+            j = get(prop,"I")[0]
+            assert (left,right) == get(mgr+0xa0,"QQ") and owner==island
+            calls.append(["remove",j,(left,right,0).index(source)])
+        elif at == base+0xb6c6b0:
+            assert depth == 2
+            calls.append(["breach",get(get(b+16)[0],"I")[0]])
+        elif at == base+0xb7f200:
+            calls.append(["freeze",bodies.index(a)])
+        elif at == base+0xc07070:
+            calls.append(["invalidate",(a-entries)//160])
+        elif at == base+0xaa26b0:
+            if a in bodies:
+                calls.append(["retain",bodies.index(a)])
+        elif at == base+0xaa2770:
+            if a in bodies:
+                calls.append(["release",bodies.index(a)])
+        elif at == base+0xc05d80:
+            j = (a-entries)//160
+            p = reg(x.UC_X86_REG_R8)
+            quality = get(a+16,"B")[0]
+            assert get(p+8)[0] == island and b == inputs
+            assert get(inputs+40,"I")[0] == int(quality!=1)
+            assert get(inputs+112)[0] == table+0x2750+64*(quality if depth==2 else 1)
+            assert depth in (1,2)
+            calls.append(["early" if depth==2 else "late",j])
+            if depth==2 and j%2==seed%2:
+                emit(p,j+64,1.125)
+            u.reg_write(x.UC_X86_REG_RIP,stub+2)
+        else:
+            assert at == base+0x10d70c0
+            raise AssertionError("Unexpected full TOI")
+
+    with ExitStack() as stack:
+        u.mem_map(w,0x10000)
+        stack.callback(u.mem_unmap,w,0x10000)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,w+0xf000)
+        stack.callback(u.mem_write,STUB+32,bytes(u.mem_read(STUB+32,8)))
+        stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+        put(base+0x325a808,"Q",w+0xf100)
+        table = dispatcher(native,stack)
+        put(table+0x3500,"8f4H4B",.02,.1,9.81,30,3,4,5,6,1,3,4,5,1,0,0,0)
+        native.call(0xb35320,table,table+0x3500)
+        assert [get(table+0x2760+64*i,"IB") for i in (1,2,3)] == [(0,0),(1,1),(1,0)]
+        assert [get(table+0x1d00+144*i)[0] for i in (10,12)] == [0,0]
+        u.mem_write(stub,b"\xc3"*3)
+        put(stub+16,"Q",stub+32)
+        put(stub+32,"Q",stub)
+        put(stub+72,"Q",stub+1)
+        put(stub+88,"Q",stub+16)
+        put(w+0x258,"QI",stub+88,1)
+        put(w+0x288,"Q",w+0xf200)
+        put(w+16,"Q",sim)
+        put(w+0xc8,"Q8xQ",inputs,table)
+        put(w+0x15c,"f",.25)
+        put(inputs,"Q",table)
+        put(island+0x68,"I",7)
+        put(sim,"Q16xQ",base+0x1a96198,w)
+        for at in (stub,stub+1,base+0xb6c6b0,base+0xb7f200,base+0xc07070,base+0xaa26b0,
+                   base+0xaa2770,base+0xc05d80,base+0x10d70c0):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        for seed in range(cases):
+            rng = random.Random(0x10d6d90+seed)
+            put(STUB+32,"Q",native.machine_scratch)
+            put(sim+36,"5fI",1,1.125,.125,1.09375,0,0)
+            put(sim+64,"QII",records,0,0x80000030)
+            put(sim+104,"I",0)
+            capacity = (8,16,32)[seed%3]
+            native.call(0xaa69f0,sim+80,w+0xf300,16*capacity)
+            ids = rng.sample(range(1,1024),len(bodies))
+            if seed%3==0:
+                ids[2] = ids[1]
+            initial = []
+            def vector(r):
+                return [rng.uniform(-r,r) for _ in range(3)]
+            for i,b in enumerate(bodies):
+                put(b+8,"HH4xQ",0x300,2,w)
+                put(b+64,"b",-32)
+                put(b+0x4a,"B",qualities[i])
+                put(b+0xfc,"H",i)
+                put(b+0x130,"Q4xI",island if i<7 else island+128,ids[i])
+                put(b+0x290,"QH",stub+88,1)
+                m = b+0x150
+                fixed = i>=7
+                put(m,"Q8xB",base+(0x19eb738 if fixed else 0x19eb900),5 if fixed else 3)
+                q = transform(0,.1*(seed%17+i),i%3)[4:8]
+                start = vector(1)
+                end = start if fixed else vector(1)
+                put(m+0x60,"20f",*start,1,*end,0 if fixed else 8,*q,
+                    *transform(0,.1*i,i%3)[4:8],*vector(.125),0)
+                native.call(0xaa3f40,m+32,m+0x90)
+                put(m+0x50,"4f",*end,0)
+                put(m+0xb0,"4f",*vector(.375),.5)
+                put(m+0xd0,"4f",*((0,0,0,0) if fixed else (.75,.5,1.25,1)))
+                put(m+0xe0,"3f4x3f",*([0]*6 if fixed else vector(10)+vector(3)))
+                initial.append(motion_state(get,m))
+            pairs = [(i,k) for i in range(6) for k in range(i+1,9) if k>=7 or rng.randrange(3)]
+            rng.shuffle(pairs)
+            links = [[] for _ in bodies]
+            offers = []
+            for j,(i,k) in enumerate(pairs):
+                a,b = bodies[i],bodies[k]
+                quality = get(table+0x26e0+10*qualities[i]+qualities[k],"B")[0]
+                entry,mgr = entries+160*j,managers+256*j
+                put(mgr,"Q",base+0x19f6168)
+                put(mgr+24,"Q8xQ",w,base+0x19f6090)
+                put(mgr+0x60,"Q",mgr+0x78)
+                put(mgr+0xa0,"QQ",a,b)
+                put(entry,"BBxBHHQB7xQQ",*((2,12) if quality==1 else (4,10)),160,
+                    len(links[i]),len(links[k]),mgr,quality,a+32,b+32)
+                put(entry+40,"f4x4f",1.125,1,2,3,4)
+                links[i].append((entry,b+32))
+                links[k].append((entry,a+32))
+                if quality==1: continue
+                t = 1+rng.randrange(9)/64 if quality==2 else 1.109375
+                emit(output,j,t)
+                native.call(0x10d5be0,sim,output,entry)
+                offers.append([j,t])
+            for i,row in enumerate(links):
+                addr = w+0xb200+256*i
+                put(bodies[i]+0x90,"QII",addr,len(row),0x80000010)
+                for j,pair in enumerate(row):
+                    put(addr+16*j,"QQ",*pair)
+            calls = []
+            native.call(0x10d4310,sim,limit=500000)
+            assert not u.reg_read(x.UC_X86_REG_EAX) and get(w+0xf8,"I")[0]==0
+            assert all(get(b+10,"H")[0]==2 for b in bodies)
+            assert not get(sim+88,"I")[0]&0x7fffffff
+            cache = [get(entries+j*160+40,"f4x4f") for j in range(len(pairs))]
+            yield dict(ids=ids,qualities=qualities,initial=initial,pairs=pairs,offers=offers,calls=calls,
+                       capacity=capacity,retained=get(sim+92,"I")[0]+1,
+                       final=[motion_state(get,b+0x150) for b in bodies],cache=cache,
+                       pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])])

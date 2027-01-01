@@ -21,7 +21,14 @@ public sealed class IslandMotion(FreeMotion motion, float radius)
     // only after interpolating in the selected half of the sweep.
     internal void Sleep(float time)
     {
-        var s = Motion.Frame.Sweep!.Value;
+        Motion = Motion with { Frame = Freeze(Motion.Frame,time), Linear = default, Angular = default };
+    }
+
+    // C02DC0 changes the frame only. Simple TOI handling retains the
+    // velocities written by the preceding contact response.
+    internal static RagdollBodyFrame Freeze(RagdollBodyFrame frame, float time)
+    {
+        var s = frame.Sweep!.Value;
         float start = Math.Max(time,s.BaseTime);
         float t = (start-s.BaseTime)*s.InverseDelta;
         var sum = s.From+s.To;
@@ -33,11 +40,7 @@ public sealed class IslandMotion(FreeMotion motion, float radius)
         var center = s.Start*(1-t)+s.End*t;
         var current = ControllerRotation.Basis(q);
         current.Translation = center-MovementArbiter.Rotate(s.LocalCenter,current);
-        Motion = Motion with
-        {
-            Frame = new(current,new SweptBody(center,start,center,0,q,q,s.LocalCenter)),
-            Linear = default, Angular = default
-        };
+        return new(current,new SweptBody(center,start,center,0,q,q,s.LocalCenter));
     }
 
     // B5EBAA: the fast counter compares the low two phase bits,

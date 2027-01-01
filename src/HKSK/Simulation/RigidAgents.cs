@@ -139,6 +139,12 @@ public sealed class RigidAgent<T> where T : class
     /// <summary>Command 4's separating-normal timestamp at +28. Supply
     /// the current cache value if another pass updated this agent.</summary>
     public float? SeparatingTime { get; private set; }
+    public Vector4 SeparatingNormal { get; private set; }
+    public void SetSeparation(float time, Vector4 normal)
+    {
+        SetSeparatingTime(time);
+        SeparatingNormal = normal;
+    }
     public void SetSeparatingTime(float time)
     {
         if (Route.Command != 4 || !float.IsFinite(time)) throw new ArgumentException("Expected a finite slot-10 timestamp.");

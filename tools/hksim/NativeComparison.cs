@@ -7750,6 +7750,103 @@ internal static class NativeComparison
         }
     }
 
+    private static void SimpleToiCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = 0;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
+            object island = new();
+            var handles = scene.GetProperty("ids").EnumerateArray().Select(id => new ToiBody(new object(),id.GetUInt32())).ToArray();
+            var indices = handles.Select((b,i) => (b.Handle,i)).ToDictionary(x => x.Handle,x => x.i);
+            var motions = scene.GetProperty("initial").EnumerateArray().Select(ReadFree).ToArray();
+            for (int i = 0; i < handles.Length; i++)
+            {
+                int k = i;
+                agents.Register(handles[i].Handle,new(island,4,scene.GetProperty("qualities")[i].GetByte(),
+                    new(4,.05f,Vector3.One),() => motions[k].Frame.Current)
+                    { Fixed = i >= 7, EntityId = handles[i].EntityId });
+            }
+            var track = agents.Track(island);
+            foreach (var pair in scene.GetProperty("pairs").EnumerateArray())
+            {
+                agents.Dispatch([],[new(handles[pair[0].GetInt32()].Handle,handles[pair[1].GetInt32()].Handle)]);
+                if (track[^1].Route.Command == 4) track[^1].SetSeparation(1.125f,new(1,2,3,4));
+            }
+            var calls = scene.GetProperty("calls");
+            int cursor = 0;
+            void Visit(string label,int id,int? source = null)
+            {
+                var call = calls[cursor++];
+                if (call[0].GetString() != label || source != (call.GetArrayLength()==3 ? call[2].GetInt32() : (int?)null))
+                    throw new InvalidDataException($"Simple TOI {seed}:{cursor} {label} {id} {source} vs {call}.");
+                check("10D4310 TOI visits",id,call[1].GetInt32(),0);
+            }
+            var listener = new ContactListener(Confirm:r => Visit("confirm",r.Contact.Properties.Span[0],r.Source),
+                RemoveToi:(e,s) => Visit("remove",e.Properties.Span[0],s));
+            var listeners = new ContactListeners { World = [listener], First = [listener], Second = [listener] };
+            var queue = new ToiQueue(48,1);
+            void Emit(RigidAgent<object> link,int j,float time)
+            {
+                var pair = new ToiPair(handles[indices[link.First]],handles[indices[link.Second]],listeners,link.Route.Quality == 2);
+                var p = new byte[60];
+                p[0] = (byte)j;
+                p[16] = 44;
+                p[17] = 64;
+                p[18] = (byte)(j%4 == 0 ? 39 : 0);
+                p[19] = (byte)(j%7 == 0 ? 8 : 0);
+                queue.Add(pair,time,-2-j*.125f,new(.25f*j,-.5f,.75f,0),new(0,.6f,.8f,-.25f),p);
+            }
+            foreach (var offer in scene.GetProperty("offers").EnumerateArray())
+            {
+                int j = offer[0].GetInt32();
+                Emit(track[j],j,offer[1].GetSingle());
+            }
+            ToiMotion Read(object body) => indices[body] >= 7 ? new(5,motions[indices[body]],default) :
+                new(3,motions[indices[body]],new(.75f,.5f,1.25f,1));
+            void Write(object body,FreeMotion motion)
+            {
+                if (motion.Frame.Sweep!.Value.InverseDelta == 0) Visit("freeze",indices[body]);
+                motions[indices[body]] = motion;
+            }
+            var pass = new SimpleToi<object>(queue,agents,Read,Write,scene.GetProperty("capacity").GetInt32())
+            {
+                Breached = (e,_) => Visit("breach",e.Properties.Span[0]),
+                Invalidated = link => Visit("invalidate",link.TrackIndex),
+                ReferenceChanged = (body,add) => Visit(add ? "retain" : "release",indices[body])
+            };
+            pass.Advance(1.09375f,1.125f,.125f,.25f,(link,early) =>
+            {
+                int j = link.TrackIndex;
+                Visit(early ? "early" : "late",j);
+                if (early && j%2 == seed%2) Emit(link,j+64,1.125f);
+            });
+            var pending = scene.GetProperty("pending");
+            if (cursor != calls.GetArrayLength() || pass.DeferredCapacity != scene.GetProperty("retained").GetInt32() ||
+                queue.Pending.Count != pending.GetArrayLength()) throw new InvalidDataException($"Simple TOI {seed} lifecycle.");
+            for (int i = 0; i < queue.Pending.Count; i++)
+            {
+                check("10D6EDF TOI removal",queue.Pending[i].Properties.Span[0],pending[i][1].GetInt32(),0);
+                check("10D6EDF TOI removal",queue.Pending[i].Time,pending[i][0].GetSingle(),0);
+            }
+            foreach (var link in track)
+            {
+                if (link.SeparatingTime is not float t) continue;
+                var expected = scene.GetProperty("cache")[link.TrackIndex];
+                check("C070C9 TOI cache",t,expected[0].GetSingle(),0);
+                for (int k = 0; k < 4; k++)
+                    check("C070C9 TOI cache",link.SeparatingNormal[k],expected[k+1].GetSingle(),0);
+            }
+            for (int i = 0; i < motions.Length; i++)
+            {
+                var expected = ReadFree(scene.GetProperty("final")[i]);
+                if (motions[i] != expected) throw new InvalidDataException($"Simple TOI {seed}:{i} {motions[i]} vs {expected}.");
+                check("10D6E6A TOI motion",motions[i].Linear.Z,expected.Linear.Z,0);
+            }
+            seed++;
+        }
+    }
+
     private static void ToiResponseCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -11944,6 +12041,7 @@ internal static class NativeComparison
         WorldClockCases(data.GetProperty("rebasedClocks"), Check);
         ToiQueueCases(data.GetProperty("toiQueues"), Check);
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
+        SimpleToiCases(data.GetProperty("simpleToi"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12463,7 +12561,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1044 : 1022) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1048 : 1026) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

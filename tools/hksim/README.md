@@ -1762,6 +1762,23 @@ velocities. `FirstSpeed` and `SecondSpeed` each combine one original
 sweep with the opposite updated velocity. `Selected` gives the bodies
 to revisit; a breach requests a type-2 report instead.
 
+`SimpleToi<T>.Advance` runs the simple path for a quality-3 box motion
+against a fixed quality-0 obstacle. Share the queue and `RigidAgents<T>`
+with the world; pass the initial UID table capacity (power of two, at
+least eight) and keep the instance across steps. This path freezes the
+sweep **without clearing the new velocities**, even after an impulse
+breach. It invalidates links in endpoint order, cancels pending contacts
+in reverse and sends `RemoveToi` for the handled contact last. Source
+2 is the world, followed by 0 and 1 for the two bodies.
+
+The supplied `recheck` implements `C05D80` for slot 10/12 links. On
+`true`, process the continuous pair immediately and use `Queue.Add`
+for a replacement event. On `false`, process the discrete result after
+the horizon drain. This latter pass follows the retained UID table's
+slot order and visits a shared agent once. `ReferenceChanged` observes
+body retention and release. The fixture supplies narrowphase outputs;
+full-response TOIs and live geometry generation are separate paths.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -4573,6 +4590,7 @@ in memory for comparisons that use several groups together.
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
+| `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

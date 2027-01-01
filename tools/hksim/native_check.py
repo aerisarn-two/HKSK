@@ -162,6 +162,9 @@ class Native:
                                             ("hkpFixedRigidMotion", 0x19eb738, 10, 0xb670b0),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 10, 0xb670b0),
                                             ("hkpContinuousSimulation", 0x1a96198, 21, 0x10d70c0),
+                                            ("hkpContinuousSimulation", 0x1a96198, 19, 0x10d63d0),
+                                            ("hkpContinuousSimulation", 0x1a96198, 20, 0x10d6810),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 8, 0xb7db50),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
@@ -694,6 +697,12 @@ class Native:
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
                            (0x10d5b11, 0x10d6020), (0x10d62dc, 0x10d6d90),
+                           (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
+                           (0xb7f23e, 0xc07070), (0xb7db90, 0xb6c9a0), (0xb7dba7, 0xb68c30),
+                           (0xb7dbbe, 0xb68c30), (0x10d6522, 0xc03870), (0x10d65f7, 0xc05d80),
+                           (0x10d664c, 0x10d5be0), (0x10d6666, 0xaa6960), (0x10d6673, 0xaa26b0),
+                           (0x10d668c, 0xaa6a60), (0x10d6932, 0xc03970), (0x10d6a68, 0xaa2770),
+                           (0x10d6abd, 0xaa6680), (0x10d6b4d, 0xc05d80),
                            (0xb7dc60, 0xb6b0a0), (0xb7dc7b, 0xb68940), (0xb7dc9a, 0xb68940),
                            (0xb86554, 0xaa3f40), (0xb86611, 0xaa7180), (0xb868ed, 0xc01f50),
                            (0xb891ad, 0xc12e20),
@@ -1378,9 +1387,10 @@ def collect(native, args, output):
     from native_registration import registrations, world_clocks
     result["worldClocks"] = list(world_clocks(native))
     result["rebasedClocks"] = list(world_clocks(native,rebase=True))
-    from native_toi import queues, responses as toi_responses
+    from native_toi import queues, responses as toi_responses, simple as simple_toi
     result["toiQueues"] = list(queues(native))
     result["toiResponses"] = list(toi_responses(native))
+    result["simpleToi"] = list(simple_toi(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

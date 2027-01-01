@@ -62,7 +62,8 @@ public sealed class ContactResponse(ManifoldPoint point, int slot, bool full, in
 public sealed record ContactListener(Action<ContactEdit>? Edit = null,
     Action<IReadOnlyList<ContactOutput>>? Process = null,
     Action<ContactResponse>? Respond = null,
-    Action<ToiResponse>? Confirm = null);
+    Action<ToiResponse>? Confirm = null,
+    Action<ToiEvent,int>? RemoveToi = null);
 
 /// <summary>Share the corresponding lists among managers in the same
 /// world or on the same body. Do not edit membership during dispatch.</summary>
@@ -118,6 +119,15 @@ public sealed class ContactListeners
         Notify(First,response,Send);
         response.Source = 1;
         Notify(Second,response,Send);
+    }
+
+    internal void RemoveToi(ToiEvent contact)
+    {
+        static void Send(ContactListener listener, (ToiEvent Contact,int Source) e) =>
+            listener.RemoveToi?.Invoke(e.Contact,e.Source);
+        Notify(World,(contact,2),Send);
+        Notify(First,(contact,0),Send);
+        Notify(Second,(contact,1),Send);
     }
 }
 

@@ -110,6 +110,24 @@ public sealed class ToiQueue
         return best;
     }
 
+    private void Remove(int slot)
+    {
+        pending[slot] = pending[^1];
+        pending.RemoveAt(pending.Count-1);
+    }
+
+    // 10D6EA0 scans backwards. The swapped tail has already been tested.
+    internal void Cancel(object handle)
+    {
+        for (int i = pending.Count-1; i >= 0; i--)
+        {
+            var e = pending[i];
+            if (!ReferenceEquals(handle,e.Pair.First.Handle) && !ReferenceEquals(handle,e.Pair.Second.Handle)) continue;
+            e.Pair.Listeners.RemoveToi(e);
+            Remove(i);
+        }
+    }
+
     /// <summary>10D59B0 after B6E8A0. Pass min(snapped marker, discrete)
     /// as horizon. Both rejected and accepted events leave by tail swap.
     /// The handler runs after removal, with Current at the event time.</summary>
@@ -125,8 +143,7 @@ public sealed class ToiQueue
             e.Flags |= 1;
             var response = new ToiResponse(e,rotation);
             e.Pair.Listeners.Confirm(response);
-            pending[slot] = pending[^1];
-            pending.RemoveAt(pending.Count-1);
+            Remove(slot);
             if (e.Pair.Head == ImpactAtom.Ignore || (e.Flags&8) != 0) continue;
             Current = e.Time;
             resolve(new(e,response.Rotation,discrete,delta));
