@@ -3,7 +3,7 @@ import math
 import random
 import struct
 from contextlib import ExitStack
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_PROT_WRITE
 from unicorn import x86_const as x
 
 
@@ -264,8 +264,33 @@ def capsule_box_seeds(native, contacts=False, *, ties=False):
             yield row
 
 
-def capsule_triangles(native):
-    """Unwelded C84F40 / C85210. Observe the four-plane coordinates,
+def welding_table(native, stack, info):
+    """Run the default world configuration and C05380 with the two
+    fields copied by 2D0920 and consumed at B53683."""
+    u, base = native.u, native.base
+    addr = base+0x3262a70
+    page = addr & ~4095
+    flags = next(flags for lo,hi,flags in u.mem_regions() if lo <= addr <= hi)
+    u.mem_protect(page,4096,flags | UC_PROT_WRITE)
+    stack.callback(u.mem_protect,page,4096,flags)
+    stack.callback(u.mem_write, addr, bytes(u.mem_read(addr, 32*24)))
+    assert not any(u.mem_read(addr+31*24, 24))
+    native.call(0xb4dfa0,info)
+    angles = struct.unpack("<2f", u.mem_read(info+0xa0,8))
+    assert angles == struct.unpack("<2f",struct.pack("<2I",0x3f0624dd,0x3f32b021))
+    native.call(0xc05380,xmm0=angles[0],xmm1=angles[1])
+    return struct.unpack("<186f",u.mem_read(addr,31*24))
+
+
+def weld_settings(i):
+    # Three five-bit edge indices. Alternate uniform and independent codes.
+    code = (i//3)%32
+    mode = (0,4,5)[i%3]
+    return (code*1057 if i//96%2 == 0 else (i*977)&0x7fff), mode
+
+
+def capsule_triangles(native, *, weld=False):
+    """C84F40 / C85210. Observe the four-plane coordinates,
     rejection paths and both distance slots before choosing a point."""
     from native_machine import STUB
     u, base, put = native.u, native.base, native.movement.put
@@ -280,6 +305,8 @@ def capsule_triangles(native):
             sample["planes"] = read(sp+48,"8f")
         elif at in (base+0xc94e81,base+0xc94ef7,base+0xc951c2,base+0xc953c1):
             sample["route"] = at-base
+        elif at in (base+0xc85161,base+0xc85452):
+            sample["weld"] = [u.reg_read(x.UC_X86_REG_EAX),read(sp+0x50,"4f")]
         elif at == base+0xc95377:
             ptr = u.reg_read(x.UC_X86_REG_RBP)
             slots = read(ptr+0x118,"Q")[0]
@@ -289,14 +316,18 @@ def capsule_triangles(native):
                                 for i in range(2)]
         else:
             assert u.reg_read(x.UC_X86_REG_RCX) == out
-            sample["hit"] = read(u.reg_read(x.UC_X86_REG_RDX),"3f4x4f")
+            point = u.reg_read(x.UC_X86_REG_RDX)
+            sample["hit"] = read(point,"3f4x4f")
+            assert read(point+32,"4f") == sample["hit"][3:]
     with ExitStack() as stack:
         table = dispatcher(native,stack)
         assert read(table+0xac0+40*38,"QQ") == (base+0xc85210,base+0xcc2120)
         u.mem_map(arena,4096)
         stack.callback(u.mem_unmap,arena,4096)
         stack.callback(u.mem_write, STUB+32,bytes(u.mem_read(STUB+32,8)))
-        for r in (0xc94de3,0xc94e81,0xc94ef7,0xc951c2,0xc953c1,0xc95377,0xb3b650):
+        if weld:
+            values = welding_table(native,stack,arena+0xd00)
+        for r in (0xc94de3,0xc94e81,0xc94ef7,0xc951c2,0xc953c1,0xc95377,0xb3b650,0xc85161,0xc85452):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,observe,begin=base+r,end=base+r))
         put(a,"QI4xQ",capsule,0xffffffff,fa)
         put(b,"QI4xQ",triangle,0xffffffff,fb)
@@ -323,6 +354,10 @@ def capsule_triangles(native):
             put(fa,"16f",*bases[0 if i<512 else i//64%4],*loc,0)
             put(fb,"16f",*bases[0 if i<1024 else i%4],*((0,0,0) if i<1024 else vector(.5)),0)
             put(inputs+16,"f",(0,.075,.5,2)[i//19%4])
+            if weld:
+                info,mode = weld_settings(i)
+                put(triangle+40,"HBB",info,mode,0)
+                put(inputs+8,"II",1,i//96%2)
             native.call(0xc859a0,a,b,inputs,0)
             agent = u.reg_read(x.UC_X86_REG_RAX)
             assert read(agent,"Q") == (base+0x1a1a5f8,)
@@ -337,6 +372,10 @@ def capsule_triangles(native):
                     native.call(0xc84f40,agent,a,b,inputs)
                 routes.append(sample)
             assert routes[0] == routes[1], (i,routes)
+            if weld:
+                sample.update(info=info,mode=mode,force=bool(i//96%2))
+                if not i:
+                    sample["table"] = values
             yield dict(a=read(fa,"3f4x3f4x3f4x3f"),b=read(fb,"3f4x3f4x3f4x3f"),vertices=read(triangle+48,"3f4x3f4x3f"),
                        capsule=read(capsule+48,"3f4x3f")+read(capsule+32,"f"),radius=read(triangle+32,"f")[0],
                        tolerance=read(inputs+16,"f")[0],cache=read(agent+32,"5f"),**sample)
@@ -426,7 +465,7 @@ def static_casts(native):
     yield from linear_casts(native, "capsuleBox", static=True, inside=True)
 
 
-def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
+def linear_casts(native, pair="sphereBox", *, inside=False, static=False, weld=False):
     """Run the instance or dispatcher cast and capture each intermediate transform."""
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1e50000
@@ -473,6 +512,8 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
             else:
                 assert samples[-1][2] is None
                 samples[-1][2] = value
+                if weld:
+                    assert read(point+32, "4f") == value[3:]
 
     with ExitStack() as stack:
         u.mem_map(arena, 4096)
@@ -485,6 +526,9 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
             dispatch = dispatcher(native, stack)
             put(inputs, "Q", dispatch)
             assert read(dispatch+0xac0+40*slot, "QQ") == (base+closest, base+0xcc2120)
+        if weld:
+            assert pair == "capsuleTriangle"
+            welding_table(native,stack,arena+0xd00)
         for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e, 0xc820ef, 0xcc2a58, 0xc97d30):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         put(agent, "Q", base+table)
@@ -562,6 +606,10 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
                     end = (-1, 0, 0)
                 geometry = dict(a=read(sphere+48,"3f4x4f"), vertices=read(box+48,"3f4x3f4x3f"),
                                 convex=convex, moving=tuple(v for j,v in enumerate(moving) if j%4 != 3))
+                if weld:
+                    info,mode = weld_settings(i)
+                    put(box+40, "HBB", info, mode, 0)
+                    geometry.update(info=info,mode=mode)
             elif pair != "sphereBox":
                 # Coincident, parallel, antiparallel, near-parallel and
                 # crossed shafts, then oblique frames and endpoint contacts.
@@ -594,7 +642,7 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
             if pair == "capsuleBox" and not static:
                 native.call(0xcc2ef0, agent, a, b)
                 assert read(agent, "Q") == (base+table,)
-            put(inputs+8, "I4xf", i//5%2, tolerance)
+            put(inputs+8, "I4xf", 1 if weld else i//5%2, tolerance)
             put(inputs+0x60, "3f", *(y-x for x, y in zip(world(local), world(end))))
             path = read(inputs+0x60, "3f")
             put(inputs+0x70, "ff", extra, math.sqrt(sum(v*v for v in path)))

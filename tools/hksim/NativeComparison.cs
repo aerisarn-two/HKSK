@@ -6237,6 +6237,9 @@ internal static class NativeComparison
             throw new InvalidDataException($"Collector {history.Capacity}: {string.Join("; ", history.Entries)} vs {snapshot}");
     }
 
+    private static TriangleWelding? Welding(JsonElement row) => row.TryGetProperty("info", out var info)
+        ? new(info.GetUInt16(), (TriangleWeldMode)row.GetProperty("mode").GetInt32()) : null;
+
     private static void CapsuleTriangleCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static ProxyClosestPoint? Point(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null :
@@ -6277,9 +6280,28 @@ internal static class NativeComparison
                 Feature(features[0]), Feature(features[1]));
             if (result != expected) throw new InvalidDataException($"Triangle {index}: {result} vs {expected}: {row}");
             var hit = row.TryGetProperty("hit", out var h) ? Point(h) : null;
-            if (result.Hit(tolerance) != hit) throw new InvalidDataException($"Triangle hit {index}: {row}");
+            var actual = result.Hit(tolerance);
+            if (Welding(row) is { } welding)
+            {
+                if (row.TryGetProperty("table", out var values))
+                {
+                    if (values.GetArrayLength() != TriangleWelding.DefaultTable.Length) throw new InvalidDataException();
+                    int i = 0;
+                    foreach (var value in values.EnumerateArray())
+                        check("C05380 welding table", TriangleWelding.DefaultTable[i++], value.GetSingle(), 0);
+                }
+                actual = agent.WeldedClosest(CollisionFrame(row.GetProperty("a")), tolerance,
+                    welding, row.GetProperty("force").GetBoolean(), out var scratch);
+                TriangleWeldResult? expectedScratch = row.TryGetProperty("weld", out var w)
+                    ? new((TriangleWeldStatus)w[0].GetInt32(), SweepVector(w[1]), w[1][3].GetSingle()) : null;
+                if (scratch != expectedScratch)
+                    throw new InvalidDataException($"Triangle weld {index}: {scratch} vs {expectedScratch}: {row}");
+                if (scratch.HasValue)
+                    check("B43D80 triangle welding", (int)scratch.Value.Status, w[0].GetInt32(), 0);
+            }
+            if (actual != hit) throw new InvalidDataException($"Triangle hit {index}: {actual} vs {row}");
             check("C94B90 triangle route", (int)result.Route, (int)route, 0);
-            check("C84F40 capsule-triangle closest", result.Hit(tolerance)?.Distance ?? 0, hit?.Distance ?? 0, 0);
+            check("C84F40 capsule-triangle closest", actual?.Distance ?? 0, hit?.Distance ?? 0, 0);
             index++;
         }
     }
@@ -6966,6 +6988,8 @@ internal static class NativeComparison
         TrianglePointCases(data.GetProperty("trianglePoints"), Check);
         CapsuleTriangleCases(data.GetProperty("capsuleTriangles"), Check);
         LinearCastCases(data.GetProperty("triangleCasts"), Check);
+        CapsuleTriangleCases(data.GetProperty("triangleWeld"), Check);
+        LinearCastCases(data.GetProperty("weldCasts"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -8153,7 +8177,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 758 : 736) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 762 : 740) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8658,19 +8682,22 @@ internal static class NativeComparison
                 if (targetCapsule) b = ReadCapsule(second);
             }
             CapsuleTriangleAgent? triangle = null;
+            var welding = Welding(row);
             if (row.TryGetProperty("vertices", out var v))
                 triangle = new(a, new(SweepVector(v), SweepVector(v, 3), SweepVector(v, 6), F("convex")), basis);
             else if (!targetCapsule) box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
             bool dispatcher = row.TryGetProperty("static", out _);
             CapsuleBoxAgent? agent = movingCapsule && !targetCapsule && triangle == null && !dispatcher ? new(a, initial, box) : null;
             ProxyLinearCast cast = new(initial,
-                new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
+                new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"))
+                { WeldNormal = welding != null };
             int count = 0;
             ProxyClosestPoint? Sample(Matrix4x4 frame, float range)
             {
                 var target = samples[count++];
                 ProxyClosestPoint? value;
-                if (triangle != null) value = triangle.Closest(frame, range);
+                if (triangle != null) value = welding is { } weld ? triangle.WeldedClosest(frame, range, weld, true, out _)
+                    : triangle.Closest(frame, range);
                 else if (agent != null)
                 {
                     value = agent.Closest(frame, range);
@@ -8704,6 +8731,7 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Closest {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
                 string metric = (movingCapsule, targetCapsule) switch
                 {
+                    (true, false) when welding != null => dispatcher ? "C85452 welded casts" : "C85161 welded casts",
                     (true, false) when triangle != null => dispatcher ? "C85210 triangle casts" : "C84F40 triangle casts",
                     (true, false) => dispatcher ? "CC2B00 static capsule-box" : "CC29A0 capsule-box closest",
                     (true, true) => dispatcher ? "C84590 static capsules" : "C84390 capsule closest",

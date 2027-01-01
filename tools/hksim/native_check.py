@@ -123,6 +123,7 @@ class Native:
                                             ("hkpTriangleShape", 0x19ea130, 7, 0xb444d0),
                                             ("hkpTriangleShape", 0x19ea130, 8, 0xb445a0),
                                             ("hkpTriangleShape", 0x19ea130, 16, 0xb43d80),
+                                            ("hkpCapsuleShape", 0x19e7248, 17, 0xb3b7e0),
                                             ("hkpCapsuleShape", 0x19e7248, 7, 0xb3b840),
                                             ("hkpCapsuleShape", 0x19e7248, 8, 0xb3b8f0),
                                             ("hkpCapsuleShape", 0x19e7248, 14, 0xb3b730),
@@ -357,6 +358,8 @@ class Native:
                            (0xb44502, 0xaa71c0), (0xb44513, 0xaa71c0), (0xb44524, 0xaa71c0),
                            (0xc85a09, 0xc93f60), (0xc850c5, 0xc94b90), (0xc954fd, 0xc01870),
                            (0xc85288, 0xc93f60), (0xc853b5, 0xc94b90),
+                           (0xb53699, 0xc05380), (0xb4413e, 0xaa7180), (0xb441bc, 0xaa71c0),
+                           (0xb4439b, 0xaa7180), (0xc05437, 0x15a98e8), (0xc05463, 0x15a98ee),
                            (0x10de115, 0xce12e0), (0xce13d0, 0x10c1d0), (0x10c229, 0x15a97f2),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
                            (0xb9eb14, 0xb3a110), (0xb9f1da, 0xb3a110), (0x7e9969, 0x7e9810),
@@ -773,7 +776,7 @@ class Native:
                        (0xc80000, 0xc81000), (0xc83000, 0xc84000), (0xc87000, 0xc8c000),
                        (0xc8d000, 0xc8f000), (0x3262000, 0x3263000),
                        (0x1956000, 0x1957000), (0x1a1a000, 0x1a1b000),
-                       (0xb4f000, 0xb50000),
+                       (0xb4d000, 0xb50000), (0x19eb000, 0x19ec000),
                        (0xb57000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
                        (0x1a82000, 0x1a83000),
                        (0xc07000, 0xc0d000), (0xc10000, 0xc12000), (0xc1e000, 0xc1f000),
@@ -789,7 +792,7 @@ class Native:
                        (0x685000, 0x686000), (0x38c000, 0x38d000), (0x679000, 0x67a000),
                        (0x69b000, 0x69c000), (0xcc9000, 0xccc000),
                        (0x1096000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
-                       (0x109a000, 0x109c000), (0xc03000, 0xc05000),
+                       (0x109a000, 0x109c000), (0xc03000, 0xc06000),
                        (0x21a3000, 0x21a4000),
                        (0x10dd000, 0x10df000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
@@ -1188,6 +1191,9 @@ def collect(native, args, output):
     result["capsuleTriangles"] = list(capsule_triangles(native))
     result["triangleCasts"] = [r for static in (False, True)
                                for r in linear_casts(native, "capsuleTriangle", static=static)]
+    result["triangleWeld"] = list(capsule_triangles(native, weld=True))
+    result["weldCasts"] = [r for static in (False, True)
+                           for r in linear_casts(native, "capsuleTriangle", static=static, weld=True)]
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

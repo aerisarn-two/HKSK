@@ -22,6 +22,8 @@ public readonly record struct CapsuleTriangleResult(Vector4 Start, Vector4 End, 
 public sealed class CapsuleTriangleAgent
 {
     private readonly ProxyCapsule capsule;
+    private readonly ProxyTriangle triangle;
+    private readonly Matrix4x4 target;
     private readonly float radius;
     private readonly Vector3[] vertices;
     private readonly Vector3[] sides;
@@ -34,6 +36,8 @@ public sealed class CapsuleTriangleAgent
     {
         ProxyStep.CheckFrame(frame);
         this.capsule = capsule;
+        this.triangle = triangle;
+        target = frame;
         radius = triangle.Radius;
         var x = triangle.C - triangle.B;
         var y = triangle.A - triangle.C;
@@ -68,6 +72,27 @@ public sealed class CapsuleTriangleAgent
         (p.X < 0 ? 1 : 0) | (p.Y < 0 ? 2 : 0) | (p.Z < 0 ? 4 : 0);
 
     public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance) => Query(frame, tolerance).Hit(tolerance);
+
+    /// <summary>C85161 / C85452. Iterative casts force contact acceptance;
+    /// direct closest queries may drop a rejected feature.</summary>
+    public ProxyClosestPoint? WeldedClosest(Matrix4x4 frame, float tolerance, TriangleWelding welding,
+        bool force, out TriangleWeldResult? result)
+    {
+        result = null;
+        var query = Query(frame, tolerance);
+        var feature = query.Selected == 0 ? query.FeatureA : query.FeatureB;
+        var hit = query.Hit(tolerance);
+        if (hit is not { } point || feature.Count == 0) return hit;
+        var center = ProxyStep.Raised(frame, (capsule.Start + capsule.End) * .5f, 0);
+        var weld = welding.Apply(triangle, target, feature, point, center);
+        result = weld;
+        return weld.Status switch
+        {
+            TriangleWeldStatus.Rejected when !force => null,
+            TriangleWeldStatus.Modified => point with { Normal = weld.Normal },
+            _ => point
+        };
+    }
 
     public CapsuleTriangleResult Query(Matrix4x4 frame, float tolerance)
     {
@@ -139,7 +164,7 @@ public sealed class CapsuleTriangleAgent
         return best ?? throw new InvalidDataException("No capsule-triangle crossing feature.");
     }
 
-    private static Vector3 Unit(Vector3 v)
+    internal static Vector3 Unit(Vector3 v)
     {
         float square = Dot(v, v);
         return square == 0 ? default : v * ReciprocalRoot(square);
