@@ -75,26 +75,39 @@ public sealed class GskCastTrace
     public bool AdjustedSpeed { get; internal set; }
 }
 
-/// <summary>Class-2 settings for quality-3 capsules against fixed boxes.
+/// <summary>Dispatcher settings for predictive capsules against fixed boxes.
 /// The fixed sweep and both allowed penetrations are required for prediction.</summary>
-public sealed record SimpleSupports<T>(float Levels, float MaxVelocity, float AllowedPenetration,
-    Func<T,GskBody> Fixed) where T : class;
+public sealed record PredictiveSupports<T>(CollisionClass Class, float Levels, float MaxVelocity,
+    float AllowedPenetration, Func<T,GskBody> Fixed) where T : class;
 
 public sealed partial class RigidAgents<T> where T : class
 {
+    internal bool SupportsFixedSolve(T handle)
+    {
+        CheckMotionLinks(handle);
+        var attached = links[handle];
+        foreach (var e in attached)
+        {
+            if (e.Support?.Manager == null) return false;
+            if (e.Route.Quality is CollisionClass.Discrete or CollisionClass.SimpleToi) continue;
+            // A full response must gather every attached constraint.
+            if (attached.Count != 1 || e.Route.Quality is < CollisionClass.FullToi or > CollisionClass.Character)
+                return false;
+        }
+        return true;
+    }
+
     /// <summary>10D5280 for a standalone moving capsule. Process the
     /// current track in storage order, after all broadphase batches.</summary>
     public void ProcessFixedSupports(T handle, MotionSlot motion, float tolerance, GskDiscrete config,
-        ToiQueue queue, bool fast = false, SimpleSupports<T>? simple = null)
+        ToiQueue queue, bool fast = false, PredictiveSupports<T>? prediction = null)
     {
-        CheckMotionLinks(handle);
         var track = tracks[bodies[handle].Island];
-        if (track.Count != links[handle].Count || track.Any(e =>
-            e.Route.Quality != CollisionClass.Discrete && (simple == null || e.Route.Quality != CollisionClass.SimpleToi) ||
-            e.Support?.Manager == null || !ReferenceEquals(e.First,handle)))
+        if (!SupportsFixedSolve(handle) || track.Count != links[handle].Count || track.Any(e =>
+            !ReferenceEquals(e.First,handle) || e.Route.Quality != CollisionClass.Discrete && prediction?.Class != e.Route.Quality))
             throw new NotSupportedException("Expected a single-body track of material-backed fixed supports and matching prediction settings.");
         foreach (var e in track)
-            ProcessFixedSupport(e,motion,tolerance,config,queue,fast,e.Route.Quality == CollisionClass.SimpleToi ? simple : null);
+            ProcessFixedSupport(e,motion,tolerance,config,queue,fast,e.Route.Quality == CollisionClass.Discrete ? null : prediction);
     }
 
     /// <summary>10D6810 deferred class-1 recheck after SimpleToi freezes
@@ -108,13 +121,27 @@ public sealed partial class RigidAgents<T> where T : class
         ProcessFixedSupport(link,motion,tolerance,config,queue,fast,null);
     }
 
-    private void ProcessFixedSupport(RigidAgent<T> link, MotionSlot motion, float tolerance,
-        GskDiscrete config, ToiQueue queue, bool fast, SimpleSupports<T>? simple)
+    /// <summary>10D7820 before the full response solve. Use the sampled
+    /// transform and damped velocities, before shortening the sweep.</summary>
+    public bool QueryFixedImpact(RigidAgent<T> link, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, bool fast = false)
     {
-        var first = GskBody.FromMotion(motion.Motion,motion.Settings.Radius,simple?.AllowedPenetration ?? 0);
-        GskQuality quality = simple == null ? new(CollisionClass.Discrete,0,config.KeepDistance) :
-            new(CollisionClass.SimpleToi,simple.Levels,config.KeepDistance) { MaxVelocity = simple.MaxVelocity };
-        ProcessCapsuleBox(link,first,simple?.Fixed(link.Second) ?? default,config.Interval,tolerance,quality,
+        if (link.Route.Quality is < CollisionClass.FullToi or > CollisionClass.Character ||
+            links[link.First].Count != 1 || queue != continuous ||
+            config.Interval.Duration != 0 || config.Interval.Start != queue.ResponseInterval?.Start)
+            throw new InvalidOperationException("Expected one class-3–6 support at the current impact time.");
+        ProcessFixedSupport(link,motion,tolerance,config,queue,fast,null,CollisionClass.Impact);
+        return link.Support!.Manager!.Points.Count != 0;
+    }
+
+    private void ProcessFixedSupport(RigidAgent<T> link, MotionSlot motion, float tolerance,
+        GskDiscrete config, ToiQueue queue, bool fast, PredictiveSupports<T>? prediction,
+        CollisionClass fallback = CollisionClass.Discrete)
+    {
+        var first = GskBody.FromMotion(motion.Motion,motion.Settings.Radius,prediction?.AllowedPenetration ?? 0);
+        GskQuality quality = prediction == null ? new(fallback,0,config.KeepDistance) :
+            new(prediction.Class,prediction.Levels,config.KeepDistance) { MaxVelocity = prediction.MaxVelocity };
+        ProcessCapsuleBox(link,first,prediction?.Fixed(link.Second) ?? default,config.Interval,tolerance,quality,
             config.CreateDistance,config.CreateDistance4,CapsuleBoxManager(link,motion.Toi,fast),queue);
     }
 

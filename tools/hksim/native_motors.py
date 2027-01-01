@@ -8,7 +8,7 @@ from native_tracks import transform
 
 
 def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False, solving=False,
-                timed=False, simple=False):
+                timed=False, simple=False, full=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -25,7 +25,8 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     assert not crossings or predictive
     assert not solving or contacts and not predictive
     assert not timed or solving
-    assert not simple or timed
+    continuous = simple or full
+    assert not continuous or timed and not (simple and full)
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -122,7 +123,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             result.update(start=33.3125,tolerance=(0,.0001,.00390625)[seed%3])
             clock.start(True,result["start"],result["start"],result["tolerance"])
             native.call(0xaa69f0,clock.sim+80,world+0x1800,128)
-        if simple:
+        if continuous:
             put(world+0x15c,"f",.25)
             put(clock.sim+64,"QII",world+0x8100,0,0x80000010)
             put(clock.sim+104,"I",0)
@@ -132,14 +133,21 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                     pos = (k*.125,0,0)
                     put(b+0x1b0,"20f",*pos,33.3125,*pos,0,0,0,0,1,0,0,0,1,0,0,0,0)
                     put(b+0x210,"f",.75)
-            result.update(simple=True,levels=get(table+0x3510,"f")[0],speed=get(table+0x350c,"f")[0])
+            quality = (9,4,5,8)[seed//2%4] if full else 3
+            level = get(table+0x26e0+10*quality,"B")[0]
+            result.update(simple=simple,levels=get(table+0x3510+4*(min(level,5)-2),"f")[0],
+                          speed=get(table+0x350c,"f")[0])
+            if full: result["class"] = level
         for j in range(15):
             events.clear()
             target = 4 if j==3 else 1 if j==5 else 0
             if target:
                 native.call(0xb4d3f0,body,target,1,0,limit=500000)
-            if simple and j==8:
-                put(body+0x4a,"B",3)
+            if continuous and j==8:
+                # Full response admits one fixed support. Keep the other
+                # three broadphase handles present but filter their layer.
+                if full: native.call(0x107cae0,group,4,4,0)
+                put(body+0x4a,"B",quality)
                 native.call(0xb56fd0,world,body,0,1,limit=500000)
             # Two steps out, two back, then let the new contacts settle.
             # Only supply velocities; every transform comes from integration.
@@ -147,9 +155,10 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 speed = (32+seed%5*2) * {8:1,10:-1,12:0}[j]
                 put(m+0xe0,"3f",.125,speed,-.125)
             frame = dict(target=target,before=snapshot(),masters=get(body+0x108,"H")[0])
-            if simple:
+            if continuous:
                 frame.update(hits=[],rechecks=[])
-                if j==8: frame["quality"] = 3
+                if j==8: frame["quality"] = quality
+                if full: frame["responses"] = []
             if j in (8,10,12): frame["linear"] = get(m+0xe0,"3f")
             if timed:
                 outer = frame
@@ -158,7 +167,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 fixed = (.03125,.016,1/60)[seed//3%3]
                 frame["timing"] = clock.run(interval,fixed)
                 assert len(frame["passes"])==len(frame["timing"]["steps"])
-                if simple:
+                if continuous:
                     frame.update(pending=impacts(),processed=get(clock.sim+104,"I")[0],contacts=support())
                 else: assert not get(clock.sim+72,"I")[0]
                 frame.update(final=snapshot(),events=events.copy())
@@ -296,7 +305,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
         elif at==base+0x10d4760:
             events.append([12,*pending()])
         elif at==base+0xb7db50:
-            assert simple and outer is not None
+            assert continuous and outer is not None
             a,b = get(reg(x.UC_X86_REG_RCX)+0xa0,"QQ")
             assert a==body
             events.append([18,bodies.index(b),get(clock.sim+72,"I")[0],get(reg(x.UC_X86_REG_R8)+19,"B")[0]])
@@ -324,14 +333,43 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             outer["passes"][-1]["published"] = support()
         elif at==base+0x10d57fe:
             outer["passes"][-1]["collided"] = support()
-            if simple: outer["passes"][-1]["pending"] = impacts()
-        elif at==base+0x10d6d90:
+            if continuous: outer["passes"][-1]["pending"] = impacts()
+        elif at in (base+0x10d6d90,base+0x10d70c0):
             outer["hits"].append(impact(reg(x.UC_X86_REG_R8)))
+            if full: outer["responses"].append(dict(queries=[],tests=[],passes=0))
+        elif at==world+0x2f00:
+            assert get(reg(x.UC_X86_REG_RDX),"I")[0]==32768
+            u.reg_write(x.UC_X86_REG_RAX,world+0xe000)
+        elif at==base+0xc1ab60:
+            if outer is not None and outer["responses"] and "after" not in outer["responses"][-1]:
+                outer["responses"][-1]["passes"] += 1
+        elif at==base+0x10d93b5:
+            count = reg(x.UC_X86_REG_R9D)
+            outer["responses"][-1]["tests"].append(dict(
+                duration=struct.unpack("<f",struct.pack("<I",reg(x.UC_X86_REG_XMM0)&0xffffffff))[0],
+                allowed=get(reg(x.UC_X86_REG_RDX)+16,"f")[0],speed=get(reg(x.UC_X86_REG_R8),f"{count}f")))
+        elif at==base+0x10d93ba:
+            slot = reg(x.UC_X86_REG_EAX)
+            outer["responses"][-1]["tests"][-1]["slot"] = -1 if slot==0xffffffff else slot
+        elif at==base+0x1107690:
+            assert get(reg(x.UC_X86_REG_RDX)+8,"I")[0]==1
+            outer["responses"][-1]["failed"] = True
+        elif at==base+0x10d76f1:
+            assert reg(x.UC_X86_REG_R8D)==1
+            outer["responses"][-1].update(refit=snapshot(),solved=support())
+        elif at==base+0x10d76f6:
+            outer["responses"][-1]["published"] = support()
+        elif at==base+0x10d771e:
+            outer["responses"][-1].update(after=support(),pending=impacts())
         elif at==base+0x10d6810:
             outer["rechecks"].append(dict(motion=snapshot(),links=[],interval=get(inputs+96,"4f")))
         elif at==base+0xc05d80:
             if outer is not None and outer["rechecks"] and "after" not in outer["rechecks"][-1]:
                 outer["rechecks"][-1]["links"].append(agent(reg(x.UC_X86_REG_RCX))[0])
+            if full and outer is not None and outer["responses"] and "after" not in outer["responses"][-1]:
+                p = reg(x.UC_X86_REG_RDX)
+                outer["responses"][-1]["queries"].append(dict(partner=agent(reg(x.UC_X86_REG_RCX))[0],
+                    quality=(get(p+112)[0]-table-0x2750)//64,interval=get(p+96,"4f"),motion=snapshot()))
         elif at==base+0x10d4349:
             if outer["rechecks"] and "after" not in outer["rechecks"][-1]:
                 outer["rechecks"][-1]["after"] = support()
@@ -366,9 +404,25 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             queue = world+0x2c00
             for r in (0x10d574c,0x10d57f9,0x10d57fe,0x104b238,0x104b27a):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
-            if simple:
+            if continuous:
                 for r in (0xb6e1b0,0xb7db50,0x10d6d90,0x10d6810,0xc05d80,0x10d4349):
                     stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+            if full:
+                router = 0x121000
+                for p,size in ((router+8,40),(router+0x68,8),(router+0x1000,0x4000)):
+                    stack.callback(u.mem_write,p,bytes(u.mem_read(p,size)))
+                put(router+8,"QQQQ",router+0x5000,16384,router+0x1000,router+0x5000)
+                put(router+0x68,"Q",world+0x2f10)
+                u.mem_write(world+0x2f00,b"\xc3")
+                put(world+0x2f10,"Q",world+0x2f20)
+                put(world+0x2f38,"QQ",world+0x2f00,STUB+8)
+                put(clock.sim+96,"Q",world+0x2e00)
+                put(world+0x2e00,"Q12xI",base+0x1a97f80,32768)
+                u.mem_map(world+0xe000,32768)
+                stack.callback(u.mem_unmap,world+0xe000,32768)
+                for at in (world+0x2f00,*(base+r for r in (0x10d70c0,0x10d76f1,0x10d76f6,0x10d771e,
+                                                          0xc1ab60,0x10d93b5,0x10d93ba,0x1107690))):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         locks = () if timed else (0xaa2af0,0xaa2b50)
         for r in (*locks,0xb56fd0,0xb6a420,0xb68560,0xb57117,0xb61784,0xb4c373):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
@@ -395,7 +449,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             put(factory,"Q8xQ",base+0x19f6140,world)
             native.call(0x107cbd0,group,limit=120000)
             put(group+0x10,"Q",base+0x1a82618)
-            put(table+0x3500,"8f4H4B",.02,.1,9.81,150 if simple else 30,3,4,5,6,1,3,4,5,1,0,0,0)
+            put(table+0x3500,"8f4H4B",.02,.1,9.81,150 if continuous else 30,3,4,5,6,1,3,4,5,1,0,0,0)
             native.call(0xb35320,table,table+0x3500)
             for r in (0xc04200,0xb7b480,0xc0589e,0xc0594a,0xc05c10):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
@@ -548,13 +602,17 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 events = []
                 if solving: rows[-1]["solve"] = integrate()
                 events.clear()
+                if full and get(body+0x4a,"B")[0]==9:
+                    native.call(0x107cae0,group,4,6,0)
+                    rows[-1]["disable"] = 6
                 put(world+0xf8,"I",1)
                 put(body+0x4a,"B",9)
                 native.call(0xb56fd0,world,body,0,1)
                 put(world+0xf8,"I",0)
                 native.call(0xb5c3e0,world,limit=500000)
                 rows[-1].update(replace=events,replaced=support())
-                if simple: assert not impacts()
+                if continuous: assert not impacts()
+                if full: native.call(0x107cae0,group,4,4,1)
                 if predictive:
                     events = []
                     rows[-1]["cast"] = impact_filter()

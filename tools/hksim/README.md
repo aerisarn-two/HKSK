@@ -3437,7 +3437,7 @@ interval passed to that callback. Call `FinishFixedFrame` once after
 The fixture applies conversions and external velocity writes at frame
 boundaries, before the clock runs. The layer lookup is null.
 
-For `DebrisSimpleToi` against fixed boxes, also supply `SimpleSupports`
+For `DebrisSimpleToi` against fixed boxes, also supply `PredictiveSupports`
 to `ProcessFixedSupports`: class-2 levels, dispatcher maximum velocity,
 allowed penetration and each fixed `GskBody`. Use the same `ToiQueue`
 and `SimpleToi` across markers. `MotionSlot.Toi` supplies the current
@@ -3454,6 +3454,17 @@ impact or cancelled its siblings. A final filter refresh silently
 discarded the four records still pending at the end of the schedules.
 This explains why the normal crossings here did not need the filter's
 manager purge. It does not cover arbitrary world edits between markers.
+
+`fullSupports` exercises one live class-3–6 link through successive
+steps. Use `PredictiveSupports` with the actual pair class and pass
+`QueryFixedImpact` as the `FullToi.ImpactQuery` service. It runs class 7
+on the sampled transform with damped velocities, before sweep shortening.
+Pass the persistent patch to `ResolveSupport`, including critical limits
+for priority 5. Invalidate the separating plane, publish the reintegrated
+bounds and run `ProcessFixedSupports` again at the original quality over
+`ResponseInterval`. This recast can enqueue another impact in the same
+solver interval. The tests use a supplied 32 KiB workspace and no
+rolling friction or impulse caps.
 
 On always-active free islands, build `RagdollHardDrive.Locked` from
 the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
@@ -5320,6 +5331,7 @@ in memory for comparisons that use several groups together.
 | `B6E1B0`, `B889C0`, `B838A0`, `10D4790`, `10D5280` | [Solved conversions](native_motors.py): 128 worlds × 15 steps, 862 constrained and 1,058 free integrations. 3,343 solved point histories, 1,920 compressed refits, 464 broadphase removals and 464 recreations. Checked selection, saved and live motion, master order, normal and friction history, published bounds and subsequent contacts across keyframing and recovery. Supplied solver storage and successful reservations. |
 | `104AF64`, `10D574C`, `10D57F9`, `104B173` | [Timed fixed supports](native_motors.py): 1,920 frames, 464 without integration and 786 with multiple steps. 2,862 intervals (2,234 rounded), 1,251 constrained solves, 5,082 solved point histories and 256 frame-end clears including 82 on zero-only frames. Per-step motion, refits, contacts, listener fractions, markers and final motion exact. |
 | `10D5BE0`, `10D6D90`, `B7DB50`, `10D6810` | [Recurring simple impacts](native_motors.py): 1,299 class-2 intervals, 237 offers, 77 responses (27 in a later frame), 156 sibling cancellations, 308 deferred queries and 286 constrained integrations. 28 responses used recreated links. Changing only the B35320 maximum velocity from 150 to 30 eliminated all offers and changed 242 final motions and 243 contact snapshots at identical clocks. |
+| `10D70C0`, `10D7820`, `10D93B5`, `10D76F1` | [Recurring full impacts](native_motors.py): 97 initial offers and six recasts produced 103 responses across classes 3–6, 27 in a later frame and 46 on recreated links. All 412 solver passes, 58 critical checks, shortened sweeps, published bounds and contact histories matched across 1,299 predictive intervals including 235 constrained integrations. |
 | `10D5D44`, `B7F018`, `10D46D0` | [Filter after predictive casts](native_motors.py): 512 natural class-3 offers and 172 endpoint contacts after conversion. Added 512 duplicate records and 512 controls with identical bodies but a different manager. Two refreshes per world discarded 1,024 records across 512 teardowns, preserving all controls in exact slot order without removal notices. |
 | `10D49C9`, `10D4CA7`, `B7B51C`, `10D4DD1` | [Predictive crossings](native_motors.py): 512 refits, 398 reservations, 512 removals and 512 recreations. Each generation produced 512 TOIs and 172 endpoint contacts; offer order changed in 96 of 128 worlds. The filter discarded only the 512 new offers, preserving all 1,536 earlier records including synthetic duplicates and controls. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |

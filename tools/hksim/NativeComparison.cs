@@ -4409,7 +4409,7 @@ internal static class NativeComparison
                 var gsk = schedule[0].GetProperty("gsk");
                 return new(interval,gsk[0].GetSingle(),gsk[1].GetSingle(),gsk[2].GetSingle());
             }
-            void Collide(JsonElement expected, ToiInterval? interval = null, SimpleSupports<object>? settings = null)
+            void Collide(JsonElement expected, ToiInterval? interval = null, PredictiveSupports<object>? settings = null)
             {
                 float start = 33+step++*.03125f;
                 agents.ProcessFixedSupports(body,state.Current,.05f,Discrete(interval ?? new(start,start+.03125f)),queue,fast,settings);
@@ -4509,29 +4509,31 @@ internal static class NativeComparison
                         { ImpactThreshold = 1 };
                     var gravity = SweepVector(solve.GetProperty("gravity"));
                     PhysicsClock? clock = null;
-                    SimpleSupports<object>? prediction = null;
+                    PredictiveSupports<object>? prediction = null;
                     SimpleToi<object>? simple = null;
                     if (solve.TryGetProperty("start",out var origin))
                     {
                         clock = new(origin.GetSingle(),origin.GetSingle(),solve.GetProperty("tolerance").GetSingle());
                         queue = new(16,clock.Current);
                     }
-                    if (solve.TryGetProperty("simple",out _))
+                    GskBody Fixed(object handle)
                     {
-                        GskBody Fixed(object handle)
-                        {
-                            var pos = new Vector3(Id(handle)*.125f,0,0);
-                            return new(new(pos,origin.GetSingle(),pos,0,Quaternion.Identity,Quaternion.Identity,default),0,.75f,.0625f);
-                        }
-                        ToiMotion Read(object handle) => handle == body ? state.Current.Toi :
-                            new(MOTION_FIXED,new FreeMotion { Frame = new(Matrix4x4.CreateTranslation(Fixed(handle).Sweep.End),
-                                Fixed(handle).Sweep) },default);
-                        prediction = new(solve.GetProperty("levels").GetSingle(),solve.GetProperty("speed").GetSingle(),.0625f,Fixed);
-                        simple = new(queue,agents,Read,(handle,motion) =>
-                        {
-                            if (handle != body) throw new InvalidDataException("Fixed support write.");
-                            state.Body.Motion = motion;
-                        });
+                        var pos = new Vector3(Id(handle)*.125f,0,0);
+                        return new(new(pos,origin.GetSingle(),pos,0,Quaternion.Identity,Quaternion.Identity,default),0,.75f,.0625f);
+                    }
+                    ToiMotion Read(object handle) => handle == body ? state.Current.Toi :
+                        new(MOTION_FIXED,new FreeMotion { Frame = new(Matrix4x4.CreateTranslation(Fixed(handle).Sweep.End),
+                            Fixed(handle).Sweep) },default);
+                    void Write(object handle,FreeMotion motion)
+                    {
+                        if (handle != body) throw new InvalidDataException("Fixed support write.");
+                        state.Body.Motion = motion;
+                    }
+                    if (solve.TryGetProperty("simple",out var freeze))
+                    {
+                        var quality = freeze.GetBoolean() ? CollisionClass.SimpleToi : (CollisionClass)solve.GetProperty("class").GetByte();
+                        prediction = new(quality,solve.GetProperty("levels").GetSingle(),solve.GetProperty("speed").GetSingle(),.0625f,Fixed);
+                        if (freeze.GetBoolean()) simple = new(queue,agents,Read,Write);
                     }
                     void Impact(ToiEvent hit,JsonElement record)
                     {
@@ -4568,7 +4570,7 @@ internal static class NativeComparison
                     {
                         Publish(pass.GetProperty("published"));
                         Collide(pass.GetProperty("collided"),interval,prediction);
-                        if (simple != null) CheckPending(pass);
+                        if (prediction != null) CheckPending(pass);
                     }
                     foreach (var frame in solve.GetProperty("frames").EnumerateArray())
                     {
@@ -4579,6 +4581,7 @@ internal static class NativeComparison
                         if (frame.TryGetProperty("quality",out var quality))
                         {
                             var next = (BodyQuality)quality.GetByte();
+                            if (prediction?.Class >= CollisionClass.FullToi) filter.SetPair(4,4,false);
                             Event(ConversionEvent.Filter,(byte)FilterUpdate.FullCheck,(byte)CollectionFilter.Process,
                                 (byte)state.Settings.Type,(byte)next,0);
                             Event(ConversionEvent.Query);
@@ -4618,9 +4621,78 @@ internal static class NativeComparison
                             void Unexpected(RigidAgent<object> link,bool early) => throw new InvalidDataException("Immediate simple recheck.");
                             bool Resolve(ToiResolution hit)
                             {
-                                Impact(hit.Contact,frame.GetProperty("hits")[hits++]);
-                                simple!.Resolve(hit,Unexpected);
-                                return true;
+                                Impact(hit.Contact,frame.GetProperty("hits")[hits]);
+                                if (simple != null)
+                                {
+                                    hits++;
+                                    simple.Resolve(hit,Unexpected);
+                                    return true;
+                                }
+                                var response = frame.GetProperty("responses")[hits++];
+                                var queries = response.GetProperty("queries");
+                                var link = agents.Track(key).Single();
+                                int iterations = 0, tests = 0, reports = 0;
+                                var checks = response.GetProperty("tests");
+                                void Query(int i,CollisionClass level,ToiInterval interval)
+                                {
+                                    var query = queries[i];
+                                    if (query.GetProperty("partner").GetInt32() != Id(link.Second) ||
+                                        (CollisionClass)query.GetProperty("quality").GetByte() != level)
+                                        throw new InvalidDataException("Full support query.");
+                                    VerifyInterval(query.GetProperty("interval"),interval);
+                                    Match(state.Current,agents.Quality(body),query.GetProperty("motion"),"10D7820 supported query");
+                                }
+                                var full = new FullToi<object>(queue,h => new(Read(h),
+                                    h == body ? state.Settings : new FreeMotionSettings { Type = MOTION_FIXED }),Write)
+                                {
+                                    ImpactQuery = (_,interval) =>
+                                    {
+                                        Query(0,CollisionClass.Impact,interval);
+                                        return agents.QueryFixedImpact(link,state.Current,.05f,Discrete(interval),queue,fast);
+                                    },
+                                    Microsteps = solver.Microsteps,
+                                    AfterPass = (_,_,_,_,_) => iterations++,
+                                    AfterCheck = (duration,limits,speeds,slot,reporting) =>
+                                    {
+                                        var test = checks[tests++];
+                                        var expected = test.GetProperty("speed");
+                                        if (duration != test.GetProperty("duration").GetSingle() ||
+                                            limits.AllowedPenetration != test.GetProperty("allowed").GetSingle() ||
+                                            speeds.Length != expected.GetArrayLength() || slot != test.GetProperty("slot").GetInt32() ||
+                                            reporting != (tests == checks.GetArrayLength() && response.TryGetProperty("failed",out _)))
+                                            throw new InvalidDataException("Critical support check.");
+                                        for (int j = 0; j < speeds.Length; j++)
+                                            check("10D93B5 supported speed",speeds[j],expected[j].GetSingle(),0);
+                                    },
+                                    Unresolved = (_,_) => reports++,
+                                    Invalidate = _ => link.SetSeparation(-1,default)
+                                };
+                                bool Refit(IReadOnlyList<object> batch)
+                                {
+                                    if (batch.Single() != body) throw new InvalidDataException("Full support refit.");
+                                    Match(state.Current,agents.Quality(body),response.GetProperty("refit"),"10D76F1 supported refit");
+                                    Support(response.GetProperty("solved"));
+                                    Publish(response.GetProperty("published"));
+                                    return true;
+                                }
+                                void Recast(IReadOnlyList<object> batch)
+                                {
+                                    var interval = queue.ResponseInterval!.Value;
+                                    if (batch.Single() != body || queries.GetArrayLength() != 2 || agents.Track(key).Single() != link)
+                                        throw new InvalidDataException("Full support recollision.");
+                                    Query(1,link.Route.Quality,interval);
+                                    agents.ProcessFixedSupports(body,state.Current,.05f,Discrete(interval),queue,fast,prediction);
+                                    Support(response.GetProperty("after"));
+                                    CheckPending(response);
+                                }
+                                ToiCritical? critical = prediction!.Class >= CollisionClass.Critical ?
+                                    new(prediction.AllowedPenetration,prediction.Levels) : null;
+                                bool success = full.ResolveSupport(hit,ToiWorkspace.Default(32768),link.Support!,1,
+                                    (_,_) => {},Refit,Recast,out _,critical);
+                                if (iterations != response.GetProperty("passes").GetInt32() || tests != checks.GetArrayLength() ||
+                                    reports != (response.TryGetProperty("failed",out _) ? 1 : 0))
+                                    throw new InvalidDataException("Full support solver passes.");
+                                return success;
                             }
                             void FinishDrain()
                             {
@@ -4655,7 +4727,7 @@ internal static class NativeComparison
                                     FinishDrain = FinishDrain,
                                     Memory = new(_ => world.Prepare().PeakBytes,bytes => { Event(ConversionEvent.Reserve,bytes); return true; })
                                 });
-                            if (simple != null)
+                            if (prediction != null)
                             {
                                 CheckPending(frame);
                                 Support(frame.GetProperty("contacts"));
@@ -4682,6 +4754,7 @@ internal static class NativeComparison
                 {
                     events = replacement;
                     at = 0;
+                    if (row.TryGetProperty("disable",out var disabled)) filter.SetPair(4,disabled.GetInt32(),false);
                     world.QueueKeyframeFilter(body);
                     world.Drain(services:new(_ => true,Dispatch));
                     if (at != events.GetArrayLength() || world.Retained(body) != 0)
@@ -15069,6 +15142,7 @@ internal static class NativeComparison
         ConversionCases(data.GetProperty("solvedConversions"), Check);
         ConversionCases(data.GetProperty("timedSupports"), Check);
         ConversionCases(data.GetProperty("impactSupports"), Check);
+        ConversionCases(data.GetProperty("fullSupports"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15596,7 +15670,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1229 : 1207) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1232 : 1210) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

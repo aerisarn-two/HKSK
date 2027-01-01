@@ -105,14 +105,11 @@ public sealed partial class RigidIslands<T>
             var handle = island.Bodies[0];
             var slot = state(handle).Current;
             var masters = agents.FixedMasters(handle);
-            agents.CheckMotionLinks(handle);
             if (slot.Motion.Phase != byte.MaxValue || slot.DeactivationClass != 0 ||
                 slot.Settings.Type is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED) ||
                 slot.Settings.Type == MOTION_KEYFRAMED && agents.Links(handle).Count != 0 ||
-                masters.Count != island.Usage.Constraints ||
-                agents.Links(handle).Any(e => e.Route.Quality is not (CollisionClass.Discrete or CollisionClass.SimpleToi) ||
-                    e.Support?.Manager == null))
-                throw new NotSupportedException("Expected always-active box motion with discrete or simple fixed contacts or an unlinked keyframe.");
+                masters.Count != island.Usage.Constraints || !agents.SupportsFixedSolve(handle))
+                throw new NotSupportedException("Expected always-active box motion with supported fixed contacts or an unlinked keyframe.");
         }
     }
 
