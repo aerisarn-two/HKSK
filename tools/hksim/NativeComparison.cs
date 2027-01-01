@@ -4461,6 +4461,92 @@ internal static class NativeComparison
         }
     }
 
+    private static void LiveConversionCases(JsonElement cases, Action<string,double,double,double> check)
+    {
+        var spec = cases[0].GetProperty("mapper");
+        var mapper = ReadMapper(spec);
+        var locks = spec.GetProperty("locks").EnumerateArray().Select(v => v.GetInt32()!=0).ToArray();
+        RigidMotionState[] bodies = [];
+        RigidAgents<RigidMotionState> agents = null!;
+        RigidIslands<RigidMotionState> world = null!;
+        PhysicsSelection selection = default;
+        float time = 0;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("initial",out var initial))
+            {
+                var limits = row.GetProperty("limits");
+                var settings = new FreeMotionSettings(3,.5f,.125f,.03125f,1,limits[0].GetSingle(),limits[1].GetSingle(),
+                    .5f,new(.125f,.25f),new(.125f)) { InverseInertia = new(.125f,.75f,1.5f) };
+                bodies = initial.EnumerateArray().Select(m => new RigidMotionState(new(ReadFree(m),settings,.25f,0))).ToArray();
+                agents = new(new SkyrimCollisionFilter(),false);
+                world = new(agents);
+                var key = new object();
+                foreach (var b in bodies) agents.Register(b,new(key,4,3,new(1,.125f,default),() => b.Body.Motion.Frame.Current));
+                world.Add(key,bodies,default,flags32:5);
+                selection = default;
+                time = row.GetProperty("times")[0].GetSingle();
+            }
+            float dt = row.GetProperty("dt").GetSingle();
+            var sweeps = bodies.Select(b => b.Body.Motion.Frame.Sweep!.Value).ToArray();
+            var skip = Enumerable.Range(0,bodies.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray();
+            var links = new RagdollLinks(bodies.Select(b => b.Settings.Type).ToArray(),skip,
+                row.GetProperty("mapping").Deserialize<int[]>()!,locks,[]);
+            int mask = row.GetProperty("mask").GetInt32();
+            var drive = RagdollHardDrive.Locked(mapper,DrivePose(row,mapper.TargetCount),row.GetProperty("scale").GetSingle(),
+                dt,sweeps,links,skip.Select((_,i) => (mask & (1<<i)) != 0).ToArray(),default);
+            CheckLocked(row,drive,index,bodies.Length,check,bodies.Select(agents.Quality).Select(q => (int)q).ToArray());
+            CheckCommands(row,drive,index,bodies.Select(b => (b.Body.Motion.Linear,b.Body.Motion.Angular)).ToArray(),check);
+            world.ApplyFreeDrive(drive,bodies,b => b);
+            for (int j = 0; j < bodies.Length; j++)
+            {
+                var m = bodies[j].Body.Motion;
+                var v = row.GetProperty("velocities")[j];
+                if (m.Linear != SweepVector(v) || m.Angular != SweepVector(v,3))
+                    throw new InvalidDataException($"Live hard drive {index}:{j}.");
+            }
+            int at = 0;
+            var drain = row.GetProperty("drain");
+            void Visit(RigidMotionState b, int op, int first, int second, int third)
+            {
+                var e = drain[at++];
+                int[] actual = [op,Array.IndexOf(bodies,b),first,second,third,world.Retained(b),agents.Quality(b)];
+                for (int j = 0; j < actual.Length; j++) check("B7FB7D live drive",actual[j],e[j].GetInt32(),0);
+                if (b.Body.Motion.Linear != SweepVector(e,7) || b.Body.Motion.Angular != SweepVector(e,10))
+                    throw new InvalidDataException($"Live drain velocity {index}:{at}.");
+            }
+            var services = new MotionServices<RigidMotionState>(b => b,(b,a,c) => Visit(b,19,a,c,0));
+            world.Drain(services:new(_ => true,r =>
+            {
+                if (r.Kind == RigidRequestKind.Motion) Visit(r.Body,4,r.First,r.Second,r.Third);
+                world.ApplyMotion(r,selection,services);
+            }));
+            if (at != drain.GetArrayLength()) throw new InvalidDataException("Missing live requests.");
+            var step = new PhysicsSubstep(1,dt,time,time,time+dt);
+            time = step.End;
+            world.IntegrateFree(step,ref selection,b => b.Body,b => b.Settings,new(.1f,-.125f,-9.81f),false,
+                (_,n) => check("B84581 driven minimum",n,row.GetProperty("minimum").GetInt32(),0));
+            var flags = row.GetProperty("selection");
+            if (selection != new PhysicsSelection(flags[0].GetByte(),flags[1].GetByte(),flags[2].GetByte()))
+                throw new InvalidDataException("Driven selection.");
+            for (int j = 0; j < bodies.Length; j++)
+            {
+                var b = bodies[j];
+                var slot = b.Current;
+                var e = row.GetProperty("converted")[j];
+                var expected = ReadFree(row.GetProperty("states")[j]);
+                if (slot.Motion != expected || slot.Settings.Type != e[0].GetByte() ||
+                    slot.Settings.InverseInertia != SweepVector(e,2) || slot.InverseMass != e[5].GetSingle() ||
+                    slot.Settings.GravityFactor != BitConverter.Int32BitsToSingle(e[6].GetInt32()<<16) ||
+                    (b.Saved?.Quality ?? 0) != e[7].GetByte() || world.Retained(b) != 0)
+                    throw new InvalidDataException($"Driven motion {index}:{j}: {slot} vs {expected}, {e}.");
+                check("B838A0 driven motion",agents.Quality(b),e[1].GetByte(),0);
+            }
+            index++;
+        }
+    }
+
     private static void HardDriveCases(JsonElement cases, Action<string, double, double, double> check)
     {
         RagdollMapper mapper = null!;
@@ -4533,9 +4619,9 @@ internal static class NativeComparison
     }
 
     private static void CheckLocked(JsonElement row, RagdollHardDrive drive, int index, int count,
-        Action<string, double, double, double> check)
+        Action<string, double, double, double> check, int[]? initial = null)
     {
-        var qualities = Enumerable.Repeat(3, count).ToArray();
+        var qualities = initial ?? Enumerable.Repeat(3, count).ToArray();
         foreach (var op in drive.Operations)
             if (op.MotionType == null) qualities[op.Body] = 9;
         if (!qualities.SequenceEqual(row.GetProperty("qualities").Deserialize<int[]>()!) ||
@@ -14122,6 +14208,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HardDriveCases(data.GetProperty("queuedDrive"), Check);
         ConversionCases(data.GetProperty("motionConversions"), Check);
+        LiveConversionCases(data.GetProperty("liveConversions"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
@@ -14641,7 +14728,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1187 : 1165) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1190 : 1168) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

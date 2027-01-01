@@ -1,11 +1,11 @@
 namespace HKSK.Simulation;
 
-/// <summary>Persistent type-3 motion used by the serial island sleep pass.
+/// <summary>Persistent motion used by serial integration and the type-3 sleep pass.
 /// Radius is the motion radius at +C0, in Havok units.</summary>
 public sealed class IslandMotion(FreeMotion motion, float radius)
 {
     public FreeMotion Motion { get; set; } = motion;
-    public float Radius { get; } = radius;
+    public float Radius { get; internal set; } = radius;
 
     // B869C0: compare with the peak of the longer history. On a tie
     // use the slow history, ignoring the upper selection and count bits.

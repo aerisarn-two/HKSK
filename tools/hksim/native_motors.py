@@ -114,11 +114,13 @@ def conversions(native, cases=128):
             yield rows
 
 
-def hard_drive(native, locked=False, rigid=False, queued=False):
+def hard_drive(native, locked=False, rigid=False, queued=False, live=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
     from native_machine import STUB
     from native_ragdoll import commands, sample
+    from native_rigid import motion_state
+    from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     driver = 0x1f40000
     instance, character, setup, source, rig, mapper, pairs, indices, world, output = (
@@ -128,6 +130,32 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
 
     def get(p, fmt):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def segment(start,end):
+        u.emu_start(base+start,base+end,count=50000)
+        assert u.reg_read(x.UC_X86_REG_RIP)==base+end
+
+    def integrate():
+        # One positive substep. Keep the rounded interval distinct from
+        # AC6FB0's delta; use the same gravity product and selection update.
+        u.reg_write(x.UC_X86_REG_RSP,native.stack-0x88)
+        u.reg_write(x.UC_X86_REG_RBX,sim)
+        u.reg_write(x.UC_X86_REG_XMM6,bits(dt))
+        segment(0xb6cdfc,0xb6ce46)
+        step = get(native.stack-0x68,"4f")
+        put(sim+0x28,"f",step[1])
+        put(world+0x2b0,"4f",*step)
+        for reg,value in ((x.UC_X86_REG_R15,world+0x2b0),(x.UC_X86_REG_RAX,world),
+                          (x.UC_X86_REG_RCX,world+0x2c0),(x.UC_X86_REG_RBX,island),(x.UC_X86_REG_RSI,world)):
+            u.reg_write(reg,value)
+        segment(0xb6e261,0xb6e273)
+        u.reg_write(x.UC_X86_REG_RCX,world)
+        segment(0xb6e384,0xb6e3d7)
+        segment(0xb6e57d,0xb6e5aa)
+        row.update(times=step[:2],minimum=u.reg_read(x.UC_X86_REG_EAX),selection=get(world+0x3e5,"3B"),
+                   states=[motion_state(get,b+0x150) for b in bodies],
+                   converted=[(*get(b+0x160,"B"),*get(b+0x4a,"B"),*get(b+0x220,"4f"),
+                               *get(b+0x282,"H"),*get(b+0x280,"H")) for b in bodies])
 
     def watch(u, at, size, _):
         if queued and at in (base+0xaa2af0,base+0xaa2b50):
@@ -144,7 +172,7 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
                 body = reg(x.UC_X86_REG_RDX)
                 op = [19,bodies.index(body),reg(x.UC_X86_REG_R8B),reg(x.UC_X86_REG_R9B),0]
             row["drain"].append([*op,get(body+10,"H")[0]-2,get(body+0x4a,"B")[0],*get(body+0x230,"3f4x3f")])
-            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
+            if not live: u.reg_write(x.UC_X86_REG_RIP,STUB+8)
             return
         if at == base+0xb5c280:
             assert u.reg_read(x.UC_X86_REG_RCX) == world
@@ -188,6 +216,20 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
             for b in bodies: put(b+8,"HH",0x300,2)
             for r in (0xaa2af0,0xaa2b50,0xb4d3f0,0xb56fd0):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if live:
+            assert queued
+            stack.callback(u.mem_write,STUB+32,bytes(u.mem_read(STUB+32,8)))
+            for lo,hi in ((0xb6cdb0,0xb6cee0),(0xb6e240,0xb6e600)):
+                u.ctl_remove_cache(base+lo,base+hi)
+                stack.callback(u.ctl_remove_cache,base+lo,base+hi)
+            sim,island,sweep = world+0x900,world+0xa00,world+0xb00
+            put(world+0x88,"Q",sweep)
+            put(sweep,"Q",sweep+8)
+            put(sweep+8+0x98,"Q",STUB+8)
+            put(island+0x32,"B",4)
+            put(island+0x60,"QI",indices,4)
+            put(world+0x20,"4f",.1,-.125,-9.81,0)
+            put(world+0x334,"ffHH",.125,.25,0x3e00,0x3e00)
         put(driver+0x80, "QQ", character, instance)
         put(character+0x50, "Q", setup)
         put(character+0x88, "Q", setup+0x80)
@@ -245,6 +287,12 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
                 group.append(dict(kind="key", enable=True, indices=[i%4],
                                   targets=[[j, True, *transform(i*.01+j, .12*i, j%3)[:8]] for j in explicit]))
             u.mem_write(output+16, sample(native, 4, group, raw=True))
+            if live:
+                # sample resets the track allocator each time. Keep saved
+                # dynamic motions beyond that temporary output.
+                if i%32==0: cursor = native.machine_scratch+0x10000
+                assert get(STUB+32,"Q")[0] <= native.machine_scratch+0x10000
+                put(STUB+32,"Q",cursor)
             p = output+16
             root, local = [p+get(p+20+j*16, "h")[0] for j in (0, 2)]
             put(root, "12f", *transform(i*.18, -.07*i, i%3))
@@ -253,11 +301,12 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
             scale = (.5, 1, 1.25, 2)[i%4]
             put(setup+0xa0, "f", scale)
             put(driver+0xc4, "8B", 0, 0, 1, 0, 0, 0, 0, 0)
-            put(driver+0x70, "QII", world+256, int(protected < 4), 7)
-            u.mem_write(world+256, b"\xff"*128)
+            table = world+(0xd00 if live else 256)
+            put(driver+0x70, "QII", table, int(protected < 4), 7)
+            u.mem_write(table, b"\xff"*128)
             if protected < 4:
                 b = bodies[protected]
-                put(world+256+16*((b >> 4)*0x9e3779b1 & 7), "QQ", b, 1)
+                put(table+16*((b >> 4)*0x9e3779b1 & 7), "QQ", b, 1)
             dt = (.03125, .02, .016)[i%3]
             row = dict(group=group, protected=protected, dt=dt, scale=scale, root=get(root, "12f"),
                        locals=[get(local+48*j, "12f") for j in range(3)], sweeps=[], commands=[])
@@ -265,9 +314,9 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
                 row["mapper"] = spec
             count = 4
             if locked:
-                count = 4-i//32%3
+                count = 4 if live else 4-i//32%3
                 put(instance+0x18, "I", count)
-                put(instance+0x28, "I", count-1)
+                put(instance+0x28, "I", 0 if live else count-1)
                 mapping = [(j+i)%count if (j+i//4)%6 else -1 for j in range(4)]
                 if i%7 == 0:
                     mapping[3] = mapping[0]
@@ -275,11 +324,33 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
                 mask = i//5%16
                 put(world+0x200, "I", mask)
                 row.update(mapping=mapping, mask=mask, kinds=[], operations=[], changes=[], links=[])
-                for j, c in enumerate(joints[:count-1]):
+                for j, c in enumerate([] if live else joints[:count-1]):
                     enabled = (i//8+j)%2
                     put(c+0x20, "Q", 0 if enabled else c+0x80)
                     row["links"].append((j+1, j, enabled))
+            if live and i%32==0:
+                put(sim+0x28,"f",(0,33,1024,.125)[i//32%4])
+                put(world+0x3e5,"3B",0,0,0)
+                row["initial"] = []
+                for j,b in enumerate(bodies):
+                    u.mem_write(b+0x150,bytes(0x140))
+                    put(b+16,"Q",world)
+                    put(b+0x130,"Q",island)
+                    put(b+0x4a,"B",3)
+                    put(b+0x150,"QHH4xBB",base+0x19eb900,65535,1,3,(i//32+j)%16)
+                    put(b+0x1c0,"4f",j,i*.02,-.3,0)
+                    put(b+0x1e0,"8f",*transform(0,.029*i,j%3)[4:8],.25,.1*j,.01,0)
+                    native.call(0xaa3f40,b+0x170,b+0x1e0)
+                    put(b+0x210,"f3H3B",.5,0x3e00,0x3d00,0x3f80,128,112,0)
+                    put(b+0x220,"4f",.125,.75,1.5,.25)
+                    put(b+0x282,"H",0x3f00)
+                    row["initial"].append(motion_state(get,b+0x150))
+                row["limits"] = [get(base+0x19ba8c0+4*j,"f")[0] for j in (128,112)]
             for j, b in enumerate(bodies[:count]):
+                if live:
+                    row["kinds"].append(get(b+0x160,"B")[0])
+                    row["sweeps"].append(get(b+0x1c0,"3f20x7f"))
+                    continue
                 keyed = j not in assigned or j in explicit
                 if locked:
                     keyed = bool((i//2) & (1 << j))
@@ -306,6 +377,9 @@ def hard_drive(native, locked=False, rigid=False, queued=False):
                 put(world+0xf8,"I",0)
                 native.call(0xb5c3e0,world)
                 assert not get(queue+8,"I")[0] and all(get(b+10,"H")[0]==2 for b in bodies)
+                if live:
+                    integrate()
+                    cursor = get(STUB+32,"Q")[0]
                 put(world+0xf8,"I",1)
             yield row
 

@@ -446,7 +446,8 @@ public sealed partial class RigidIslands<T> where T : class
 
     /// <summary>ContinuousPass.Integrate after Prepare has returned an
     /// admitted budget. Use the same selection and motion lookup for
-    /// Prepare and IntegrateFree. Only admission advances selection.</summary>
+    /// Prepare and IntegrateFree. Only admission advances selection.
+    /// Type 4 is supported with island deactivation disabled.</summary>
     public void IntegrateFree(PhysicsSubstep step, ref PhysicsSelection selection,
         Func<T,IslandMotion> motion, Func<T,FreeMotionSettings> settings, Vector3 gravity,
         bool deactivationEnabled, Action<RigidIsland<T>,int>? solved = null)
@@ -469,8 +470,8 @@ public sealed partial class RigidIslands<T> where T : class
             {
                 var body = motion(handle);
                 var config = settings(handle);
-                if (config.Type != 3 || config.Radius != body.Radius)
-                    throw new ArgumentException("Expected matching type-3 motion settings.");
+                if ((config.Type != 3 && (config.Type != 4 || deactivationEnabled)) || config.Radius != body.Radius)
+                    throw new ArgumentException("Expected matching box settings or an always-active keyframed body.");
                 var result = body.Motion.Step(config,step,gravity,selection,out _);
                 body.Motion = result.Next;
                 minimum = Math.Min(minimum,result.Inactive);

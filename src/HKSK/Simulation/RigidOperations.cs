@@ -48,6 +48,22 @@ public sealed partial class RigidIslands<T>
         }
     }
 
+    /// <summary>AC7942 through AC81F5 for active, unconstrained bodies.
+    /// Queue motion and filter operations, then apply velocity writes in
+    /// bone order before any conversion. Untargeted slots keep their velocities.</summary>
+    public void ApplyFreeDrive(RagdollHardDrive drive, IReadOnlyList<T> bodies, Func<T,RigidMotionState> state)
+    {
+        if (drive.Changes.Length != 0 || bodies.Any(b => Owner(b).Sleeping || (Owner(b).Flags32&12) == 0 ||
+            Owner(b).Usage.Constraints != 0 || agents.Links(b).Count != 0 || state(b).Settings.Type is not (3 or 4)))
+            throw new NotSupportedException("Expected awake, unlinked boxes or keyframed bodies without constraints.");
+        QueueDrive(drive,bodies);
+        foreach (var command in drive.Commands)
+        {
+            var record = state(bodies[command.Body]).Body;
+            record.Motion = record.Motion with { Linear = command.Linear, Angular = command.Angular };
+        }
+    }
+
     /// <summary>AC79CF writes the quality before B56FD0 queues operation 19.</summary>
     public void QueueKeyframeFilter(T body)
     {

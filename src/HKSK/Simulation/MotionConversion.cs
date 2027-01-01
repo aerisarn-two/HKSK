@@ -9,20 +9,36 @@ public readonly record struct MotionSlot(FreeMotion Motion, FreeMotionSettings S
 /// created as keyframed can have no dynamic motion to restore.</summary>
 public sealed class RigidMotionState(MotionSlot current)
 {
-    public MotionSlot Current { get; set; } = current;
+    /// <summary>Stable identity for the island solver, including across conversions.</summary>
+    public IslandMotion Body { get; } = new(current.Motion,current.Settings.Radius);
+    public FreeMotionSettings Settings { get; private set; } = current.Settings;
+    private float inverseMass = current.InverseMass;
+    private byte deactivationClass = current.DeactivationClass;
+    public MotionSlot Current
+    {
+        get => new(Body.Motion,Settings,inverseMass,deactivationClass);
+        set
+        {
+            Body.Motion = value.Motion;
+            Body.Radius = value.Settings.Radius;
+            Settings = value.Settings;
+            inverseMass = value.InverseMass;
+            deactivationClass = value.DeactivationClass;
+        }
+    }
     public (MotionSlot Slot, byte Quality)? Saved { get; private set; }
 
     // B61450. Only the motion state, velocities and phase cross both
     // ways. Restoring a saved box reuses its two deactivation references.
     internal byte Convert(byte target, byte quality, PhysicsSelection selection)
     {
-        var m = Current.Motion;
-        var settings = Current.Settings;
+        var m = Body.Motion;
+        var settings = Settings;
         if (target == 4)
         {
             Saved = (Current,quality);
             settings = settings with { Type = 4, GravityFactor = 1, InverseInertia = default };
-            Current = Current with { InverseMass = 0 };
+            inverseMass = 0;
             m = m with { Fast = default, Slow = default };
             quality = 1;
         }
@@ -30,7 +46,7 @@ public sealed class RigidMotionState(MotionSlot current)
         {
             settings = settings with { Type = 3, GravityFactor = saved.Slot.Settings.GravityFactor,
                 InverseInertia = saved.Slot.Settings.InverseInertia };
-            Current = Current with { InverseMass = saved.Slot.InverseMass };
+            inverseMass = saved.Slot.InverseMass;
             m = m with { Fast = saved.Slot.Motion.Fast with { Counter = 0 },
                          Slow = saved.Slot.Motion.Slow with { Counter = 0 } };
             quality = saved.Quality;
@@ -39,11 +55,12 @@ public sealed class RigidMotionState(MotionSlot current)
         // A generic dynamic request on a box still runs B61891. Keep
         // both low 14-bit histories, replacing just the selection bits.
         var reset = IslandMotion.ResetCounters(m,selection);
-        Current = Current with { Settings = settings, Motion = m with
+        Settings = settings;
+        Body.Motion = m with
         {
             Fast = m.Fast with { Counter = (ushort)((m.Fast.Counter & 0x3fff) | reset.Fast.Counter) },
             Slow = m.Slow with { Counter = (ushort)((m.Slow.Counter & 0x3fff) | reset.Slow.Counter) }
-        }};
+        };
         return quality;
     }
 }
@@ -72,7 +89,7 @@ public sealed partial class RigidIslands<T>
             return;
         }
         var state = services.State(body);
-        byte old = state.Current.Settings.Type, target = request.First;
+        byte old = state.Settings.Type, target = request.First;
         if (request.Kind != RigidRequestKind.Motion || old is not (3 or 4) || target is not (1 or 3 or 4) ||
             request.Second != 1 || request.Third > 1 || old == 3 && state.Saved != null)
             throw new NotSupportedException("Expected a box/keyframe drive request.");
