@@ -171,6 +171,8 @@ class Native:
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
+                                            ("hkpContinuousSimulation", 0x1a96198, 3, 0xb6cd40),
+                                            ("hkpContinuousSimulation", 0x1a96198, 5, 0xb6cee0),
                                             ("hkpSimulation", 0x19f4930, 18, 0xb53100),
                                             ("hkpContinuousSimulation", 0x1a96198, 18, 0x10d4610),
                                             ("hkpContinuousSimulation", 0x1a96198, 17, 0x10d5600),
@@ -726,6 +728,7 @@ class Native:
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
+                           (0xb6cf3a, 0xb6dcb0), (0xb6d00c, 0xb6b7c0), (0xb6ddd7, 0xb6b7c0),
                            (0x10d57f9, 0x10d5280), (0x10d53f5, 0xc05d80), (0x10d5449, 0x10d5be0),
                            (0x10d49c9, 0xb67210), (0x10d4baf, 0xc03d90),
                            (0x10d4ca7, 0xc042b0), (0x10d4dd1, 0xc04200),
@@ -1427,6 +1430,8 @@ def collect(native, args, output):
     from native_full_toi import full
     result["fullToi"] = list(full(native))
     result["toiLimits"] = list(toi_limits(native))
+    from native_toi import frames as toi_frames
+    result["toiFrames"] = list(toi_frames(native))
     from native_toi import planes as toi_planes, casts as toi_casts
     result["toiPlanes"] = list(toi_planes(native))
     result["toiCasts"] = list(toi_casts(native))

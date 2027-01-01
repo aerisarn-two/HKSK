@@ -86,6 +86,9 @@ public readonly record struct ToiInterval(float Start, float End)
     }
 }
 
+/// <summary>Simulation +38 after successful integration.</summary>
+public enum ToiStatus { Ready = 0, Collision = 2, Response = 3 }
+
 /// <summary>Serial hkpContinuousSimulation +40. Supply collision
 /// outputs and the accepted-event handler.</summary>
 public sealed class ToiQueue
@@ -94,7 +97,8 @@ public sealed class ToiQueue
     public IReadOnlyList<ToiEvent> Pending => pending;
     public int Processed { get; private set; }
     public float Current { get; private set; }
-    public bool Interrupted { get; private set; }
+    public ToiStatus Status { get; private set; }
+    public bool Interrupted => Status != ToiStatus.Ready;
 
     public ToiQueue(int capacity, float current)
     {
@@ -200,7 +204,7 @@ public sealed class ToiQueue
             Processed++;
             if (!success)
             {
-                Interrupted = true;
+                Status = ToiStatus.Response;
                 return false;
             }
         }
@@ -213,15 +217,38 @@ public sealed class ToiQueue
     /// pending until the next retry.</summary>
     public bool Retry(float discrete, Action refresh, Func<ToiInterval,bool> collide)
     {
-        if (!Interrupted) throw new InvalidOperationException("No interrupted response.");
+        if (Status != ToiStatus.Response) throw new InvalidOperationException("No interrupted response.");
         if (!(Current <= discrete && float.IsFinite(discrete))) throw new ArgumentOutOfRangeException(nameof(discrete));
         ArgumentNullException.ThrowIfNull(collide);
+        ResetCollision(refresh);
+        if (!collide(new(Current,discrete))) return false;
+        Status = ToiStatus.Ready;
+        return true;
+    }
+
+    // B6CEE0 retries the collision interval after integration, not
+    // [Current,Discrete]. Listeners still see status 2 on retry success.
+    internal bool Collide(ToiInterval interval, Action refresh, Func<ToiInterval,bool> collide,
+        Action<ToiInterval> publish)
+    {
+        if (Status == ToiStatus.Collision) ResetCollision(refresh);
+        else if (Interrupted) throw new InvalidOperationException("Retry the interrupted response first.");
+        if (!collide(interval))
+        {
+            Status = ToiStatus.Collision;
+            return false;
+        }
+        publish(interval);
+        Status = ToiStatus.Ready;
+        return true;
+    }
+
+    private void ResetCollision(Action refresh)
+    {
         refresh();
         // 10D5670 leaves the full count visible during every callback.
         for (int i = pending.Count-1; i >= 0; i--)
             pending[i].Pair.Listeners.RemoveToi(pending[i]);
         pending.Clear();
-        Interrupted = !collide(new(Current,discrete));
-        return !Interrupted;
     }
 }

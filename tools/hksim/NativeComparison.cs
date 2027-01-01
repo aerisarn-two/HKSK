@@ -7750,6 +7750,90 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiFrameCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            seed++;
+            float start = scene.GetProperty("start").GetSingle();
+            var clock = new PhysicsClock(start,start,scene.GetProperty("tolerance").GetSingle(),PhysicsEpoch.Default);
+            var queue = new ToiQueue(32,start);
+            int collision = 0, solved = 0, frame = -1, cursor = 0;
+            JsonElement events = default;
+            void Visit(string label,params float[] values)
+            {
+                var call = events[cursor++];
+                if (call[0].GetString() != label || call.GetArrayLength() != values.Length+1)
+                    throw new InvalidDataException($"TOI frame {seed}:{frame}:{cursor} {label} vs {call}.");
+                for (int j = 0; j < values.Length; j++)
+                {
+                    if (values[j] != call[j+1].GetSingle())
+                        throw new InvalidDataException($"TOI frame {seed}:{frame}:{cursor} {label} {string.Join(',',values)} vs {call}.");
+                    check("104AF64 continuous "+label,values[j],call[j+1].GetSingle(),0);
+                }
+            }
+            var listeners = new ContactListeners
+            {
+                World = [new(RemoveToi:(e,_) => Visit("remove",e.Properties.Span[0],queue.Pending.Count))]
+            };
+            var pair = new ToiPair(new(new object(),0),new(new object(),0),listeners,false);
+            bool Collide(ToiInterval step)
+            {
+                bool fail = (++collision+seed)%7 < 2;
+                Visit("collide",step.Start,step.End,step.Duration,step.InverseDuration,(int)queue.Status,fail ? 1 : 0);
+                ReadOnlySpan<float> fractions = [.875f,.25f,1,.5f];
+                for (int j = 0; j < (fail ? 2 : 4); j++)
+                {
+                    var p = new byte[60];
+                    p[0] = checked((byte)(4*collision+j));
+                    // The fixture supplies collision records by rounding
+                    // Python's fractional timestamp once on store.
+                    float time = (float)(step.Start+(double)step.Duration*fractions[j]);
+                    queue.Add(pair,time,-1,default,default,p);
+                }
+                return !fail;
+            }
+            bool Resolve(ToiResolution hit)
+            {
+                bool fail = (++solved+seed)%13 == 0;
+                Visit("resolve",hit.Contact.Properties.Span[0],clock.Current,hit.Delta,hit.End,fail ? 1 : 0);
+                return !fail;
+            }
+            Action<ToiInterval> Post(int i) => step =>
+                Visit("post",i,(int)queue.Status,clock.CollisionComplete ? 1 : 0,clock.Discrete,
+                    step.Start,step.End,step.Duration,step.InverseDuration);
+            var pass = new ContinuousPass(queue,0,
+                (fraction,delta) => Visit("before",fraction,delta,clock.Current,clock.Discrete,(int)queue.Status),
+                step => Visit("integrate",step.Start,step.End,step.Duration,step.InverseDuration),Collide,Resolve,
+                () => Visit("refresh",(int)queue.Status,queue.Pending.Count))
+            {
+                Rebase = shift => Visit("shift",shift.Offset,queue.Pending.Count),
+                PostCollision = [Post(0),null,Post(1),Post(2)]
+            };
+            foreach (var row in scene.GetProperty("rows").EnumerateArray())
+            {
+                frame++;
+                cursor = 0;
+                events = row.GetProperty("events");
+                clock.AdvanceContinuous(row.GetProperty("interval").GetSingle(),row.GetProperty("fixed").GetSingle(),pass);
+                var times = row.GetProperty("times");
+                var pending = row.GetProperty("pending");
+                if (cursor != events.GetArrayLength() || pending.GetArrayLength() != queue.Pending.Count ||
+                    queue.Interrupted || queue.Processed != solved || clock.Current != queue.Current || !clock.CollisionComplete)
+                    throw new InvalidDataException($"Continuous frame {seed}:{frame}.");
+                float[] actual = [clock.Current,clock.Discrete,clock.LastDelta,clock.Marker];
+                for (int j = 0; j < actual.Length; j++)
+                    check("10D4310 frame times",actual[j],times[j].GetSingle(),0);
+                for (int j = 0; j < queue.Pending.Count; j++)
+                {
+                    check("10D4310 frame queue",queue.Pending[j].Time,pending[j][0].GetSingle(),0);
+                    check("10D4310 frame queue",queue.Pending[j].Properties.Span[0],pending[j][1].GetByte(),0);
+                }
+            }
+        }
+    }
+
     private static void ToiLimitCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var scene in cases.EnumerateArray())
@@ -12686,6 +12770,7 @@ internal static class NativeComparison
         FullToiCases(data.GetProperty("fullToi"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
+        ToiFrameCases(data.GetProperty("toiFrames"), Check);
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
@@ -13214,7 +13299,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1086 : 1064) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1096 : 1074) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

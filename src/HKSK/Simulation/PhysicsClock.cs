@@ -29,9 +29,9 @@ public readonly record struct PhysicsSubstep(float Fraction, float Delta, float 
     public float CollisionEnd => Rebase == null ? End : Start + Delta;
 }
 
-/// <summary>104AF64 serial world scheduling with successful integration
-/// and no time-of-impact interruptions. Retain one clock per world.</summary>
-public sealed class PhysicsClock
+/// <summary>104AF64 serial world scheduling with successful integration.
+/// Retain one clock per world. Use AdvanceContinuous for TOI callbacks.</summary>
+public sealed partial class PhysicsClock
 {
     public float Current { get; private set; }
     public float Discrete { get; private set; }
@@ -52,14 +52,45 @@ public sealed class PhysicsClock
         Marker = -1;
     }
 
+    private float FrameEnd(float interval, float fixedStep)
+    {
+        if (!(interval > 0 && float.IsFinite(interval))) throw new ArgumentOutOfRangeException(nameof(interval));
+        if (!(fixedStep > 0 && float.IsFinite(fixedStep))) throw new ArgumentOutOfRangeException(nameof(fixedStep));
+        float end = Current + interval;
+        if (!float.IsFinite(end)) throw new ArgumentOutOfRangeException(nameof(interval));
+        return end;
+    }
+
+    private float Snap(float marker, float discrete) =>
+        MathF.Abs(marker-discrete) < Tolerance ? discrete : marker;
+
+    private static float Fraction(float start, float fixedStep, float origin, float end) =>
+        Math.Clamp((start+fixedStep-origin)*(1/(end-origin)),0,1);
+
+    private PhysicsSubstep Integration(float start, float fixedStep, float fraction, ref float marker)
+    {
+        float next = start+fixedStep;
+        if (!(next > start && float.IsFinite(next)))
+            throw new InvalidOperationException("The fixed step cannot advance this world clock.");
+        var step = new PhysicsSubstep(fraction,fixedStep,start,start,next);
+        if (Epoch is { } epoch && start >= epoch.Limit)
+        {
+            var change = new PhysicsRebase(start,next,epoch.Target);
+            // XMM9 still holds the original frame origin for all
+            // subsequent listener fractions, even after the shift.
+            marker += change.Offset;
+            step = step with { Start = epoch.Target, End = change.NewEnd, Rebase = change };
+            if (marker+fixedStep == marker || !(step.CollisionEnd > step.Start))
+                throw new InvalidOperationException("The fixed step cannot advance the rebased clock.");
+        }
+        return step;
+    }
+
     /// <summary>Pass +20D1748 and +20D1750 respectively. A marker already
     /// reached still produces a single Before callback with zero delta.</summary>
     public PhysicsSubstep[] Advance(float interval, float fixedStep)
     {
-        if (!(interval > 0 && float.IsFinite(interval))) throw new ArgumentOutOfRangeException(nameof(interval));
-        if (!(fixedStep > 0 && float.IsFinite(fixedStep))) throw new ArgumentOutOfRangeException(nameof(fixedStep));
-        float origin = Current, end = origin + interval;
-        if (!float.IsFinite(end)) throw new ArgumentOutOfRangeException(nameof(interval));
+        float origin = Current, end = FrameEnd(interval,fixedStep);
         float start = Discrete;
         float marker = end;
         List<PhysicsSubstep> steps = [];
@@ -67,23 +98,9 @@ public sealed class PhysicsClock
         {
             // B6E8A0 can move the marker in either direction. The
             // fraction still uses the original, rounded frame endpoint.
-            if (MathF.Abs(marker - start) < Tolerance) marker = start;
+            marker = Snap(marker,start);
             if (marker <= start) break;
-            float next = start + fixedStep;
-            if (!(next > start && float.IsFinite(next)))
-                throw new InvalidOperationException("The fixed step cannot advance this world clock.");
-            float fraction = (next - origin) * (1 / (end - origin));
-            var step = new PhysicsSubstep(Math.Clamp(fraction, 0, 1), fixedStep, start, start, next);
-            if (Epoch is { } epoch && start >= epoch.Limit)
-            {
-                var change = new PhysicsRebase(start,next,epoch.Target);
-                // XMM9 still holds the original frame origin for all
-                // subsequent listener fractions, even after the shift.
-                marker += change.Offset;
-                step = step with { Start = epoch.Target, End = change.NewEnd, Rebase = change };
-                if (marker+fixedStep == marker || !(step.CollisionEnd > step.Start))
-                    throw new InvalidOperationException("The fixed step cannot advance the rebased clock.");
-            }
+            var step = Integration(start,fixedStep,Fraction(start,fixedStep,origin,end),ref marker);
             steps.Add(step);
             start = step.CollisionEnd;
         }

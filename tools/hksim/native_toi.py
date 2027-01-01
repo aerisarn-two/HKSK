@@ -390,6 +390,108 @@ def simple(native, cases=128):
                        pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])])
 
 
+def frames(native, cases=64):
+    """Run 104AF64 with a persistent TOI queue and serial status 2/3
+    retries. Supply integration, collision records and impact results."""
+    from native_registration import listener, WorldClock
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    def scalar(reg):
+        return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+    with listener(native) as (registry,arena), ExitStack() as stack:
+        world,w,tls = arena+0x10000,arena+0x20000,arena+0x30000
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,tls)
+        put(tls+16,"Q",0x100000)
+        put(tls+88,"Q",tls+256)
+        put(tls+256,"Q",tls+512)
+        put(tls+0x968,"I",23)
+        native.call(0x104fa60,world,registry)
+        clock = WorldClock(native,stack,world,w,get)
+        sim,flag = clock.sim,base+0x3271428
+        records,mgr,stub,a,b = [w+i for i in (0x3000,0x5000,0x5200,0x6000,0x6400)]
+        native.call(0xb80a30,w+0x2000)
+        put(w+0x2010,"ff",33,63)
+        put(w+0x3d4,"I8xf",4,.25)
+        put(mgr,"Q16xQ",base+0x19f6168,w)
+        put(mgr+0xa0,"QQ",a,b)
+        for body in (a,b):
+            put(body+16,"Q",w)
+            put(body+64,"b",-32)
+            put(body+0x160,"B",3)
+        u.mem_write(stub,b"\xc3\xc3")
+        put(stub+24,"Q",stub)
+        for j in range(3): put(stub+64+8*j,"Q",stub+16)
+        put(w+0x228,"Q",stub+128)
+        def watch(u,at,size,_):
+            nonlocal collision,solved
+            reg = u.reg_read
+            arg = reg(x.UC_X86_REG_R8)
+            status = get(sim+56,"I")[0]
+            count = get(sim+72,"I")[0]
+            if at==stub:
+                events.append(["post",(reg(x.UC_X86_REG_RCX)-stub-64)//8,status,get(sim+32,"B")[0],
+                               get(sim+40,"f")[0],*get(arg,"4f")])
+            elif at in (base+0x104b01b,base+0x104b157):
+                events.append(["before",scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2),
+                               *get(sim+36,"2f"),status])
+            elif at==base+0xb6ce74:
+                events.append(["integrate",*get(reg(x.UC_X86_REG_RSP)+32,"4f")])
+            elif at==base+0xb57a30:
+                events.append(["refresh",status,count])
+                put(flag,"I",0)
+            elif at==base+0xb7db50:
+                events.append(["remove",get(arg,"I")[0],count])
+            elif at in (base+0xb6cf94,base+0xb6dd28):
+                start,end,dt,inv = get(w+0x2260,"4f")
+                assert (start,end,dt,inv)==get(w+0x2b0,"4f")
+                collision += 1
+                fail = (collision+seed)%7 in (0,1)
+                events.append(["collide",start,end,dt,inv,status,int(fail)])
+                for j,fraction in enumerate((.875,.25,1.,.5)[:2 if fail else 4]):
+                    assert count<32
+                    p = records+144*count
+                    put(p,"ffB7x3QI",start+dt*fraction,-1,0,a,b,mgr,4*collision+j)
+                    count += 1
+                put(sim+72,"I",count)
+                if fail: put(flag,"I",1)
+            elif at==base+0x10d70c0:
+                solved += 1
+                fail = (solved+seed)%13==0
+                events.append(["resolve",get(arg+40,"I")[0],get(arg,"f")[0],
+                               scalar(x.UC_X86_REG_XMM3),get(sim+40,"f")[0],int(fail)])
+                if fail: put(flag,"I",1)
+                u.reg_write(x.UC_X86_REG_RIP,stub+1)
+            elif at==base+0x10d4610:
+                events.append(["shift",scalar(x.UC_X86_REG_XMM1),count])
+        for at in (stub,*(base+r for r in (0x104b01b,0x104b157,0xb6ce74,0xb57a30,0xb7db50,
+                0xb6cf94,0xb6dd28,0x10d70c0,0x10d4610))):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        for seed in range(cases):
+            start = (0,33,62.96875,63)[seed%4]
+            tolerance = (0,.0001,.00390625)[seed//4%3]
+            clock.start(True,start,start,tolerance)
+            put(sim+32,"B",1)
+            put(sim+56,"I",0)
+            put(sim+64,"QII",records,0,0x80000020)
+            put(sim+104,"I",0)
+            put(w+0x230,"I",4)
+            put(stub+128,"4Q",stub+64,0,stub+72,stub+80)
+            collision,solved,rows = 0,0,[]
+            for frame in range(16):
+                events = []
+                interval = (.00390625,.012,.016,.047,.015625,.0625)[(frame+seed)%6]
+                fixed = (.016,1/60,.015625,.03125)[(seed//3+frame//3)%4]
+                timing = clock.run(interval,fixed)
+                assert get(sim+56,"I")[0]==get(flag,"I")[0]==0
+                assert get(sim+104,"I")[0]==solved
+                rows.append(dict(interval=interval,fixed=fixed,events=events,times=timing["times"],
+                    pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])]))
+            yield dict(start=start,tolerance=tolerance,rows=rows)
+        native.call(0xce0ed0,world+0xc530)
+
+
 def limits(native, cases=96):
     """Run 10D5600 and 10D4310, including B6DCB0 retries. Isolate
     track traversal with empty entity arrays and supplied C05D80 results.
