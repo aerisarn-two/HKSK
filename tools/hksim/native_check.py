@@ -725,7 +725,8 @@ class Native:
                            (0x10d7e7d, 0x10d8b10), (0x10d8434, 0xc02bd0), (0x10d8459, 0xb8a530),
                            (0xb8a63f, 0xb860f0), (0xb8a65f, 0xb67210), (0x10d8469, 0x10d9820),
                            (0x10d848e, 0xb7f200), (0x10d76f1, 0x10d4790),
-                           (0x10d7e7d, 0x10d8b10), (0x10d8c13, 0x10d95f0), (0x10d962e, 0xc03870),
+                           (0x10d7588, 0xaa28b0), (0x10d76b3, 0xaa2770), (0x10d7736, 0xaa29b0),
+                           (0x10d8c13, 0x10d95f0), (0x10d962e, 0xc03870),
                            (0x10d8c84, 0x10d7820), (0x10d7982, 0xc05d80), (0x10d79cb, 0x10d5be0),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
@@ -1432,6 +1433,7 @@ def collect(native, args, output):
     result["simpleToi"] = list(simple_toi(native))
     from native_full_toi import full
     result["fullToi"] = list(full(native))
+    result["detachedToi"] = list(full(native,512,detach=True))
     result["toiLimits"] = list(toi_limits(native))
     from native_toi import frames as toi_frames
     result["toiFrames"] = list(toi_frames(native))

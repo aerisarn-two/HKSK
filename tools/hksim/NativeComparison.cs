@@ -8718,11 +8718,32 @@ internal static class NativeComparison
             properties[0] = 0;
             queue.Add(Pair(0,1),time,row.GetProperty("speed").GetSingle(),new(SweepVector(p),0),
                 new(SweepVector(p,3),p[6].GetSingle()),properties);
+            bool detach = row.TryGetProperty("detach",out var mask);
+            int retained = 0, detached = 0;
             var full = new FullToi<object>(queue,Read,(h,m) => motions[Index(h)] = m)
             {
                 Breached = (_,_) => calls.Add("breach"),
                 Invalidate = h => calls.Add("invalidate"+Index(h)),
-                Release = () => calls.Add("free")
+                ReferenceChanged = !detach ? null : (h,add) =>
+                {
+                    int slot = Index(h);
+                    calls.Add((add ? "retain" : "drop")+slot);
+                    if (((retained & (1<<slot)) != 0) == add) throw new InvalidDataException("Unbalanced TOI reference.");
+                    retained ^= 1<<slot;
+                },
+                Release = () =>
+                {
+                    calls.Add("free");
+                    if (!detach) return;
+                    detached = mask.GetInt32();
+                    check("10D7588 retained endpoints",retained,row.GetProperty("selected").EnumerateArray()
+                        .Sum(j => 1<<j.GetInt32()),0);
+                },
+                InWorld = !detach ? null : h =>
+                {
+                    calls.Add("test"+Index(h));
+                    return (detached & (1<<Index(h))) == 0;
+                }
             };
             List<int> refits = [];
             var expanded = new int[2][];
@@ -8781,7 +8802,7 @@ internal static class NativeComparison
             ToiImpact result = default;
             queue.AdvanceUntil(end,end,delta,row.GetProperty("rotation").GetSingle(),
                 hit => full.ResolveFree(hit,workspace,Refit,Bounds,_ => calls.Add("query"),out result));
-            if (!calls.SequenceEqual(row.GetProperty("calls").EnumerateArray().Select(t => t.ToString())) ||
+            if (retained != 0 || !calls.SequenceEqual(row.GetProperty("calls").EnumerateArray().Select(t => t.ToString())) ||
                 !refits.SequenceEqual(row.GetProperty("selected").Deserialize<int[]>()!) ||
                 !queue.Pending.Select(e => e.Properties.Span[0]).SequenceEqual(row.GetProperty("pending").EnumerateArray().Select(t => t.GetByte())) ||
                 queue.Interrupted != row.GetProperty("failed").GetBoolean() ||
@@ -13049,6 +13070,7 @@ internal static class NativeComparison
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
         ToiResponseCases(data.GetProperty("toiSeparating"), Check);
         FullToiCases(data.GetProperty("fullToi"), Check);
+        FullToiCases(data.GetProperty("detachedToi"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
@@ -13583,7 +13605,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1120 : 1098) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1121 : 1099) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

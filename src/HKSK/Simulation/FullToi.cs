@@ -48,7 +48,13 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     /// cannot continue in that case.</summary>
     public Func<T,ToiInterval,bool>? ImpactQuery { get; init; }
     public Action<T>? Invalidate { get; init; }
+    /// <summary>Selected body retain (true) and release (false) around
+    /// workspace release, membership filtering and recollision.</summary>
+    public Action<T,bool>? ReferenceChanged { get; init; }
     public Action? Release { get; init; }
+    /// <summary>10D7694 checks for a non-null world after Release.
+    /// With no predicate, all selected bodies remain attached.</summary>
+    public Func<T,bool>? InWorld { get; init; }
 
     /// <summary>Use inside AdvanceUntil. A failed bounds batch interrupts
     /// the drain after notifications, before immediate recollision.</summary>
@@ -136,10 +142,28 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         // reverse scan covers both endpoints, even if both were selected.
         e.Pair.Listeners.RemoveToi(e);
         if (affected.Count != 0) queue.Cancel(affected[0],affected.Count == 2 ? affected[1] : null);
-        Release?.Invoke();
-        if (affected.Count == 0) return true;
-        if (!bounds(affected)) return false;
-        recollide(affected);
-        return true;
+        foreach (var handle in affected) ReferenceChanged?.Invoke(handle,true);
+        try
+        {
+            Release?.Invoke();
+            // 10D7690: remove by tail swap while scanning backwards.
+            if (InWorld != null)
+                for (int i = affected.Count-1; i >= 0; i--)
+                {
+                    var handle = affected[i];
+                    if (InWorld(handle)) continue;
+                    affected[i] = affected[^1];
+                    affected.RemoveAt(affected.Count-1);
+                    ReferenceChanged?.Invoke(handle,false);
+                }
+            if (affected.Count == 0) return true;
+            if (!bounds(affected)) return false;
+            recollide(affected);
+            return true;
+        }
+        finally
+        {
+            foreach (var handle in affected) ReferenceChanged?.Invoke(handle,false);
+        }
     }
 }

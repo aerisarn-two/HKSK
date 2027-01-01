@@ -12,7 +12,7 @@ from native_tracks import transform
 from native_sweep import sweep
 
 
-def full(native, cases=1024):
+def full(native, cases=1024, detach=False):
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -38,6 +38,21 @@ def full(native, cases=1024):
         if at==stub+1:
             assert (b,c)==(buffer+offset,allocated)
             row["calls"].append("free")
+            if detach:
+                # Inject only the change in membership at the resource
+                # callback, not the world's entity-removal implementation.
+                for j,body in enumerate(bodies[:2]):
+                    assert get(body+10,"H")[0]==2+int(j in row["selected"])
+                    if mask & (1<<j): put(body+16,"Q",0)
+        elif at in (base+0xaa2870,base+0xaa2890,base+0x10d76b3,base+0x10d7694):
+            if a not in bodies: return
+            j = bodies.index(a)
+            if at==base+0x10d7694:
+                row["calls"].append("test"+str(j))
+            else:
+                retain = at==base+0xaa2870
+                assert get(a+10,"H")[0]==(2 if retain else 3)
+                row["calls"].append(("retain" if retain else "drop")+str(j))
         elif at==base+0x10d7a70:
             assert get(a,"6I")== (3,1000,1000,1000,3,4)
             assert get(a+32,"I")[0]==requested
@@ -104,6 +119,9 @@ def full(native, cases=1024):
         put(base+0x325bb70,"Q",stub+80)
         put(stub+80,"Q",stub+96)
         put(stub+160,"Q",stub+3)
+        if detach:
+            for r in (0xaa2870,0xaa2890,0x10d76b3,0x10d7694):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for at in (stub,stub+1,stub+3,*(base+r for r in (0x10d7a70,0x10d7c69,0xb6c6b0,0xb7f200,
                    0xb7db50,0x10d4790,0x10d63d0,0xc0b130,0x10d4aca,0xc042b0,0xc04200,0x10d76f6))):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
@@ -166,6 +184,9 @@ def full(native, cases=1024):
                        offset=offset,time=time,end=end,dt=dt,speed=speed,rotation=rotation,codes=codes,
                        point=get(event+112,"3f4x4f"))
             if not i: row["initial"] = initial
+            if detach:
+                mask = i//8%4
+                row["detach"] = mask
             for j,(b,kind) in enumerate(zip(bodies,(*kinds,3,5))):
                 m,shape = b+0x150,b+0x300
                 put(b+8,"HH4xQ",0x300,2,w)
