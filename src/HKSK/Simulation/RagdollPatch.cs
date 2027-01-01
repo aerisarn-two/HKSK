@@ -48,6 +48,7 @@ public sealed class RagdollPatch
     }
     internal int PartnerSlot => (Partner ?? -1)+1;
     public int Priority { get; }
+    internal byte? AgentQuality { get; init; }
     /// <summary>Second entity +13C when inserted by the discrete dispatcher.</summary>
     public uint? ObstacleId { get; internal init; }
     public ContactNormal[] Points { get; private set; }

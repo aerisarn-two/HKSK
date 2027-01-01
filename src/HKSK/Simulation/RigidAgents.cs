@@ -669,7 +669,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                     throw new NotSupportedException("Expected a single registered capsule and an unkeyed fixed box.");
                 var manager = new ContactManifold(capsule,box) { Listeners = Listeners?.Invoke(a,b) ?? new() };
                 int priority = route.Quality switch { 2 or 3 => SimplePriority, 4 => HigherPriority, _ => CriticalPriority };
-                support = new(0,priority,manager) { ObstacleId = second.EntityId };
+                support = new(0,priority,manager) { ObstacleId = second.EntityId, AgentQuality = route.Quality };
             }
             else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&
                 first.Island is JointRagdoll && second.Island is JointRagdoll &&

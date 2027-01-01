@@ -931,7 +931,8 @@ def manifolds(native, cases=512):
             yield scene
 
 
-def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False, managed=False, critical=False):
+def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False, managed=False,
+          critical=False, budgets=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
     Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
@@ -942,7 +943,8 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
     and immediate recollision passes run without solver constraints.
     Managed runs use B7D190 and real constraint storage, including
     the deferred simple point or full solver passes. Critical cases
-    exercise the third stream and its additional velocity checks."""
+    exercise the third stream and its additional velocity checks. Budget
+    schedules supply resource limits and optional freeze decisions."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -1007,6 +1009,35 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
         if at==stub+1:
             assert get(u.reg_read(x.UC_X86_REG_RDX),"I")[0]==32768
             u.reg_write(x.UC_X86_REG_RAX,world+0x5000)
+        elif at==base+0x110766d:
+            p = u.reg_read(x.UC_X86_REG_RBX)
+            assert get(p,"6I")== (3,1000,1000,1000,3,4)
+            put(p,"6I",*row["limits"])
+            put(world+0x4100,"3f",*row["weights"])
+            put(p+48,"Q",world+0x4100)
+        elif at==base+0xb8a6f0:
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            assert get(p+160,"6B")== (0,0,0,0,1,2)
+            visit = row["queries"][-1]
+            visit["storage"] = [get(p+i)[0]-world-0x5000 for i in (24,32,64,96,128,168,176)]
+            visit["constraints"] = u.reg_read(x.UC_X86_REG_R9D)
+        elif at in (base+0x10d7ebe,base+0x10d7ed9,base+0x10d7ef0,base+0x10d7f00):
+            visit = row["queries"][-1]
+            visit["gate"] = (0x10d7ebe,0x10d7ed9,0x10d7ef0,0x10d7f00).index(at-base)
+        elif at==base+0x10d8131:
+            assert u.reg_read(x.UC_X86_REG_EAX)==1
+            row["queries"][-1]["exhausted"] = manager_state()
+            if row["freeze"]: u.reg_write(x.UC_X86_REG_EAX,2)
+        elif at==base+0x10d82e1:
+            assert u.reg_read(x.UC_X86_REG_EAX)==0
+            if row["freeze"]: u.reg_write(x.UC_X86_REG_EAX,2)
+        elif at==base+0x10d94d0:
+            row["queries"][-1]["freeze"] = True
+        elif at==base+0x10d744f:
+            visit = row["queries"][-1]
+            assert not u.reg_read(x.UC_X86_REG_EAX)
+            visit["response"] = motion_state(get,bodies[0]+0x130)
+            visit["after"] = manager_state()
         elif at==base+0xc05d80:
             assert u.reg_read(x.UC_X86_REG_RCX)==entry
             p = u.reg_read(x.UC_X86_REG_RDX)
@@ -1170,6 +1201,10 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                 if critical:
                     for r in (0x10d81e6,0x10d9270,0x10d93b5,0x10d93ba,0x1107690):
                         stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+                if budgets:
+                    for r in (0x110766d,0xb8a6f0,0x10d7ebe,0x10d7ed9,0x10d7ef0,0x10d7f00,
+                              0x10d8131,0x10d82e1,0x10d94d0,0x10d744f):
+                        stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         table = dispatcher(native,stack)
         put(inputs,"Q",table)
         put(inputs+16,"f",.05)
@@ -1220,11 +1255,13 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
         for r in (0xc9b230,0xc9a890,0xc9b751,0xc9ba47,0xc9bc26,0xc9b6f5,0xc9ae20,0xc9c970,0xb7d9f0):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         if critical: assert full and managed
+        if budgets: assert critical
         for schedule in range(cases):
             # Sweep one naturally failing pair over level counts and
             # friction coefficients to cover early retry success too.
-            vary = critical and schedule>=512
+            vary = critical and not budgets and schedule>=512
             seed = 342 if vary else schedule
+            if budgets and schedule>=320: seed = (342,9,504)[(schedule-320)//32]
             rng = random.Random(0xc9b230+seed)
             grazing = seed >= 1024
             levels = [rng.randrange(3,8) for _ in range(4)]
@@ -1236,6 +1273,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             if full:
                 quality = 3+seed//4%(2 if managed else 4)
                 if critical: quality += 2
+                if budgets and schedule<320: quality = 3+schedule//16%4
                 put(bodies[0]-32+0x4a,"B",(9,4,5,8)[quality-3])
             start = (0,1,33,61.25)[seed%4]
             if clocked and seed%4==3: start = 63
@@ -1247,6 +1285,18 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             put(entry,"4B4xQB7xQQf",4,10,0,160,mgr,quality,*bodies,-1)
             row = dict(levels=levels,speed=speed,quality=quality,step=[start,end],shapes=[],materials=[],
                        motions=[],steps=[],refine=[],local=[])
+            if budgets:
+                # Exercise the native checks, not synthetic return codes.
+                mode = schedule%16
+                limits = [3,1,1,1,3,4]
+                weights = [.3333]*3
+                if mode<3: limits[mode+1] = 0
+                elif mode<6: limits[0] = 4+mode-3
+                elif mode<10: weights[min(quality,5)-3] = (.0095,.0096,.015,.0174)[mode-6]
+                elif mode<12: weights[2] = (.5845,.5837)[mode-10]
+                else: limits[4:] = (mode-11,mode-12)
+                put(world+0x4100,"3f",*weights)
+                row.update(limits=limits,weights=get(world+0x4100,"3f"),freeze=bool(schedule//16%2))
             if listeners:
                 row.update(events=[],reject=seed%8,restore=seed//8%8)
                 for i,addr in enumerate((world+0x258,owners[0]+0x290,owners[1]+0x290)):

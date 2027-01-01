@@ -1943,7 +1943,7 @@ runs once and then three more times with the same scratch. `AfterPass`
 exposes rows, velocities and impulses. The manager keeps compiler
 edits to history; the solver does not export the iteration impulses.
 This path covers one type-3 capsule, one fixed box, priority 3–5,
-uncapped normal and friction rows, and sufficient workspace.
+uncapped normal and friction rows, and storage for the initial bodies.
 
 For priority 5 pass `ToiCritical` with the smaller allowed penetration
 and the level count at dispatcher configuration +1C. `1106E90` keeps
@@ -1953,6 +1953,21 @@ remaining interval. A violation retries the third stream up to four
 times with the existing impulses. `AfterCheck` sees each test, including
 the final reporting scan on exhaustion. `Unresolved` receives the patch
 and point index before the default resource manager continues.
+
+`ResolveSupport` reads `Resources` for the minimum priority, body,
+selection and constraint limits, full sweeps and critical retries.
+`10D966D` filters the impact query by agent class; `10D8D9F` filters
+the constraint independently by priority. With minimum 6 a class-6
+agent can refresh its points without solving the priority-5 constraint.
+Use `ToiWorkspace.Partition` for custom schema weights. `B8A6F0` needs
+four spare bytes per stream plus four bytes per scratch slot.
+
+On exhaustion the default manager continues without compiling the new
+constraint. `FreezeOnFailure` can instead request decision 2, also
+available after an unresolved critical report. `10D94D0` shortens the
+sweep and holds that pose for the remaining duration. The body keeps
+its damped velocities and the shortened angular delta. The agent is
+invalidated but there is no refit or immediate recollision.
 
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
@@ -4827,6 +4842,7 @@ in memory for comparisons that use several groups together.
 | `B7D190`, `B7D3B0`, `B82800`, `B7D840`, `10D6810` | [Managed casts](native_toi.py): 512 class-2 links over 2,048 frames. 494 real contact attachments after freezing, 80 fast initializations and 414 callback requests. 912 attached snapshots. Geometry, properties, process delay, priority, master sizes and island usage exact. Supplied link and reserved constraint storage. |
 | `B89EE3`, `B89F22`, `10D807C`, `10D8144`, `B8A470`, `C1AB60` | [Constrained casts](native_toi.py): 512 class-3/4 links, 494 first, 39 second and four third impacts. 537 contact solves, 548 point callbacks, 2,148 passes. 18 solves with paired normals, five friction blocks and 31 nonzero final normal impulse sets. Rows, callback speeds and flags, scratch impulses, core velocities, manager history, recasts and markers exact. Supplied link, storage and solver allocation. |
 | `10D81E1`, `10D9310`, `1106E90`, `10D8A10`, `1107690` | [Critical casts](native_toi.py): 592 class-5/6 schedules including 80 variations of a failing pair. 720 solves, 3,019 passes, 890 checks and 1,154 projected speeds. 674 initial successes, 15 after one retry and 31 unresolved reports after four retries. Verified the selected point and property pointers, retained scratch, continued response and recollision. |
+| `10D966D`, `10D8D9F`, `B8A6F0`, `10D812E`, `10D94D0` | [Budget casts](native_toi.py): 416 schedules, 535 responses, 36 filtered queries and 14 further filtered constraints. 306 solves, 1,192 passes. 89 storage and 90 count refusals. Supplied limits, stream weights and alternate decisions; native checks and both fallbacks. 81 held sweeps (75 capacity, six critical) and 454 refits. Exact motion, manager state and marker checks. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

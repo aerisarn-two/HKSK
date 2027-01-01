@@ -8,7 +8,12 @@ namespace HKSK.Simulation;
 public readonly record struct ToiWorkspace(int Accumulators, int Axes, int First, int Second,
     int Third, int Results, int End)
 {
-    public static ToiWorkspace Default(int requested, int offset = 0)
+    public static ToiWorkspace Default(int requested, int offset = 0) =>
+        Partition(requested,new(.3333f),offset);
+
+    /// <summary>B894B0: each of the three resource +30 weights is
+    /// applied independently, then rounded up with room for termination.</summary>
+    public static ToiWorkspace Partition(int requested, Vector3 weights, int offset = 0)
     {
         if (requested is < 48 or > int.MaxValue/40 || (uint)offset > 15)
             throw new ArgumentOutOfRangeException(nameof(requested));
@@ -16,10 +21,28 @@ public readonly record struct ToiWorkspace(int Accumulators, int Axes, int First
         int start = (offset+15)&~15;
         int axes = (start+size*10/65)&~15;
         int first = (axes+size*5/65)&~15;
-        int bytes = ((int)((size-48)*40*.3333f*(1f/65))+16)&~15;
-        return new(start,axes,first,first+bytes,first+2*bytes,first+3*bytes,offset+size);
+        int Bytes(float weight)
+        {
+            if (!(weight >= 0 && weight <= 1)) throw new ArgumentOutOfRangeException(nameof(weights));
+            return ((int)((size-48)*40*weight*(1f/65))+16)&~15;
+        }
+        int second = first+Bytes(weights.X);
+        int third = second+Bytes(weights.Y);
+        return new(start,axes,first,second,third,third+Bytes(weights.Z),offset+size);
     }
+
+    internal bool Fits(int priority, int schema, int scratch) =>
+        Results-Third >= (priority == 5 ? schema : 0)+4 &&
+        Third-Second >= (priority == 4 ? schema : 0)+4 &&
+        Second-First >= (priority == 3 ? schema : 0)+4 && End-Results >= scratch*4;
 }
+
+/// <summary>First six words of the TOI resource record at 110766D.
+/// Sweeps excludes the incremental pass over newly added schemas.</summary>
+public sealed record ToiResources(int MinimumPriority = 3, int Bodies = 1000, int Selected = 1000,
+    int Constraints = 1000, int Sweeps = 3, int Retries = 4);
+
+public enum ToiFailure { Storage, Constraints, Bodies, Selected, Critical }
 
 /// <summary>10D7192. The remaining interval drives integration. The
 /// solver coefficients still use the fixed delta and world solver +11C.</summary>
@@ -63,6 +86,10 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     /// <summary>1107690 with the default continue decision. The slot
     /// identifies both the manifold point and its properties.</summary>
     public Action<RagdollPatch,int>? Unresolved { get; init; }
+    public ToiResources Resources { get; init; } = new();
+    /// <summary>Return true for resource decision 2 (10D94D0).
+    /// Defaults to continuing with the available accumulator velocities.</summary>
+    public Func<ToiFailure,bool>? FreezeOnFailure { get; init; }
     /// <summary>World solver +118. Its reciprocal at +11C scales
     /// the friction budget, independently of the four TOI passes.</summary>
     public int Microsteps { get; init; } = 1;
@@ -96,6 +123,10 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         if (ImpactQuery == null || patch is not { Body: 0, Partner: null, Priority: 3 or 4 or 5, Manager: not null } ||
             Microsteps < 1 || !(threshold >= 0 && float.IsFinite(threshold)))
             throw new NotSupportedException("Expected a fixed support with priority 3–5 and an impact query.");
+        if (Resources.MinimumPriority is < 3 or > 6 || Resources.Bodies < 0 || Resources.Selected < 0 ||
+            Resources.Constraints < 0 || Resources.Sweeps < 1 || Resources.Retries < 0 ||
+            Resources.MinimumPriority > 3 && patch.AgentQuality == null)
+            throw new NotSupportedException("Expected valid TOI resources and a dispatcher link for priority filtering.");
         if ((patch.Priority == 5) != critical.HasValue || critical is { } c &&
             !(c.AllowedPenetration > 0 && float.IsFinite(c.AllowedPenetration) && c.Levels > 1 && float.IsFinite(c.Levels)))
             throw new ArgumentException("Supply critical penetration and levels only for priority 5.");
@@ -143,6 +174,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
 
         PhysicsSubstep step = new(0,hit.Delta,e.Time,e.Time,hit.End);
         List<T> affected = new(2);
+        bool freeze = false;
         void Finish(T handle, ToiMotion body, FreeMotionSettings settings, ToiSelection flag)
         {
             if (body.Type == 5) return;
@@ -166,18 +198,38 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             if (ImpactQuery != null)
             {
                 write(handle,prepared.Damped);
-                bool attached = ImpactQuery(handle,new(e.Time,e.Time));
+                // 10D966D compares the agent class, 10D8D9F the
+                // constraint priority. A class-6 link can pass only the first.
+                bool attached = patch?.AgentQuality < Resources.MinimumPriority
+                    ? patch.Manager!.Points.Count != 0 : ImpactQuery(handle,new(e.Time,e.Time));
                 if (attached && patch == null)
                     throw new NotSupportedException("Impact query attached a constraint to the free body.");
                 if (patch != null)
                 {
                     if (attached != (patch.Manager!.Points.Count != 0))
                         throw new InvalidDataException("Inconsistent TOI support attachment.");
-                    if (attached)
-                        acc = SolveSupport(prepared,patch,threshold,workspace,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical);
+                    bool included = attached && patch.Priority >= Resources.MinimumPriority;
+                    var size = included ? patch.Manager.MasterSize() : default;
+                    ToiFailure? failure = !workspace.Fits(patch.Priority,size.Schema,size.Scratch) ? ToiFailure.Storage :
+                        included && Resources.Constraints == 0 ? ToiFailure.Constraints :
+                        Resources.Bodies == 0 ? ToiFailure.Bodies :
+                        Resources.Selected == 0 ? ToiFailure.Selected : null;
+                    if (failure.HasValue)
+                        freeze = FreezeOnFailure?.Invoke(failure.Value) == true;
+                    else if (included)
+                        acc = SolveSupport(prepared,patch,threshold,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical,out freeze);
                 }
             }
-            var cut = sweep.Shorten(e.Time);
+            var cut = sweep.Shorten(e.Time,out float fraction);
+            if (freeze)
+            {
+                // 10D94D0 retains the damped velocities, even when the
+                // failed solver has newer velocities in its accumulators.
+                var held = cut with { Start = cut.End, From = cut.To, BaseTime = e.Time, InverseDelta = hit.InverseDuration };
+                write(handle,prepared.Damped with { Frame = new(cut.EndFrame(),held), Delta = motion.Delta*fraction });
+                affected.Add(handle);
+                return;
+            }
             var input = prepared.Damped with { Frame = new(cut.EndFrame(),cut), Phase = 255 };
             // B8A530 clones final velocities into the sum lanes and
             // temporarily disables deactivation during B860F0.
@@ -195,6 +247,8 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         // reverse scan covers both endpoints, even if both were selected.
         e.Pair.Listeners.RemoveToi(e);
         if (affected.Count != 0) queue.Cancel(affected[0],affected.Count == 2 ? affected[1] : null);
+        // 10D8271/10D8337 clear the refit list, not the selection flags.
+        if (freeze) affected.Clear();
         foreach (var handle in affected) ReferenceChanged?.Invoke(handle,true);
         try
         {
@@ -221,18 +275,10 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     }
 
     private VelocityAccumulator SolveSupport(SolverMotion prepared, RagdollPatch patch, float threshold,
-        ToiWorkspace workspace, ToiStep timing, ToiCritical? critical)
+        ToiStep timing, ToiCritical? critical, out bool freeze)
     {
+        freeze = false;
         var manager = patch.Manager!;
-        var size = manager.MasterSize();
-        int bytes = patch.Priority switch
-        {
-            3 => workspace.Second-workspace.First,
-            4 => workspace.Third-workspace.Second,
-            _ => workspace.Results-workspace.Third
-        };
-        if (size.Schema+4 > bytes || size.Scratch*4 > workspace.End-workspace.Results)
-            throw new NotSupportedException("Insufficient TOI schema or result storage.");
         if (manager.Friction.Rolling.Coefficient != 0 ||
             manager.Points.Any(p => p.Geometry.Disabled || p.Geometry.ImpulseLimit != null))
             throw new NotSupportedException("Expected enabled, uncapped contacts without rolling friction.");
@@ -254,27 +300,29 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         var solver = new SolverIsland(new(1,default,0,1,1),[VelocityAccumulator.Fixed,acc],[default,default]);
         var impulses = new AngularImpulse[count];
         // 10D807C solves the newly appended stream once. 10D8144
-        // rewinds the stream three times without clearing old results.
+        // rewinds the stream without clearing old results.
         void Pass(int i)
         {
             solver.Microstep(rows.AsSpan(0,count),impulses,timing.Damping);
             AfterPass?.Invoke(i,acc.Center,rows.AsSpan(0,count),solver.States[1],impulses);
         }
-        for (int i = 0; i < 4; i++) Pass(i);
+        Pass(0);
+        for (int i = 0; i < Resources.Sweeps; i++) Pass(i+1);
         if (critical is { } limits)
         {
             // 10D81E1 retries just the third stream, retaining scratch.
             // For a fixed partner the expansion list at 10D9270 is empty.
             int slot = Check(limits,false);
-            for (int i = 4; slot >= 0 && i < 8; i++)
+            for (int i = 0; slot >= 0 && i < Resources.Retries; i++)
             {
-                Pass(i);
+                Pass(Resources.Sweeps+1+i);
                 slot = Check(limits,false);
             }
             if (slot >= 0)
             {
                 slot = Check(limits,true);
                 Unresolved?.Invoke(patch,slot);
+                freeze = FreezeOnFailure?.Invoke(ToiFailure.Critical) == true;
             }
         }
         return acc with { Linear = solver.States[1].Linear, Angular = solver.States[1].Angular };

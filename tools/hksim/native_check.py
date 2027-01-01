@@ -734,6 +734,8 @@ class Native:
                            (0x10d817e, 0x10d9270), (0x10d81a4, 0x10d9310), (0x10d81e1, 0xc1ab60),
                            (0x10d81ee, 0x10d9270), (0x10d8214, 0x10d9310), (0x10d82c8, 0x10d9310),
                            (0x10d9390, 0x1106e90), (0x10d93b5, 0x10d8a10),
+                           (0x10d7e96, 0xb8a6b0), (0x10d8236, 0x10d94d0), (0x10d82fb, 0x10d94d0),
+                           (0x10d9535, 0xc02bd0), (0x10d9595, 0xb5b3c0),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
@@ -1452,6 +1454,7 @@ def collect(native, args, output):
     result["managedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,managed=True))
     result["constrainedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True,managed=True))
     result["criticalCasts"] = list(toi_casts(native,592,integrated=True,clocked=True,full=True,managed=True,critical=True))
+    result["budgetCasts"] = list(toi_casts(native,416,integrated=True,clocked=True,full=True,managed=True,critical=True,budgets=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))

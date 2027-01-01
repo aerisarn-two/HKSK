@@ -49,9 +49,10 @@ public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 E
 
     // C02BD0 shortens the sweep before B8A530 advances its end again.
     // Unlike C023C0, it clamps the fraction away from zero.
-    internal SweptBody Shorten(float time)
+    internal SweptBody Shorten(float time, out float fraction)
     {
         float t = Math.Max((time-BaseTime)*InverseDelta,1.1920929e-7f);
+        fraction = t;
         return this with { End = Start*(1-t)+End*t, InverseDelta = InverseDelta/t,
             To = Normalize(CollisionBlend(t)) };
     }

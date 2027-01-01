@@ -8184,6 +8184,11 @@ internal static class NativeComparison
                 { MaxVelocity = row.GetProperty("speed").GetSingle() };
             ToiCritical? critical = constrained && q >= 5 ?
                 new(Math.Min(shapes[0][1].GetSingle(),shapes[1][1].GetSingle()),quality.Levels) : null;
+            bool budget = row.TryGetProperty("weights",out var weights);
+            var workspace = budget ? ToiWorkspace.Partition(32768,SweepVector(weights)) : ToiWorkspace.Default(32768);
+            var limits = budget ? row.GetProperty("limits").Deserialize<int[]>() : null;
+            ToiResources resources = limits == null ? new() :
+                new(limits[0],limits[1],limits[2],limits[3],limits[4],limits[5]);
             JsonElement frame = default;
             int before = 0, solved = 0, queries = 0, adds = 0, processes = 0, offers = 0, refits = 0;
             void Match(string label, float value, float expected)
@@ -8274,7 +8279,7 @@ internal static class NativeComparison
                         HavokByte.Encode(g.ImpulseLimit ?? 0),(p.Fresh ? 1 : 0) | (p.Paired ? 2 : 0),p.History.Offset);
                 }
             }
-            int passes = 0, responses = 0, tests = 0, reports = 0;
+            int passes = 0, responses = 0, tests = 0, reports = 0, failures = 0;
             if (constrained)
                 manager.Listeners.World.Add(new(Respond:response =>
                 {
@@ -8390,13 +8395,49 @@ internal static class NativeComparison
                 Invalidate = _ => link.SetSeparation(-1,default),
                 AfterPass = Pass,
                 AfterCheck = Test,
+                Resources = resources,
+                FreezeOnFailure = reason =>
+                {
+                    var visit = visits[queries-1];
+                    failures++;
+                    if (reason != ToiFailure.Critical)
+                    {
+                        Match("10D812E resource gate",(int)reason,visit.GetProperty("gate").GetInt32());
+                        CheckManager(visit.GetProperty("exhausted"));
+                    }
+                    bool freeze = budget && row.GetProperty("freeze").GetBoolean();
+                    if (visit.TryGetProperty("freeze",out _) != freeze)
+                        throw new InvalidDataException($"Resource decision {seed}.");
+                    return freeze;
+                },
                 Unresolved = (patch,slot) =>
                 {
                     if (patch != link.Support || slot < 0 || slot >= patch.Points.Length)
                         throw new InvalidDataException($"Critical support report {seed}.");
                     reports++;
                 },
-                Microsteps = constrained ? row.GetProperty("micro").GetInt32() : 1
+                Microsteps = constrained ? row.GetProperty("micro").GetInt32() : 1,
+                Release = () =>
+                {
+                    if (!constrained) return;
+                    var visit = visits[queries-1];
+                    bool resolved = visit.TryGetProperty("solve",out var solve);
+                    bool failed = resolved && solve.TryGetProperty("failed",out _);
+                    if (tests != (resolved && critical.HasValue ? solve.GetProperty("tests").GetArrayLength() : 0) ||
+                        reports != (failed ? 1 : 0) || failures != (failed || visit.TryGetProperty("exhausted",out _) ? 1 : 0))
+                        throw new InvalidDataException($"Critical response count {seed}.");
+                    tests = reports = failures = 0;
+                    if (budget)
+                    {
+                        Values("B8A6F0 resource layout",visit.GetProperty("storage"),workspace.Accumulators,workspace.Axes,
+                            workspace.First,workspace.Second,workspace.Third,workspace.Results,workspace.End);
+                        Match("10D8D9F resource priority",link.ConstraintIndex >= 0 && link.Support!.Priority >= resources.MinimumPriority ? 1 : 0,
+                            visit.GetProperty("constraints").GetInt32());
+                        CheckManager(visit.GetProperty("after"));
+                        if (moving != ReadFree(visit.GetProperty("response")))
+                            throw new InvalidDataException($"Resource response motion {seed}:{queries}.");
+                    }
+                }
             };
             bool Resolve(ToiResolution hit)
             {
@@ -8411,19 +8452,7 @@ internal static class NativeComparison
                     Bounds(row.GetProperty("refits")[refits++]);
                     return true;
                 }
-                void Recast(IReadOnlyList<object> batch)
-                {
-                    if (critical.HasValue)
-                    {
-                        var solve = visits[queries-1].GetProperty("solve");
-                        if (tests != solve.GetProperty("tests").GetArrayLength() ||
-                            reports != (solve.TryGetProperty("failed",out _) ? 1 : 0))
-                            throw new InvalidDataException($"Critical response count {seed}.");
-                        tests = reports = 0;
-                    }
-                    Query(queue.ResponseInterval!.Value,quality);
-                }
-                var workspace = ToiWorkspace.Default(32768);
+                void Recast(IReadOnlyList<object> batch) => Query(queue.ResponseInterval!.Value,quality);
                 return constrained
                     ? response.ResolveSupport(hit,workspace,link.Support!,1,(_,_) => {},Refit,Recast,out _,critical)
                     : response.ResolveFree(hit,workspace,(_,_) => {},Refit,Recast,out _);
@@ -13179,6 +13208,7 @@ internal static class NativeComparison
         ClockedCastCases(data.GetProperty("managedCasts"), Check);
         ClockedCastCases(data.GetProperty("constrainedCasts"), Check);
         ClockedCastCases(data.GetProperty("criticalCasts"), Check);
+        ClockedCastCases(data.GetProperty("budgetCasts"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13704,7 +13734,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1128 : 1106) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1131 : 1109) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
