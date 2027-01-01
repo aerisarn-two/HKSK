@@ -53,7 +53,8 @@ internal static class RootProbe
                     machine == null ? 0 : HavokVisitor.Visit(machine).Count(s => s.Node is hkbBehaviorReferenceGenerator),
                     machine?.m_wildcardTransitions?.m_transitions.Count ?? 0);
                 stage = Stage.Activate;
-                var (player,_) = project.Machine(null,[],clips,Seed,speeds);
+                var (player,_) = project.Machine(null,[],clips,Seed,speeds,
+                    activation: wrapper ? GraphActivation.Skyrim : GraphActivation.Havok);
                 initial = player.InitialGenerator;
                 stage = Stage.Step;
                 for (; frames < Frames; frames++)

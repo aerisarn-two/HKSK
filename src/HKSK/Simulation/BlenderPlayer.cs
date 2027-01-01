@@ -320,7 +320,7 @@ public sealed partial class BlenderPlayer
 
     private readonly Branch root;
     private readonly MachineArm[] arms;
-    private bool MachinePair => arms.Length == 2;
+    private bool MachinePair => arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool Directional { get; }
     private MachineArm[] liveDirections = [];
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
@@ -360,13 +360,18 @@ public sealed partial class BlenderPlayer
     internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     internal bool MachineLast => !root.Split && arms is [{ SharedPath: true }];
-    private IEnumerable<T> Ordered<T>(IEnumerable<T> machines, IEnumerable<T> clips) =>
-        MachineLast ? clips.Concat(machines) : machines.Concat(clips);
-    internal IEnumerable<MotionClip> ActiveClips => Ordered(Machines.SelectMany(m => m.Player.ActiveLeaves),
-        active.OfType<Leaf>().Select(c => c.Clip));
+    private IEnumerable<T> Ordered<T>(Func<MotionPlayer,IEnumerable<T>> machines, Func<Leaf,T> clip, bool primary)
+    {
+        foreach (var node in active)
+            if (node is MachineArm { Borrowed: false, Live: { } live })
+            {
+                foreach (var item in machines(live.Player)) yield return item;
+            }
+            else if (node is Leaf leaf && (!primary || leaf.Alias == null)) yield return clip(leaf);
+    }
+    internal IEnumerable<MotionClip> ActiveClips => Ordered(m => m.ActiveLeaves,c => c.Clip,false);
     internal IEnumerable<(string Clip, ClipClock Clock, float Rate)> ActiveControls =>
-        Ordered(Machines.SelectMany(m => m.Player.ActiveControls), active.OfType<Leaf>().Where(c => c.Alias == null)
-            .Select(c => (c.Name, c.Clock, c.Rate)));
+        Ordered(m => m.ActiveControls,c => (c.Name, c.Clock, c.Rate),true);
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
@@ -499,6 +504,8 @@ public sealed partial class BlenderPlayer
         bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
             manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
+        var independent = create != null && root is hkbBlenderGenerator slots && ActiveGenerators.FixedSlots(slots)
+            ? slots.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().ToHashSet() : null;
         bool directional = create != null && ActiveGenerators.DirectionalTarget(root) != null;
         if (directional && entry != null)
             throw new NotSupportedException($"Forced directional machine entry on {root.m_name}.");
@@ -534,7 +541,8 @@ public sealed partial class BlenderPlayer
                 controls?.Add(clip, result);
                 return result;
             }
-            if (node is hkbStateMachine machine && (pair || directional || ReferenceEquals(machine, targetMachine)))
+            if (node is hkbStateMachine machine && (pair || directional || ReferenceEquals(machine, targetMachine) ||
+                independent?.Contains(machine) == true))
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
@@ -745,7 +753,7 @@ public sealed partial class BlenderPlayer
             Current = Publish(0, order, []);
             return;
         }
-        if (MachinePair)
+        if (MachinePair || leaves.Length == 0 && arms.Length > 0)
         {
             // There are no direct leaves from which to infer the skeleton.
             // Read the selector before child activation can publish words.
@@ -876,10 +884,10 @@ public sealed partial class BlenderPlayer
 
     // Independent blenders pass through the parent step. The wrapper
     // immediately above the machine maps it using the child's last clock.
-    internal float MachineStep(int index)
+    internal float MachineStep(int index, bool zeroGraphStep = false)
     {
         var arm = Directional ? liveDirections[index] : index == 0 ? FirstLiveArm : arms[index];
-        return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, []) ?? arm.Step;
+        return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, [], zeroGraphStep) ?? arm.Step;
     }
 
     internal void SetSuppression(bool suppressed)
@@ -1355,23 +1363,23 @@ public sealed partial class BlenderPlayer
     }
 
     internal (List<BlenderOperation> Order, List<Crossing> Events) Update(List<Crossing>? graphEvents,
-        List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue, Action? advanceLast = null)
+        List<ClipUpdate>? updates, float frameTime, bool suppressed, Action<Crossing>? cue, Action<int>? advanceMachine = null)
     {
         List<BlenderOperation> order = [];
         List<Crossing> events = [];
+        int machineIndex = 0, forwarded = 0;
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
             if (node.Mirror != null) continue;
-            if (node is MachineArm)
+            if (node is MachineArm arm)
             {
-                // In a repeated overlay the basis clips precede the only
-                // machine record. Its cues must follow theirs in the FIFO.
-                if (advanceLast != null)
+                // ACBF23 visits machines and ordinary controls in the
+                // same list. Keep the FIFO and crossing trace interleaved.
+                if (!arm.Borrowed && advanceMachine != null)
                 {
-                    graphEvents!.AddRange(events);
-                    graphEvents = null;
-                    advanceLast();
+                    while (forwarded < events.Count) graphEvents!.Add(events[forwarded++]);
+                    advanceMachine(machineIndex++);
                 }
                 node.Modifiers?.Run(ModifierPass.Update, suppressed);
                 continue;
@@ -1419,7 +1427,8 @@ public sealed partial class BlenderPlayer
             c.Delta = c.Clip.Travel(before, c.Clock.Local, wraps);
             c.Speed = frameTime == 0 ? 0 : (wraps * (double)c.Clip.PlayDuration + c.Clock.Local - before) / frameTime;
         }
-        graphEvents?.AddRange(events);
+        if (graphEvents != null)
+            while (forwarded < events.Count) graphEvents.Add(events[forwarded++]);
         return (order, events);
     }
 
@@ -1460,12 +1469,15 @@ public sealed partial class BlenderPlayer
         active = next;
         if (!Directional && arms.Length > 0)
         {
-            if (Parallel && Machines.Length == 0)
-                Machines = arms[1].Borrowed ? [arms[0].Live!] : [arms[0].Live!, arms[1].Live!];
-            else if (!Parallel && !FirstLiveArm.Borrowed && FirstLiveArm.Live != Machines.FirstOrDefault())
-                Machines = FirstLiveArm.Live is { } live ? [live] : [];
-            if (Machines.Length == 2 && Machines[0].Player.ActiveLeaves.Intersect(Machines[1].Player.ActiveLeaves).Any())
-                throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
+            var live = active.OfType<MachineArm>().Where(a => !a.Borrowed).Select(a => a.Live!);
+            if (!live.SequenceEqual(Machines)) Machines = live.ToArray();
+            if (Machines.Length > 1)
+            {
+                HashSet<MotionClip> seen = [];
+                foreach (var machine in Machines)
+                    if (machine.Player.ActiveLeaves.Any(c => !seen.Add(c)))
+                        throw new NotSupportedException($"Shared clips in simultaneous machine arms: {root.Name}.");
+            }
         }
         shared?.Include(this);
     }

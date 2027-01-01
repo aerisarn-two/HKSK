@@ -1393,38 +1393,26 @@ public sealed class MotionPlayer
                 continue;
             }
             float step = clipSteps[i];
-            Action? advanceLast = null;
-            for (int j = 0; j < layer.Machines.Length; j++)
+            bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
+            bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
+            var transferredFrom = i > 0 && layer.Tree?.TookMachine == true ? layers[i-1].Tree : null;
+            if (transferredFrom != null) mutedLayer = suppressed[i-1];
+            void AdvanceMachine(int j)
             {
                 var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
-                float childStep = layer.Tree?.MachineStep(j) ?? step;
-                bool childMuted = suppressed[i];
-                if (layer.Tree?.MachineLast == true)
-                {
-                    bool retiring = retiringBranch || i < retire;
-                    advanceLast = () => events.AddRange(child.Advance(childStep, frameTime ?? (float)dt,
-                        childMuted, retiring, updates, CueRaised, deferRetirement: true, wrapper: wrapper).Crossings);
-                    continue;
-                }
-                if (i > 0 && layer.Tree?.TookMachine == true)
-                {
-                    // AF175D prefers the synchronized wrapper edge. When
-                    // both paths wrap the machine the older one wins.
-                    var source = layers[i-1].Tree!;
-                    if (source.WrappedMachine) childStep = source.MachineStep(0);
-                    childMuted = suppressed[i-1];
-                }
-                // AF1732: the old blender is the last parent even though
-                // the new one owns the single update record and its delta.
-                bool leaving = !retiringBranch && i >= retire && layer.Tree?.LeavingSelectedMachine() == true;
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, childMuted, retiringBranch || i < retire || leaving,
-                    updates, CueRaised, deferRetirement: layer.Tree != null,
-                    overlaySuppressed: layer.CarriedOverlay == null ? null : suppressed[i-1], wrapper: wrapper);
+                // AF175D prefers the synchronized wrapper edge. AF1732
+                // keeps the last parent's suppression on a transferred arm.
+                float childStep = transferredFrom?.WrappedMachine == true
+                    ? transferredFrom.MachineStep(0, zeroGraphStep) : layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
+                bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, mutedLayer, retiring || leaving,
+                    updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute, wrapper: wrapper);
                 events.AddRange(pose.Crossings);
             }
             if (layer.Nested != null || layer.UnwrappedBy != null)
             {
+                if (layer.Machines.Length != 0) AdvanceMachine(0);
                 ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
                 continue;
             }
@@ -1434,7 +1422,8 @@ public sealed class MotionPlayer
                 // AF2690 sends change notifications before AF10B0 enters a
                 // newly contributing arm. Its activation can write words
                 // read by another tree: finish all previous records first.
-                var (order, cues) = owner.Update(events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised, advanceLast);
+                var (order, cues) = owner.Update(events, updates, frameTime ?? (float)dt, suppressed[i], CueRaised,
+                    layer.Machines.Length == 0 ? null : AdvanceMachine);
                 if (!retiringBranch && i >= retire) (deferred ??= []).Add((owner, order, cues));
             }
             else

@@ -61,6 +61,13 @@ playback, including Bear, Deer, Goat, Horker and Skeever. After replacing
 the wrapper topology check with the same live graph execution used for
 direct steps, those 23 also complete wrapper playback. The other 26 still
 stop at activation. Neither probe requests absolute scene publication.
+Independent fixed blender slots can now mix clips and state machines in
+descriptor order. Dog, Highland Cow, Chaurus Flyer, Horse, Mammoth and
+Mudcrab bring both startup routes to 29 of 49. The wrapper route uses
+`GraphActivation.Skyrim`: `BCECB0` calls slot 4 (`ACBB50`) at `BCED53`
+and clears the activation queue at `BCED71`. A native call with a stub
+activation and populated queue verified zero head, tail and count with
+the allocation preserved. Later child activations still enqueue events.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -107,6 +114,16 @@ multiplier nor the turn state. Removing the attack input fails at
 publication 50 (child event 63). This tests the graph update boundary,
 not channel sampling, event payload contents, pose generation accuracy,
 world movement or unobserved vector components.
+
+HorseProject `stream-f3tlw774` uses [horse-stream.json](cases/horse-stream.json).
+The first 111 steps include four simultaneous controls, the attack,
+eight held updates, locomotion and return to idle. All 622 state
+observations, 306 clip bindings and clocks, 109 machine deliveries and
+444 output words match. HLE v1 does not record the RNG word: seed 593
+was **calibrated** to reproduce the first two tail/head selections
+(3/0 and 5/3). Those choices are inputs, not seed validation. The first
+idle entry's `HorseIdle` is cleared at activation, but the next entry's
+notification is delivered after update 93.
 
 <a id="single-machine-event-replay"></a>
 ### Machine event replay

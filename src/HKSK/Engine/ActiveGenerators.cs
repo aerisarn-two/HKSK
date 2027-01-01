@@ -84,6 +84,14 @@ public static class ActiveGenerators
         node is hkbBlenderGenerator { m_flags: 0 } pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] });
 
+    // Independent descriptor edges preserve their own step, mask and
+    // world weight. A nested state lookup visits them in saved order.
+    internal static bool FixedSlots(hkbBlenderGenerator b) =>
+        b.GetType() == typeof(hkbBlenderGenerator) && b.m_flags == 0 &&
+        b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
+        b.m_children.All(c => c.m_weight > 0 &&
+            c.m_variableBindingSet?.m_bindings.All(x => x.m_memberPath != "weight") != false);
+
     // The same attack contributes directly and as the first child of a
     // masked pair. The second child supplies independent locomotion.
     internal static hkbGenerator? SplitBasis(hkbGenerator? node) =>
@@ -180,6 +188,11 @@ public static class ActiveGenerators
         if (DirectionalTarget(node) is { } direction) return direction;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
+        if (node is hkbBlenderGenerator fixedSlots && FixedSlots(fixedSlots))
+        {
+            var last = fixedSlots.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().LastOrDefault();
+            if (last != null) return last;
+        }
         // A clip has no descriptor to overwrite the first arm's entry.
         // BlenderBindings resolves a fixed mask before the first pose.
         if (node is hkbBlenderGenerator blend && FixedPair(blend) &&

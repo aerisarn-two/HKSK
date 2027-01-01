@@ -632,6 +632,40 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void IndependentMachineAndClipRecordsAdvanceInDescriptorOrder()
+    {
+        var root = Machine();
+        var a = Machine();
+        var b = Machine();
+        a.m_name = "left";
+        b.m_name = "right";
+        a.m_states[0].m_generator!.m_name = "a";
+        b.m_states[0].m_generator!.m_name = "b";
+        root.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [new() { m_generator = new hkbClipGenerator { m_name = "base" }, m_weight = 1, m_worldFromModelWeight = 1 },
+                          new() { m_generator = a, m_weight = .5f },
+                          new() { m_generator = new hkbClipGenerator { m_name = "overlay" }, m_weight = 1 },
+                          new() { m_generator = b, m_weight = 1 }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        string[] names = ["base", "a", "overlay", "b"];
+        var player = new MachinePlayer(root, Variables.Empty, g => new(g.m_name, rig,
+            new() { Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity, BoneTransform.Identity] }, cues: [new(g.m_name, .03)]),
+            n => Array.IndexOf(names,n) + 60, activation: GraphActivation.Skyrim);
+        Assert.Empty(player.PendingEvents);
+        var frame = player.StepWrapper(.0625f);
+        Assert.Equal(names, frame.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal(names, player.ActiveClocks.Select(c => c.Clip));
+        Assert.Equal([60, 61, 62, 63], frame.After.Select(d => d.EventId));
+        Assert.Equal(["left", "right"], frame.NestedUpdates.Select(u => u.Machine));
+        player.StepWrapper(0);
+        Assert.All(player.ActiveClocks, c => Assert.Equal(.0625f,c.Local));
+    }
+
+    [Fact]
     public void ParallelMachinesUseTheLastDescriptorForEntryAndTheFirstForTiming()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });

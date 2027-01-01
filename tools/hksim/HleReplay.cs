@@ -56,7 +56,8 @@ internal static class HleReplay
             }
         }
         var project = new SkyrimProject(actor);
-        var (player,words) = project.Machine(null,[],[],plan.RandomState,Path.Combine(meshes,SkyrimCache.SpeedDataFileName));
+        var (player,words) = project.Machine(null,[],[],plan.RandomState,Path.Combine(meshes,SkyrimCache.SpeedDataFileName),
+            activation: GraphActivation.Skyrim);
         var channels = plan.Channels.Select(n => words.IndexOf(n)).ToArray();
         if (channels.Any(i => i < 0 || words.TypeOf(i) is < VariableType.VARIABLE_TYPE_BOOL or > VariableType.VARIABLE_TYPE_REAL))
             throw new InvalidDataException("Expected named scalar channels in the root.");

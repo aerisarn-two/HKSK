@@ -119,7 +119,7 @@ internal sealed class SkyrimProject
     public (MachinePlayer Player, Variables Words) Machine(string? name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
-        int? isolateStateGenerator = null)
+        int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok)
     {
         var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
             throw new NotSupportedException("Expected a root state machine.") :
@@ -184,7 +184,7 @@ internal sealed class SkyrimProject
             g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
             castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links,
-            modelUp: new(upAxis.X, upAxis.Y, upAxis.Z)), variables);
+            modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation), variables);
     }
 
     public Fade Effect(string name)

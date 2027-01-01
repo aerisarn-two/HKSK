@@ -5,6 +5,10 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
+/// <summary>Havok graph activation retains initial notifications. Skyrim's
+/// BShkbAnimationGraph activation clears them before the first update.</summary>
+public enum GraphActivation { Havok, Skyrim }
+
 /// <summary>One FIFO delivery, including ignored and repeated events.</summary>
 public readonly record struct DispatchResult(int EventId, int? TargetState, string? Effect)
 {
@@ -168,7 +172,8 @@ public sealed class MachinePlayer
         Properties? properties = null, bool cloneModifiers = true, SpeedProjectBlock? speeds = null,
         RagdollInput? ragdoll = null, int? ragdollBoneCount = null, IReadOnlyList<int>? ragdollBodyMap = null,
         Func<FootRay, FootRayHit?>? castFootRay = null, FootAxes? footAxes = null, FootProbeScratch? footScratch = null,
-        BehaviorLinks? links = null, System.Numerics.Vector3? modelUp = null)
+        BehaviorLinks? links = null, System.Numerics.Vector3? modelUp = null,
+        GraphActivation activation = GraphActivation.Havok)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -221,6 +226,10 @@ public sealed class MachinePlayer
         InitialVectorDampingWrites = modifierContext.VectorDampingWrites.ToArray();
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
         Runtime.Nested = player.DestinationMachine?.Runtime;
+        // BCED53 -> ACBB50 activates the entire hierarchy, then BCED71
+        // resets the queue indices and count. Later child entries survive.
+        if (activation == GraphActivation.Skyrim) queue.Clear();
+        else if (activation != GraphActivation.Havok) throw new ArgumentOutOfRangeException(nameof(activation));
     }
 
     // ACE720 retains the first parent descriptor. AD09B6 keeps the first
