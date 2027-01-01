@@ -355,3 +355,98 @@ def sleep(native, cases=768):
                     native.call(0xb61ea0,w,p)
                 row["awake"] = prepare()
             yield row
+
+
+def sleep_world(native, cases=24):
+    """Serial B6E1B0 with three unconnected free islands. Let B838A0
+    produce the inactivity minima. Offer wakes between animation frames."""
+    from native_tracks import transform
+    from native_rigid import motion_state
+    from native_registration import listener, WorldClock
+    u,base,put = native.u,native.base,native.movement.put
+
+    def get(ptr,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(ptr,struct.calcsize("<"+fmt)))
+
+    with listener(native) as (registry,arena), ExitStack() as stack:
+        wrapper,w,tls = arena+0x10000,arena+0x20000,arena+0x30000
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,tls)
+        put(tls+0x10,"Q",0x100000)
+        put(tls+0x58,"Q",tls+0x100)
+        put(tls+0x100,"Q",tls+0x200)
+        put(tls+0x968,"I",23)
+        native.call(0x104fa60,wrapper,registry)
+        stack.callback(native.call,0xce0ed0,wrapper+0xc530)
+        stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+        put(base+0x325a808,"Q",w+0x600)
+        clock = WorldClock(native,stack,wrapper,w,get,integrate=True)
+        islands = [w+0x3000+0x200*j for j in range(3)]
+        bodies = [w+0x4000+0x400*j for j in range(6)]
+        clock.free_islands(stack,islands)
+
+        def ids(offset):
+            arr,n = get(w+offset,"QI")
+            return [islands.index(p) for p in get(arr,f"{n}Q")]
+
+        def watch(u,at,size,_):
+            if at == base+0xb6e286:
+                peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
+                passes.append(dict(budget=[peak,total,islands.index(largest) if largest else -1],
+                                   active=ids(64),inactive=ids(80),solves=[]))
+            elif at == base+0xb6e5aa:
+                i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
+                passes[-1]["solves"].append([i,u.reg_read(x.UC_X86_REG_EAX)])
+            else:
+                changes.append([len(passes),islands.index(u.reg_read(x.UC_X86_REG_RDX)),int(at==base+0xb6b930)])
+
+        for r in (0xb6e286,0xb6e5aa,0xb6bc60,0xb6b930):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        for seed in range(cases):
+            u.mem_write(w+0x3000,bytes(0x3000))
+            put(w+64,"QIIQIIQII",w+0x700,3,4,w+0x740,0,4,w+0x780,0,4)
+            put(w+0x700,"3Q",*islands)
+            put(w+0x155,"B",1)
+            put(w+0x3e5,"3B",0,0,0)
+            put(w+0x334,"ffHH",10000,10000,0x4180,0x4180)
+            counts = [1+(seed+j)%3 for j in range(3)]
+            first = 0
+            settings = []
+            for i,(p,count) in enumerate(zip(islands,counts)):
+                put(p+32,"Q4xHH2xB",w,i,65535,5)
+                put(p+0x60,"QII",p+0x100,count,count)
+                put(p+0x100,"Q"*count,*bodies[first:first+count])
+                for j in range(first,first+count):
+                    b,k = bodies[j],seed*5+j
+                    m = b+0x150
+                    put(b+8,"HH4xQ",0x300,2,w)
+                    put(b+0x130,"Q8xI",p,(0xffffffff,0,3,3)[k%4])
+                    put(m,"Q",base+0x19eb900)
+                    put(m+16,"BBHH",3,k%16,(seed+i)%6,0)
+                    q = transform(0,.15*k,k%3)[4:8]
+                    put(m+0x60,"20f",j,0,1,0,j,0,1,0,*q,*q,.25,-.0625,.5,0)
+                    native.call(0xaa3f40,m+0x20,m+0x90)
+                    put(m+0x50,"4f",j,0,1,0)
+                    put(m+0xc0,"f3H3B",.5+i*.5,0,0,0x3f80,128,128,0)
+                    put(m+0xe0,"8f",.03125*(1+j),0,0,0,0,.0625,-.125,0)
+                    settings.append(dict(uid=get(b+0x13c,"I")[0],radius=get(m+0xc0,"f")[0],
+                                         initial=motion_state(get,m)))
+                first += count
+            fixed = (.016,1/60,.03125)[seed%3]
+            tolerance = (0,.0001,.00390625)[seed//3%3]
+            clock.start(False,0,0,tolerance)
+            rows = []
+            for frame in range(48):
+                passes,changes,wake = [],[],[]
+                for i,p in enumerate(islands):
+                    if (frame+seed+3*i)%19 == 0 or frame in (18,39):
+                        wake.append(i)
+                        native.call(0xb61ea0,w,p)
+                dt = (.004,.03125,.055,.0078125)[(frame+seed)%4]
+                timing = clock.run(dt,fixed)
+                assert len(passes) == len(timing["steps"])
+                rows.append(dict(interval=dt,wake=wake,changes=changes,passes=passes,dirty=ids(96),
+                                 flags=[get(p+50,"B")[0] for p in islands],selection=get(w+0x3e5,"3B"),
+                                 states=[motion_state(get,b+0x150) for b in bodies]))
+            yield dict(counts=counts,settings=settings,tolerance=tolerance,fixed=fixed,
+                       limit=get(base+0x19ba8c0+4*128,"f")[0],rows=rows)

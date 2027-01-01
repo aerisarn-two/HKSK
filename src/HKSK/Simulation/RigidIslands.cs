@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace HKSK.Simulation;
 
 /// <summary>Island +10 through +1C and +28. The peak is per constraint.</summary>
@@ -213,6 +215,41 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             throw new InvalidOperationException("Prepare active action lists before dispatch.");
         foreach (var island in active)
             foreach (var action in island.ActionSlots) apply(island,action!,step);
+    }
+
+    /// <summary>B6E1B0 for isolated free type-3 bodies. Pass each positive
+    /// substep and retain selection across calls, even if all islands sleep.
+    /// The budget assumes successful serial allocation.</summary>
+    public IslandBudget<T> AdvanceFree(PhysicsSubstep step, ref PhysicsSelection selection,
+        Func<T,IslandMotion> motion, Func<T,FreeMotionSettings> settings, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>>? changed = null,
+        Action<RigidIsland<T>,int>? solved = null)
+    {
+        if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
+        if (pending.Count != 0 || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
+            i.Usage.Schema != 0 || i.Usage.Constraints != 0 || i.Actions.Count != 0 ||
+            i.Bodies.Any(b => agents.Links(b).Count != 0)))
+            throw new NotSupportedException("Expected isolated free islands without actions or constraints.");
+        var budget = Prepare(activity:new(step.Start,selection,motion,changed));
+        selection = selection.Next();
+        for (int j = active.Count-1; j >= 0; j--)
+        {
+            var island = active[j];
+            int minimum = int.MaxValue;
+            foreach (var handle in island.Members)
+            {
+                var body = motion(handle);
+                var config = settings(handle);
+                if (config.Type != 3 || config.Radius != body.Radius)
+                    throw new ArgumentException("Expected matching type-3 motion settings.");
+                var result = body.Motion.Step(config,step,gravity,selection,out _);
+                body.Motion = result.Next;
+                minimum = Math.Min(minimum,result.Inactive);
+            }
+            solved?.Invoke(island,minimum);
+            AfterSolve(island,minimum,deactivationEnabled);
+        }
+        return budget;
     }
 
     /// <summary>Pass as RigidAgents.Dispatch's merge callback while the

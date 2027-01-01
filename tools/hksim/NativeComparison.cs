@@ -7178,6 +7178,86 @@ internal static class NativeComparison
         }
     }
 
+    private static void SleepWorldCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            var agents = new RigidAgents<IslandMotion>(new SkyrimCollisionFilter(),false);
+            var world = new RigidIslands<IslandMotion>(agents);
+            var islands = new List<RigidIsland<IslandMotion>>();
+            var config = scene.GetProperty("settings");
+            var bodies = config.EnumerateArray().Select(c =>
+                new IslandMotion(ReadFree(c.GetProperty("initial")),c.GetProperty("radius").GetSingle())).ToArray();
+            int start = 0;
+            foreach (var size in scene.GetProperty("counts").EnumerateArray())
+            {
+                var key = new object();
+                int count = size.GetInt32();
+                var members = bodies[start..(start+count)];
+                foreach (var b in members)
+                    agents.Register(b,new(key,4,2,new(1,.125f,default),() => b.Motion.Frame.Current)
+                        { EntityId = config[start++].GetProperty("uid").GetUInt32() });
+                islands.Add(world.Add(key,members,default,flags32:5));
+            }
+            var clock = new PhysicsClock(0,0,scene.GetProperty("tolerance").GetSingle());
+            float fixedStep = scene.GetProperty("fixed").GetSingle();
+            float limit = scene.GetProperty("limit").GetSingle();
+            PhysicsSelection selection = default;
+            int Id(RigidIsland<IslandMotion>? i) => i == null ? -1 : islands.IndexOf(i);
+            FreeMotionSettings Settings(IslandMotion b) => new(3,0,0,0,1,limit,limit,b.Radius,new(10000),new(16));
+            foreach (var row in scene.GetProperty("rows").EnumerateArray())
+            {
+                foreach (var i in row.GetProperty("wake").EnumerateArray())
+                    world.RequestActive(islands[i.GetInt32()]);
+                int n = 0, events = 0;
+                var passes = row.GetProperty("passes");
+                var changes = row.GetProperty("changes");
+                foreach (var step in clock.Advance(row.GetProperty("interval").GetSingle(),fixedStep))
+                {
+                    if (step.Delta == 0) continue;
+                    var pass = passes[n];
+                    var solves = pass.GetProperty("solves");
+                    int count = 0;
+                    var budget = world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,i =>
+                    {
+                        var change = changes[events++];
+                        if (change[0].GetInt32() != n || change[1].GetInt32() != Id(i))
+                            throw new InvalidDataException($"Sleep notification {index}:{n}.");
+                        check("B6BC60 live activity",i.Sleeping ? 0 : 1,change[2].GetInt32(),0);
+                    },(i,minimum) =>
+                    {
+                        var solve = solves[count++];
+                        if (Id(i) != solve[0].GetInt32()) throw new InvalidDataException($"Free order {index}:{n}.");
+                        check("B6E5AA live minimum",minimum,solve[1].GetInt32(),0);
+                    });
+                    var expected = pass.GetProperty("budget");
+                    if (count != solves.GetArrayLength() ||
+                        !world.Active.Select(Id).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
+                        !world.Inactive.Select(Id).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
+                        budget.TotalBytes != expected[1].GetInt32() || Id(budget.Largest) != expected[2].GetInt32())
+                        throw new InvalidDataException($"Sleep budget {index}:{n}.");
+                    check("B6E286 sleeping budget",budget.PeakBytes,expected[0].GetInt32(),0);
+                    n++;
+                }
+                var bits = row.GetProperty("selection");
+                if (n != passes.GetArrayLength() || events != changes.GetArrayLength() ||
+                    !world.Dirty.Select(Id).SequenceEqual(row.GetProperty("dirty").Deserialize<int[]>()!) ||
+                    !islands.Select(i => (int)i.Flags32).SequenceEqual(row.GetProperty("flags").Deserialize<int[]>()!) ||
+                    selection != new PhysicsSelection(bits[0].GetByte(),bits[1].GetByte(),bits[2].GetByte()))
+                    throw new InvalidDataException($"Sleep scheduling {index}.");
+                for (int j = 0; j < bodies.Length; j++)
+                {
+                    var native = ReadFree(row.GetProperty("states")[j]);
+                    if (bodies[j].Motion != native)
+                        throw new InvalidDataException($"Sleep world {index}:{j}: {bodies[j].Motion} vs {native}.");
+                    check("B838A0 sleeping world",bodies[j].Motion.Phase,native.Phase,0);
+                }
+                index++;
+            }
+        }
+    }
+
     private static void IslandSleepCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -11209,6 +11289,7 @@ internal static class NativeComparison
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
+        SleepWorldCases(data.GetProperty("sleepWorld"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11657,7 +11738,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 985 : 963) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 989 : 967) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

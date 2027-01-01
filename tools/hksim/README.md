@@ -1486,6 +1486,12 @@ velocity nor the old count. `Inactive` has its own slot numbering.
 These requests require empty agent lists, no queued merges and
 external motion records; live `RagdollIsland` drivers use phase 255.
 
+`AdvanceFree` combines preparation, selection, reverse-order free
+integration and `AfterSolve` for these bodies without actions or
+constraints. Keep the same `PhysicsSelection` for the whole world.
+Call it on every positive `PhysicsClock` interval, including those
+with no active islands. Zero-only frames retain pending requests.
+
 `joinedIslands` extends this path through two live graph drivers.
 Register each `JointRagdoll` as its own key, in skeleton
 order, with common solver settings, type-3 bodies and ordinary unkeyed
@@ -2696,7 +2702,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `joinedIslands`, `joinedMixed`, `warmIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `joinedIslands`, `joinedMixed`, `warmIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4427,6 +4433,7 @@ in memory for comparisons that use several groups together.
 | `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
 | `B5F074`, `B61B50`, `B58080`, `B6E800` | [Dirty islands and actions](native_islands.py): 1,033 requests, 498 merges, 743 dirty slots including 275 holes, 440 action holes before cleanup, 3,806 ordered calls and 256 memory estimates exact. Includes 32 tied largest budgets and constraint counts around 80 and 160. |
 | `B6E640`, `B61CBB`, `B869C0`, `C02DC0`, `B5EAE0` | [Island sleep](native_islands.py): 768 schedules, 36 cancellations, 1,285 speed checks, 140 vetoes, 275 sleeps and wakes with 984 frozen sweeps, 117 promotions. Ordered notifications, budgets and body records exact. |
+| `104AF64`, `B6E1B0`, `B838A0` | [Free sleep worlds](native_islands.py): 24 worlds with three islands each, 1,152 frames, 1,462 positive intervals, 3,440 solves, 116 sleeps, 97 wakes and 6,912 exact final body states. Includes 53 intervals with no active islands and 125 zero-only frames with pending requests. Wake offers are supplied. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
 | `B6DF68`, `C066E0`, `B889C0`, `B860F0` | [Live inter-rig collisions](native_registration.py): 79 requests, 12 merges, 24 four-body and 607 eight-body solves, 7,272 capsule visits, 5,867 solved point histories and 141 impacts exact. Clearing only the collision masks reproduces the joint-only control. Enabling collisions changes 447 of 480 poses, 150 world tracks, 157 transform events and 85 Actor transforms at identical times. |
 | `B7EDA1`, `B7EE69`, `B6DF68` | [Mixed inter-rig collisions](native_registration.py): 545 creations including 163 sphere-first reversals (16 before the merge drain), 429 destructions, 6,187 visits, 3,568 material code pairs, 3,502 solved point histories and 109 impacts exact. |
