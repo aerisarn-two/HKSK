@@ -246,9 +246,14 @@ internal sealed class NestedMachine
         {
             if (Player.UnwrapTree(saved!, fade, pending.m_toStateId, entry)) return;
             var group = tree(generator!, create, entry, Player);
-            if (group.ActiveClips.Any(c => root.IsActive(c) && !Player.OwnsArm(c)))
+            MotionPlayer? carried = null;
+            if (saved == generator && entry == null && parent.DestinationTree is
+                { IndependentMachinePair: true, Machines: [var owner, var sibling] } && owner == this &&
+                !sibling.PendingRebuild)
+                carried = Player.ShareSelectorControl(group, sibling.Player, fade);
+            if (group.ActiveClips.Any(c => c != carried?.Destination && root.IsActive(c) && !Player.OwnsArm(c)))
                 throw new NotSupportedException($"Shared tree leaves in {machine.m_name}.");
-            Player.Transition(group, fade, pending.m_toStateId, activate(saved, Player));
+            Player.Transition(group, fade, pending.m_toStateId, activate(saved, Player), carried);
         }
         else
         {

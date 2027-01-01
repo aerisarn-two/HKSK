@@ -192,6 +192,7 @@ public sealed class MotionPlayer
         // A second path may consume a sibling's pose and clock. Only the
         // owning path enumerates, updates and retires the shared records.
         public MotionPlayer? ClipOwner;
+        public Layer? ClipPeer;
         public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
         public void TransferTo(Layer other)
@@ -317,10 +318,33 @@ public sealed class MotionPlayer
         layer.Time = clock.Local;
     }
 
-    private static void RequireControl(Layer layer)
+    private static Layer RequireControl(Layer layer)
     {
-        if (layer.ClipOwner?.SingleControl(layer.Clip) != layer.Clock)
-            throw new NotSupportedException($"Changing the owner of shared clip {layer.Clip.Name}.");
+        var owner = layer.ClipOwner ?? throw new NotSupportedException($"Detached shared clip {layer.Clip.Name}.");
+        if (owner.SingleControl(layer.Clip) == layer.Clock) return owner.layers[0];
+        foreach (var arm in owner.layers)
+            if (arm.ClipPeer == layer && arm.Tree?.SelectedControl(layer.Clip) == layer.Clock) return arm;
+        throw new NotSupportedException($"Changing the owner of shared clip {layer.Clip.Name}.");
+    }
+
+    // AF14B1: when a selector leaves and returns to a sibling's direct
+    // clip, the active record changes position without a new activation.
+    internal MotionPlayer? ShareSelectorControl(BlenderPlayer next, MotionPlayer sibling, Fade? fade)
+    {
+        if (layers is not [{ Tree: { } tree, Modifiers: null } source] ||
+            sibling.layers is not [{ Leaf: { } clip, Inputs: null, Modifiers: null } peer] ||
+            fade is { Timing: not Timing.Independent } or { CurrentFraction: not 0 } ||
+            tree.SavedRoot is not hkbManualSelectorGenerator || next.SavedRoot is not hkbManualSelectorGenerator)
+            return null;
+        if (peer.ClipOwner == this && tree.SelectedControl(clip) == peer.Clock && !next.Clips.Contains(clip))
+        {
+            source.ClipPeer = peer;
+            return null;
+        }
+        if (peer.Borrowed || next.SelectedControl(clip) == null || tree.Clips.Contains(clip)) return null;
+        next.RestoreControls(new() { [clip] = new(peer.Clock!, sibling.LastDelta, peer.Speed) }, publish: true);
+        peer.ClipOwner = this;
+        return sibling;
     }
 
     internal float MapBorrowedStep(float step)
@@ -945,7 +969,8 @@ public sealed class MotionPlayer
         return true;
     }
 
-    internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null)
+    internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null,
+        MotionPlayer? carried = null)
     {
         if (tree.TookMachine && fade is { Timing: not Timing.Independent })
             throw new NotSupportedException("A shared machine requires an independent stance transition.");
@@ -986,7 +1011,9 @@ public sealed class MotionPlayer
             layers.Clear();
         }
         else if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
-        Append(next, shared);
+        if (fade != null) next.ClipPeer = carried?.layers[0];
+        if (shared != null && carried != null) shared.SiblingControl = carried.Destination;
+        Append(next, shared, notify: carried == null);
         if (previous != null && fade is { Reentry: not Reentry.Reset })
         {
             tree.Reenter(fade);
@@ -1147,10 +1174,18 @@ public sealed class MotionPlayer
             }
             else if (layers[i].Tree is { } tree)
             {
+                var peer = layers[i].ClipPeer;
+                if (peer != null)
+                {
+                    if (RequireControl(peer) != layers[i])
+                        throw new NotSupportedException("Expected a single surviving direct clip.");
+                    if (shared != null) shared.SiblingControl = peer.Clip;
+                    peer.ClipOwner = null;
+                }
                 if (!tree.MachineLast) tree.Deactivate(shared);
                 if (shared == null)
                     foreach (int j in tree.Current.Active)
-                        if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
+                        if (tree.Primary(j) && tree.ClipAt(j) != peer?.Leaf) ActivationChanged?.Invoke(tree.ClipAt(j), false);
                 if (tree.MachineLast) tree.Deactivate(shared);
             }
             else if (!layers[i].Borrowed && !layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
@@ -1166,6 +1201,7 @@ public sealed class MotionPlayer
         layers[0].Link = null;
         layers[0].Fade = null;
         layers[0].CarriedOverlay = null;
+        layers[0].ClipPeer = null;
         layers[0].SavedPose = layers[0].SourcePose = null;
         layers[0].CapturePose = false;
         layers[0].FixedWeight = null;
@@ -1447,6 +1483,13 @@ public sealed class MotionPlayer
                 layer.UnwrappedBy.Tree!.MapSteps(step, suppressed[i+1], overlaySuppressed, zeroGraphStep);
             else if (layer.RepeatedBy == null && (i == 0 || layers[i-1].UnwrappedBy != layer))
                 layer.Tree?.MapSteps(step, suppressed[i], overlaySuppressed, zeroGraphStep);
+            if (layer.ClipPeer is { } peer)
+            {
+                // +78 and +84 refer to the direct sibling. Its clock
+                // and mask override only the leaf, not the selector.
+                var clock = peer.Published(null);
+                layer.Tree!.MapSelectedControl(peer.Clock!, zeroGraphStep ? 0 : clock.ChildStep(clock, step), suppressAll);
+            }
         }
         beforeRestart = null;
         // 59950 enumerates the destination before the source. 58329
@@ -1550,7 +1593,7 @@ public sealed class MotionPlayer
             if (l.UnwrappedBy != null) continue;
             if (l.ClipOwner != null)
             {
-                delta = l.ClipOwner.LastDelta;
+                delta = RequireControl(l).Tree?.LastDelta ?? l.ClipOwner.LastDelta;
                 continue;
             }
             if (l.Nested != null || l.Tree != null)

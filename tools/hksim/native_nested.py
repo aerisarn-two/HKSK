@@ -373,7 +373,11 @@ class ParallelJob(MachineWords):
                 refs, parent = struct.unpack("<i8xi", read(upper+0x6c, 16))
                 assert 0 <= parent < count
                 exited = (self.direct_sibling or self.clip_sibling) and struct.unpack("<i", read(GRAND+0x80, 4))[0] == 32
-                assert refs == (1 if exited else 2)
+                if self.clip_sibling == "handoff":
+                    assert refs == 1 + (0x13b800 in nodes)
+                    assert read(upper+0x84, 1) == read(records[nodes.index(GRAND)]+0x84, 1)
+                else:
+                    assert refs == (1 if exited else 2)
                 if self.clip_sibling:
                     expected = (CHILD if self.clip_sibling == "direct" else 0x13b800) if exited else GRAND
                 else:
@@ -715,12 +719,17 @@ def install(native, graph, states, spec, tracks):
                 put(GRAND+0x258, "Q", CHILD)
             elif config.get("clipSibling"):
                 put(GRAND+0x258, "Q", clip)
-                if config["clipSibling"] == "selector":
+                if config["clipSibling"] in ("selector", "handoff"):
                     from native_tree import selector_node
                     selector = 0x13b800
                     native.u.mem_write(selector, bytes(512))
                     selector_node(native, selector, [clip, states[3]])
                     put(CHILD+0x258, "Q", selector)
+                    if config["clipSibling"] == "handoff":
+                        native.u.mem_write(selector+512, bytes(512))
+                        selector_node(native, selector+512, [states[2], states[3 if config["dormant"] else 5]])
+                        put(CHILD+0x458, "Q", selector+512)
+                        put(0x13bf50, "f", config["duration"])
             elif config.get("shared"):
                 # Either arm can reach the other through a turn modifier.
                 owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
@@ -1783,6 +1792,25 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
                               reentry=reentry, trace_modes=default_turn)
+
+
+def clip_handoffs(native):
+    """The first selector leaves a clip playing in the second arm, then returns."""
+    for dormant, dt, marked, duration, mode in itertools.product(
+            (False, True), (1/30, .0625), (False, True), (None, 0, .25), (1, 2, 3)):
+        if duration is None and mode != 1:
+            continue
+        config = dict(master=-1, event=16, fade=False, clipSibling="handoff", masks=[.25, .75],
+                      duration=duration or 0, dormant=dormant)
+        spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=duration is not None, wrapper=None,
+                    timers=None, arm=True, parallel=config, machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+        shapes = [(d, r, [(0, .125), (1, d*.675)] if marked else []) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 10: [2], 22: [2], 34: [4]}
+        frames = [(events.get(i, []), dt, []) for i in range(43)]
+        yield graph_steps(native, [(0, 5), (.175, 10), (.45, 25), (.8, 35)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def common_pairs(native):

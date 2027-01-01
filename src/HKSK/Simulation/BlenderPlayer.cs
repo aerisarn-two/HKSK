@@ -108,6 +108,8 @@ public sealed partial class BlenderPlayer
         private readonly Dictionary<Node, StateModifiers?> oldNodes = [];
         private readonly HashSet<StateModifiers> retained = [];
         private readonly List<StateModifiers> retiring = [];
+        // The direct sibling keeps this control live outside these trees.
+        public MotionClip? SiblingControl { get; set; }
         private bool resetting;
         public bool RebuildAfterReset => resetting && next.Count != 0;
 
@@ -168,9 +170,9 @@ public sealed partial class BlenderPlayer
             foreach (var group in retiring)
                 if (!retained.Contains(group)) group.Run(ModifierPass.Deactivate);
             foreach (var clip in next.Keys)
-                if (!previous.ContainsKey(clip)) activation?.Invoke(clip, true);
+                if (clip != SiblingControl && !previous.ContainsKey(clip)) activation?.Invoke(clip, true);
             foreach (var clip in previous.Keys)
-                if (!next.ContainsKey(clip)) activation?.Invoke(clip, false);
+                if (clip != SiblingControl && !next.ContainsKey(clip)) activation?.Invoke(clip, false);
         }
     }
 
@@ -410,6 +412,13 @@ public sealed partial class BlenderPlayer
     internal ClipClock? SelectedControl(MotionClip clip) =>
         root.Selector != null && root.Children[root.Slots[0]] is Leaf { Alias: null, Wrapper: null } leaf &&
         leaf.Clip == clip ? leaf.Clock : null;
+    internal void MapSelectedControl(ClipClock clock, float step, bool suppressed)
+    {
+        if (root.Children[root.Slots[0]] is not Leaf leaf || leaf.Clock != clock)
+            throw new NotSupportedException($"Changing the shared selector input during a handoff: {root.Name}.");
+        leaf.Step = step;
+        leaf.CueSuppressed = suppressed;
+    }
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
 

@@ -138,7 +138,10 @@ Nested compasses and shared directional ladders add three locomotion
 runs (AtronachStormProject, ChaurusProject and HMDaedra) and stagger
 on DefaultFemale, DefaultMale and FirstPerson. Of 196 runs, 175 completed,
 118 of those selected an immediate transition, six lacked a requested
-event name and 15 stopped at an unsupported operation.
+event name and 15 stopped at an unsupported operation. Selector handoff
+then added Dragon_Priest locomotion: `MT_Idle` continues through the
+change at frame 3 and the return at 78. The 176 completed schedules
+include 42 locomotion, 45 turn, 44 weapon and 45 stagger runs.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -680,8 +683,17 @@ and movement enumeration. The second samples the same control and can
 cut to a private clip. `siblingClips` checks 56 schedules, 1,400 frames,
 2,140 clocks, 2,968 deliveries and 3,544 machine updates. The second
 machine supplies the delta edge until its cut. Both machines receive
-the same incoming step here. Changing the first path's control while
-the other still depends on it is unsupported.
+the same incoming step here.
+
+The first machine can leave the selector for another selector and
+return while the second keeps playing the direct clip. The shared
+control changes position in the active array without reactivation,
+even when both selectors also reference a common dormant clip. `+78`
+and `+84` still come from the second machine while the first fades.
+`clipHandoffs` covers cuts, zero-duration effects and independent fades
+in all three explicit event modes: 56 schedules, 2,408 frames, 3,760
+clocks and visitor entries, 5,180 deliveries and 6,776 machine updates.
+Changing the selection during the handoff is not covered.
 
 A state can also consume an independent blender that has already
 entered through an earlier descriptor. Reuse its generated tracks,

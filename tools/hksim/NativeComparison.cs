@@ -993,9 +993,18 @@ internal static class NativeComparison
                         else if (config.TryGetProperty("clipSibling", out var pathKind))
                         {
                             other.m_states[0].m_generator = nodes[1];
-                            if (pathKind.GetString() == "selector")
+                            if (pathKind.GetString() is "selector" or "handoff")
                                 child.m_states[0].m_generator = new hkbManualSelectorGenerator
                                     { m_generators = [nodes[1], nodes[3]] };
+                            if (pathKind.GetString() == "handoff")
+                            {
+                                int inactive = config.GetProperty("dormant").GetBoolean() ? 3 : 5;
+                                child.m_states[1].m_generator = new hkbManualSelectorGenerator
+                                    { m_generators = [nodes[2], nodes[inactive]] };
+                                foreach (var state in child.m_states)
+                                    if (state.m_transitions!.m_transitions[0].m_transition is hkbBlendingTransitionEffect effect)
+                                        effect.m_duration = config.GetProperty("duration").GetSingle();
+                            }
                         }
                         else if (config.TryGetProperty("directSibling", out _)) other.m_states[0].m_generator = child;
                         else if (sharedMachine)
@@ -1792,7 +1801,8 @@ internal static class NativeComparison
                         parallel && hierarchy.GetProperty("parallel").TryGetProperty("innerWeight", out _) ? "58510 inner machine arms" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
                         directDefault ? "58510 switch direct default" :
-                        parallel && hierarchy.GetProperty("parallel").TryGetProperty("clipSibling", out _) ? "58510 sibling clips" :
+                        parallel && hierarchy.GetProperty("parallel").TryGetProperty("clipSibling", out var clipPath) ?
+                            clipPath.GetString() == "handoff" ? "58510 clip handoffs" : "58510 sibling clips" :
                         sharedMachine && hierarchy.GetProperty("parallel").TryGetProperty("directSibling", out _) ? "58510 direct sibling" :
                         defaultTurn ? "58510 switch default turn" : commonPair ? "58510 common destinations" : commonChild ?
                             hierarchy.GetProperty("parallel").TryGetProperty("branchExit", out _) ?
@@ -14845,6 +14855,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("wrapperAliases"), rig, Check);
         Graphs(data.GetProperty("directSiblings"), rig, Check);
         Graphs(data.GetProperty("siblingClips"), rig, Check);
+        Graphs(data.GetProperty("clipHandoffs"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
@@ -16081,7 +16092,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1274 : 1252) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1275 : 1253) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

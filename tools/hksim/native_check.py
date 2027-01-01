@@ -1887,7 +1887,7 @@ def collect(native, args, output):
     from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, common_pairs, linked_arms,
+    from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines)
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
@@ -1931,6 +1931,7 @@ def collect(native, args, output):
     result["wrapperAliases"] = list(parallel_arms(native, mixed=True, latch=True, alias=True))
     result["directSiblings"] = list(parallel_arms(native, shared=True, direct=True))
     result["siblingClips"] = list(parallel_arms(native, clip_sibling=True))
+    result["clipHandoffs"] = list(clip_handoffs(native))
     result["sharedGroups"] = list(parallel_arms(native, inner=True, borrow_group=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
