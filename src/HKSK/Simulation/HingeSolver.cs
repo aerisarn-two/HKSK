@@ -57,10 +57,7 @@ public readonly partial record struct AngularConstraint
         if (limit is { } l)
         {
             float gain = LimitGain * l.Tau;
-            rows[2] = Build(13, axis, gain, -InverseStep * angle) with
-            {
-                A = l.Minimum * -InverseStep * gain, B = l.Maximum * -InverseStep * gain, C = gain
-            };
+            rows[2] = LimitRow(axis, angle, l, gain);
         }
         if (enabled && motor != null)
         {
@@ -71,6 +68,12 @@ public readonly partial record struct AngularConstraint
         }
         return rows;
     }
+
+    private AngularJacobian LimitRow(Vector3 axis, float angle, HingeLimit limit, float gain) =>
+        Build(13, axis, gain, -InverseStep * angle) with
+        {
+            A = limit.Minimum * -InverseStep * gain, B = limit.Maximum * -InverseStep * gain, C = gain
+        };
 
     private AngularJacobian MotorRow(AngularJacobian row, AngularMotor motor, float error,
         float change, float distance)
