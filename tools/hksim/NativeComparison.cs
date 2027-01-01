@@ -3767,19 +3767,76 @@ internal static class NativeComparison
         }
     }
 
-    private static void FreeMotionCases(JsonElement cases, Action<string, double, double, double> check)
+    private static FreeMotion ReadFree(JsonElement r)
     {
         static MotionReference Reference(JsonElement r) =>
             new(SweepVector(r), r[3].GetSingle(), r[4].GetUInt32(), r[5].GetUInt16());
-        static FreeMotion ReadFree(JsonElement r)
+        var v = r.GetProperty("velocity");
+        var d = r.GetProperty("delta");
+        var history = r.GetProperty("history");
+        return new(ReadBody(r.GetProperty("body"))!.Value, SweepVector(v), SweepVector(v, 3),
+            new(SweepVector(d), d[3].GetSingle()), r.GetProperty("phase").GetByte(),
+            Reference(history[0]), Reference(history[1]));
+    }
+
+    private static void AccumulatorCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        void Compare(VelocityAccumulator? actual, JsonElement record)
         {
-            var v = r.GetProperty("velocity");
-            var d = r.GetProperty("delta");
-            var history = r.GetProperty("history");
-            return new(ReadBody(r.GetProperty("body"))!.Value, SweepVector(v), SweepVector(v, 3),
-                new(SweepVector(d), d[3].GetSingle()), r.GetProperty("phase").GetByte(),
-                Reference(history[0]), Reference(history[1]));
+            var h = record.GetProperty("header");
+            if (actual == null)
+            {
+                if (h[0].GetByte() != 0x3d) throw new InvalidDataException($"Initialized type-1 slot {index}.");
+                return;
+            }
+            int quality = h[2].GetInt32();
+            var v = record.GetProperty("velocity");
+            var expected = new VelocityAccumulator(h[0].GetByte(), quality == 0x3d3d3d3d ? null : quality,
+                h[3].GetSingle(), SweepVector(v), SweepVector(v, 3), new(record.GetProperty("inverse").Deserialize<float[]>()!),
+                BodyBasis(record.GetProperty("basis")), SweepVector(record.GetProperty("center")));
+            if (actual != expected || h[1].GetInt32() != 0)
+                throw new InvalidDataException($"Accumulator {index}: {actual} vs {expected}.");
+            check("B85200 accumulators", actual.Value.Center.Z, expected.Center.Z, 0);
         }
+        foreach (var group in cases.EnumerateArray())
+        {
+            float start = group.GetProperty("start").GetSingle(), dt = group.GetProperty("dt").GetSingle();
+            PhysicsSubstep step = new(1, dt, start, start, start+dt);
+            var flags = group.GetProperty("flags");
+            PhysicsSelection selection = new(flags[0].GetByte(), flags[1].GetByte(), 0);
+            Compare(VelocityAccumulator.Fixed, group.GetProperty("fixed"));
+            int minimum = int.MaxValue;
+            foreach (var row in group.GetProperty("rows").EnumerateArray())
+            {
+                var f = row.GetProperty("factors");
+                var inv = row.GetProperty("inverse");
+                var limits = row.GetProperty("limits");
+                var settings = new FreeMotionSettings(row.GetProperty("kind").GetByte(), f[3].GetSingle(),
+                    f[0].GetSingle(), f[1].GetSingle(), f[2].GetSingle(), limits[0].GetSingle(), limits[1].GetSingle(),
+                    .75f, new(1, 1e5f), new(.25f, 8)) { InverseInertia = SweepVector(inv) };
+                var input = SolverMotion.Prepare(ReadFree(row.GetProperty("initial")), settings, step,
+                    inv[3].GetSingle(), row.GetProperty("quality").GetByte());
+                Compare(input.Accumulator, row.GetProperty("acc"));
+                var damped = row.GetProperty("damped");
+                if (input.Damped.Linear != SweepVector(damped) || input.Damped.Angular != SweepVector(damped, 3))
+                    throw new InvalidDataException($"Solver damping {index}.");
+                var final = row.GetProperty("final");
+                var sums = row.GetProperty("sums");
+                var (next, inactive) = input.WriteBack(settings, step, selection,
+                    new(SweepVector(final), SweepVector(final, 3), SweepVector(sums), SweepVector(sums, 3)));
+                var expected = ReadFree(row.GetProperty("result"));
+                if (next != expected) throw new InvalidDataException($"Writeback {index} type {settings.Type}: {next} vs {expected}.");
+                check("B860F0 solver writeback", next.Angular.Y, expected.Angular.Y, 0);
+                minimum = Math.Min(minimum, inactive);
+                index++;
+            }
+            check("B86917 solver minimum", minimum, group.GetProperty("minimum").GetInt32(), 0);
+        }
+    }
+
+    private static void FreeMotionCases(JsonElement cases, Action<string, double, double, double> check)
+    {
         int index = 0;
         foreach (var group in cases.EnumerateArray())
         {
@@ -9395,6 +9452,7 @@ internal static class NativeComparison
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
         FreeMotionCases(data.GetProperty("freeWorld"), Check);
+        AccumulatorCases(data.GetProperty("accumulators"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9834,7 +9892,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 858 : 836) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 861 : 839) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

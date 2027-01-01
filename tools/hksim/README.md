@@ -2188,6 +2188,24 @@ input to the separate deactivation decision.
   any absolute component exceeds .001. Layers 8, 32 and 33 (low seven
   bits) are exempt. Missing references are eligible.
 
+For constrained islands `SolverMotion.Prepare` and `WriteBack` model
+the boundaries around the constraint solver. The caller supplies its
+results as `SolverVelocities`.
+
+* `B88CB3` assigns byte offsets in body order starting at 128 after
+  `VelocityAccumulator.Fixed`. `B85200` damps velocities in place.
+  Keep the resulting `Damped` motion. The accumulator center samples
+  the old sweep at the new start time, including extrapolation.
+* Types 0, 3 and 6 transform angular velocity to local axes. Types 2
+  and 7 keep world axes. Type 4 takes the sweep endpoint, and type 5
+  builds a fixed accumulator. Type 1 advances past an **unwritten**
+  slot: do not infer a valid constrained body from a free type-1 test.
+* The solver reuses the basis slots at +40 and +50 for integration
+  velocities. These move the body independently of the final velocities
+  at +10 and +20. Type 4 uses the body's own velocities instead. Type 6
+  restores angular momentum using the final local velocity and new basis.
+  Types 1 and 5 skip the sweep but still run limits and history updates.
+
 For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
 from the previous physical drive. Set `GraphInput.Physics` to a
 `GraphPhysicsInput` with a shared `RagdollStepListener<RagdollGraph>`,
@@ -3949,6 +3967,7 @@ in memory for comparisons that use several groups together.
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |
+| `B88CB3`, `B85200`, `B860F0` | [Solver boundaries](native_rigid.py): 384 batches, 1,728 body offsets and writebacks, 1,896 initialized accumulators including fixed slot zero, 216 untouched slots and 384 inactivity minima exact. Supplied distinct final and integration velocities. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

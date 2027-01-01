@@ -106,11 +106,26 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
             // using the incoming matrix rather than the sweep quaternion.
             momentum = InertialProduct(angular, Frame.Current, InverseScale(inv));
         }
+        var moved = Integrate(sweep, settings, step, linear, angular);
+        if (settings.Type == 6)
+        {
+            angular = InertialProduct(momentum, moved.Frame.Current, settings.InverseInertia);
+            transfer = new(momentum, angular);
+            moved = moved with { Linear = Limit(moved.Linear, settings.MaxLinear), Angular = Limit(angular, settings.MaxAngular) };
+        }
+        return moved.UpdateHistory(settings, selection);
+    }
+
+    // Both island paths use the same sweep increment. B860F0 then
+    // discards these velocities in favor of a separate solver result.
+    internal FreeMotion Integrate(SweptBody sweep, FreeMotionSettings settings, PhysicsSubstep step,
+        Vector3 linear, Vector3 angular)
+    {
         static bool Valid(Vector3 v) =>
             Math.Abs(v.X) < 1000000 && Math.Abs(v.Y) < 1000000 && Math.Abs(v.Z) < 1000000;
         if (!Valid(linear) || !Valid(angular)) linear = angular = Vector3.UnitX;
         linear = Limit(linear, settings.MaxLinear);
-        float time = dt * settings.TimeFactor;
+        float time = step.Duration * settings.TimeFactor;
         var center = sweep.End + linear * time;
         var half = angular * (.5f * time);
         float square = Dot(half, half) * .4052847f;
@@ -129,14 +144,11 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         var basis = ControllerRotation.Basis(q);
         basis.Translation = center - MovementArbiter.Rotate(sweep.LocalCenter, basis);
         var next = new SweptBody(sweep.End, step.Start, center, step.InverseDuration, sweep.To, q, sweep.LocalCenter);
-        if (settings.Type == 6)
-        {
-            angular = InertialProduct(momentum, basis, settings.InverseInertia);
-            transfer = new(momentum, angular);
-            linear = Limit(linear, settings.MaxLinear);
-            angular = Limit(angular, settings.MaxAngular);
-        }
+        return this with { Frame = new(basis, next), Linear = linear, Angular = angular, Delta = delta };
+    }
 
+    internal (FreeMotion Next, int Inactive) UpdateHistory(FreeMotionSettings settings, PhysicsSelection selection)
+    {
         // Every fourth update checks the fast record, except every
         // sixteenth which checks the slow one. FF disables both checks.
         int phase = Phase + 1;
@@ -145,7 +157,7 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         if (phase == 256) phase = 255;
         else if ((phase & 3) == 0)
         {
-            var motion = new RigidMotion(center, q, linear, angular);
+            var motion = Body.Motion;
             if ((phase & 15) == 0)
             {
                 phase = 0;
@@ -153,7 +165,7 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
             }
             else fast = fast.Update(motion, settings.Radius, settings.DistanceSquared.X, settings.RotationSquared.X, selection.Fast);
         }
-        return (new(new(basis, next), linear, angular, delta, (byte)phase, fast, slow),
+        return (this with { Phase = (byte)phase, Fast = fast, Slow = slow },
             Math.Max(fast.Counter & 127, slow.Counter & 127));
     }
 
@@ -169,10 +181,10 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
         return this with { Linear = clearLinear ? default : Linear, Angular = clearAngular ? default : Angular };
     }
 
-    private static Vector3 InertialProduct(Vector3 world, Matrix4x4 basis, Vector3 diagonal) =>
+    internal static Vector3 InertialProduct(Vector3 world, Matrix4x4 basis, Vector3 diagonal) =>
         MovementArbiter.Rotate(MovementArbiter.Rotate(world, Matrix4x4.Transpose(basis)) * diagonal, basis);
 
-    private static Vector3 Limit(Vector3 velocity, float limit)
+    internal static Vector3 Limit(Vector3 velocity, float limit)
     {
         float square = Dot(velocity, velocity);
         return square > limit * limit ? velocity * (limit / MathF.Sqrt(square)) : velocity;

@@ -6,6 +6,100 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def motion_state(get, m):
+    return dict(body=get(m+0x20, "36f"), velocity=get(m+0xe0, "3f4x3f"),
+                delta=get(m+0xb0, "4f"), phase=get(m+17, "B")[0],
+                history=[(*get(m+0x100+j*16, "4f"), *get(m+0x120+j*4, "I"),
+                          *get(m+18+j*2, "H")) for j in range(2)])
+
+
+def accumulators(native):
+    """Run the B889C0 accumulator boundaries with supplied solver results."""
+    import math
+    from native_movement import bits
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1f60000
+    info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
+    rsp = native.stack-0x1208
+    rbp = rsp+0x100
+    def get(p, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def segment(start, end):
+        u.emu_start(base+start, base+end, count=500000)
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+end
+
+    def record(a):
+        return dict(header=get(a, "BB2xIf"), velocity=get(a+16, "3f4x3f"),
+                    inverse=get(a+48, "4f"), basis=get(a+64, "12f"), center=get(a+112, "3f"))
+
+    with ExitStack() as stack:
+        u.mem_map(arena, 0x4000)
+        stack.callback(u.mem_unmap, arena, 0x4000)
+        for i in range(384):
+            count = 1+i%8
+            start, dt = (i%32)*.0625, (.015625, .03125, .0625)[i%3]
+            put(step, "4f", start, start+dt, dt, 1/dt)
+            flags = (i//2%4, i//3%2)
+            put(info+0x125, "BB", *flags)
+            rows = []
+            u.mem_write(output, b"\x3d"*(128*(count+2)))
+            for j in range(count):
+                k = i*13+7*j
+                kind = (i//8+j)%8
+                m = arena+0x1150+0x300*j
+                put(table+8*j, "Q", m-0x150)
+                put(m-0x58, "I", 128*(j+1) if i%2 else 0)
+                u.mem_write(m, bytes(0x140))
+                put(m+16, "BBHH", kind, (0, 3, 15, 255)[k%4], k%67, (k//5)%66)
+                q = transform(0, -.05*k, j%3)[4:8]
+                if i%3:
+                    q = [math.sin(.13*k), math.cos(.015*k), math.sin(.02*k), .78]
+                    length = math.sqrt(sum(x*x for x in q))
+                    q = [x/length for x in q]
+                put(m+0x60, "20f", .25*k, -.3*j, .13, start-(k%7-2)*dt,
+                    .1, .2*k, -.75*j, (0, 8, 32, 128)[k%4],
+                    *transform(0, .03*k, k%3)[4:8], *q,
+                    .1, .15*j, -.3, 0)
+                put(m+0x50, "4f", .2*j, .1*k, .25, 0)
+                native.call(0xaa3f40, m+0x20, m+0x90)
+                put(m+0xd0, "4f", .5+.07*(k%13), .7, 2.75, .3)
+                put(m+0xe0, "8f", .17*k, .5, -j, 0, -.33*j, .1*k, .2, 0)
+                factors = ((0, .125, 2, 128)[k%4], .25*(k%6), (0, .5, 1, 1.25)[k%4], .5*(k%5-1))
+                linear, angular = (31*k+7)%256, (47*k+5)%256
+                put(m+0xc0, "f3H3B", .75, *(bits(v)>>16 for v in factors[:3]), linear, angular, j%5)
+                put(m+0x132, "H", bits(factors[3])>>16)
+                put(info+0x74+28*(j%5), "ffHH", 1, 1e5, 0x3e80, 0x4100)
+                rows.append(dict(kind=kind, factors=factors, inverse=get(m+0xd0, "4f"), quality=j%5,
+                    limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear, angular)],
+                    initial=motion_state(get, m)))
+            for reg, value in ((x.UC_X86_REG_RSP, rsp), (x.UC_X86_REG_RBP, rbp), (x.UC_X86_REG_R10, 0)):
+                u.reg_write(reg, value)
+            put(rsp+0x68, "Q", output)
+            put(rbp+0x800, "QQQQ", step, info, 0, arena+0x900)
+            put(rbp+0x830, "QI", table, count)
+            segment(0xb88c35, 0xb88d04)
+            assert get(output+128*(count+1), "B") == (3,)
+            for j, row in enumerate(rows):
+                m, a = arena+0x1150+0x300*j, output+128*(j+1)
+                assert get(m-0x58, "I") == (128*(j+1),)
+                if row["kind"] == 1:
+                    assert u.mem_read(a, 128) == b"\x3d"*128
+                row.update(acc=record(a), damped=get(m+0xe0, "3f4x3f"))
+                k = i*13+7*j
+                # Final velocities and separate sweep sums are independent.
+                speed = (0, .5, 2, 13, 70, 1e6)[k%6]
+                put(a+16, "8f", .7*j, -i, .75, 0, -j, .7, i*.25, 0)
+                put(a+64, "8f", -speed, j, .3, 0, .25, speed*2, -.12*k, 0)
+                row.update(final=get(a+16, "3f4x3f"), sums=get(a+64, "3f4x3f"))
+            u.reg_write(x.UC_X86_REG_R13, count)
+            segment(0xb89247, 0xb89275)
+            for j, row in enumerate(rows):
+                row["result"] = motion_state(get, arena+0x1150+0x300*j)
+            yield dict(start=start, dt=dt, flags=flags, rows=rows,
+                       minimum=u.reg_read(x.UC_X86_REG_EAX), fixed=record(output))
+
+
 def free_motion(native, thin=False, timed=False):
     """B6E5A5, the no-constraint island. Keep both deactivation histories."""
     from native_movement import bits
@@ -16,10 +110,7 @@ def free_motion(native, thin=False, timed=False):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
 
     def state(m):
-        return dict(body=get(m+0x20, "36f"), velocity=get(m+0xe0, "3f4x3f"),
-                    delta=get(m+0xb0, "4f"), phase=get(m+17, "B")[0],
-                    history=[(*get(m+0x100+j*16, "4f"), *get(m+0x120+j*4, "I"),
-                              *get(m+18+j*2, "H")) for j in range(2)])
+        return motion_state(get, m)
 
     def segment(start, end):
         u.emu_start(base+start, base+end, count=50000)
