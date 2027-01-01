@@ -644,6 +644,8 @@ class Native:
                            (0xb7d92a, 0xb6cb10), (0xb7e09f, 0xb7d2c0), (0xb7d30c, 0xb63740),
                            (0xb6375d, 0xb82400), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
                            (0xb5e910, 0xb82800), (0xb5e91b, 0xb6a9a0), (0xb82ab9, 0xb83330),
+                           (0xb83390, 0xc01fc0), (0xc02012, 0x15a97ec), (0xb82c75, 0xaa3780),
+                           (0xb833b2, 0xaaa8b0), (0xb833c6, 0xaaa8b0),
                            (0xc2e791, 0xc90140), (0xc2f3c2, 0xc95760), (0xc2f9b2, 0xc9a310),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
@@ -1399,6 +1401,7 @@ def collect(native, args, output):
     result["impactSupport"] = list(synced(native, ragdoll=True, managed=True, powered="impacts"))
     result["internalContacts"] = list(synced(native, ragdoll=True, managed=True, powered="internal"))
     result["mixedContacts"] = list(synced(native, ragdoll=True, managed=True, powered="mixedContacts"))
+    result["constraintStorage"] = list(synced(native, ragdoll=True, managed=True, powered="constraintStorage"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

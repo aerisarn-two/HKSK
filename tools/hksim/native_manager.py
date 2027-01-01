@@ -202,8 +202,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                             from native_registration import ImpactRegistration, InternalRegistration
                                             cls = InternalRegistration if config.get("internal") else ImpactRegistration
                                             if config.get("mixedContacts"):
-                                                from native_registration import MixedRegistration
-                                                cls = MixedRegistration
+                                                from native_registration import MixedRegistration, StorageRegistration
+                                                cls = StorageRegistration if config.get("constraintStorage") else MixedRegistration
                                         if config.get("edits"):
                                             from native_registration import ListenerRegistration, ResponseRegistration
                                             cls = ResponseRegistration if config.get("responses") else ListenerRegistration

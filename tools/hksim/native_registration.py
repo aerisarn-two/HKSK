@@ -1263,8 +1263,13 @@ class ClusterRegistration(SphereRegistration):
         assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3
         for h,other in enumerate(partners):
             ptr,count = get(other+0x110,"QI")
-            reverse.append([bodies.index(get(get(ptr+8*k)[0]+0x28)[0]) for k in range(count)])
-            assert sorted(reverse[-1]) == [j for j in range(4) if (j,h) in attached]
+            joints = self.specs[i].get("jointSlaves",[[]]*len(partners))[h]
+            for k,child in enumerate(joints):
+                c = get(ptr+8*k)[0]
+                assert c == s+0x3000+0x500*(child-1) and get(get(c+0x60)[0]+0x3a,"H")[0] == k
+            contacts = [bodies.index(get(get(ptr+8*k)[0]+0x28)[0]) for k in range(len(joints),count)]
+            assert sorted(contacts) == [j for j in range(4) if (j,h) in attached]
+            reverse.append([*[-j for j in joints],*contacts])
         contacts = []
         for k,e in enumerate(row["agents"][i]):
             agent = get(get(track+8)[0]+8*(k//6))[0]+160*(k%6)
@@ -1519,6 +1524,69 @@ class MixedRegistration(InternalRegistration):
                     (.25,.0625,.75,1)[k],(0, .375, .75, 1)[(seed+2*i+j)%4])
                 put(body+0xfe,"H",(seed+i+3*j)%5)
                 spec["materials"].append([*get(body+0xd2,"Hff"),get(body+0xfe,"H")[0]])
+
+
+class StorageRegistration(MixedRegistration):
+    """Relocate actual B82800 master and slave arrays during discovery.
+    Start with borrowed buffers, then use the exact-size scratch heap."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        u, put, base = native.u, native.movement.put, native.base
+        bodies = []
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            spec["reserved"] = []
+            if (seed+i)%2:
+                # Seed the parent's +110 list with the existing joint
+                # constraints in child order before any new attachments.
+                spec["jointSlaves"] = [[] for _ in range(4)]
+                for child in range(1,4):
+                    c = s+0x3000+0x500*(child-1)
+                    parent = get(c+0x30)[0]
+                    j = (parent-s-0x1000)//0x300
+                    children = spec["jointSlaves"][j]
+                    put(get(c+0x60)[0]+0x3a,"H",len(children))
+                    put(get(parent+0x110)[0]+8*len(children),"Q",c)
+                    children.append(child)
+                    put(parent+0x118,"I",len(children))
+            for j in range(4):
+                body = s+0x1000+0x300*j
+                bodies.append(body)
+                master = max(int(j>0),(seed+i+j)%4 if seed%3 else 0)
+                slave = max(get(body+0x118,"I")[0], (seed+i+j)%3 if seed%3 else 0)
+                put(body+0x10a,"H",0x8000|master)
+                put(body+0x11c,"I",0x80000000|slave)
+                spec["reserved"].append([master,slave])
+
+        pending = {}
+        def watch(u,at,size,_):
+            reg = u.reg_read
+            if at in (base+0xb83390,base+0xb82c75):
+                master = at == base+0xb83390
+                arr = reg(x.UC_X86_REG_RCX if master else x.UC_X86_REG_RDX)
+                j = bodies.index(arr-(0x100 if master else 0x110))
+                ptr,count,cap = get(arr,"QHH" if master else "QII")
+                assert count == (cap & (0x3fff if master else 0x3fffffff))
+                assert reg(x.UC_X86_REG_R8D) == (64 if master else 8)
+                if master:
+                    assert reg(x.UC_X86_REG_EDX) == max(1,count*2)
+                pending[master] = (j,arr,ptr,count)
+            else:
+                master = at == base+0xb83395
+                if master not in pending:
+                    return
+                j,arr,ptr,count = pending.pop(master)
+                new,n,cap = get(arr,"QHH" if master else "QII")
+                assert n == count and cap == max(1,count*2) and new != ptr
+                assert u.mem_read(new,n*(64 if master else 8)) == u.mem_read(ptr,n*(64 if master else 8))
+                self.passes[-1].setdefault("growth",[]).append([j,int(master),count,cap])
+        for r in (0xb83390,0xb83395,0xb82c75,0xb82c7a):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+    def cluster(self,i,row):
+        super().cluster(i,row)
+        bodies = [self.states[i]+0x1000+0x300*j for j in range(4)]
+        row["cluster"][-1]["capacity"] = [[self.get(b+0x10a,"H")[0]&0x3fff,
+            self.get(b+0x11c,"I")[0]&0x3fffffff] for b in bodies]
 
 
 class ContactRegistration(JointRegistration):

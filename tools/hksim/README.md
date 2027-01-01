@@ -1484,6 +1484,19 @@ comparison. `RigidAgents.Constraints(obstacle)` is the independent
 reverse list: removal swaps in its last element and repairs that
 agent's `ConstraintIndex`. The fixture reserves both list capacities.
 
+Supply `RigidCollidable.Reserved` in **entries**, excluding the native
+ownership flags. `IncludeJointSlaves` seeds the reverse list with the
+parent's existing child joints in skeleton order. `JointSlaves(handle)`
+exposes this prefix; `Constraints(handle)` exposes the following contacts.
+`ConstraintIndex` includes the prefix. For the exact-size allocator,
+`RigidAgents.Growth` reports master relocation before slave relocation,
+and `Capacity(handle)` retains the new capacities after separation.
+`B83390` doubles the full 64-byte entry array (one slot if empty);
+`B82C75` grows the opposite array of eight-byte pointers independently.
+After a master relocation `B82AD0` repairs **all** backpointers,
+including joints preceding the new entry. Runtime storage for new
+non-contact constraints and allocator failure are outside this comparison.
+
 For an ordinary moving capsule against a fixed capsule, use the same
 automatic path. `ProxyCapsule.Contacts` produces three nullable slots:
 the closest segment pair, then the two ends after aligning the axes.
@@ -2604,7 +2617,8 @@ The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
-`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`, `internalContacts`, `mixedContacts`,
+`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
+`internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
 and `impactSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
@@ -4344,6 +4358,7 @@ in memory for comparisons that use several groups together.
 | `B8B03A`, `B88E08`, `C243C0`, `B89270` | [Moving contacts](native_registration.py): same supplied contact schedule as limited support, with moving partners in the same island. 1,238 solves, 14,468 ordered notices, 222 impacts, 444 body/accumulator velocity pairs and 4,942 point histories exact. Compared with fixed partners, 456 of 480 poses, 213 world tracks, 215 transform events and 121 Actor transforms change at identical times. |
 | `B828AE`, `C84B20`, `B8D634`, `B89270` | [Automatic same-island contacts](native_registration.py): 6,965 capsule agent visits, 6,447 active constraints across snapshots, 10,474 solved point histories and 163 impacts exact. All six body pairs were simultaneously attached in 799 island passes. Clearing only the collision layer masks reproduces the joint-only poses, worlds, events and deliveries. Enabling contacts changes 447 of 480 poses, 151 world tracks, 159 transform events and 84 Actor transforms at identical times. |
 | `B7EE69`, `B7EEA4`, `B7E370`, `C82B70` | [Mixed same-island contacts](native_registration.py): 203 agent creations including 90 flips. 6,862 visits, 6,936 friction/restitution code pairs, 6,796 solved point histories and 85 impacts exact with per-body materials and delays. |
+| `B83390`, `C01FC0`, `B82AD0`, `B82C75`, `AA3780` | [Constraint storage](native_registration.py): 72 master and 95 slave relocations, 4,952 capacity pairs and 1,857 joint reverse pointers exact. Includes master growth from 3 to 6 and slave growth from 4 to 8. Removing storage diagnostics and joint prefixes reproduces every field of the 480-frame reserved mixed-contact control. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

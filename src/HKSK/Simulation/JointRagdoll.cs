@@ -53,6 +53,8 @@ public sealed class JointRagdoll : RagdollIsland
     public ReadOnlySpan<(int Body, RagdollPatch? Contact)> Masters => masters;
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
+    internal int[] JointChildren(int body) => Enumerable.Range(1,joints.Length)
+        .Where(child => joints[child-1].Parent == body).ToArray();
     internal ContactBody ContactBody(int index)
     {
         var m = motions[index];

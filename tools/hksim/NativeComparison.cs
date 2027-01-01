@@ -7864,6 +7864,7 @@ internal static class NativeComparison
         private readonly float? tolerance;
         public readonly int[][] Keys;
         private readonly List<float[]> edits = [];
+        private readonly List<int[]> growth = [];
         private readonly List<float?[]> responses = [];
         private readonly bool respond;
         private readonly bool internalContacts;
@@ -7955,7 +7956,11 @@ internal static class NativeComparison
                     filter.SetLayer(5,1UL << (internalContacts ? 5 : 7));
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
-                    { Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null };
+                {
+                    Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null,
+                    Growth = rigs[0].TryGetProperty("reserved",out _) ? (body,master,old,next) =>
+                        growth.Add([Array.IndexOf(handles,body),master ? 1 : 0,old,next]) : null
+                };
                 for (int k = 0; k < 100; k++)
                     check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
             }
@@ -7990,12 +7995,16 @@ internal static class NativeComparison
                 sweep.Add(handles[j],SweepBox(boxes[j]));
                 var island = islands[j/4];
                 int bone = j%4;
+                ConstraintCapacity? reserved = null;
+                if (rigs[j/4].TryGetProperty("reserved",out var slots))
+                    reserved = new(slots[bone][0].GetInt32(),slots[bone][1].GetInt32());
                 agents?.Register(handles[j],new(island,spec.GetProperty("filters")[j].GetUInt32(),
                     spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
                     () => island.Motions[bone].Frame.Current)
                     { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].TryGetProperty("materials",out var materials)
                           ? materials[bone][3].GetUInt16() : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
-                      Body = bone, Material = Material(j/4,bone),
+                      Body = bone, Material = Material(j/4,bone), Reserved = reserved,
+                      IncludeJointSlaves = rigs[j/4].TryGetProperty("jointSlaves",out _),
                       EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() : 0 });
             }
         }
@@ -8003,6 +8012,7 @@ internal static class NativeComparison
         public void Update(JsonElement pass, Action<string, double, double, double> check)
         {
             edits.Clear();
+            growth.Clear();
             int j = 0, listeners = 0, merges = 0, lifetimes = 0;
             int Id(object body) => Array.IndexOf(handles,body);
             static int[] State(RigidAgent<object> e)
@@ -8082,6 +8092,12 @@ internal static class NativeComparison
                 agents.Process(island,margin,fast);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
+                    if (cluster[i].TryGetProperty("capacity",out var capacity))
+                        for (int k = 0; k < 4; k++)
+                        {
+                            var actual = agents.Capacity(handles[4*i+k]);
+                            Match("B82C85 constraint capacity",capacity[k],actual.Masters,actual.Slaves);
+                        }
                     var order = cluster[i].GetProperty("order");
                     var contacts = cluster[i].GetProperty("contacts");
                     if (contacts.GetArrayLength() != track.Count) throw new InvalidDataException("Cluster track size.");
@@ -8104,12 +8120,17 @@ internal static class NativeComparison
                         }
                         for (int h = 0; h < reverse.GetArrayLength(); h++)
                         {
-                            var list = agents.Constraints(handles[internalContacts ? 4*i+h : 8+islands.Length*h+i]);
-                            check("B82C85 slave count",list.Count,reverse[h].GetArrayLength(),0);
+                            var endpoint = handles[internalContacts ? 4*i+h : 8+islands.Length*h+i];
+                            var children = agents.JointSlaves(endpoint);
+                            var list = agents.Constraints(endpoint);
+                            check("B82C85 slave count",children.Length+list.Count,reverse[h].GetArrayLength(),0);
+                            for (int k = 0; k < children.Length; k++)
+                                check("B82C53 joint slave prefix",children[k],-reverse[h][k].GetInt32(),0);
                             for (int k = 0; k < list.Count; k++)
                             {
-                                if (list[k].ConstraintIndex != k) throw new InvalidDataException("Slave index.");
-                                check("B82D80 slave order",Id(list[k].First),4*i+reverse[h][k].GetInt32(),0);
+                                int slot = children.Length+k;
+                                if (list[k].ConstraintIndex != slot) throw new InvalidDataException("Slave index.");
+                                check("B82D80 slave order",Id(list[k].First),4*i+reverse[h][slot].GetInt32(),0);
                             }
                         }
                     }
@@ -8137,6 +8158,9 @@ internal static class NativeComparison
                 }
                 CheckContact(track.Single(),record,check);
             }
+            if (growth.Count != Count("growth")) throw new InvalidDataException("Constraint allocation count.");
+            for (int k = 0; k < growth.Count; k++)
+                Match(growth[k][1] == 1 ? "C01FC0 master growth" : "B82C75 slave growth",pass.GetProperty("growth")[k],growth[k]);
             if (edits.Count != Count("edits")) throw new InvalidDataException($"Listener count {edits.Count} vs {Count("edits")}.");
             for (int k = 0; k < edits.Count; k++)
             {
@@ -10911,6 +10935,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         RagdollManagerCases(data.GetProperty("internalContacts"), Check);
         RagdollManagerCases(data.GetProperty("mixedContacts"), Check);
+        RagdollManagerCases(data.GetProperty("constraintStorage"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -11342,7 +11367,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 954 : 932) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 958 : 936) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

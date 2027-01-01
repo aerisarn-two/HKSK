@@ -59,6 +59,11 @@ public readonly record struct RigidSupport(int First, int Second, int Dimensions
     }
 }
 
+/// <summary>Entry counts, excluding the ownership flags at +10A and +11C.
+/// Include a child's parent joint in Masters and any existing child
+/// joint pointers in Slaves.</summary>
+public readonly record struct ConstraintCapacity(int Masters, int Slaves);
+
 /// <summary>Primitive collidable. Island identity stays fixed
 /// until queued merge requests are serviced outside this dispatcher.</summary>
 public readonly record struct RigidCollidable(object Island, uint Filter, byte Quality, RigidPrimitive Geometry,
@@ -72,6 +77,9 @@ public readonly record struct RigidCollidable(object Island, uint Filter, byte Q
     public int? Body { get; init; }
     public ContactMaterial? Material { get; init; }
     public uint EntityId { get; init; }
+    public ConstraintCapacity? Reserved { get; init; }
+    /// <summary>Seed the reverse list with joints in child index order.</summary>
+    public bool IncludeJointSlaves { get; init; }
 }
 
 /// <summary>B35320 quality matrix and C055D0 agent selection for the
@@ -133,6 +141,7 @@ public sealed class RigidAgent<T> where T : class
     public int FirstIndex { get; internal set; }
     public int SecondIndex { get; internal set; }
     public int TrackIndex { get; internal set; }
+    /// <summary>Native slave slot including any initial joint pointers.</summary>
     public int ConstraintIndex { get; internal set; } = -1;
     internal readonly ushort[] Features;
     /// <summary>Ordinary agent IDs at +18. An empty feature is 65535.
@@ -164,28 +173,61 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
 {
     private readonly Dictionary<T, RigidCollidable> bodies = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, List<RigidAgent<T>>> links = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<T, List<RigidAgent<T>>> constraints = new(ReferenceEqualityComparer.Instance);
+    private sealed class Storage(int count, int[] children, ConstraintCapacity capacity)
+    {
+        public int Masters = count;
+        public int MasterCapacity = capacity.Masters;
+        public readonly int[] Children = children;
+        public readonly List<RigidAgent<T>> Slaves = new(capacity.Slaves-children.Length);
+        public int SlaveCount => Children.Length+Slaves.Count;
+        public int SlaveCapacity => Children.Length+Slaves.Capacity;
+    }
+
+    private readonly Dictionary<T, Storage> constraints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, List<RigidAgent<T>>> tracks = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, Dictionary<T,RagdollPatch>> supports = new(ReferenceEqualityComparer.Instance);
     /// <summary>Provide the shared world and body lists for each newly
     /// created automatic support manager, in manager order.</summary>
     public Func<T,T,ContactListeners?>? Listeners { get; init; }
+    /// <summary>Exact-size relocation: endpoint, master (true) or slave
+    /// (false), previous and new entry capacities, in allocation order.</summary>
+    public Action<T,bool,int,int>? Growth { get; init; }
 
     public void Register(T handle, RigidCollidable body)
     {
         ArgumentNullException.ThrowIfNull(body.Island);
         ArgumentNullException.ThrowIfNull(body.Frame);
         body.Geometry.Bounds(body.Frame(),0);
+        int masters = !body.Fixed && body.Body is > 0 ? 1 : 0;
+        int[] children = [];
+        if (body.IncludeJointSlaves)
+        {
+            if (body.Fixed || body.Island is not JointRagdoll island || body.Body is not { } index ||
+                (uint)index >= island.Motions.Length)
+                throw new ArgumentException("Expected a skeleton body for joint pointers.");
+            children = island.JointChildren(index);
+        }
+        var capacity = body.Reserved ?? new(masters,children.Length);
+        if (capacity.Masters < masters || capacity.Masters > 0x3fff ||
+            capacity.Slaves < children.Length || capacity.Slaves > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(body), "Invalid initial constraint storage.");
         bodies.Add(handle,body);
         links.Add(handle,[]);
-        constraints.Add(handle,[]);
+        constraints.Add(handle,new(masters,children,capacity));
         if (!tracks.ContainsKey(body.Island)) tracks.Add(body.Island,[]);
     }
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
-    /// <summary>Contact-only slave list on the second body, in +110 order.</summary>
-    public IReadOnlyList<RigidAgent<T>> Constraints(T obstacle) => constraints[obstacle];
+    /// <summary>Initial child joints at +110, before the contact pointers.</summary>
+    public ReadOnlySpan<int> JointSlaves(T handle) => constraints[handle].Children;
+    /// <summary>Contact portion of the slave list, in +110 order.</summary>
+    public IReadOnlyList<RigidAgent<T>> Constraints(T obstacle) => constraints[obstacle].Slaves;
+    public ConstraintCapacity Capacity(T handle)
+    {
+        var storage = constraints[handle];
+        return new(storage.MasterCapacity,storage.SlaveCapacity);
+    }
 
     /// <summary>Reserve an island patch for one moving sphere against a
     /// fixed primitive. Bind before the first overlap. The patch manager
@@ -237,13 +279,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                 }
                 if (id == ushort.MaxValue)
                 {
-                    if (manager.Points.Count == 0)
-                    {
-                        if (patch.ObstacleId.HasValue) island.AttachSupport(patch);
-                        var reverse = constraints[e.Second];
-                        e.ConstraintIndex = reverse.Count;
-                        reverse.Add(e);
-                    }
+                    if (manager.Points.Count == 0) Attach(island,e);
                     e.Features[k] = (ushort)manager.Add(new(p.Position,p.Normal,p.Distance),
                         island.ContactBody(patch.Body),patch.Partner is { } partner ? island.ContactBody(partner) : default,
                         false,fast);
@@ -295,15 +331,44 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         if (manager.Points.Count == 0) Detach(island,e);
     }
 
+    private void Attach(JointRagdoll island, RigidAgent<T> e)
+    {
+        var master = constraints[e.First];
+        var reverse = constraints[e.Second];
+        if (reverse.SlaveCount >= ushort.MaxValue) throw new NotSupportedException("Slave index exceeds the verified range.");
+        // B83390 grows the 64-byte master entries before B82C75
+        // reserves an eight-byte pointer in the opposite list.
+        if (master.Masters == master.MasterCapacity)
+        {
+            int next = Math.Max(1,2*master.MasterCapacity);
+            if (next > 0x3fff) throw new NotSupportedException("Master capacity exceeds the 14-bit field.");
+            Growth?.Invoke(e.First,true,master.MasterCapacity,next);
+            master.MasterCapacity = next;
+        }
+        if (e.Support!.ObstacleId.HasValue) island.AttachSupport(e.Support);
+        master.Masters++;
+        if (reverse.SlaveCount == reverse.SlaveCapacity)
+        {
+            int next = Math.Max(1,2*reverse.SlaveCount);
+            Growth?.Invoke(e.Second,false,reverse.SlaveCapacity,next);
+            reverse.Slaves.Capacity = next-reverse.Children.Length;
+        }
+        e.ConstraintIndex = reverse.SlaveCount;
+        reverse.Slaves.Add(e);
+    }
+
     private void Detach(JointRagdoll island, RigidAgent<T> e)
     {
         var patch = e.Support!;
         // B82D55 swaps the slave tail; B82DEF shifts the master list.
-        var reverse = constraints[e.Second];
-        reverse[e.ConstraintIndex] = reverse[^1];
-        reverse[e.ConstraintIndex].ConstraintIndex = e.ConstraintIndex;
+        var storage = constraints[e.Second];
+        var reverse = storage.Slaves;
+        int slot = e.ConstraintIndex-storage.Children.Length;
+        reverse[slot] = reverse[^1];
+        reverse[slot].ConstraintIndex = e.ConstraintIndex;
         reverse.RemoveAt(reverse.Count-1);
         e.ConstraintIndex = -1;
+        constraints[e.First].Masters--;
         if (patch.ObstacleId.HasValue) island.DetachSupport(patch);
         patch.RequestFullManifold = false;
     }
