@@ -17,7 +17,7 @@ public readonly record struct IslandUsage(int Peak, int Schema, int Results, int
 /// <summary>Serial B58080 output. The allocator checks PeakBytes.</summary>
 public readonly record struct IslandBudget<T>(int PeakBytes, int TotalBytes, RigidIsland<T>? Largest) where T : class;
 
-/// <summary>One active entry at world +40. Body order and world slot
+/// <summary>One active (+40) or sleeping (+50) entry. Body order and world slot
 /// can change independently. A retired island has slot -1.</summary>
 public sealed class RigidIsland<T> where T : class
 {
@@ -33,6 +33,8 @@ public sealed class RigidIsland<T> where T : class
     public IReadOnlyList<object?> Actions => ActionSlots;
     public int ActionCapacity => ActionSlots.Capacity;
     public int DirtySlot { get; internal set; } = -1;
+    public bool Sleeping => Slot >= 0 && (Flags32&3) == 0;
+    public float SleepTime { get; internal set; }
     internal void MarkSplit() => Flags31 = (byte)((Flags31&~2)|1);
 
     internal RigidIsland(object key, int slot, List<T> members, IslandUsage usage, byte flags31, byte flags32)
@@ -53,11 +55,13 @@ public sealed class RigidIsland<T> where T : class
 public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
 {
     private readonly List<RigidIsland<T>> active = [];
+    private readonly List<RigidIsland<T>> inactive = [];
     private readonly Dictionary<T,RigidIsland<T>> owners = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T,int> references = new(ReferenceEqualityComparer.Instance);
     private readonly List<SweepPair<T>> pending = [];
     private readonly List<RigidIsland<T>?> dirty = [];
     public IReadOnlyList<RigidIsland<T>> Active => active;
+    public IReadOnlyList<RigidIsland<T>> Inactive => inactive;
     public IReadOnlyList<RigidIsland<T>?> Dirty => dirty;
     public RigidIsland<T> Owner(T body) => owners[body];
     public int Pending => pending.Count;
@@ -72,8 +76,9 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         if (key is JointRagdoll solver && (solver.Motions.Length != members.Count ||
             members.Where((body,i) => agents.Collidable(body).Body != i).Any()))
             throw new ArgumentException("Supply every skeleton body in order.");
-        if (members.Count == 0 || members.Count > ushort.MaxValue || active.Count >= ushort.MaxValue ||
-            active.Any(i => ReferenceEquals(i.Key,key)) || members.Distinct(ReferenceEqualityComparer.Instance).Count() != members.Count)
+        if (members.Count == 0 || members.Count > ushort.MaxValue || active.Count+inactive.Count >= ushort.MaxValue ||
+            active.Concat(inactive).Any(i => ReferenceEquals(i.Key,key)) ||
+            members.Distinct(ReferenceEqualityComparer.Instance).Count() != members.Count)
             throw new ArgumentException("Expected a distinct island with a nonempty body list.");
         foreach (var body in members)
         {
@@ -95,14 +100,27 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         return island;
     }
 
-    /// <summary>B61EA0 for an already active island with no pending
-    /// sleep. Repeated requests keep the original dirty slot.</summary>
+    /// <summary>B6E640 after integration. The island minimum queues a
+    /// request; the speed veto runs later, during preparation.</summary>
+    public void AfterSolve(RigidIsland<T> island, int minimum, bool deactivationEnabled)
+    {
+        if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island)
+            throw new ArgumentException("Expected an active island in this world.");
+        if (minimum <= 5 || (island.Flags32&12) == 0 || !deactivationEnabled) return;
+        Mark(island);
+        island.Flags32 &= 0xf3;
+    }
+
+    /// <summary>B61EA0. Repeated requests keep the original dirty slot.</summary>
     public void RequestActive(RigidIsland<T> island)
     {
-        if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island ||
-            (island.Flags32&15) != 5)
-            throw new NotSupportedException("Expected a continuing active island in this world.");
+        var list = island.Sleeping ? inactive : active;
+        if (island.Slot < 0 || island.Slot >= list.Count || list[island.Slot] != island)
+            throw new ArgumentException("Expected a live island in this world.");
         Mark(island);
+        if ((island.Flags32&12) == 0 && !island.Sleeping)
+            island.Flags32 = (byte)((island.Flags32&~32)|16);
+        island.Flags32 = (byte)((island.Flags32&~8)|4);
     }
 
     private void Mark(RigidIsland<T> island)
@@ -115,11 +133,17 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
 
     /// <summary>B61B50 then B58080. Use current solver accounting.
     /// Cleanup observes the reverse pop order, including vacant slots.
-    /// No pending sleep, wake or small-island consolidation.</summary>
-    public IslandBudget<T> Prepare(Action<RigidIsland<T>?>? cleanup = null)
+    /// Supply activity for sleeping and waking isolated type-3 bodies.
+    /// Small-island consolidation is disabled.</summary>
+    public IslandBudget<T> Prepare(Action<RigidIsland<T>?>? cleanup = null, IslandActivity<T>? activity = null)
     {
-        if (dirty.Any(i => i != null && (i.Flags32&63) != 5))
-            throw new NotSupportedException("Dirty islands must stay active during preparation.");
+        foreach (var i in dirty)
+        {
+            if (i == null || (i.Flags32&63) is 5 or 21) continue;
+            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 || i.Key is RagdollIsland ||
+                i.Members.Any(b => agents.Links(b).Count != 0))
+                throw new NotSupportedException("Sleep and wake require isolated motion records without agents.");
+        }
         uint? Id(RigidIsland<T>? i) => i == null ? null : agents.Collidable(i.Bodies[0]).EntityId;
         Sort(dirty,0,dirty.Count-1,(a,b) => Nullable.Compare(Id(a),Id(b)));
         for (int j = 0; j < dirty.Count; j++)
@@ -131,9 +155,13 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             cleanup?.Invoke(item);
             if (item == null) continue;
             item.DirtySlot = -1;
-            if ((item.Flags31&48) == 0) continue;
-            item.ActionSlots.RemoveAll(a => a == null);
-            item.Flags31 &= 0xcf;
+            if ((item.Flags31&48) != 0)
+            {
+                item.ActionSlots.RemoveAll(a => a == null);
+                item.Flags31 &= 0xcf;
+            }
+            if ((item.Flags32&15) == 5) item.Flags32 &= 0xcf;
+            else ChangeActivity(item,activity!.Value);
         }
         IslandBudget<T> result = default;
         for (int j = active.Count-1; j >= 0; j--)
@@ -144,6 +172,37 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
                 : result with { TotalBytes = result.TotalBytes+bytes };
         }
         return result;
+    }
+
+    private void ChangeActivity(RigidIsland<T> island, IslandActivity<T> step)
+    {
+        bool wake = island.Sleeping;
+        var records = new IslandMotion[island.Members.Count];
+        for (int j = 0; j < records.Length; j++)
+        {
+            var body = records[j] = step.Motion(island.Members[j]);
+            if (body.Motion.Frame.Sweep == null)
+                throw new InvalidOperationException("Expected a physical sweep.");
+            if (!wake && !body.CanSleep())
+            {
+                island.Flags32 |= 4;
+                return;
+            }
+        }
+        var source = wake ? inactive : active;
+        var target = wake ? active : inactive;
+        source[island.Slot] = source[^1];
+        source[island.Slot].Slot = island.Slot;
+        source.RemoveAt(source.Count-1);
+        island.Slot = target.Count;
+        target.Add(island);
+        island.Flags32 = (byte)((island.Flags32&~3)|(wake ? 1 : 0));
+        if (!wake) island.SleepTime = step.Time;
+        foreach (var body in records)
+            if (wake) body.Wake(step.Selection);
+            else body.Sleep(step.Time);
+        step.Changed?.Invoke(island);
+        if (wake) Promote(island);
     }
 
     /// <summary>B6E800 after successful preparation. The caller supplies
@@ -162,6 +221,8 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     {
         if (!owners.ContainsKey(pair.Moving) || !owners.ContainsKey(pair.Other))
             throw new ArgumentException("Both bodies must belong to this world.");
+        if (owners[pair.Moving].Sleeping || owners[pair.Other].Sleeping)
+            throw new NotSupportedException("Merging sleeping islands requires activation.");
         if (pending.Count == pending.Capacity) pending.Capacity = Math.Max(1,2*pending.Count);
         pending.Add(pair);
         references[pair.Moving] = Retained(pair.Moving)+1;
@@ -249,6 +310,11 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         active[b.Slot].Slot = b.Slot;
         active.RemoveAt(active.Count-1);
         b.Slot = -1;
+        Promote(a);
+    }
+
+    private void Promote(RigidIsland<T> a)
+    {
         if (a.Slot != 0 && a.Members.Count > active[0].Members.Count)
         {
             var old = active[0];

@@ -7178,6 +7178,86 @@ internal static class NativeComparison
         }
     }
 
+    private static void IslandSleepCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            var world = new RigidIslands<object>(agents);
+            var islands = new List<RigidIsland<object>>();
+            var initial = scene.GetProperty("initial").GetProperty("states");
+            var records = initial.EnumerateArray().Select((r,j) =>
+                new IslandMotion(ReadFree(r),scene.GetProperty("radii")[j].GetSingle())).ToArray();
+            foreach (var size in scene.GetProperty("counts").EnumerateArray())
+            {
+                var key = new object();
+                var members = Enumerable.Range(0,size.GetInt32()).Select(_ => new object()).ToArray();
+                foreach (var b in members)
+                    agents.Register(b,new(key,4,2,new(1,.125f,default),() => Matrix4x4.Identity));
+                islands.Add(world.Add(key,members,default,flags32:5));
+            }
+            var item = islands[1];
+            var handles = item.Bodies.ToList();
+            var tested = scene.GetProperty("tested");
+            var calls = scene.GetProperty("callbacks");
+            int visits = 0, called = 0;
+            var bits = scene.GetProperty("selection");
+            PhysicsSelection selection = new(bits[0].GetByte(),bits[1].GetByte(),bits[2].GetByte());
+            float time = scene.GetProperty("time").GetSingle();
+            for (int j = 0; j < 2; j++)
+                world.AfterSolve(item,scene.GetProperty("minimum").GetInt32(),scene.GetProperty("enabled").GetBoolean());
+            if (scene.GetProperty("cancel").GetBoolean()) world.RequestActive(item);
+            var pending = scene.GetProperty("pending");
+            check("B6E65B pending sleep",world.Dirty.Count,pending[0].GetInt32(),0);
+            check("B6E65B pending sleep",item.Flags32,pending[1].GetInt32(),0);
+            Prepare(scene.GetProperty("after"));
+            if (scene.TryGetProperty("awake",out var awake))
+            {
+                world.RequestActive(item);
+                world.RequestActive(item);
+                time += 1.25f;
+                Prepare(awake);
+            }
+            if (called != calls.GetArrayLength() || visits != tested.GetArrayLength())
+                throw new InvalidDataException($"Missing activity calls in scene {index}.");
+            index++;
+
+            void Prepare(JsonElement row)
+            {
+                var budget = world.Prepare(activity:new(time,selection,body =>
+                {
+                    int j = handles.IndexOf(body);
+                    if (!item.Sleeping) check("B869F4 speed veto order",j,tested[visits++].GetInt32(),0);
+                    return records[j];
+                },i =>
+                {
+                    var call = calls[called++];
+                    if (i != item || i.Slot != call[1].GetInt32()) throw new InvalidDataException("Activity slot.");
+                    check("B6B930 activity notification",i.Sleeping ? 0xb6bc60 : 0xb6b930,call[0].GetInt32(),0);
+                }));
+                if (!world.Active.Select(i => islands.IndexOf(i)).SequenceEqual(row.GetProperty("active").Deserialize<int[]>()!) ||
+                    !world.Inactive.Select(i => islands.IndexOf(i)).SequenceEqual(row.GetProperty("inactive").Deserialize<int[]>()!) ||
+                    islands.Any(i => i.DirtySlot != -1 || (i.Sleeping ? world.Inactive : world.Active)[i.Slot] != i) ||
+                    world.Dirty.Count != 0 || item.Flags32 != row.GetProperty("flags").GetByte() ||
+                    item.SleepTime != row.GetProperty("time").GetSingle())
+                    throw new InvalidDataException($"Activity state {index}.");
+                var expected = row.GetProperty("budget");
+                check("B58080 awake budget",budget.PeakBytes,expected[0].GetInt32(),0);
+                check("B58080 awake budget",budget.TotalBytes,expected[1].GetInt32(),0);
+                check("B58080 awake budget",islands.IndexOf(budget.Largest!),expected[2].GetInt32(),0);
+                for (int j = 0; j < records.Length; j++)
+                {
+                    var actual = records[j].Motion;
+                    var native = ReadFree(row.GetProperty("states")[j]);
+                    if (actual != native)
+                        throw new InvalidDataException($"Activity motion {index}:{j}: {actual} vs {native}.");
+                    check("C02DC0 sleep motion",actual.Fast.Counter,native.Fast.Counter,0);
+                }
+            }
+        }
+    }
+
     private static void IslandMergeCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var scene in cases.EnumerateArray())
@@ -11128,6 +11208,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
+        IslandSleepCases(data.GetProperty("islandSleep"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11576,7 +11657,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 980 : 958) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 985 : 963) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -1457,8 +1457,8 @@ It covers topology and accounting, not combining skeleton-local solvers,
 sleeping islands, splitting or concurrent queue mutation.
 
 For the serial pre-solve pass supply the island's current `IslandUsage`
-and optional action identities in slot order. `RequestActive` models
-`B61EA0` for continuing active islands (flags `+32 = 5`). Repeated
+and optional action identities in slot order. Set `flags32: 5` for
+an active island requested to stay active. Repeated `RequestActive`
 requests keep the old dirty slot. Retiring a dirty island leaves a hole
 and appends the survivor if needed. Migration reserves space for the
 entire source action array but only copies occupied slots.
@@ -1470,8 +1470,21 @@ compact action holes stably and clear flags `+31 & 0x30`. On equal
 budgets the last active slot wins. Run `DispatchActions` after a
 successful memory check and before reverse-order solving. Both the
 island and action loops run forward. The caller supplies action behavior.
-Sleep/wake requests, automatic consolidation, threaded budget overrides
-and callbacks changing the lists are outside this comparison.
+Automatic consolidation, threaded budget overrides and callbacks
+changing the lists are outside this comparison.
+
+For isolated type-3 bodies, retain one `IslandMotion` per body.
+Call `AfterSolve` with the minimum returned by integration and the
+world's deactivation switch. A minimum above five can queue sleep.
+`RequestActive` can cancel that request or wake a sleeping island.
+Pass `IslandActivity` to the next `Prepare` with the step start and
+selection **before** `PhysicsSelection.Next()`. `B869C0` checks each
+body against its longer history (slow on ties) and can veto sleep.
+`C02DC0` freezes the sweep at or after its base time, interpolating
+through a polynomial quaternion midpoint. Waking restores neither
+velocity nor the old count. `Inactive` has its own slot numbering.
+These requests require empty agent lists, no queued merges and
+external motion records; live `RagdollIsland` drivers use phase 255.
 
 `joinedIslands` extends this path through two live graph drivers.
 Register each `JointRagdoll` as its own key, in skeleton
@@ -2683,7 +2696,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `joinedIslands`, `joinedMixed`, `warmIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `joinedIslands`, `joinedMixed`, `warmIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4413,6 +4426,7 @@ in memory for comparisons that use several groups together.
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
 | `B5F074`, `B61B50`, `B58080`, `B6E800` | [Dirty islands and actions](native_islands.py): 1,033 requests, 498 merges, 743 dirty slots including 275 holes, 440 action holes before cleanup, 3,806 ordered calls and 256 memory estimates exact. Includes 32 tied largest budgets and constraint counts around 80 and 160. |
+| `B6E640`, `B61CBB`, `B869C0`, `C02DC0`, `B5EAE0` | [Island sleep](native_islands.py): 768 schedules, 36 cancellations, 1,285 speed checks, 140 vetoes, 275 sleeps and wakes with 984 frozen sweeps, 117 promotions. Ordered notifications, budgets and body records exact. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
 | `B6DF68`, `C066E0`, `B889C0`, `B860F0` | [Live inter-rig collisions](native_registration.py): 79 requests, 12 merges, 24 four-body and 607 eight-body solves, 7,272 capsule visits, 5,867 solved point histories and 141 impacts exact. Clearing only the collision masks reproduces the joint-only control. Enabling collisions changes 447 of 480 poses, 150 world tracks, 157 transform events and 85 Actor transforms at identical times. |
 | `B7EDA1`, `B7EE69`, `B6DF68` | [Mixed inter-rig collisions](native_registration.py): 545 creations including 163 sphere-first reversals (16 before the merge drain), 429 destructions, 6,187 visits, 3,568 material code pairs, 3,502 solved point histories and 109 impacts exact. |

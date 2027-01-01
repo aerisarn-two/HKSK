@@ -648,6 +648,10 @@ class Native:
                            (0xb5f27f, 0xb61f30), (0xb7c19f, 0xb7bb50),
                            (0xb5f0a6, 0xaa36f0), (0xb5f265, 0xaa3780), (0xb61efd, 0xaa3780),
                            (0xb58090, 0xb61b50), (0xb61b7c, 0xb61fa0),
+                           (0xb5ed6a, 0xb869c0), (0xb5ee27, 0xc02dc0), (0xc02f5c, 0xaa3f40),
+                           (0xb5eba5, 0xc02fc0), (0xb5ec27, 0xb7f270), (0xb5ec41, 0xb6b930),
+                           (0xb6e65b, 0xb61da0), (0xb61cde, 0xb5eae0), (0xb61ce5, 0xb5ed40),
+                           (0xb61d12, 0xb62160), (0xb5ec83, 0xb62160),
                            (0xb7ee5a, 0xc055d0), (0xb7eedd, 0xc056d0), (0xc0570b, 0xc07630),
                            (0xb7ef7a, 0xb7f030), (0xb7efc1, 0xc058e0),
                            (0xb7d92a, 0xb6cb10), (0xb7e09f, 0xb7d2c0), (0xb7d30c, 0xb63740),
@@ -933,7 +937,7 @@ class Native:
                        (0xb82000, 0xb87000), (0xb88000, 0xb8c000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
                        (0xb63000, 0xb64000), (0xb7d000, 0xb81000), (0xb8c000, 0xb8d000),
-                       (0x1809000, 0x180a000), (0xb5e000, 0xb60000),
+                       (0x1809000, 0x180b000), (0xb5e000, 0xb60000),
                        (0xb6f000, 0xb71000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
@@ -1401,9 +1405,10 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
-    from native_islands import merges
+    from native_islands import merges, sleep
     result["islandMerges"] = list(merges(native))
     result["islandActions"] = list(merges(native,scheduling=True))
+    result["islandSleep"] = list(sleep(native))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
     result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))

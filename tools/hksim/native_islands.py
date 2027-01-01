@@ -239,3 +239,119 @@ def merges(native, cases=128, scheduling=False):
                     rounds[-1].update(marks=marks,dirty=dirty,slots=slots,cleanup=cleanup,calls=calls,
                                       budget=[peak,combined,islands.index(largest)])
             yield dict(islands=specs,initial=initial,rounds=rounds)
+
+
+def sleep(native, cases=768):
+    """Post-solve minimum -> dirty list -> B58080, then reactivation.
+    Empty agent and observer lists, no small-island consolidation."""
+    from native_tracks import transform
+    from native_rigid import motion_state
+    u, base, put = native.u, native.base, native.movement.put
+    w = 0x2100000
+    active, inactive, table = w+0x800,w+0x900,w+0xa00
+    islands = [w+0x1000+i*0x100 for i in range(3)]
+    p = islands[1]
+
+    def get(ptr,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(ptr,struct.calcsize("<"+fmt)))
+
+    def f(x):
+        return struct.unpack("<f",struct.pack("<f",x))[0]
+
+    def watch(u,at,size,_):
+        if at == base+0xb6e660:
+            u.emu_stop()
+        elif at == base+0xb869f4:
+            tested.append(bodies.index(u.reg_read(x.UC_X86_REG_R9)))
+        else:
+            assert u.reg_read(x.UC_X86_REG_RDX) == p
+            callbacks.append([at-base,get(p+44,"H")[0]])
+
+    def snapshot():
+        out = {}
+        for key,ptr in (("active",w+64),("inactive",w+80)):
+            array,n = get(ptr,"QI")
+            out[key] = [islands.index(b) for b in get(array,f"{n}Q")]
+            for slot,index in enumerate(out[key]):
+                assert get(islands[index]+44,"H")[0] == slot
+        out.update(flags=get(p+50,"B")[0],time=get(p+88,"f")[0],
+                   states=[motion_state(get,b+0x150) for b in bodies])
+        return out
+
+    with ExitStack() as stack:
+        u.mem_map(w,0x6000)
+        stack.callback(u.mem_unmap,w,0x6000)
+        stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+        put(base+0x325a808,"Q",w+0x600)
+        for r in (0xb869f4,0xb6bc60,0xb6b930,0xb6e660):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        for seed in range(cases):
+            u.mem_write(w,bytes(0x6000))
+            bodies = [w+0x2000+0x400*j for j in range(1+seed%6)]
+            tested,callbacks = [],[]
+            put(w+64,"QIIQII",active,3,4,inactive,0,4)
+            put(w+96,"QII",w+0xb00,0,4)
+            put(active,"3Q",*islands)
+            for i,island in enumerate(islands):
+                put(island+32,"Q4xHH2xB",w,i,65535,5)
+                put(island+0x68,"I",1+(seed//6+i)%6)
+            put(p+0x60,"QI",table,len(bodies))
+            put(table,"Q"*len(bodies),*bodies)
+            time = (0,.125,.25,.375,.5,.75,1,1.25)[seed//3%8]
+            put(w+0x2b0,"f",time)
+            selection = [seed%4,seed//4%2,seed//8%16]
+            put(w+0x3e5,"3B",*selection)
+            radii = []
+            for j,b in enumerate(bodies):
+                m,k = b+0x150,seed+7*j
+                put(b+8,"HH4xQ",0x300,2,w)
+                put(b+0x130,"Q",p)
+                put(m,"Q",base+0x19eb900)
+                fast,slow = ((1,1),(127,0),(2,7),(7,7))[k%4]
+                put(m+16,"BBHH",3,(k%16 if k%7 else 255),fast|0x8080,slow|0x4000)
+                q = transform(0,.09*k,k%3)[4:8]
+                r = transform(0,.09*k+.7,k%3,-1 if k%9==0 else 1)[4:8]
+                put(m+0x60,"20f",j,.125,-.5,.25,j-.375,1,.75,2,*q,*r,.03125,-.0625,.125,0)
+                native.call(0xaa3f40,m+0x20,m+0x90)
+                put(m+0x50,"4f",j-.375,1,.75,0)
+                put(m+0xb0,"4f",.1,.2,-.25,.4)
+                radius = (.125,.75,1,1.5,4)[k%5]
+                radii.append(radius)
+                put(m+0xc0,"f",radius)
+                put(m+0xe0,"8f",.5,.25,-.125,0,.25,-1,.5,0)
+                peak = f(.25*(.328125+min(radius,1)**2*1.3125)-f(.1*.1))
+                if seed//6%3 == 1 and j == seed//18%len(bodies):
+                    peak = f(peak-2**-24)
+                elif seed//6%3 == 2:
+                    peak = f(peak+2**-24)
+                put(m+0x10c,"f12xf",peak if fast>slow else 0,peak if fast<=slow else 0)
+            minimum = (0,5,6,7,64,127)[(seed//17)%6]
+            enabled = seed%11 != 0
+            cancel = seed%13 == 0
+            row = dict(initial=snapshot(),radii=radii,time=time,selection=selection,tested=tested,callbacks=callbacks,
+                       counts=[get(a+0x68,"I")[0] for a in islands], minimum=minimum,enabled=enabled,cancel=cancel)
+            put(w+0x155,"B",enabled)
+            for _ in range(2):
+                u.reg_write(x.UC_X86_REG_RSP,native.stack-0x88)
+                u.reg_write(x.UC_X86_REG_RBX,p)
+                u.reg_write(x.UC_X86_REG_ESI,minimum)
+                u.reg_write(x.UC_X86_REG_R12,0)
+                u.emu_start(base+0xb6e640,base+0xb6e660,count=5000)
+                assert u.reg_read(x.UC_X86_REG_RIP) == base+0xb6e660
+            if cancel:
+                native.call(0xb61ea0,w,p)
+            row["pending"] = [get(w+0x68,"I")[0],get(p+50,"B")[0]]
+
+            def prepare():
+                native.call(0xb58080,w,w+0xc00)
+                assert get(p+46,"H")[0] == 65535 and get(w+0x68,"I")[0] == 0
+                peak,total,largest = get(w+0xc00,"IIQ")
+                return dict(snapshot(),budget=[peak,total,islands.index(largest)])
+
+            row["after"] = prepare()
+            if row["after"]["inactive"]:
+                put(w+0x2b0,"f",time+1.25)
+                for _ in range(2):
+                    native.call(0xb61ea0,w,p)
+                row["awake"] = prepare()
+            yield row

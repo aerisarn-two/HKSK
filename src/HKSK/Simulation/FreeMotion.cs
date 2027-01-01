@@ -48,9 +48,14 @@ public readonly record struct MotionReference(Vector3 Center, float Peak, uint O
             uint packed = Encode(q.X) | (Encode(q.Y) << 8) | (Encode(q.Z) << 16) | (Encode(q.W) << 24);
             return new(motion.Center, 0, packed, (ushort)history);
         }
-        float r = Math.Min(radius, 1);
-        float speed = Dot(motion.Linear, motion.Linear) + (r*r) * Dot(motion.Angular, motion.Angular);
+        float speed = SpeedSquared(motion.Linear,motion.Angular,radius);
         return this with { Peak = Math.Max(speed, Peak), Counter = (ushort)(history | (count + 1 - (count >> 6))) };
+    }
+
+    internal static float SpeedSquared(Vector3 linear, Vector3 angular, float radius)
+    {
+        float r = Math.Min(radius,1);
+        return Dot(linear,linear) + (r*r)*Dot(angular,angular);
     }
 }
 
