@@ -1365,6 +1365,7 @@ def collect(native, args, output):
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
     result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
+    result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

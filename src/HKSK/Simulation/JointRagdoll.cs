@@ -13,11 +13,18 @@ public readonly record struct JointSolver(int Steps, int Microsteps, float Thres
 /// three limits. MotorConstraint holds the two local rotation bases.</summary>
 public readonly record struct JointSettings(int Parent, int Priority, Vector3 ChildPivot, Vector3 ParentPivot,
     float Friction, float SocketFactor, HingeLimit Twist, HingeLimit? Cone = null, HingeLimit? Plane = null,
-    bool Stabilize = true, float? ImpulseLimit = null);
+    bool Stabilize = true, float? ImpulseLimit = null)
+{
+    /// <summary>Constraint +68 and parent entity +13C break ties when
+    /// an ordinary contact is inserted at the joint's priority.</summary>
+    public uint ConstraintId { get; init; }
+    public uint ParentEntityId { get; init; }
+}
 
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
 /// body, position motors, method-1 sockets and optional fixed support
-/// patches after each body's joint. Sleeping is disabled.
+/// patches. Supplied patches follow the joint; automatically discovered
+/// patches use the native insertion keys. Sleeping is disabled.
 /// Share the same motors with RagdollGraph.Drive: toggles clear the
 /// first runtime slots but keep the saved targets and cone offset.</summary>
 public sealed class JointRagdoll : RagdollIsland
@@ -35,6 +42,10 @@ public sealed class JointRagdoll : RagdollIsland
     private (int Joint, int Slot)[] slots = [];
     private RagdollPatch[] patches = [];
     private RagdollPatch[] callbackOrder = [];
+    private (int Body, RagdollPatch? Contact)[] masters = [];
+    /// <summary>Body lists before priority deferral. Null contact denotes
+    /// the parent joint. Read again after attachment or removal.</summary>
+    public ReadOnlySpan<(int Body, RagdollPatch? Contact)> Masters => masters;
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
     internal ContactBody ContactBody(int index)
@@ -86,9 +97,19 @@ public sealed class JointRagdoll : RagdollIsland
         patches = next;
         callbackOrder = patches.OrderBy(p => p.Body).ToArray();
         int n = joints.Length;
-        order = SolverIsland.Order(Enumerable.Range(0,n+patches.Length),
-            j => j < n ? j+1 : patches[j-n].Body,
-            j => j < n ? joints[j].Priority : patches[j-n].Priority).ToArray();
+        int Body(int j) => j < n ? j+1 : patches[j-n].Body;
+        int Rank(int j)
+        {
+            if (j < n) return 1;
+            var p = patches[j-n];
+            if (p.Body == 0 || p.ObstacleId is not { } uid) return 2;
+            var joint = joints[p.Body-1];
+            if (joint.Priority != p.Priority) return joint.Priority > p.Priority ? 0 : 2;
+            return joint.ConstraintId == uint.MaxValue && uid < joint.ParentEntityId ? 0 : 2;
+        }
+        var entries = Enumerable.Range(0,n+patches.Length).OrderBy(Body).ThenBy(Rank).ToArray();
+        masters = entries.Select(j => (Body(j),j < n ? null : patches[j-n])).ToArray();
+        order = SolverIsland.Order(entries,Body,j => j < n ? joints[j].Priority : patches[j-n].Priority).ToArray();
         int size = 12*n + patches.Sum(p => p.MaximumPoints+2);
         if (size <= rows.Length) return;
         rows = new JointRow[size];
@@ -96,22 +117,23 @@ public sealed class JointRagdoll : RagdollIsland
         slots = new (int, int)[size];
     }
 
-    // B82A45: the ordinary contact constraints on this root share
+    // B82A45: the ordinary contact constraints on each body share
     // priority 1 and constraint UID ffffffff. Insert after equal entity
     // IDs. B82DEF shifts later entries down without reordering them.
-    internal void AttachRoot(RagdollPatch patch)
+    internal void AttachSupport(RagdollPatch patch)
     {
-        if (patches.Any(p => p.Body == 0 && !p.ObstacleId.HasValue))
-            throw new NotSupportedException("Cannot mix supplied and automatic root supports.");
+        if (patches.Any(p => p.Body == patch.Body && !p.ObstacleId.HasValue))
+            throw new NotSupportedException("Cannot mix supplied and automatic supports on one body.");
         int i = 0;
-        while (i < patches.Length && patches[i].Body == 0 && patches[i].ObstacleId <= patch.ObstacleId) i++;
+        while (i < patches.Length && (patches[i].Body < patch.Body ||
+               patches[i].Body == patch.Body && patches[i].ObstacleId <= patch.ObstacleId)) i++;
         SetPatches([..patches.AsSpan(0,i),patch,..patches.AsSpan(i)]);
     }
 
-    internal void DetachRoot(RagdollPatch patch)
+    internal void DetachSupport(RagdollPatch patch)
     {
         int i = Array.IndexOf(patches,patch);
-        if (i < 0) throw new InvalidOperationException("Missing root support.");
+        if (i < 0) throw new InvalidOperationException("Missing island support.");
         SetPatches([..patches.AsSpan(0,i),..patches.AsSpan(i+1)]);
     }
 

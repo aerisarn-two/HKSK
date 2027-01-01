@@ -189,6 +189,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                 if config.get("discovery"):
                                     from native_registration import SphereRegistration, ClusterRegistration
                                     cls = ClusterRegistration if config.get("cluster") else SphereRegistration
+                                    if config.get("articulated"):
+                                        from native_registration import ArticulatedRegistration
+                                        cls = ArticulatedRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

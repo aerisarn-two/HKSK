@@ -342,8 +342,10 @@ class LiveRegistration:
                 put(addr+0x10, "Q", self.physics if attached else 0)
                 if not step or not self.integrate:
                     t = transform(.015625*k+j, k*.11, j%3)
-                    put(addr+0x280, "12f", *t)
-                    self.native.call(0xaa8260, addr+0x280, addr+0x170)
+                    # The body tail holds gravity at +282 and a contact
+                    # listener array at +290. Keep transform scratch off it.
+                    put(s+0x1e00, "12f", *t)
+                    self.native.call(0xaa8260, s+0x1e00, addr+0x170)
                     put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
                         *transform(0, .125*k, (j+1)%3)[4:8], .25, 0, -.125, 0)
                 bodies.append(get(addr+0x170, "36f"))
@@ -725,8 +727,7 @@ class FreeRegistration(TimedRegistration):
                 row.update(gravity=get(self.physics+0x20, "3f"), free=[])
                 for j in range(4):
                     m = s+0x1150+0x300*j
-                    # Dynamic, deactivation disabled. Explicitly initialize
-                    # +132 after the initial transform scratch at body +280.
+                    # Dynamic, deactivation disabled.
                     put(m+17, "B", 255)
                     factors = (.125*j, .25, (1, .75, .5, 1.25)[j], (1, 0, .5, 1)[j])
                     linear, angular = 92+j*8, 80+j*8
@@ -793,6 +794,7 @@ class ChangingRegistration(JointRegistration):
     """Run real contact-manager virtuals before each world marker.
     Keep the manager and its atom across graph drives and solver calls."""
     discover = False
+    moving = 1
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
@@ -824,8 +826,23 @@ class ChangingRegistration(JointRegistration):
                 put(s+0x5000,"Q",native.base+0x19f5e38)
                 put(s+0x5028,"I",3)
                 put(body+0x100,"QHH",entry,0,self.obstacles)
-                put(fixed+0x110,"Qii",s+0x8800,0,1)
+                put(fixed+0x110,"Qii",s+0x8800,0,self.moving)
                 put(fixed+0x10,"Q",world)
+                for j in range(1,self.moving):
+                    child = body+0x300*j
+                    c = s+0x3000+0x500*(j-1)
+                    master = s+0x8800+0x100*j
+                    u.mem_write(master,bytes(u.mem_read(c+0x80,64)))
+                    put(c+0x60,"Q",master)
+                    joint_id = 0xffffffff if (seed+j)%2 else 1
+                    parent = get(c+0x30)[0]
+                    parent_id = 19+(seed+i)%5
+                    put(c+0x68,"I",joint_id)
+                    put(parent+0x13c,"I",parent_id)
+                    spec["constraints"][j-1].update(uid=joint_id,parentId=parent_id)
+                    put(child+0x100,"QHH",master,1,self.obstacles+1)
+                    put(child+0xd2,"Hff",*get(body+0xd2,"Hff"))
+                    put(child+0xfe,"H",delay[0])
                 continue
             put(owner, "Q", owner+0x40)
             put(owner+0x58, "3Q", owner+0x80, owner+0x90, owner+0xa0)
@@ -917,13 +934,13 @@ class RefitRegistration(ChangingRegistration):
                 k = seed+3*i+j
                 body, shape = s+0x1000+0x300*j, s+0x9000+0x100*j
                 kind, vt = ((1,0x19e7178),(4,0x19e6e00),(5,0x19e7248))[k%3]
-                if self.discover and not j:
+                if self.discover and j < self.moving:
                     kind, vt = 1,0x19e7178
                 put(body+0x20, "Q", shape)
                 put(body+0x210, "f", (.0625,.25,.625,1.5)[k%4])
                 put(shape, "Q", native.base+vt)
                 put(shape+0x18,"I",kind)
-                put(shape+0x20,"f", .1875 if self.discover and not j else .03125*(1+k%4))
+                put(shape+0x20,"f", .1875 if self.discover and j < self.moving else .03125*(1+k%4))
                 put(shape+0x30,"3f4x3f", .125,.1875,.25, -.1875,.25,-.3125)
                 shapes.append([kind,get(body+0x210,"f")[0],get(shape+0x20,"f")[0],
                                *get(shape+0x30,"3f4x3f")])
@@ -1040,7 +1057,7 @@ class LinkedRegistration(SweepRegistration):
             word = (1+j//4)<<16 | (8,32,1,4,5,0x4001,44,3,8,2)[k%10] | ((j+1)<<8)
             if self.discover:
                 quality = 2 if j < 8 else 0
-                word = 0x20006+j%2 if j>=8 else {0:0x10004,4:0x10005}.get(j,0x14001)
+                word = 0x20006+j%2 if j>=8 else 0x10004+j//4 if j%4 < self.moving else 0x14001
             spec["filters"].append(word)
             spec["qualities"].append(quality)
             put(h+4,"BbBxI",1,-36,quality,word)
@@ -1152,7 +1169,7 @@ class SphereRegistration(LinkedRegistration):
         shape = fixed+0x300
         if h:
             put(fixed+0x10,"Q",self.physics)
-            put(fixed+0x110,"Qii",fixed+0x400,0,1)
+            put(fixed+0x110,"Qii",fixed+0x400,0,self.moving)
             put(fixed+0xd2,"Hff",*get(s+0x80d2,"Hff"))
             put(fixed+0xfe,"H",get(s+0x80fe,"H")[0])
         put(fixed+0x20,"Q",shape)
@@ -1183,36 +1200,59 @@ class ClusterRegistration(SphereRegistration):
 
     def cluster(self,i,row):
         get, s = self.get, self.states[i]
-        track, entries = s+0x5098,s+0x8700
+        track = s+0x5098
         fixed = [self.obstacle(s,h) for h in range(self.obstacles)]
-        count = get(s+0x1108,"H")[0]
-        assert count <= self.obstacles and get(s+0x5028,"I")[0] == 3+count
-        order = []
+        bodies = [s+0x1000+0x300*j for j in range(4)]
+        order, reverse, attached = [], [], {}
         self.patches[i] = []
-        for j in range(count):
-            entry = entries+64*j
-            constraint, body, other, atom = get(entry,"4Q")
-            assert body == s+0x1000 and get(constraint+0x60)[0] == entry
-            assert get(constraint+0x10)[0] == s+0x5000 and get(constraint+0x68,"I")[0] == 0xffffffff
-            assert get(get(other+0x110)[0])[0] == constraint and get(atom+4,"H")[0] == 1
-            order.append(fixed.index(other))
-            self.patches[i].append((atom,1))
+        for j,body in enumerate(bodies):
+            entries,count = get(body+0x100,"QH")
+            for k in range(count):
+                entry = entries+64*k
+                constraint, owner, other, atom = get(entry,"4Q")
+                assert owner == body and get(constraint+0x60)[0] == entry
+                if j and constraint == s+0x3000+0x500*(j-1):
+                    assert get(entry+0x30)[0] == constraint+0x400
+                    order.append([j,-1])
+                    continue
+                assert get(constraint+0x10)[0] == s+0x5000 and get(constraint+0x68,"I")[0] == 0xffffffff
+                h = fixed.index(other)
+                index = get(entry+0x3a,"H")[0]
+                assert get(get(other+0x110)[0]+8*index)[0] == constraint
+                assert get(atom+4,"H")[0] == 1
+                attached[j,h] = entry
+                order.append([j,h])
+                self.patches[i].append((atom,1))
+        assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3
         for h,other in enumerate(fixed):
-            assert get(other+0x118,"I")[0] == int(h in order)
+            ptr,count = get(other+0x110,"QI")
+            reverse.append([bodies.index(get(get(ptr+8*k)[0]+0x28)[0]) for k in range(count)])
+            assert sorted(reverse[-1]) == [j for j in range(4) if (j,h) in attached]
         contacts = []
-        for j,e in enumerate(row["agents"][i]):
-            agent = get(get(track+8)[0])[0]+160*j
+        for k,e in enumerate(row["agents"][i]):
+            agent = get(get(track+8)[0]+8*(k//6))[0]+160*(k%6)
             mgr = get(agent+8)[0]
             atom = get(mgr+0x68)[0]
             n = get(atom+4,"H")[0]
+            j = bodies.index(get(mgr+0xa0)[0])
             h = fixed.index(get(mgr+0xa8)[0])
-            assert e[0] == 4*i and e[1] == 8+2*h+i and n == int(h in order)
+            assert e[0] == 4*i+j and e[1] == 8+2*h+i and n == int((j,h) in attached)
             entry = get(mgr+0xd8)[0]
+            assert entry == attached.get((j,h),0)
             contacts.append(dict(id=get(get(agent+48)[0]+24,"H")[0],delay=get(mgr+0x22,"H")[0],
                 point=get(atom+48,"3f4x4f") if n else None,properties=dict(
                 request=get(entry+0x22,"B")[0] if n else 0,ids=[0] if n else [],
                 points=[get(atom+80,"2f11xB4xf")] if n else [])))
-        row.setdefault("cluster",[]).append(dict(order=order,contacts=contacts))
+        if self.moving == 1:
+            row.setdefault("cluster",[]).append(dict(order=[h for j,h in order if not j],contacts=contacts))
+        else:
+            row.setdefault("cluster",[]).append(dict(order=order,contacts=contacts,reverse=reverse))
+
+
+class ArticulatedRegistration(ClusterRegistration):
+    """Four active spheres, each with its own constraint list. Fixed
+    partners share all their reverse links across the skeleton."""
+    moving = 4
 
 
 class ContactRegistration(JointRegistration):

@@ -1474,6 +1474,16 @@ The verified ordinary constraints have priority 1 and constraint UID
 ID. Equal IDs retain **attachment** order, even after the dense agent
 track has swapped entries. Removal shifts later constraints down.
 
+`articulatedSupport` extends automatic attachment to every moving
+sphere in a parent-first rig. Set `Body` to its skeleton index and
+provide `JointSettings.ConstraintId` and `ParentEntityId` for the
+joint owned by each child. `JointRagdoll.Masters` lists both joints
+and contacts in body order before priority deferral. On equal priority,
+the unsigned constraint ID precedes the opposite entity ID in the
+comparison. `RigidAgents.Constraints(obstacle)` is the independent
+reverse list: removal swaps in its last element and repairs that
+agent's `ConstraintIndex`. The fixture reserves both list capacities.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -2487,7 +2497,7 @@ The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`,
 `changingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
-`sphereDiscovery` and `supportCluster` carry the initial bodies
+`sphereDiscovery`, `supportCluster` and `articulatedSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4209,6 +4219,7 @@ in memory for comparisons that use several groups together.
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `B7DE60`, `C066E0`, `C813F0`, `C86710`, `C82B70`, `B7D840` | [Sphere discovery](native_registration.py): 480 frames, 619 positive steps, 800 agent visits, 309 misses and 491 contacts (140 sphere, 168 box, 183 capsule). 54 new points, 437 refreshes, 37 narrowphase removals, nine removals during agent destruction and 483 solved histories exact. Clearing only the obstacle masks reproduces the `jointLive` clocks, poses, worlds, events and deliveries. Enabling them changes 373 frames of locals, 56 world tracks, 62 transform events and 23 Actor transforms with identical clocks. |
 | `B82800`, `B82A45`, `B83330`, `B82CC0` | [Simultaneous support](native_registration.py): 2,071 visits, 131 attachments, 118 detachments, 989 active entries and 976 solved histories. Of 1,238 island passes, 304 had multiple contacts, 53 had equal entity IDs and 167 differed from agent order. Setting only the obstacle IDs to 20 changes 70 frames of constraint order, 184 poses, 17 world tracks, 23 transform events and nine Actor transforms with identical clocks. |
+| `B82A45`, `B82D80`, `B82DEF` | [Articulated support](native_registration.py): four moving spheres against three fixed obstacles per rig, 7,065 visits, 438 attachments, 389 detachments, 6,638 ordered joint/contact entries, 2,924 reverse links and 2,875 solved histories. 481 contacts tied their joint's priority, of which 210 preceded it. Disabling only child collision masks reproduces the root-only replay. Enabling them changes 402 of 480 poses, 113 world tracks, 120 transform events and 50 Actor transforms at identical times. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

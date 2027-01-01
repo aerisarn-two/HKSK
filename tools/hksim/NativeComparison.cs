@@ -7733,12 +7733,41 @@ internal static class NativeComparison
                     var order = cluster[i].GetProperty("order");
                     var contacts = cluster[i].GetProperty("contacts");
                     if (contacts.GetArrayLength() != track.Count) throw new InvalidDataException("Cluster track size.");
-                    check("B82800 attached contacts",island.Patches.Length,order.GetArrayLength(),0);
-                    for (int k = 0; k < island.Patches.Length; k++)
+                    if (cluster[i].TryGetProperty("reverse",out var reverse))
                     {
-                        var active = island.Patches[k];
-                        var entry = track.Single(e => e.Support == active);
-                        check("B82A45 master order",Id(entry.Second),8+islands.Length*order[k].GetInt32()+i,0);
+                        if (island.Masters.Length != order.GetArrayLength()) throw new InvalidDataException("Master count.");
+                        for (int k = 0; k < island.Masters.Length; k++)
+                        {
+                            var (body,contact) = island.Masters[k];
+                            int h = -1;
+                            if (contact != null)
+                            {
+                                var e = track.Single(e => e.Support == contact);
+                                if (Id(e.First) != 4*i+body) throw new InvalidDataException("Master owner.");
+                                h = (Id(e.Second)-8-i)/islands.Length;
+                            }
+                            Match("B82A45 joint and contact order",order[k],body,h);
+                        }
+                        for (int h = 0; h < reverse.GetArrayLength(); h++)
+                        {
+                            var list = agents.Constraints(handles[8+islands.Length*h+i]);
+                            check("B82C85 slave count",list.Count,reverse[h].GetArrayLength(),0);
+                            for (int k = 0; k < list.Count; k++)
+                            {
+                                if (list[k].ConstraintIndex != k) throw new InvalidDataException("Slave index.");
+                                check("B82D80 slave order",Id(list[k].First),4*i+reverse[h][k].GetInt32(),0);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        check("B82800 attached contacts",island.Patches.Length,order.GetArrayLength(),0);
+                        for (int k = 0; k < island.Patches.Length; k++)
+                        {
+                            var active = island.Patches[k];
+                            var entry = track.Single(e => e.Support == active);
+                            check("B82A45 master order",Id(entry.Second),8+islands.Length*order[k].GetInt32()+i,0);
+                        }
                     }
                     for (int k = 0; k < track.Count; k++) CheckContact(track[k],contacts[k],check);
                     continue;
@@ -7879,7 +7908,11 @@ internal static class NativeComparison
             return new JointSettings(rig.GetProperty("parents")[j+1].GetInt32(), c.GetProperty("priority").GetInt32(),
                 SweepVector(p[0]), SweepVector(p[1]), c.GetProperty("torque").GetSingle(), c.GetProperty("factor").GetSingle(),
                 Limit(0), limits.GetArrayLength() > 1 ? Limit(1) : null, limits.GetArrayLength() > 2 ? Limit(2) : null,
-                ImpulseLimit: c.TryGetProperty("bound", out var bound) ? bound.Deserialize<float?>() : null);
+                ImpulseLimit: c.TryGetProperty("bound", out var bound) ? bound.Deserialize<float?>() : null)
+            {
+                ConstraintId = c.TryGetProperty("uid",out var uid) ? uid.GetUInt32() : 0,
+                ParentEntityId = c.TryGetProperty("parentId",out var parentId) ? parentId.GetUInt32() : 0
+            };
         }).ToArray();
         return new JointRagdoll(settings, initial, inertia.EnumerateArray().Select(a => a[3].GetSingle()).ToArray(),
             solver, joints, motors, patches) { Reports = reports };
@@ -10450,6 +10483,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
+        RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10881,7 +10915,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 925 : 903) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 928 : 906) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
