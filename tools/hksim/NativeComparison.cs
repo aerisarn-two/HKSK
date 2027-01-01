@@ -7778,8 +7778,14 @@ internal static class NativeComparison
                 World = [new(RemoveToi:(e,_) => Visit("remove",e.Properties.Span[0],queue.Pending.Count))]
             };
             var pair = new ToiPair(new(new object(),0),new(new object(),0),listeners,false);
+            var reports = new JointReports(0);
+            MotorConstraint collisionJoint = new(true,false,true,[null],null);
+            MotorConstraint responseJoint = new(true,false,true,[null],null);
+            reports.Violations.Add(joint => Visit("pivot",joint == collisionJoint ? 0 : 1,
+                reports.Queued,(int)queue.Status,clock.Current,clock.Discrete));
             bool Collide(ToiInterval step)
             {
+                reports.Queue(collisionJoint);
                 bool fail = (++collision+seed)%7 < 2;
                 Visit("collide",step.Start,step.End,step.Duration,step.InverseDuration,(int)queue.Status,fail ? 1 : 0);
                 ReadOnlySpan<float> fractions = [.875f,.25f,1,.5f];
@@ -7796,6 +7802,7 @@ internal static class NativeComparison
             }
             bool Resolve(ToiResolution hit)
             {
+                reports.Queue(responseJoint);
                 bool fail = (++solved+seed)%13 == 0;
                 Visit("resolve",hit.Contact.Properties.Span[0],clock.Current,hit.Delta,hit.End,fail ? 1 : 0);
                 return !fail;
@@ -7804,13 +7811,29 @@ internal static class NativeComparison
                 Visit("post",i,(int)queue.Status,clock.CollisionComplete ? 1 : 0,clock.Discrete,
                     step.Start,step.End,step.Duration,step.InverseDuration);
             var pass = new ContinuousPass(queue,0,
-                (fraction,delta) => Visit("before",fraction,delta,clock.Current,clock.Discrete,(int)queue.Status),
+                (fraction,delta) => Visit("before",fraction,delta,clock.Current,clock.Discrete,(int)queue.Status,reports.Queued),
                 step => Visit("integrate",step.Start,step.End,step.Duration,step.InverseDuration),Collide,Resolve,
                 () => Visit("refresh",(int)queue.Status,queue.Pending.Count))
             {
                 Rebase = shift => Visit("shift",shift.Offset,queue.Pending.Count),
-                PostCollision = [Post(0),null,Post(1),Post(2)]
+                PostCollision = [Post(0),null,Post(1),Post(2)],
+                Reports = reports
             };
+            var slots = pass.PostSimulation;
+            Action Marker(int i) => () =>
+            {
+                Visit("marker",i,slots.Count,(int)queue.Status,queue.Pending.Count,queue.Processed,
+                    clock.Current,clock.Discrete,clock.LastDelta,clock.Marker);
+                if (frame != 0 || i != 3) return;
+                switch (seed%4)
+                {
+                    case 0: slots.RemoveAt(0); break;
+                    case 1: slots[2] = null; break;
+                    case 2: slots.Add(Marker(4)); break;
+                    case 3: slots.RemoveAt(4); break;
+                }
+            };
+            slots.AddRange([Marker(0),null,Marker(1),Marker(2),Marker(3)]);
             foreach (var row in scene.GetProperty("rows").EnumerateArray())
             {
                 frame++;
@@ -13435,7 +13458,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1105 : 1083) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1107 : 1085) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

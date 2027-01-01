@@ -37,11 +37,23 @@ public sealed class JointReports(float maximumErrorSquared)
         if (joints.Length != 0) Notify(Breaches, joints);
     }
 
-    /// <summary>B5C350: call once per positive world step after all
-    /// islands and collision processing, before the next listener pass.</summary>
+    /// <summary>B5C350: publish pending violations and reset the queue.
+    /// For continuous simulation supply this world to ContinuousPass.</summary>
     public void Drain()
     {
+        Dispatch();
+        Reset();
+    }
+
+    // Skyrim's outer serial fallback (104B08F) dispatches any remaining
+    // entries but leaves the count visible until 104B047.
+    internal void Dispatch()
+    {
         foreach (var constraint in pending) Notify(Violations, constraint);
+    }
+
+    internal void Reset()
+    {
         pending.Clear();
         Queued = 0;
     }

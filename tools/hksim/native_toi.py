@@ -420,10 +420,27 @@ def frames(native, cases=64):
             put(body+16,"Q",w)
             put(body+64,"b",-32)
             put(body+0x160,"B",3)
-        u.mem_write(stub,b"\xc3\xc3")
+        u.mem_write(stub,b"\xc3"*4)
         put(stub+24,"Q",stub)
         for j in range(3): put(stub+64+8*j,"Q",stub+16)
         put(w+0x228,"Q",stub+128)
+        # World post-simulation listeners use a separate array, with
+        # a live count adjustment during the reverse traversal.
+        put(stub+40,"Q",stub+2)
+        for j in range(5): put(stub+192+8*j,"Q",stub+32)
+        slots = stub+256
+        put(w+0x208,"Q",slots)
+        reports = w+0x7000
+        put(w+0x288,"Q",reports)
+        put(w+0x1d8,"QI",stub+320,1)
+        put(stub+320,"Q",stub+328)
+        put(stub+328,"Q",stub+336)
+        put(stub+368,"Q",stub+3)
+        def violation(index):
+            n = get(reports,"I")[0]
+            assert n<128
+            put(reports+8+n*8,"Q",reports+0x800+8*index)
+            put(reports,"I",n+1)
         def watch(u,at,size,_):
             nonlocal collision,solved
             reg = u.reg_read
@@ -433,9 +450,27 @@ def frames(native, cases=64):
             if at==stub:
                 events.append(["post",(reg(x.UC_X86_REG_RCX)-stub-64)//8,status,get(sim+32,"B")[0],
                                get(sim+40,"f")[0],*get(arg,"4f")])
+            elif at==stub+2:
+                i = (reg(x.UC_X86_REG_RCX)-stub-192)//8
+                size = get(w+0x210,"I")[0]
+                events.append(["marker",i,size,status,count,get(sim+104,"I")[0],*get(sim+36,"4f")])
+                if frame==0 and i==3:
+                    if seed%4==0:
+                        u.mem_write(slots,bytes(u.mem_read(slots+8,32)))
+                        put(w+0x210,"I",4)
+                    elif seed%4==1:
+                        put(slots+16,"Q",0)
+                    elif seed%4==2:
+                        put(slots+40,"Q",stub+224)
+                        put(w+0x210,"I",6)
+                    else:
+                        put(w+0x210,"I",4)
+            elif at==stub+3:
+                events.append(["pivot",(reg(x.UC_X86_REG_RDX)-reports-0x800)//8,get(reports,"I")[0],
+                               status,*get(sim+36,"2f")])
             elif at in (base+0x104b01b,base+0x104b157):
                 events.append(["before",scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2),
-                               *get(sim+36,"2f"),status])
+                               *get(sim+36,"2f"),status,get(reports,"I")[0]])
             elif at==base+0xb6ce74:
                 events.append(["integrate",*get(reg(x.UC_X86_REG_RSP)+32,"4f")])
             elif at==base+0xb57a30:
@@ -447,6 +482,7 @@ def frames(native, cases=64):
                 start,end,dt,inv = get(w+0x2260,"4f")
                 assert (start,end,dt,inv)==get(w+0x2b0,"4f")
                 collision += 1
+                violation(0)
                 fail = (collision+seed)%7 in (0,1)
                 events.append(["collide",start,end,dt,inv,status,int(fail)])
                 for j,fraction in enumerate((.875,.25,1.,.5)[:2 if fail else 4]):
@@ -458,6 +494,7 @@ def frames(native, cases=64):
                 if fail: put(flag,"I",1)
             elif at==base+0x10d70c0:
                 solved += 1
+                violation(1)
                 fail = (solved+seed)%13==0
                 events.append(["resolve",get(arg+40,"I")[0],get(arg,"f")[0],
                                scalar(x.UC_X86_REG_XMM3),get(sim+40,"f")[0],int(fail)])
@@ -465,7 +502,7 @@ def frames(native, cases=64):
                 u.reg_write(x.UC_X86_REG_RIP,stub+1)
             elif at==base+0x10d4610:
                 events.append(["shift",scalar(x.UC_X86_REG_XMM1),count])
-        for at in (stub,*(base+r for r in (0x104b01b,0x104b157,0xb6ce74,0xb57a30,0xb7db50,
+        for at in (stub,stub+2,stub+3,*(base+r for r in (0x104b01b,0x104b157,0xb6ce74,0xb57a30,0xb7db50,
                 0xb6cf94,0xb6dd28,0x10d70c0,0x10d4610))):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for seed in range(cases):
@@ -476,8 +513,11 @@ def frames(native, cases=64):
             put(sim+56,"I",0)
             put(sim+64,"QII",records,0,0x80000020)
             put(sim+104,"I",0)
+            put(reports,"I",0)
             put(w+0x230,"I",4)
             put(stub+128,"4Q",stub+64,0,stub+72,stub+80)
+            put(w+0x210,"I",5)
+            put(slots,"5Q",stub+192,0,stub+200,stub+208,stub+216)
             collision,solved,rows = 0,0,[]
             for frame in range(16):
                 events = []

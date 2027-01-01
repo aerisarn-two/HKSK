@@ -1919,6 +1919,20 @@ retry preserves the original status. `FinishDrain` also runs after
 an interrupted response. Cancellation aborts the frame; use a fresh
 world snapshot before restarting a cancelled simulation.
 
+`PostSimulation` is the world `+208` list, distinct from both
+`PostCollision` and scene `After`. `10D4310` visits it when the
+marker is reached, after deferred contacts. In a frame without a new
+integration this can precede `Before(1,0)`. Traversal is backwards;
+shrinking the list also moves the cursor back by the count change.
+New entries wait for the next traversal. Null slots compact afterwards.
+
+Set `ContinuousPass.Reports` to the shared `JointReports` for pivot
+violations. A fresh collision success drains before `PostCollision`;
+a successful retry skips that drain. Reaching the marker drains before
+`PostSimulation`. The serial fallback at `104B08F` dispatches remaining
+entries even on failure, leaving their count visible to the next
+positive `Before`. `104B047` clears it just after that callback.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -4735,6 +4749,7 @@ in memory for comparisons that use several groups together.
 | `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `104AF64`, `B6CD40`, `B6CEE0`, `B6DCB0`, `B6B7C0`, `10D4310` | [Live continuous frames](native_toi.py): 64 worlds, 1,024 frames, 2,843 listener calls, 1,434 integrations, 32 rebases, 568 status-2 and 633 status-3 retries, 4,302 post-collision callbacks, 6,026 responses, 2,856 removals and 2,295 pending records exact. Supplied solver, records, response results and failure flags. |
+| `10D43C2`, `B6B4C0`, `104B047`, `104B08F`, `B5C350` | Same schedules with live listener growth, removal, nulling and compaction. 3,568 marker callbacks, 208 frames reaching the marker before the zero-delta listener. 7,935 pivot notifications from supplied entries, including 568 at status 2 and 1,173 at status 3; 2,323 callbacks with a residual count before reset. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `10D5280`, `C2F410`, `B7D840`, `B889C0` | [Articulated capsule/box support](native_registration.py): 480 frames, 619 positive steps, 9,556 discrete slot-10 queries, 610 creations and 432 destructions. 4,101 points including one four-point manifold. Caches, point IDs, dense slots, histories, constraints and publication exact. Fixed boxes changed 438 local-pose frames vs capsule obstacles. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
