@@ -6,7 +6,10 @@ namespace HKSK.Simulation;
 /// <summary>Persistent atom 25 manifold data at +10. Flag 4 requests
 /// radius calculation. Errors are stored in spin, U, V order.</summary>
 public readonly record struct FrictionHistory(ushort Flags, ushort Axis, float Radius,
-    float ImpulseSquared, float Spin, float U, float V);
+    float ImpulseSquared, float Spin, float U, float V)
+{
+    public RollingHistory Rolling { get; init; }
+}
 
 /// <summary>One coupled friction block (23 or 24). Insert after all
 /// normal rows for this atom and export separately to manifold history.</summary>
@@ -77,8 +80,15 @@ public readonly partial record struct AngularConstraint
     /// normal impulses. Call before replacing those results. Supply
     /// solver +5C and the same step counts as Create.</summary>
     public ContactFriction? Friction(ReadOnlySpan<ContactNormal> points, ReadOnlySpan<ContactHistory> previous,
-        ref FrictionHistory history, float gain, int steps, int microsteps)
+        ref FrictionHistory history, float gain, int steps, int microsteps) =>
+        history.Rolling.Coefficient != 0 ? throw new ArgumentException("Supply an output for rolling friction.") :
+        Friction(points, previous, ref history, gain, steps, microsteps, out _);
+
+    /// <summary>Append a non-null rolling block before the tangent block.</summary>
+    public ContactFriction? Friction(ReadOnlySpan<ContactNormal> points, ReadOnlySpan<ContactHistory> previous,
+        ref FrictionHistory history, float gain, int steps, int microsteps, out RollingFriction? rolling)
     {
+        rolling = null;
         if (points.Length == 0 || points.Length != previous.Length || history.Axis > 2 || steps < 1 || microsteps < 1)
             throw new ArgumentException("Expected points, matching history, a basis axis and positive step counts.");
         float coefficients = 0, impulses = 0;
@@ -110,7 +120,7 @@ public readonly partial record struct AngularConstraint
         {
             var abs = Vector3.Abs(n);
             ushort axis = (ushort)(abs.X < abs.Y ? (abs.Z > abs.X ? 0 : 2) : (abs.Z > abs.Y ? 1 : 2));
-            history = history with { Axis = axis, U = 0, V = 0 };
+            history = history with { Axis = axis, U = 0, V = 0, Rolling = history.Rolling with { U = 0, V = 0 } };
             v = Cross(Axis(Matrix4x4.Identity, axis), n);
         }
         v *= ReciprocalRoot(Dot(v,v));
@@ -132,6 +142,15 @@ public readonly partial record struct AngularConstraint
         var a = center - First.Center;
         var b = center - Second.Center;
         float correction = gain * InverseStep;
+        var saved = history.Rolling;
+        float roll = RollingHistory.Decode(saved.Coefficient) * limit;
+        float portion = (1f / steps) * (1f / microsteps);
+        if (roll > 0)
+        {
+            var x = Build(25, u, Damping, RollingHistory.Decode(saved.U) * correction);
+            var y = Build(0, v, Damping, RollingHistory.Decode(saved.V) * correction);
+            rolling = new(x, y with { Opcode = 25 }, roll * portion);
+        }
         var first = RawLinear(a,b,u,history.U*correction);
         var second = RawLinear(a,b,v,history.V*correction);
         var pair = Couple(first, second, twist ? (byte)24 : (byte)23);
@@ -145,7 +164,7 @@ public readonly partial record struct AngularConstraint
             float mass = Damping / (w.X+w.Y+w.Z + 1.1920928955078125e-7f);
             spin = new(24, x, y, (1f / history.Radius) * mass, history.Spin * correction);
         }
-        limit *= (1f / steps) * (1f / microsteps);
+        limit *= portion;
         return new(pair.First, pair.Second, pair.Coupling, limit, spin, twist ? history.Radius : 0);
     }
 }

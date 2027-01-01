@@ -9,10 +9,11 @@ public readonly record struct JointRow
     public AngularJacobian Angular { get; }
     public LinearJacobian Linear { get; }
     public ContactFriction? Friction { get; }
+    public RollingFriction? Rolling { get; }
     /// <summary>Only present on the first row of a two-point block.</summary>
     public float? Coupling { get; internal init; }
     public bool IsLinear => Linear.Opcode != 0;
-    public byte Opcode => Friction?.Opcode ?? (IsLinear ? Linear.Opcode : Angular.Opcode);
+    public byte Opcode => Rolling != null ? (byte)25 : Friction?.Opcode ?? (IsLinear ? Linear.Opcode : Angular.Opcode);
 
     public JointRow(int first, int second, AngularJacobian row) =>
         (First, Second, Angular) = (first, second, row);
@@ -20,11 +21,13 @@ public readonly record struct JointRow
         (First, Second, Linear) = (first, second, row);
     public JointRow(int first, int second, ContactFriction block) =>
         (First, Second, Friction) = (first, second, block);
+    public JointRow(int first, int second, RollingFriction block) =>
+        (First, Second, Rolling) = (first, second, block);
 
     public AngularResult Export(AngularImpulse impulse, SolverVelocities[] states, float duration,
         int steps, float exportScale, bool? firstInStream = null, ulong? properties = null)
     {
-        if (Friction != null) throw new InvalidOperationException("Export friction through the manifold history.");
+        if (Friction != null || Rolling != null) throw new InvalidOperationException("Export friction through the manifold history.");
         return IsLinear
             ? Linear.Export(impulse.Total, states[First], states[Second], duration, steps, exportScale, firstInStream, properties)
             : Angular.Export(impulse, states[First], states[Second], duration, steps);
@@ -70,6 +73,11 @@ public sealed class SolverIsland
             if (a == b) throw new NotSupportedException("A joint must connect distinct accumulators.");
             var ia = bodies[a].Inverse;
             var ib = bodies[b].Inverse;
+            if (row.Rolling is { } rolling)
+            {
+                scratch[j] = rolling.Apply(ref States[a], ref States[b], ia, ib, scratch[j]);
+                continue;
+            }
             if (row.Friction is { } friction)
             {
                 scratch[j] = friction.Apply(ref States[a], ref States[b], ia, ib, scratch[j]);

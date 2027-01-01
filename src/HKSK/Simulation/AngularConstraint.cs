@@ -72,7 +72,7 @@ public readonly partial record struct AngularConstraint(VelocityAccumulator Firs
         var b = MovementArbiter.Rotate(-axis, Second.WorldToCore);
         var w = Weighted(a, First.Inverse) + Weighted(b, Second.Inverse);
         float mass = gain / (w.X + w.Y + w.Z + epsilon);
-        return new(opcode, Packed(a, opcode), b, mass, rhs);
+        return new(opcode, opcode == 0 ? a : Packed(a, opcode), b, mass, rhs);
     }
 
     private static Vector3 Weighted(Vector3 v, Vector4 inverse) => (v * v) * new Vector3(inverse.X, inverse.Y, inverse.Z);

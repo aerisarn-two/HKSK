@@ -3886,6 +3886,7 @@ internal static class NativeComparison
                 Queue<AngularJacobian>? generated = null;
                 Queue<JointRow>? linear = null;
                 ContactFriction? friction = null;
+                RollingFriction? rolling = null;
                 if (header.TryGetProperty("index", out var index))
                 {
                     var (id, atom) = pending.Dequeue();
@@ -3954,10 +3955,17 @@ internal static class NativeComparison
                                 h[2].GetSingle(), h[3].GetSingle(), h[4].GetSingle(), h[5].GetSingle(), h[6].GetSingle());
                             var state = History(manifold);
                             var solved = History(atom.GetProperty("solved"));
+                            if (atom.TryGetProperty("rolling", out var words))
+                            {
+                                static RollingHistory Packed(JsonElement h) => new(h[0].GetUInt16(), h[1].GetUInt16(),
+                                    h[2].GetUInt16(), h[3].GetUInt16());
+                                state = state with { Rolling = Packed(words) };
+                                solved = solved with { Rolling = Packed(atom.GetProperty("rolled")) };
+                            }
                             friction = joint.Friction(inputs.Select(x => x.Normal).ToArray(), inputs.Select(x => x.State).ToArray(),
-                                ref state, group.GetProperty("friction")[1].GetSingle(), loop.Steps, repeats);
+                                ref state, group.GetProperty("friction")[1].GetSingle(), loop.Steps, repeats, out rolling);
                             if (friction == null && state != solved) throw new InvalidDataException("Inactive friction history.");
-                            if (friction != null) frictionExports.Add((constraints.Count+linear.Count, state, solved));
+                            if (friction != null) frictionExports.Add((constraints.Count+linear.Count+(rolling == null ? 0 : 1), state, solved));
                         }
                     }
                     else if (atom.TryGetProperty("factor", out var factor))
@@ -3988,6 +3996,19 @@ internal static class NativeComparison
                 }
                 foreach (var row in header.GetProperty("rows").EnumerateArray())
                 {
+                    if (row.TryGetProperty("rolling", out var axes25))
+                    {
+                        AngularJacobian Roll(int k) => new(25, SweepVector(axes25,k), SweepVector(axes25,k+4),
+                            axes25[k+3].GetSingle(), axes25[k+7].GetSingle());
+                        var block = new RollingFriction(Roll(0), Roll(8), axes25[16].GetSingle());
+                        if (rolling != block || linear?.Count != 0 || friction == null)
+                            throw new InvalidDataException($"Rolling: {rolling} vs {block}.");
+                        check("C24ACF rolling block", rolling.Limit, block.Limit, 0);
+                        constraints.Add(new(first, second, rolling));
+                        initial.Add(default);
+                        rolling = null;
+                        continue;
+                    }
                     if (row.TryGetProperty("friction", out var tangents))
                     {
                         byte op = row.GetProperty("op").GetByte();
@@ -4035,7 +4056,8 @@ internal static class NativeComparison
                     if (generated != null && r.Any(value => value != 0)) throw new InvalidDataException("Nonzero island scratch.");
                     initial.Add(generated == null ? new(r[0], r.Length > 1 ? r[1] : 1, r.ElementAtOrDefault(2)) : new(0));
                 }
-                if (generated?.Count > 0 || linear?.Count > 0 || friction != null) throw new InvalidDataException("Missing joint rows.");
+                if (generated?.Count > 0 || linear?.Count > 0 || friction != null || rolling != null)
+                    throw new InvalidDataException("Missing joint rows.");
             }
             if (pending.Count != 0) throw new InvalidDataException("Missing constraints.");
         }
@@ -4053,13 +4075,14 @@ internal static class NativeComparison
                 {
                     var row = constraints[j];
                     var actual = scratch[j];
-                    if (row.Friction != null)
+                    if (row.Friction != null || row.Rolling != null)
                     {
                         float x = results[slot++].GetSingle(), y = results[slot++].GetSingle();
                         float z = row.Opcode == 24 ? results[slot++].GetSingle() : 0;
                         var block = new AngularImpulse(x, results[slot++].GetSingle()) { TangentAndSpin = new(y,z) };
                         if (actual != block) throw new InvalidDataException($"Friction {row.Opcode} {k}:{pass}:{j}: {actual} vs {block}.");
-                        check(row.Opcode == 24 ? "C144BA spin impulses" : "C14377 tangent impulses", actual.Fraction, block.Fraction, 0);
+                        check(row.Opcode == 25 ? "C141A3 rolling impulses" : row.Opcode == 24 ?
+                            "C144BA spin impulses" : "C14377 tangent impulses", actual.Fraction, block.Fraction, 0);
                         continue;
                     }
                     AngularImpulse observed = new(results[slot++].GetSingle(), row.Opcode is 14 or 15 ? results[slot++].GetSingle() : 1,
@@ -4110,6 +4133,12 @@ internal static class NativeComparison
             var row = constraints[j];
             var result = row.Friction!.Export(state, scratch[j], states[row.First], states[row.Second],
                 duration, loop.Steps, group.GetProperty("friction")[0].GetSingle());
+            if (constraints[j-1].Rolling is { } rolling)
+            {
+                var packed = rolling.Export(state.Rolling, scratch[j-1], states[row.First], states[row.Second], duration, loop.Steps);
+                result = result with { Rolling = packed };
+                check("C26D10 rolling history", packed.ImpulseSquared, expected.Rolling.ImpulseSquared, 0);
+            }
             if (result != expected) throw new InvalidDataException($"Friction export {row.Opcode}: {result} vs {expected}.");
             check("C269E7 friction history", result.ImpulseSquared, expected.ImpulseSquared, 0);
         }
@@ -9906,6 +9935,7 @@ internal static class NativeComparison
         AccumulatorCases(data.GetProperty("contactAtoms"), Check);
         AccumulatorCases(data.GetProperty("pairedContacts"), Check);
         AccumulatorCases(data.GetProperty("frictionContacts"), Check);
+        AccumulatorCases(data.GetProperty("rollingContacts"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -10347,7 +10377,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 890 : 868) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 893 : 871) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

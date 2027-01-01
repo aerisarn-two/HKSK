@@ -105,8 +105,9 @@ def ragdoll_atoms(native, get, data, runtime, motors, seed):
 
 def contact_atoms(native, get, atom, seed, mode):
     """Atom 25 with supplied points, properties and manifold history."""
+    from native_movement import bits
     put = native.movement.put
-    friction = mode == "friction"
+    friction = mode in ("friction", "rolling")
     paired = mode == "paired" or (friction and seed%3 == 1)
     count = 2+seed%4 if paired else 1+seed%5
     capacity = min(5, count+seed//5%2)
@@ -116,6 +117,9 @@ def contact_atoms(native, get, atom, seed, mode):
     if friction:
         put(atom+16, "HHf", 4 if seed%3 else 0, seed//3%3, .125*(1+seed%5))
         put(atom+32, "4f", 2, .015*(seed%7-3), -.03, .04)
+        if mode == "rolling":
+            put(atom+24, "4H", *(bits(v) >> 16 for v in
+                ((.01, .125, 1, 2)[seed%4], .75, .035*(seed%9-4), -.11)))
     points = []
     for j in range(count):
         k = seed*7+j
@@ -154,6 +158,8 @@ def contact_atoms(native, get, atom, seed, mode):
     config = dict(points=points, capacity=capacity, stride=stride)
     if friction:
         config["manifold"] = get(atom+16, "HHf8x4f")
+        if mode == "rolling":
+            config["rolling"] = get(atom+24, "4H")
     return length, config
 
 
@@ -161,7 +167,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     """Execute both priority traversals and the C1F070/C243C0 atom compilers."""
     u, put = native.u, native.movement.put
     ragdoll = mode == "ragdoll"
-    contact = mode in ("contact", "paired", "friction")
+    contact = mode in ("contact", "paired", "friction", "rolling")
     hinge, socket = mode in ("hinge", "socket", "ragdoll"), mode in ("socket", "ragdoll")
     table, query = arena+0x300, arena+0x4500
     island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
@@ -176,7 +182,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     segment(0xb6e3db, 0xb6e4ce)
     u.reg_write(x.UC_X86_REG_RSP, rsp)
     inputs = []
-    for j in range(1+seed%(3 if ragdoll else 4 if mode == "friction" else 5)):
+    for j in range(1+seed%(3 if ragdoll or mode == "rolling" else 4 if mode == "friction" else 5)):
         owner = 1+(seed//5+j*3)%count
         other = (owner+1)%(count+1)
         first, second = (owner, other) if (seed+j)%2 else (other, owner)
@@ -264,6 +270,13 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
         cursor += 32
         rows = []
         while (op := get(cursor, "B")[0]) not in (0, 1):
+            if op == 25:
+                assert get(cursor+72, "Q")[0] == arena+0x5010+512*index
+                assert get(cursor+80, "H")[0] == config["rolling"][0]
+                rows.append(dict(op=op, rolling=get(cursor, "17f"), initial=get(results, "3f")))
+                cursor += 96
+                results += 12
+                continue
             if op in (23, 24):
                 offset, nr = (96, 3) if op == 23 else (128, 4)
                 assert get(cursor+offset+(8 if op == 23 else 16), "Q")[0] == arena+0x5010+512*index
@@ -308,7 +321,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    contact = angular in ("contact", "paired", "friction")
+    contact = angular in ("contact", "paired", "friction", "rolling")
     socket = angular in ("socket", "ragdoll") or contact
     atoms = angular in ("atoms", "hinge") or socket
     if atoms:
@@ -444,7 +457,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                             put(info+0x50, "f", (.5, .99, 1, 2)[i%4])
                             extra["exportScale"] = get(info+0x50, "f")[0]
                         put(info+0x54, "f", .31+.09*(i%4))
-                        if angular == "friction":
+                        if angular in ("friction", "rolling"):
                             put(info+0x58, "ff", (.5, .99, 1, 2)[i//3%4], (0, .1, .6, 1)[i%4])
                             extra["friction"] = get(info+0x58, "ff")
                         put(info+0x10c, "ff", dt/n, n/dt)
@@ -481,8 +494,10 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                         if contact:
                             p = arena+0x5030+j*512+32*entry["capacity"]
                             entry["runtime"] = [get(p+k*entry["stride"], "2f16xf") for k in range(len(entry["points"]))]
-                            if angular == "friction":
+                            if angular in ("friction", "rolling"):
                                 entry["solved"] = get(arena+0x5010+j*512, "HHf8x4f")
+                            if angular == "rolling":
+                                entry["rolled"] = get(arena+0x5018+j*512, "4H")
                         elif angular == "ragdoll":
                             entry["saved"] = get(arena+0x6060+256*j, "3Bx4f")
                         elif angular in ("hinge", "socket"):

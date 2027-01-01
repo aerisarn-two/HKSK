@@ -2278,6 +2278,11 @@ from a separate solve.
   radius. Coincident points can retain that flag and use two tangents
   without spin. The three-axis solve limits spin before rescaling by
   radius, and rounds its limiter differently from the two-axis solve.
+* With a rolling coefficient, use the overload with `out rolling`.
+  Append that block **before** the tangents. `RollingHistory` stores
+  the upper 16 bits of each float, not IEEE half values. Export its two
+  errors with the iteration duration, independently of solver +58.
+  Changing the tangent basis clears both pairs of cached errors.
 * Use `SolverIsland.Order` on resolved constraints before compilation.
   Build `JointRow` entries in that order and keep the runtime slot of
   each active row. For each outer iteration call `Microstep` for every
@@ -4074,6 +4079,7 @@ in memory for comparisons that use several groups together.
 | `B88F88`, `B89125`, `C243C0`, `C26630` | [Independent contact normals](native_rigid.py): 576 batches including address controls, 1,720 supplied atoms, 4,000 normals (2,669 capped, 359 disabled), 30,495 impulses, 483 point-specific breach records and 2,592 body writebacks exact. Includes 78 leading-row breaches. No paired contacts, friction or automatic collision discovery in this fixture. |
 | `C246F1`, `C139A4`, `C13DA2`, `C26559` | [Paired normals](native_rigid.py): 384 batches, 1,150 atoms, 1,723 coupled pairs and 574 independent tails, including 366 disabled points. All 26,978 paired and 4,598 independent impulse records, 4,020 exports and 1,728 body writebacks exact. |
 | `C24C97`, `C14377`, `C144BA`, `C269E7`, `C26AD7` | [Manifold friction](native_rigid.py): 384 batches, 960 supplied manifolds, 107 tangent blocks, 786 tangent-plus-spin blocks, 67 inactive. All 7,051 block solves (5,429 limited), 893 exports and 1,728 body writebacks exact. Includes 104 axis changes, 532 successful radius refreshes and 44 coincident-point retries. |
+| `C24ACF`, `C141A3`, `C26D10` | [Rolling friction](native_rigid.py): 384 batches, 728 rolling blocks followed by 99 tangent and 629 tangent-plus-spin blocks. All 6,815 rolling solves (4,940 limited), compressed exports and 1,728 body writebacks exact. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |
