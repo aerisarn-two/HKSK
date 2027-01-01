@@ -34,14 +34,31 @@ public sealed class RagdollPatch
 {
     public int Body { get; }
     public int Priority { get; }
-    public ContactNormal[] Points { get; }
-    public ContactHistory[] History { get; }
+    public ContactNormal[] Points { get; private set; }
+    public ContactHistory[] History { get; private set; }
+    public ContactManifold? Manager { get; }
+    internal int MaximumPoints => Manager == null ? Points.Length : 8;
     public FrictionHistory Friction { get; private set; }
     public ContactObservers? Observers { get; init; }
     public bool RequestFullManifold { get; set; }
     private readonly bool[] paired;
     private readonly byte?[] fresh;
     private bool pending;
+
+    /// <summary>Dynamic support. Change the manager between steps.
+    /// Points and History reflect the most recent positive solve.</summary>
+    public RagdollPatch(int body, int priority, ContactManifold manager)
+    {
+        if (body < 0) throw new ArgumentOutOfRangeException(nameof(body));
+        Manager = manager ?? throw new ArgumentNullException(nameof(manager));
+        Body = body;
+        Priority = priority;
+        Points = [];
+        History = [];
+        paired = new bool[MaximumPoints];
+        fresh = new byte?[MaximumPoints];
+        Friction = manager.Friction;
+    }
 
     public RagdollPatch(int body, int priority, ReadOnlySpan<ContactNormal> points,
         ReadOnlySpan<ContactHistory> history, FrictionHistory friction, ReadOnlySpan<bool> paired = default)
@@ -65,6 +82,7 @@ public sealed class RagdollPatch
     /// Restitution is the raw properties byte at +11.</summary>
     public void MarkNew(int point, byte restitution)
     {
+        if (Manager != null) throw new InvalidOperationException("Add points through the contact manager.");
         if (restitution > 38)
             throw new NotSupportedException("High restitution may require the separate impact solver.");
         fresh[point] = restitution;
@@ -74,6 +92,25 @@ public sealed class RagdollPatch
     // B88E08 runs in body order even for deferred-priority constraints.
     internal void Prepare(SolverMotion motion, float iterationDuration)
     {
+        if (Manager is { } manager)
+        {
+            int count = manager.Points.Count;
+            if (Points.Length != count)
+            {
+                Points = new ContactNormal[count];
+                History = new ContactHistory[count];
+            }
+            Friction = manager.Friction;
+            pending = manager.CallbackPending;
+            for (int j = 0; j < count; j++)
+            {
+                var p = manager.Points[j];
+                Points[j] = p.Geometry;
+                History[j] = p.History;
+                paired[j] = p.Paired;
+                fresh[j] = p.Fresh ? p.Restitution : null;
+            }
+        }
         if (!pending && !RequestFullManifold) return;
         var body = motion.Damped;
         var accumulator = motion.Accumulator!.Value;
@@ -89,8 +126,10 @@ public sealed class RagdollPatch
             float speed = Dot(velocity, point.Normal);
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
             History[j] = InitialResponse(point, speed, accumulator.Inverse.W, iterationDuration, code);
+            if (Manager != null) Manager.Points[j].Fresh = false;
             fresh[j] = null;
         }
+        if (Manager != null) Manager.CallbackPending = false;
         pending = RequestFullManifold = false;
     }
 
@@ -142,14 +181,21 @@ public sealed class RagdollPatch
                 Result = rows[j].Export(scratch[j], states, duration, solver.Steps, solver.ExportScale)
             };
         int next = Points.Length;
-        if (next == rows.Length) return;
-        var a = states[Body+1];
-        var b = states[0];
-        if (rows[next].Rolling is { } rolling)
+        if (next < rows.Length)
         {
-            Friction = Friction with { Rolling = rolling.Export(Friction.Rolling, scratch[next], a,b,duration,solver.Steps) };
-            next++;
+            var a = states[Body+1];
+            var b = states[0];
+            if (rows[next].Rolling is { } rolling)
+            {
+                Friction = Friction with { Rolling = rolling.Export(Friction.Rolling, scratch[next], a,b,duration,solver.Steps) };
+                next++;
+            }
+            Friction = rows[next].Friction!.Export(Friction, scratch[next], a,b,duration,solver.Steps,solver.FrictionScale);
         }
-        Friction = rows[next].Friction!.Export(Friction, scratch[next], a,b,duration,solver.Steps,solver.FrictionScale);
+        if (Manager != null)
+        {
+            Manager.Friction = Friction;
+            for (int j = 0; j < History.Length; j++) Manager.Points[j].History = History[j];
+        }
     }
 }

@@ -703,7 +703,7 @@ class FreeRegistration(TimedRegistration):
                                      for j in range(3)]
                 if "patches" in self.specs[i]:
                     solved["patches"] = [dict(manifold=get(p+16, "HHf4H4f"),
-                        history=[get(p+48+32*(count+j), "2f16xf") for j in range(count)])
+                        history=[get(p+48+32*(get(p+6, "H")[0]+j), "2f16xf") for j in range(count)])
                         for p, count in self.patches[i]]
             self.passes[-1].setdefault("solved", []).append(solved)
         at = native.base+(0xb6e63e if self.constrained else 0xb6e5aa)
@@ -779,6 +779,95 @@ class JointRegistration(FreeRegistration):
             put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
         at = native.base+0xb889c0
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))
+
+
+class ChangingRegistration(JointRegistration):
+    """Run real contact-manager virtuals before each world marker.
+    Keep the manager and its atom across graph drives and solver calls."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        put(world+0x2280, "Q", world+0x3000)
+        put(world+0x3070, "f", 1)
+        put(world+0x318, "ff", .95, .4)
+        dispatcher = world+0x4000
+        put(world+0xd8, "Q", dispatcher)
+        self.patches = [[], []]
+        self.ids = [[], []]
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            body, fixed, mgr = s+0x1000, s+0x8000, s+0x8400
+            owner, entry = s+0x8600, s+0x8700
+            put(owner, "Q", owner+0x40)
+            put(owner+0x58, "3Q", owner+0x80, owner+0x90, owner+0xa0)
+            put(s+0x8908, "Q", owner)
+            for ptr in (body, fixed):
+                put(ptr+0x48, "b", -40)
+                put(ptr+0xd2, "Hff", bits(.125 if seed%2 else 0)>>16, .6, .125 if (seed+i)%3 else 0)
+            priority = (seed+4*i)%7
+            put(dispatcher+0x278c, "H", priority)
+            native.call(0xb7d190, mgr, world, body, fixed)
+            assert get(mgr+0xb0, "B") == (priority,)
+            put(entry, "3Q", mgr+0x78, body, fixed)
+            put(entry+0x23, "B", priority)
+            spec["solver"]["friction"] = get(world+0x318, "ff")
+            spec["patches"] = [dict(priority=priority, material=get(body+0xd2,"Hff"))]
+
+            def service(u, at, size, _, mgr=mgr, entry=entry, owner=owner, body=body):
+                assert u.reg_read(x.UC_X86_REG_RDX) == mgr+0x78
+                if at == owner+0x80:
+                    put(mgr+0xd8, "Q", entry)
+                    p = get(mgr+0x68)[0]
+                    put(entry+0x18, "QH", p, get(p+2,"H")[0])
+                    put(body+0x100, "QH", entry, 1)
+                elif at == owner+0x90:
+                    put(body+0x108, "H", 0)
+                    put(mgr+0xd8, "Q", 0)
+                    put(entry+0x22, "B", 0)
+                else:
+                    put(entry+0x22, "B", 1)
+            for at in (owner+0x80, owner+0x90, owner+0xa0):
+                u.mem_write(at, b"\xc3")
+                stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, service, begin=at, end=at))
+
+    def before(self, dt, extra):
+        native, get, put = self.native, self.get, self.native.movement.put
+        extra["changes"] = []
+        for i,s in enumerate(self.states):
+            body, fixed, mgr = s+0x1000, s+0x8000, s+0x8400
+            owner, config, point = s+0x8600, s+0x8800, s+0x8a00
+            ids = self.ids[i]
+            k = self.step+3*i+self.seed
+            target = (1,2,3,4,5,4,3,4,3,2,1,0)[k%12]
+            ops = []
+            while len(ids) > target:
+                ident = ids.pop(k%len(ids))
+                native.call(0xb7d730, mgr, ident, owner)
+                ops.append(dict(remove=ident))
+            while len(ids) < target:
+                x0,y,z = get(body+0x1a0,"3f")
+                put(point, "8f", x0+.03125*(len(ids)-2), y+.015625*(k%3), z-.125, 0,
+                    0,0,1,z-.125-(0,.125,-.25)[k%3])
+                put(native.stack+40, "3Q", s+0x8900, 0, point)
+                put(config+0x89, "B", k%2)
+                native.call(0xb7d3b0, mgr, body+40, fixed+40, config)
+                ident = native.u.reg_read(x.UC_X86_REG_EAX) & 0xffff
+                assert ident not in ids and ident < 8
+                ids.append(ident)
+                ops.append(dict(add=get(point,"8f"), fast=k%2, result=ident))
+            p = get(mgr+0x68)[0]
+            assert get(p+4,"H")[0] == len(ids)
+            self.patches[i] = [(p,len(ids))]
+            extra["changes"].append(dict(ops=ops, before=self.properties(i)))
+        super().before(dt, extra)
+        for i,row in enumerate(extra["changes"]):
+            row["after"] = self.properties(i)
+
+    def properties(self, i):
+        s = self.states[i]
+        p, count = self.patches[i][0]
+        first = p+48+32*self.get(p+6,"H")[0]
+        return dict(request=self.get(s+0x8722,"B")[0], ids=self.ids[i].copy(),
+            points=[self.get(first+32*j,"2f11xB4xf") for j in range(count)])
 
 
 class ContactRegistration(JointRegistration):

@@ -75,7 +75,7 @@ public sealed class JointRagdoll : RagdollIsland
         accumulators = new VelocityAccumulator[n+1];
         accumulators[0] = VelocityAccumulator.Fixed;
         damping = Enumerable.Repeat(solver.Class, n+1).ToArray();
-        rows = new JointRow[12*(n-1) + this.patches.Sum(p => p.Points.Length+2)];
+        rows = new JointRow[12*(n-1) + this.patches.Sum(p => p.MaximumPoints+2)];
         scratch = new AngularImpulse[rows.Length];
         slots = new (int, int)[rows.Length];
     }
@@ -153,6 +153,7 @@ public sealed class JointRagdoll : RagdollIsland
                 continue;
             }
             var patch = patches[j-joints.Length];
+            if (patch.Points.Length == 0) continue;
             var query = AngularConstraint.Create(accumulators[patch.Body+1], accumulators[0],
                 motions[patch.Body].Frame.Current, Matrix4x4.Identity, step.Duration,
                 solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain);

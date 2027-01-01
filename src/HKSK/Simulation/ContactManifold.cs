@@ -42,6 +42,7 @@ public sealed class ContactManifold
     public IReadOnlyList<ManifoldPoint> Points => points;
     public IReadOnlyList<byte> Slots => slots;
     public FrictionHistory Friction { get; internal set; }
+    public bool CallbackPending { get; internal set; }
     public int Capacity { get; private set; } = 1;
     private int Stride => 64+4*(firstKeys+secondKeys);
     public int Limit => 16384/Stride;
@@ -116,7 +117,11 @@ public sealed class ContactManifold
             float impulse = 1f / (a.InverseMass+b.InverseMass+1e-10f) * -.2f * speed;
             entry.History = new(new(impulse,0), point.Distance);
         }
-        else Observe?.Invoke(new(ContactChange.Request));
+        else
+        {
+            CallbackPending = true;
+            Observe?.Invoke(new(ContactChange.Request));
+        }
         return id;
     }
 
@@ -132,6 +137,10 @@ public sealed class ContactManifold
         if (slot < points.Count) points[slot].Paired = false;
         for (int i = slot; i < points.Count; i++) slots[points[i].Id] = (byte)i;
         Friction = Friction with { Flags = (ushort)(Friction.Flags | 5) };
-        if (points.Count == 0) Observe?.Invoke(new(ContactChange.Detach));
+        if (points.Count == 0)
+        {
+            CallbackPending = false;
+            Observe?.Invoke(new(ContactChange.Detach));
+        }
     }
 }

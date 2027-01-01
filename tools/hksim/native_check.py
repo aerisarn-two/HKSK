@@ -1331,6 +1331,7 @@ def collect(native, args, output):
     from native_manifold import lifetimes, coefficients
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))
+    result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
