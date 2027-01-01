@@ -5,6 +5,9 @@ namespace HKSK.Simulation;
 /// <summary>One persistent wrapper and the project's event names in ID order.</summary>
 public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> EventNames)
 {
+    /// <summary>Observe immediate named deliveries, including ignored ones.
+    /// Queued deliveries are reported separately in MachineFrame.After.</summary>
+    public Action<DispatchResult>? NotificationSink { get; init; }
     /// <summary>Project +E8 table indexed by the live iState word.</summary>
     public IReadOnlyList<string?> MovementNames { get; init; } = [];
     /// <summary>Wrapper +190 distance levels, in native table order.</summary>
@@ -85,15 +88,19 @@ public sealed class GraphManager
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         int accepted = 0;
-        foreach (var (player, names) in graphs)
+        foreach (var binding in graphs)
+        {
+            var (player, names) = binding;
             for (int id = 0; id < names.Count; id++)
                 if (names[id] == name)
                 {
                     var result = player.Notify(id);
+                    binding.NotificationSink?.Invoke(result);
                     if (result.TargetState.HasValue || result.Child?.Transitioned == true || result.Global != null)
                         accepted++;
                     break;
                 }
+        }
         return accepted;
     }
 

@@ -72,6 +72,42 @@ stop at activation. Neither probe requests absolute scene publication.
 These are different denominators. Do not convert counts of comparisons,
 loaded graphs, classes or completed startups into a completion percentage.
 
+### HLE stream differential
+
+```sh
+dotnet run -c Release --project tools/hksim -- --compare-hle \
+    /path/to/meshes /path/to/stream.jsonl < tools/hksim/cases/bear-stream.json
+```
+
+Use the complete JSON Lines recording from the Havok Live Editor v1
+graph socket. The plan selects a subject prefix in **updates**, not
+draws. The reader checks the executable and behavior hashes, root and
+local event tables, saved machine/clip offsets and names, publication
+order, subject generation and final clock. Machine and clip names must
+be unambiguous. Event clones resolve against the preceding frame or,
+for entering machines, the next frame.
+
+Supply the graph RNG word, effective frame deltas (from the stream),
+named scalar `channels` and immediate root notifications (`external`
+or a channel action mapped to its resolved IDLE). Action completion
+writes the sync variables. Only the first machine delivery of each
+external event supplies an input. Generated events must instead come
+from the simulator's FIFO, including child-only names. Compare local
+IDs, recipient order and target states, including ignored deliveries.
+`outputs` are independent word assertions. The frame hook observes
+`ACBC60` **before** the pump: at bear step 68 the attack still plays
+even though `returnToDefault` changes its state later in that update.
+
+BearProject capture `stream-ida_xqd4` (FF000803, generation 17):
+1,623 updates including eight zero steps, nine immediate notifications,
+19 generated events, 118 machine deliveries, seven state changes,
+6,649 active state IDs and ages, 1,707 ordered clip bindings and times,
+and 6,492 output words. All exact. The plan supplies neither the turn
+multiplier nor the turn state. Removing the attack input fails at
+publication 50 (child event 63). This tests the graph update boundary,
+not channel sampling, event payload contents, pose generation accuracy,
+world movement or unobserved vector components.
+
 <a id="single-machine-event-replay"></a>
 ### Machine event replay
 

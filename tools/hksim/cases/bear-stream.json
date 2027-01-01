@@ -1,0 +1,14 @@
+{
+  "steps": 1623,
+  "randomState": 0,
+  "channels": ["Speed", "TurnDelta", "Direction", "bMirroredAttack", "iCharacterSelector"],
+  "external": ["attackStart_Attack2", "idleShakeStart", "idleLayStart"],
+  "actions": {
+    "MoveBackward": "moveBackward",
+    "MoveForward": "moveForward",
+    "TurnLeft": "turnLeft",
+    "TurnRight": "turnRight",
+    "TurnStop": "turnStop"
+  },
+  "outputs": ["iSyncTurnState", "iSyncForwardState", "turnSpeedMult", "IsAttacking"]
+}

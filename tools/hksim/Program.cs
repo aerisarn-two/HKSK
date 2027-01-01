@@ -17,12 +17,20 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> > roots.json");
+    Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
     return 2;
 }
 
 try
 {
+    if (args is ["--compare-hle",var assets,var recording])
+    {
+        var inputs = JsonSerializer.Deserialize<HleReplay.Inputs>(Console.OpenStandardInput(),json)
+            ?? throw new InvalidDataException("Expected a replay input plan.");
+        Console.WriteLine(JsonSerializer.Serialize(HleReplay.Compare(assets,recording,inputs),json));
+        return 0;
+    }
     if (args is ["--probe-roots", var meshes])
     {
         Console.WriteLine(JsonSerializer.Serialize(RootProbe.Run(meshes),json));
