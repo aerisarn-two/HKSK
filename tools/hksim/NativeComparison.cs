@@ -7184,8 +7184,16 @@ internal static class NativeComparison
         foreach (var scene in cases.EnumerateArray())
         {
             var agents = new RigidAgents<IslandMotion>(new SkyrimCollisionFilter(),false);
-            var world = new RigidIslands<IslandMotion>(agents);
             var islands = new List<RigidIsland<IslandMotion>>();
+            int n = 0;
+            List<(int,int,bool)> searches = [];
+            List<(int,int,int)> merges = [];
+            var world = new RigidIslands<IslandMotion>(agents)
+            {
+                MinimumIslandSize = scene.TryGetProperty("minimumSize",out var sizeLimit) ? sizeLimit.GetInt32() : 0,
+                Searching = (i,size,wake) => searches.Add((Id(i),size,wake)),
+                Consolidating = (a,b) => merges.Add((n,Id(a),Id(b)))
+            };
             var config = scene.GetProperty("settings");
             var bodies = config.EnumerateArray().Select(c =>
                 new IslandMotion(ReadFree(c.GetProperty("initial")),c.GetProperty("radius").GetSingle())).ToArray();
@@ -7208,9 +7216,18 @@ internal static class NativeComparison
             FreeMotionSettings Settings(IslandMotion b) => new(3,0,0,0,1,limit,limit,b.Radius,new(10000),new(16));
             foreach (var row in scene.GetProperty("rows").EnumerateArray())
             {
+                n = 0;
+                searches.Clear();
+                merges.Clear();
+                if (row.TryGetProperty("cancel",out var cancel))
+                    foreach (var i in cancel.EnumerateArray())
+                    {
+                        world.RequestSleep(islands[i.GetInt32()]);
+                        world.RequestActive(islands[i.GetInt32()]);
+                    }
                 foreach (var i in row.GetProperty("wake").EnumerateArray())
                     world.RequestActive(islands[i.GetInt32()]);
-                int n = 0, events = 0;
+                int events = 0;
                 var passes = row.GetProperty("passes");
                 var changes = row.GetProperty("changes");
                 foreach (var step in clock.Advance(row.GetProperty("interval").GetSingle(),fixedStep))
@@ -7243,9 +7260,32 @@ internal static class NativeComparison
                 var bits = row.GetProperty("selection");
                 if (n != passes.GetArrayLength() || events != changes.GetArrayLength() ||
                     !world.Dirty.Select(Id).SequenceEqual(row.GetProperty("dirty").Deserialize<int[]>()!) ||
-                    !islands.Select(i => (int)i.Flags32).SequenceEqual(row.GetProperty("flags").Deserialize<int[]>()!) ||
+                    !islands.Select(i => i.Slot < 0 ? -1 : (int)i.Flags32).SequenceEqual(row.GetProperty("flags").Deserialize<int[]>()!) ||
                     selection != new PhysicsSelection(bits[0].GetByte(),bits[1].GetByte(),bits[2].GetByte()))
                     throw new InvalidDataException($"Sleep scheduling {index}.");
+                if (row.TryGetProperty("ownership",out var owners))
+                {
+                    var expectedSearches = row.GetProperty("searches");
+                    if (!merges.SequenceEqual(row.GetProperty("merges").EnumerateArray().Select(m =>
+                        (m[0].GetInt32(),m[1].GetInt32(),m[2].GetInt32()))) ||
+                        searches.Count != expectedSearches.GetArrayLength())
+                        throw new InvalidDataException($"Small island merges {index}: {string.Join(',',merges)} vs {row.GetProperty("merges")}.");
+                    for (int j = 0; j < searches.Count; j++)
+                    {
+                        var (id,size,wake) = searches[j];
+                        var expected = expectedSearches[j];
+                        if (id != expected[1].GetInt32() || wake != (expected[0].GetInt32() is 0xb5ec88 or 0xb5ecd1))
+                            throw new InvalidDataException($"Small island search {index}:{j}.");
+                        check("B62160 consolidation search",size,expected[2].GetInt32(),0);
+                    }
+                    for (int j = 0; j < bodies.Length; j++)
+                    {
+                        var i = world.Owner(bodies[j]);
+                        if (i.Bodies[owners[j][1].GetInt32()] != bodies[j] || i.Flags31 != owners[j][2].GetByte())
+                            throw new InvalidDataException($"Small island slot {index}:{j}.");
+                        check("B5EC9A consolidated owner",Id(i),owners[j][0].GetInt32(),0);
+                    }
+                }
                 for (int j = 0; j < bodies.Length; j++)
                 {
                     var native = ReadFree(row.GetProperty("states")[j]);
@@ -11290,6 +11330,7 @@ internal static class NativeComparison
         IslandMergeCases(data.GetProperty("islandActions"), Check);
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
+        SleepWorldCases(data.GetProperty("smallIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11738,7 +11779,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 989 : 967) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 991 : 969) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

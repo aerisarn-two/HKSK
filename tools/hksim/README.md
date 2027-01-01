@@ -1470,7 +1470,7 @@ compact action holes stably and clear flags `+31 & 0x30`. On equal
 budgets the last active slot wins. Run `DispatchActions` after a
 successful memory check and before reverse-order solving. Both the
 island and action loops run forward. The caller supplies action behavior.
-Automatic consolidation, threaded budget overrides and callbacks
+Threaded budget overrides and callbacks
 changing the lists are outside this comparison.
 
 For isolated type-3 bodies, retain one `IslandMotion` per body.
@@ -1491,6 +1491,13 @@ integration and `AfterSolve` for these bodies without actions or
 constraints. Keep the same `PhysicsSelection` for the whole world.
 Call it on every positive `PhysicsClock` interval, including those
 with no active islands. Zero-only frames retain pending requests.
+
+For these free islands, set `MinimumIslandSize` from world `+124`
+when `+148` is enabled. `B62160` searches active slots backwards
+on wake or cancellation of a pending sleep. The combined size must
+be **strictly below** the threshold. On wake the search allows for one
+extra body and three constraints. Each merge can change the survivor;
+resolve `Owner` again before issuing further requests.
 
 `joinedIslands` extends this path through two live graph drivers.
 Register each `JointRagdoll` as its own key, in skeleton
@@ -2702,7 +2709,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `joinedIslands`, `joinedMixed`, `warmIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `sleepWorld`, `smallIslands`, `joinedIslands`, `joinedMixed`, `warmIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4434,6 +4441,7 @@ in memory for comparisons that use several groups together.
 | `B5F074`, `B61B50`, `B58080`, `B6E800` | [Dirty islands and actions](native_islands.py): 1,033 requests, 498 merges, 743 dirty slots including 275 holes, 440 action holes before cleanup, 3,806 ordered calls and 256 memory estimates exact. Includes 32 tied largest budgets and constraint counts around 80 and 160. |
 | `B6E640`, `B61CBB`, `B869C0`, `C02DC0`, `B5EAE0` | [Island sleep](native_islands.py): 768 schedules, 36 cancellations, 1,285 speed checks, 140 vetoes, 275 sleeps and wakes with 984 frozen sweeps, 117 promotions. Ordered notifications, budgets and body records exact. |
 | `104AF64`, `B6E1B0`, `B838A0` | [Free sleep worlds](native_islands.py): 24 worlds with three islands each, 1,152 frames, 1,462 positive intervals, 3,440 solves, 116 sleeps, 97 wakes and 6,912 exact final body states. Includes 53 intervals with no active islands and 125 zero-only frames with pending requests. Wake offers are supplied. |
+| `B62160`, `B61D30`, `B5ECA0` | [Small free islands](native_islands.py): 122 searches across thresholds 3–10, 29 absorptions including eight double merges, 2,333 solves and 6,912 exact body records with current owners and slots. |
 | `B829BA`, `B8CE24`, `B82D0E`, `B7EF4D`, `B6E286` | [Live solver accounting](native_registration.py): 1,891 post-collision island records across the three joined scenarios, 1,857 subsequent or initial memory checks, peaks 3,728–12,976 bytes. The allocator receives the peak, not the total. In 314 snapshots the last support was gone but the historical maximum remained. |
 | `B6DF68`, `C066E0`, `B889C0`, `B860F0` | [Live inter-rig collisions](native_registration.py): 79 requests, 12 merges, 24 four-body and 607 eight-body solves, 7,272 capsule visits, 5,867 solved point histories and 141 impacts exact. Clearing only the collision masks reproduces the joint-only control. Enabling collisions changes 447 of 480 poses, 150 world tracks, 157 transform events and 85 Actor transforms at identical times. |
 | `B7EDA1`, `B7EE69`, `B6DF68` | [Mixed inter-rig collisions](native_registration.py): 545 creations including 163 sphere-first reversals (16 before the merge drain), 429 destructions, 6,187 visits, 3,568 material code pairs, 3,502 solved point histories and 109 impacts exact. |

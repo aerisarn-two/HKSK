@@ -652,6 +652,8 @@ class Native:
                            (0xb5eba5, 0xc02fc0), (0xb5ec27, 0xb7f270), (0xb5ec41, 0xb6b930),
                            (0xb6e65b, 0xb61da0), (0xb61cde, 0xb5eae0), (0xb61ce5, 0xb5ed40),
                            (0xb61d12, 0xb62160), (0xb5ec83, 0xb62160),
+                           (0xb61d30, 0xb5eef0), (0xb61d53, 0xb62160),
+                           (0xb5eca0, 0xb5eef0), (0xb5eccc, 0xb62160),
                            (0xb7ee5a, 0xc055d0), (0xb7eedd, 0xc056d0), (0xc0570b, 0xc07630),
                            (0xb7ef7a, 0xb7f030), (0xb7efc1, 0xc058e0),
                            (0xb7d92a, 0xb6cb10), (0xb7e09f, 0xb7d2c0), (0xb7d30c, 0xb63740),
@@ -1410,6 +1412,7 @@ def collect(native, args, output):
     result["islandActions"] = list(merges(native,scheduling=True))
     result["islandSleep"] = list(sleep(native))
     result["sleepWorld"] = list(sleep_world(native))
+    result["smallIslands"] = list(sleep_world(native,consolidate=True))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
     result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))

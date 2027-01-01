@@ -65,6 +65,13 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     public IReadOnlyList<RigidIsland<T>> Active => active;
     public IReadOnlyList<RigidIsland<T>> Inactive => inactive;
     public IReadOnlyList<RigidIsland<T>?> Dirty => dirty;
+    /// <summary>World +124 when +148 enables consolidation, otherwise zero.
+    /// Supported for free islands only.</summary>
+    public int MinimumIslandSize { get; init; }
+    /// <summary>B62160 observer: current island, requested size, wake path.</summary>
+    public Action<RigidIsland<T>,int,bool>? Searching { get; init; }
+    /// <summary>Survivor and source before an automatic merge.</summary>
+    public Action<RigidIsland<T>,RigidIsland<T>>? Consolidating { get; init; }
     public RigidIsland<T> Owner(T body) => owners[body];
     public int Pending => pending.Count;
     public int Capacity => pending.Capacity;
@@ -108,7 +115,14 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     {
         if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island)
             throw new ArgumentException("Expected an active island in this world.");
-        if (minimum <= 5 || (island.Flags32&12) == 0 || !deactivationEnabled) return;
+        if (minimum > 5 && (island.Flags32&12) != 0 && deactivationEnabled) RequestSleep(island);
+    }
+
+    /// <summary>B61DA0. Defer the speed check until preparation.</summary>
+    public void RequestSleep(RigidIsland<T> island)
+    {
+        if (island.Slot < 0 || island.Slot >= active.Count || active[island.Slot] != island)
+            throw new ArgumentException("Expected an active island in this world.");
         Mark(island);
         island.Flags32 &= 0xf3;
     }
@@ -136,9 +150,10 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     /// <summary>B61B50 then B58080. Use current solver accounting.
     /// Cleanup observes the reverse pop order, including vacant slots.
     /// Supply activity for sleeping and waking isolated type-3 bodies.
-    /// Small-island consolidation is disabled.</summary>
+    /// Consolidation can change the owner of the island being processed.</summary>
     public IslandBudget<T> Prepare(Action<RigidIsland<T>?>? cleanup = null, IslandActivity<T>? activity = null)
     {
+        if (MinimumIslandSize > 0 && dirty.Count > 0) RequireFree();
         foreach (var i in dirty)
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
@@ -162,8 +177,12 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
                 item.ActionSlots.RemoveAll(a => a == null);
                 item.Flags31 &= 0xcf;
             }
-            if ((item.Flags32&15) == 5) item.Flags32 &= 0xcf;
-            else ChangeActivity(item,activity!.Value);
+            if ((item.Flags32&15) != 5) ChangeActivity(item,activity!.Value);
+            else if ((item.Flags32&48) != 0)
+            {
+                item.Flags32 &= 0xcf;
+                Consolidate(item,false);
+            }
         }
         IslandBudget<T> result = default;
         for (int j = active.Count-1; j >= 0; j--)
@@ -204,7 +223,28 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             if (wake) body.Wake(step.Selection);
             else body.Sleep(step.Time);
         step.Changed?.Invoke(island);
-        if (wake) Promote(island);
+        if (wake && !Consolidate(island,true)) Promote(island);
+    }
+
+    // B5EC62 reserves one body and three constraints on wake. B61CF5
+    // uses the current counts on cancellation. Restart at the last
+    // active slot after every merge, even if the candidate survived.
+    private bool Consolidate(RigidIsland<T> island, bool wake)
+    {
+        bool merged = false;
+        while (MinimumIslandSize > 0)
+        {
+            int size = Math.Max(island.Members.Count+(wake ? 1 : 0),island.Usage.Constraints+(wake ? 3 : 0));
+            Searching?.Invoke(island,size,wake);
+            if (size >= MinimumIslandSize) break;
+            var other = active.FindLast(i => i != island && (i.Flags32&12) != 0 &&
+                Math.Max(i.Members.Count,i.Usage.Constraints)+size < MinimumIslandSize);
+            if (other == null) break;
+            other.Flags31 = (byte)((other.Flags31&~8)|4);
+            island = Merge(island,other,Consolidating);
+            merged = true;
+        }
+        return merged;
     }
 
     /// <summary>B6E800 after successful preparation. The caller supplies
@@ -226,10 +266,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         Action<RigidIsland<T>,int>? solved = null)
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
-        if (pending.Count != 0 || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
-            i.Usage.Schema != 0 || i.Usage.Constraints != 0 || i.Actions.Count != 0 ||
-            i.Bodies.Any(b => agents.Links(b).Count != 0)))
-            throw new NotSupportedException("Expected isolated free islands without actions or constraints.");
+        RequireFree();
         var budget = Prepare(activity:new(step.Start,selection,motion,changed));
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
@@ -250,6 +287,14 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             AfterSolve(island,minimum,deactivationEnabled);
         }
         return budget;
+    }
+
+    private void RequireFree()
+    {
+        if (pending.Count != 0 || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
+            i.Usage.Schema != 0 || i.Usage.Constraints != 0 || i.Actions.Count != 0 ||
+            i.Bodies.Any(b => agents.Links(b).Count != 0)))
+            throw new NotSupportedException("Expected isolated free islands without actions or constraints.");
     }
 
     /// <summary>Pass as RigidAgents.Dispatch's merge callback while the
@@ -283,12 +328,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             var a = owners[first];
             var b = owners[second];
             if ((stillDynamicHere == null || stillDynamicHere(first) && stillDynamicHere(second)) && a != b)
-            {
-                if (a.Members.Count < b.Members.Count ||
-                    a.Members.Count == b.Members.Count && a.Slot > b.Slot) (a,b) = (b,a);
-                merging?.Invoke(a,b);
-                Absorb(a,b);
-            }
+                Merge(a,b,merging);
             references[first]--;
             references[second]--;
         }
@@ -316,8 +356,12 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         }
     }
 
-    private void Absorb(RigidIsland<T> a, RigidIsland<T> b)
+    private RigidIsland<T> Merge(RigidIsland<T> a, RigidIsland<T> b,
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
     {
+        if (a.Members.Count < b.Members.Count ||
+            a.Members.Count == b.Members.Count && a.Slot > b.Slot) (a,b) = (b,a);
+        merging?.Invoke(a,b);
         if (a.Members.Count+b.Members.Count > ushort.MaxValue)
             throw new NotSupportedException("Island body index exceeds the verified range.");
         agents.Absorb(a,b);
@@ -348,6 +392,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         active.RemoveAt(active.Count-1);
         b.Slot = -1;
         Promote(a);
+        return a;
     }
 
     private void Promote(RigidIsland<T> a)

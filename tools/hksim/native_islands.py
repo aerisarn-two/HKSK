@@ -357,7 +357,7 @@ def sleep(native, cases=768):
             yield row
 
 
-def sleep_world(native, cases=24):
+def sleep_world(native, cases=24, consolidate=False):
     """Serial B6E1B0 with three unconnected free islands. Let B838A0
     produce the inactivity minima. Offer wakes between animation frames."""
     from native_tracks import transform
@@ -380,6 +380,9 @@ def sleep_world(native, cases=24):
         stack.callback(native.call,0xce0ed0,wrapper+0xc530)
         stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
         put(base+0x325a808,"Q",w+0x600)
+        if consolidate:
+            stack.callback(u.mem_write,0x121090,bytes(u.mem_read(0x121090,8)))
+            put(0x121090,"Q",STUB+8)
         clock = WorldClock(native,stack,wrapper,w,get,integrate=True)
         islands = [w+0x3000+0x200*j for j in range(3)]
         bodies = [w+0x4000+0x400*j for j in range(6)]
@@ -387,7 +390,7 @@ def sleep_world(native, cases=24):
 
         def ids(offset):
             arr,n = get(w+offset,"QI")
-            return [islands.index(p) for p in get(arr,f"{n}Q")]
+            return [islands.index(p) if p else -1 for p in get(arr,f"{n}Q")]
 
         def watch(u,at,size,_):
             if at == base+0xb6e286:
@@ -397,16 +400,28 @@ def sleep_world(native, cases=24):
             elif at == base+0xb6e5aa:
                 i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
                 passes[-1]["solves"].append([i,u.reg_read(x.UC_X86_REG_EAX)])
+            elif at == base+0xb5ef36:
+                merges.append([len(passes),islands.index(u.reg_read(x.UC_X86_REG_RBX)),
+                               islands.index(u.reg_read(x.UC_X86_REG_RDI))])
+            elif at == base+0xb62160:
+                caller = get(u.reg_read(x.UC_X86_REG_RSP))[0]-base
+                searches.append([caller,islands.index(u.reg_read(x.UC_X86_REG_R9)),u.reg_read(x.UC_X86_REG_R8D)])
             else:
                 changes.append([len(passes),islands.index(u.reg_read(x.UC_X86_REG_RDX)),int(at==base+0xb6b930)])
 
         for r in (0xb6e286,0xb6e5aa,0xb6bc60,0xb6b930):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if consolidate:
+            for r in (0xb5ef36,0xb62160):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for seed in range(cases):
             u.mem_write(w+0x3000,bytes(0x3000))
             put(w+64,"QIIQIIQII",w+0x700,3,4,w+0x740,0,4,w+0x780,0,4)
             put(w+0x700,"3Q",*islands)
             put(w+0x155,"B",1)
+            if consolidate:
+                put(w+0x124,"I",3+seed%8)
+                put(w+0x148,"B",1)
             put(w+0x3e5,"3B",0,0,0)
             put(w+0x334,"ffHH",10000,10000,0x4180,0x4180)
             counts = [1+(seed+j)%3 for j in range(3)]
@@ -416,10 +431,17 @@ def sleep_world(native, cases=24):
                 put(p+32,"Q4xHH2xB",w,i,65535,5)
                 put(p+0x60,"QII",p+0x100,count,count)
                 put(p+0x100,"Q"*count,*bodies[first:first+count])
+                if consolidate:
+                    put(p,"QH",base+0x19f5e38,0xffff)
+                    put(p+0x54,"I",0x80000000)
+                    put(p+0x6c,"I",0x80000006)
+                    for off,kind in ((0x78,1),(0x98,2)):
+                        put(p+off,"HB5xQII",960,kind,p+0x160+kind*16,0,0x80000001)
                 for j in range(first,first+count):
                     b,k = bodies[j],seed*5+j
                     m = b+0x150
                     put(b+8,"HH4xQ",0x300,2,w)
+                    put(b+0xfc,"H",j-first)
                     put(b+0x130,"Q8xI",p,(0xffffffff,0,3,3)[k%4])
                     put(m,"Q",base+0x19eb900)
                     put(m+16,"BBHH",3,k%16,(seed+i)%6,0)
@@ -438,15 +460,34 @@ def sleep_world(native, cases=24):
             rows = []
             for frame in range(48):
                 passes,changes,wake = [],[],[]
+                merges,searches,cancel = [],[],[]
+                if consolidate and frame == 0 and seed%3 == 0:
+                    for i in (1,2):
+                        native.call(0xb61da0,w,islands[i])
+                        native.call(0xb61ea0,w,islands[i])
+                        cancel.append(i)
                 for i,p in enumerate(islands):
+                    if consolidate and i not in ids(64)+ids(80):
+                        continue
                     if (frame+seed+3*i)%19 == 0 or frame in (18,39):
                         wake.append(i)
                         native.call(0xb61ea0,w,p)
                 dt = (.004,.03125,.055,.0078125)[(frame+seed)%4]
                 timing = clock.run(dt,fixed)
                 assert len(passes) == len(timing["steps"])
+                live = ids(64)+ids(80)
                 rows.append(dict(interval=dt,wake=wake,changes=changes,passes=passes,dirty=ids(96),
-                                 flags=[get(p+50,"B")[0] for p in islands],selection=get(w+0x3e5,"3B"),
+                                 flags=[get(p+50,"B")[0] if i in live else -1 for i,p in enumerate(islands)],selection=get(w+0x3e5,"3B"),
                                  states=[motion_state(get,b+0x150) for b in bodies]))
-            yield dict(counts=counts,settings=settings,tolerance=tolerance,fixed=fixed,
-                       limit=get(base+0x19ba8c0+4*128,"f")[0],rows=rows)
+                if consolidate:
+                    ownership = []
+                    for b in bodies:
+                        p,j = get(b+0x130)[0],get(b+0xfc,"H")[0]
+                        assert get(get(p+0x60)[0]+8*j)[0] == b
+                        ownership.append([islands.index(p),j,get(p+0x31,"B")[0]])
+                    rows[-1].update(merges=merges,searches=searches,cancel=cancel,ownership=ownership)
+            group = dict(counts=counts,settings=settings,tolerance=tolerance,fixed=fixed,
+                         limit=get(base+0x19ba8c0+4*128,"f")[0],rows=rows)
+            if consolidate:
+                group["minimumSize"] = get(w+0x124,"I")[0]
+            yield group
