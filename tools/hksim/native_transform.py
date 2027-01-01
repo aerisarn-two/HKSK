@@ -461,14 +461,15 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                                       flags=get(c+0x218, "I")[0])
         for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
-        sleeping = powered in ("sleeping","sleepingSupport","sleepingInternal")
+        sleeping = powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair")
         reports = powered == "reports"
         moving = powered == "moving"
         limited = moving or powered == "limited"
         callbacks = limited or powered == "callbacks"
         storage = powered == "constraintStorage"
         separate = powered == "separate"
-        warm = separate or powered == "warm"
+        sleeping_pair = powered == "sleepingPair"
+        warm = separate or sleeping_pair or powered in ("warm","sleepingBridge")
         mixed = storage or warm or powered in ("mixedContacts","joinedMixed","sleepingInternal")
         joined = warm or powered in ("joined","joinedMixed")
         internal = joined or mixed or powered == "internal"
@@ -510,6 +511,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                     if powered == "joint":
                         config["joint"] = True
                         config["sleeping"] = sleeping
+                        config["sleepingPair"] = sleeping_pair
                         config["reports"] = reports
                         config["patches"] = patches
                         config["callbacks"] = callbacks

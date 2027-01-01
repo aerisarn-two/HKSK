@@ -60,14 +60,28 @@ public sealed class JointRagdoll : RagdollIsland
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
     internal int[] JointChildren(int body) => children.Where(child => joints[parentJoint[child]].Parent == body).ToArray();
-    internal bool Independent => rigs == null;
-    internal IslandMotion Activity(int body) => new(motions[body],settings[body].Radius);
+    internal bool Drives(JointRagdoll rig) => rigs == null ? this == rig : rigs.Contains(rig);
+
+    // The animation driver addresses the original rigs even after
+    // operation 13. A pending activity change precedes the next solve.
+    private (JointRagdoll Rig,int Body) Source(int body) => rigs == null ? (this,body) :
+        body < rigs[0].motions.Length ? (rigs[0],body) : (rigs[1],body-rigs[0].motions.Length);
+    internal IslandMotion Activity(int body)
+    {
+        var (rig,index) = Source(body);
+        return new(rig.motions[index],settings[body].Radius);
+    }
     internal void ResetCounters(int body, PhysicsSelection selection) =>
         motions[body] = IslandMotion.ResetCounters(motions[body],selection);
     internal void StoreActivity(int body, IslandMotion record)
     {
         motions[body] = record.Motion;
         bodies[body] = record.Motion.Body;
+        if (rigs != null)
+        {
+            var (rig,index) = Source(body);
+            rig.StoreActivity(index,record);
+        }
     }
     internal ContactBody ContactBody(int index)
     {
@@ -124,7 +138,7 @@ public sealed class JointRagdoll : RagdollIsland
     // objects and runtime arrays shared with those drivers.
     internal static JointRagdoll Join(JointRagdoll a, JointRagdoll b)
     {
-        if (a.rigs != null || b.rigs != null || a.solver != b.solver || a.motions.Concat(b.motions).Any(m => m.Phase != 255) ||
+        if (a.rigs != null || b.rigs != null || a.solver != b.solver ||
             a.Reports != b.Reports || a.patches.Concat(b.patches).Any(p => !p.ObstacleId.HasValue || !p.Partner.HasValue))
             throw new NotSupportedException("Expected two independent skeletons with common solver settings and automatic dynamic contacts.");
         return new(a,b);

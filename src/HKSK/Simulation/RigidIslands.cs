@@ -229,6 +229,8 @@ public sealed partial class RigidIslands<T> where T : class
         foreach (var body in records)
             if (wake) body.Wake(step.Selection);
             else body.Sleep(step.Time);
+        if (island.Key is JointRagdoll rig)
+            for (int j = 0; j < records.Length; j++) rig.StoreActivity(j,records[j]);
         if (wake) agents.Warp(island.Key,island.SleepTime,step.Time);
         step.Changed?.Invoke(island);
         if (wake && (!allowConsolidation || !Consolidate(island,true))) Promote(island);
@@ -271,9 +273,19 @@ public sealed partial class RigidIslands<T> where T : class
     public void ApplyDrive(RigidIsland<T> island, RagdollDriveFrame drive, PhysicsSelection selection,
         Action<int,bool>? offer = null)
     {
-        if (island.Key is not JointRagdoll { Independent: true } rig || island.Slot < 0 ||
+        if (island.Key is not JointRagdoll rig)
+            throw new ArgumentException("Expected a joint island.");
+        ApplyDrive(island,rig,drive,selection,offer);
+    }
+
+    /// <summary>After a merge, supply the current owner and the original
+    /// driver rig. Setter indices are relative to that rig.</summary>
+    public void ApplyDrive(RigidIsland<T> island, JointRagdoll rig, RagdollDriveFrame drive,
+        PhysicsSelection selection, Action<int,bool>? offer = null)
+    {
+        if (island.Key is not JointRagdoll solver || !solver.Drives(rig) || island.Slot < 0 ||
             owners[island.Bodies[0]] != island)
-            throw new ArgumentException("Expected an independent rig in this world.");
+            throw new ArgumentException("Expected a driver rig belonging to this island.");
         rig.Apply(drive);
         void Write(int index)
         {
@@ -289,12 +301,12 @@ public sealed partial class RigidIslands<T> where T : class
             }
         }
         if (drive.Reactivation != null)
-            for (int j = 0; j < island.Bodies.Count; j++) Write(j);
+            for (int j = 0; j < rig.Bodies.Length; j++) Write(j);
         if (drive.Rigid?.Hierarchy is { } hierarchy)
             foreach (var write in hierarchy.Writes) Write(write.Body);
     }
 
-    /// <summary>Serial type-3 joint islands with independent skeletons.
+    /// <summary>Serial type-3 joint islands with one or two skeletons.
     /// Drives run first. Visit active slots in reverse after sleep/wake,
     /// even when the previous step had all islands asleep. Refit and
     /// process contacts in the resulting Active order only.</summary>
@@ -303,24 +315,12 @@ public sealed partial class RigidIslands<T> where T : class
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
         if (pending.Count != 0 || MinimumIslandSize != 0 ||
-            active.Concat(inactive).Any(i => i.Key is not JointRagdoll { Independent: true } ||
+            active.Concat(inactive).Any(i => i.Key is not JointRagdoll ||
                 i.Actions.Count != 0 || agents.Track(i.Key).Any(e => e.Support == null ||
                     !ReferenceEquals(agents.Collidable(e.First).Island,i.Key) ||
                     !agents.Collidable(e.Second).Fixed && !ReferenceEquals(agents.Collidable(e.Second).Island,i.Key))))
-            throw new NotSupportedException("Expected independent rigs with fixed or internal contacts, no actions or pending merges.");
-        var records = new Dictionary<T,IslandMotion>(ReferenceEqualityComparer.Instance);
-        IslandMotion Motion(T handle)
-        {
-            var rig = (JointRagdoll)owners[handle].Key;
-            return records[handle] = rig.Activity(agents.Collidable(handle).Body!.Value);
-        }
-        void Publish(RigidIsland<T> island)
-        {
-            var rig = (JointRagdoll)island.Key;
-            for (int i = 0; i < island.Bodies.Count; i++) rig.StoreActivity(i,records[island.Bodies[i]]);
-            changed?.Invoke(island);
-        }
-        var budget = PrepareCore(null,new(step.Start,selection,Motion,Publish),true);
+            throw new NotSupportedException("Expected joint islands with fixed or internal contacts, no actions or pending merges.");
+        var budget = PrepareCore(null,JointActivity(step.Start,selection,changed),true);
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
         {
@@ -330,6 +330,16 @@ public sealed partial class RigidIslands<T> where T : class
             AfterSolve(island,minimum,deactivationEnabled);
         }
         return budget;
+    }
+
+    private IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed)
+    {
+        IslandMotion Motion(T handle)
+        {
+            var rig = (JointRagdoll)owners[handle].Key;
+            return rig.Activity(agents.Collidable(handle).Body!.Value);
+        }
+        return new(time,selection,Motion,changed);
     }
 
     /// <summary>B6E1B0 for isolated free type-3 bodies. Pass each positive
@@ -396,6 +406,27 @@ public sealed partial class RigidIslands<T> where T : class
                 throw new NotSupportedException("Sleeping merges require motion records and a clean dirty list.");
             RequireFree(draining:true);
         }
+        DrainCore(stillDynamicHere,visit,merging,activity);
+    }
+
+    /// <summary>B6DF68 after discrete body dispatch. Use the same step
+    /// and the selection already advanced by AdvanceJoints. A mixed pair
+    /// wakes the sleeping rig before transferring its agents.</summary>
+    public void DrainJoints(PhysicsSubstep step, PhysicsSelection selection,
+        Action<RigidIsland<T>>? changed = null, Action<SweepPair<T>>? visit = null,
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
+    {
+        if (pending.Count == 0) return;
+        if (!(step.Duration > 0) || MinimumIslandSize != 0 || active.Count+inactive.Count != 2 || active.Count == 0 ||
+            active.Concat(inactive).Any(i => i.Key is not JointRagdoll || i.Actions.Count != 0) ||
+            pending.Any(p => owners[p.Moving].Sleeping))
+            throw new NotSupportedException("Expected discrete crossings from an active rig to one other rig.");
+        DrainCore(null,visit,merging,JointActivity(step.Start,selection,changed));
+    }
+
+    private void DrainCore(Func<T,bool>? stillDynamicHere, Action<SweepPair<T>>? visit,
+        Action<RigidIsland<T>,RigidIsland<T>>? merging, IslandActivity<T>? activity)
+    {
         (int,int) Key(SweepPair<T> pair) => (owners[pair.Moving].Slot,owners[pair.Other].Slot);
         Sort(pending,0,pending.Count-1,(a,b) => Key(a).CompareTo(Key(b)));
         while (pending.Count != 0)
@@ -443,6 +474,7 @@ public sealed partial class RigidIslands<T> where T : class
         merging?.Invoke(a,b);
         if (a.Members.Count+b.Members.Count > ushort.MaxValue)
             throw new NotSupportedException("Island body index exceeds the verified range.");
+        bool requested = ((a.Flags32|b.Flags32)&12) != 0;
         // B5EF92 wakes only a mismatched endpoint. Its promotion can
         // change both list slots, but the survivor was already selected.
         if (a.Sleeping != b.Sleeping)
@@ -465,7 +497,7 @@ public sealed partial class RigidIslands<T> where T : class
         a.Usage = a.Usage.Combine(b.Usage);
         int flags = a.Flags31 | b.Flags31;
         a.Flags31 = (byte)((a.Flags31&0xc0) | (flags&12) | ((flags&3) != 0 ? 1 : 0) | ((flags&48) != 0 ? 16 : 0));
-        a.Flags32 = (byte)((a.Flags32&~12) | (((a.Flags32|b.Flags32)&12) != 0 ? 4 : 0));
+        a.Flags32 = (byte)((a.Flags32&~12) | (requested ? 4 : 0));
         if (b.DirtySlot >= 0)
         {
             Mark(a);

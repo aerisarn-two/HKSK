@@ -837,7 +837,8 @@ class SleepingRegistration(JointRegistration):
             if at in (base+0xb61ea0,base+0xb61e10):
                 p = u.reg_read(x.UC_X86_REG_RDX)
                 assert at == base+0xb61ea0 and get(u.reg_read(x.UC_X86_REG_RSP))[0] == base+0xb4b040
-                assert self.solver_islands[offers[-1][0]] == p
+                i,j,_ = offers[-1]
+                assert get(self.states[i]+0x1130+0x300*j)[0] == p
                 requests.append(offers[-1])
                 return
             row = self.passes[-1]
@@ -854,13 +855,14 @@ class SleepingRegistration(JointRegistration):
                 row["solved"][-1]["minimum"] = u.reg_read(x.UC_X86_REG_EAX)
             else:
                 island = u.reg_read(x.UC_X86_REG_RDX)
-                row.setdefault("activity",[]).append([at-base,self.solver_islands.index(island)])
+                key = "collisionWake" if "drained" in row else "activity"
+                row.setdefault(key,[]).append([at-base,self.solver_islands.index(island)])
         for r in (0xb6e286,0xb6e63e,0xb6bc60,0xb6b930,0xb61ea0,0xb61e10,0xb4aff0,0x104b037,0x104b16d):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
     def island_ids(self,offset):
         arr,n = self.get(self.physics+offset,"QI")
-        return [self.solver_islands.index(p) for p in self.get(arr,f"{n}Q")]
+        return [self.solver_islands.index(p) if p else -1 for p in self.get(arr,f"{n}Q")]
 
     def prepare(self,step,links):
         from native_rigid import motion_state
@@ -873,7 +875,14 @@ class SleepingRegistration(JointRegistration):
                 row["sleep"] = []
                 for j in range(4):
                     m = s+0x1150+0x300*j
-                    put(m+17,"BHH",(self.seed+2*i+3*j)%16,(self.seed+2*i)%6,0)
+                    if self.joined and self.sleep_before_merge:
+                        # The second rig approaches the inactivity threshold
+                        # after two or three real solves. Keep the first moving.
+                        phase = 1 if self.seed in (1,3,9) else 2
+                        put(m+17,"BHH",phase if i else 255,5 if i else 0,0)
+                        put(m+0x10c,"f",1e6 if i else 0)
+                    else:
+                        put(m+17,"BHH",(self.seed+2*i+3*j)%16,(self.seed+2*i)%6,0)
                     if not self.refit:
                         put(m+0xc0,"f",.25+.25*j)
                     put(m+0xcc,"B",0)
@@ -885,12 +894,12 @@ class SleepingRegistration(JointRegistration):
         from native_rigid import motion_state
         wake = []
         for i,p in enumerate(self.solver_islands):
-            if (self.step+self.seed+3*i)%17 == 0 or self.step in (19,36):
+            if not self.joined and ((self.step+self.seed+3*i)%17 == 0 or self.step in (19,36)):
                 wake.append(i)
                 self.native.call(0xb61ea0,self.physics,p)
         super().before(dt,extra)
         extra["sleep"] = dict(wake=wake,dirty=self.island_ids(96),selection=self.get(self.physics+0x3e5,"3B"),
-            flags=[self.get(p+50,"B")[0] for p in self.solver_islands],
+            flags=[self.get(self.get(s+0x1130)[0]+50,"B")[0] for s in self.states],
             states=[[motion_state(self.get,s+0x1150+0x300*j) for j in range(4)] for s in self.states])
 
 
@@ -1684,7 +1693,7 @@ class JoinedRegistration(InternalRegistration):
                 first,n = get(world+0x40,"QI")
                 active = get(first,f"{n}Q")
                 peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
-                self.passes[-1]["budget"] = [peak,total,active.index(largest)]
+                self.passes[-1]["budget"] = [peak,total,active.index(largest) if largest else -1]
             elif at == base+0xb6e295:
                 assert u.reg_read(x.UC_X86_REG_EDX) == self.passes[-1]["budget"][0]
             elif at == base+0xb6de30:
@@ -1772,6 +1781,16 @@ class WarmRegistration(JoinedMixedRegistration):
             assert len(records)+6 == get(island+0x28,"I")[0]
         at = native.base+0xc066e0
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class SleepingBridgeRegistration(SleepingSupportRegistration,WarmRegistration):
+    """Run operation 13 with deactivation enabled on the receiving rig."""
+    sleep_before_merge = True
+
+
+class SleepingPairRegistration(SleepingBridgeRegistration):
+    """Keep both sets of histories enabled in the merged solver."""
+    sleep_before_merge = False
 
 
 class SeparateRegistration(WarmRegistration):

@@ -1561,6 +1561,18 @@ a current contact. Read `Patches` and `Masters` from the combined solver
 afterwards. This covers automatic dynamic contacts, not pre-bound support
 patches, fixed partners during migration or a third skeleton.
 
+For deactivation with a live bridge, keep each rig and one of its
+original handles. Use `ApplyDrive(Owner(handle), rig, drive, selection)`
+and `AdvanceJoints`. After dispatching all active batches with `Queue`,
+call `DrainJoints(step, selection)` using the already advanced selection.
+`B5EF92` wakes a sleeping partner before transferring the track. The
+survivor inherits the union of **pre-wake** activation requests.
+Reacquire owners before processing contacts. A sleeping combined island
+still receives both drivers' writes; the next solver reads each rig's
+latest motions and publishes its own results back to both. The comparisons
+use two four-body skeletons, a single eligible bridge and no maintenance
+split or external wake requests.
+
 `separateIslands` enables default maintenance on the same pair of rigs.
 Supply `JointSettings.MasterSize` from each joint entry and pass no
 external master list to `SplitActive(true)`. The solver derives the
@@ -2775,7 +2787,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
+`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
@@ -4496,6 +4508,8 @@ in memory for comparisons that use several groups together.
 | `B4AFF0`, `B4B03B`, `B6E63E`, `B5ED40` | [Live joint sleep](native_registration.py): 960 frames, 10,864 setter checks, 55 drive activation requests (17 on zero steps), 201 external offers, 37 sleeps, 30 wakes, 2,330 solves and 7,680 motion histories exact. Clearing only world `+155` reproduced `jointLive` and changed 269 local poses, 100 world tracks, 104 transform events and 39 Actor frames at identical times. |
 | `B5EC27`, `C07140`, `C84B20` | [Sleeping supports](native_registration.py): 480 frames, 19 sleeps, 17 wakes, 1,172 solves, 8,692 capsule visits and 4,124 solved point histories. At wake 128 agents retained 63 points including 15 nonzero impulses. Clearing only world `+155` reproduced `capsuleSupport` and changed 184 poses and 14 Actor frames. |
 | `B7F270`, `B889C0`, `B6DE30` | [Sleeping self-contacts](native_registration.py): 480 frames, 19 sleeps, 17 wakes, 6,487 mixed visits, 6,398 solved point histories and 81 impacts. At wake 97 agents retained 95 points including 60 nonzero impulses. Clearing only world `+155` reproduced `mixedContacts` and changed 187 poses and 14 Actor frames. |
+| `B6DF68`, `B5EF92`, `B5F228` | [Collision wake](native_registration.py): 480 frames, 12 merges, four sleeps followed by collision-driven wakes in the same interval, 13 warped agents, 88 four-body and 573 eight-body solves. Supplied the second rig with a near-threshold counter and high speed-history peak. Clearing only world `+155` reproduced `warmIslands` and changed 147 poses and 44 Actor frames. |
+| `B6E286`, `B4B03B`, `B6E63E` | [Combined sleep](native_registration.py): 480 frames, 566 eight-body solves, five sleeps and wakes, seven positive steps with no active islands and zero budget. The 58 waking agents retained 55 points including 38 nonzero impulses. Clearing only world `+155` reproduced `warmIslands` and changed 81 poses and three Actor frames. |
 | `B892A1`, `B6C6B0`, `B5C350`, `B6AC60` | [Joint notifications](native_registration.py): 480 paired frames, 619 world steps, 4,404 impulse batch callbacks and 12,820 pivot callbacks exact. Includes partially filled queues supplied after `104B047`, 38 excess entries, repeated listeners and null slots. `B6CFBA` drained the queue before `104B056` in every positive step. |
 | `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |

@@ -179,8 +179,14 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     cls = ReportRegistration if config.get("reports") else JointRegistration
                     if config.get("sleeping"):
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
-                        cls = SleepingInternalRegistration if config.get("internal") else (
-                            SleepingSupportRegistration if config.get("capsules") else SleepingRegistration)
+                        cls = SleepingRegistration
+                        if config.get("joined"):
+                            from native_registration import SleepingBridgeRegistration, SleepingPairRegistration
+                            cls = SleepingPairRegistration if config.get("sleepingPair") else SleepingBridgeRegistration
+                        elif config.get("internal"):
+                            cls = SleepingInternalRegistration
+                        elif config.get("capsules"):
+                            cls = SleepingSupportRegistration
                     elif config.get("patches"):
                         from native_registration import ContactRegistration, CallbackRegistration
                         cls = CallbackRegistration if config.get("callbacks") else ContactRegistration
