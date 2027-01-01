@@ -2173,6 +2173,23 @@ callbacks and supplies the `BD72C0` temporary pool. It exercises the
 full-track route with the physical driver disabled, not constraint
 stepping, body migration or active ragdoll pose insertion.
 
+For populated controls, `RagdollDrivePlan.Select` takes the current
+and older `RagdollControls`, publication weights and substep fraction.
+Use `null` for a missing older output; for a cleared one pass empty
+controls and `olderPoseActive: false`. `BDA2C0` checks both outputs
+before blending. With the default global byte, only an active powered
+track with no assigned nonzero force and no rigid, keyframe or target
+track allows `AC8590`. This route uses the current controls directly.
+A cleared older output can therefore select `AC6FB0` without blending.
+
+`Advance` covers a disabled driver, nonpositive steps with `+C4`
+clear, positive zero-force drive and release without automatic body
+removal. Release snapshots the character frame and full locals.
+`RagdollLinks.LockedCommands` returns queued dynamic motion requests
+and ordered constraint toggles using the still-current motion types.
+The fixture stops at the world queue and constraint setter. Positive
+full motor and rigid-body solves are not implemented.
+
 Trigger and prediction rules:
 
 * `BE03D0` reads raw control time `+10`, even with a trimmed head or
@@ -3705,6 +3722,7 @@ when `/tmp` is a RAM filesystem.
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
+| `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

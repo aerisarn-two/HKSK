@@ -599,6 +599,10 @@ class Native:
                            (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
                            (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
                            (0xbcadc5, 0xbdfa20),
+                           (0xac7061, 0xaca320), (0xac77f7, 0xad7d00), (0xac7809, 0xaa5f70),
+                           (0xac85ff, 0xaca320), (0xac887a, 0xaca320), (0xac88d8, 0xaa6960),
+                           (0xac88f4, 0xb4d3f0), (0xb4d428, 0xb5c280), (0xac89bc, 0xb642c0), (0xac8a40, 0xb642c0),
+                           (0xac8a6e, 0xb64290), (0xb642ce, 0xb83270),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -791,11 +795,12 @@ class Native:
                        (0x1a92000, 0x1a93000), (0x1a75000, 0x1a76000),
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
-                       (0xb65000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f4000, 0x19f6000),
+                       (0xb64000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f4000, 0x19f6000),
+                       (0xb83000, 0xb84000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
-                       (0xb5b000, 0xb5c000),
+                       (0xb5b000, 0xb5d000),
                        (0x17e5000, 0x17e6000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9a000), (0x1a1e000, 0x1a20000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
@@ -1193,6 +1198,8 @@ def collect(native, args, output):
     from native_registration import registrations
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
+    from native_drive import routes
+    result["driveRoutes"] = list(routes(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

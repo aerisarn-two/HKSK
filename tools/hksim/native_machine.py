@@ -61,7 +61,7 @@ def allocator(native):
             # the AA3A10 header. Keep the 144-byte effect allocator distinct.
             origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
             prediction = length in range(20, 144, 4) and origin == 0xaa3a28
-            twist = length == 144 and origin == 0xb196ca
+            pose = length == 144 and origin in (0xb196ca, 0xac77e0)
             look = length == 224 and origin == 0xbba08a
             foot = (length, origin) in ((240, 0xb0d567), (240, 0xad44da), (176, 0xb0a6e4))
             collision = (length, origin) in ((32, 0xc872a4), (32, 0xc84a64), (32, 0xc82584), (64, 0xc79ada))
@@ -79,7 +79,7 @@ def allocator(native):
             pointer_map = length == 2048 and origin == 0xaa6d81
             tag_listener = length == 24 and origin == 0xc44e86
             mirror = (length == 80 and origin == 0xafff08) or (origin == 0xaa3992 and 32 < length <= 2080)
-            if collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or twist or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

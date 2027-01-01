@@ -3550,6 +3550,67 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static void DriveRouteCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            int count = row.GetProperty("count").GetInt32();
+            RagdollControls Controls(JsonElement list) => RagdollControls.Generate(count, list.EnumerateArray().Select(spec =>
+            {
+                var modifier = DriveSample.Writer(spec);
+                modifier.m_enable = spec.GetProperty("enable").GetBoolean();
+                return modifier;
+            }));
+            var older = row.GetProperty("older");
+            var plan = RagdollDrivePlan.Select(Controls(row.GetProperty("current")),
+                older.ValueKind == JsonValueKind.Null ? null : Controls(older),
+                new Vector2(row.GetProperty("weights").Deserialize<float[]>()!), row.GetProperty("t").GetSingle(),
+                !row.GetProperty("cleared").GetBoolean());
+            int[] scans = plan.ScannedOlder ? [0, older.ValueKind == JsonValueKind.Null ? 2 : 1] : [0];
+            var f = plan.Controls.Fractions;
+            float[] fractions = [f.Rigid, f.BlendDuration, f.Powered, f.WorldFromModel, f.Keyframed, f.Targets];
+            if (plan.Full != row.GetProperty("full").GetBoolean() ||
+                plan.Interpolated != row.GetProperty("blended").GetBoolean() ||
+                !scans.SequenceEqual(row.GetProperty("scans").Deserialize<int[]>()!) ||
+                !fractions.SequenceEqual(row.GetProperty("fractions").Deserialize<float[]>()!))
+                throw new InvalidDataException($"Drive route {index}: {plan}, {f} vs {row}.");
+            check("BDA2C0 drive scans", scans.Length, row.GetProperty("scans").GetArrayLength(), 0);
+            float dt = row.GetProperty("dt").GetSingle();
+            BoneTransform[] input = row.TryGetProperty("character", out var character)
+                ? character.EnumerateArray().Select(Read).ToArray() : [BoneTransform.Identity];
+            var pre = plan.Advance(DriveState(row.GetProperty("flags")), new(1,2,3,0), new(7,8,9,1),
+                .125f, dt, row.GetProperty("enabled").GetBoolean(), input[0], input.AsSpan(1));
+            var mode = row.GetProperty("mode");
+            if (pre.State != DriveState(row.GetProperty("after")) ||
+                pre.Mode != new ModelMode(mode[0].GetInt16(), mode[1].GetInt16(), mode[2].GetInt16(), mode[3].GetSByte()) ||
+                pre.Initialize != row.GetProperty("initialize").GetBoolean() ||
+                pre.ResetDriver != (row.GetProperty("reset")[0].GetInt32() != 0) ||
+                pre.ResetRigid != (row.GetProperty("reset")[1].GetInt32() != 0) ||
+                (pre.Release != null) != pre.ResetDriver)
+                throw new InvalidDataException($"Drive pre-step {index}: {pre} vs {row}.");
+            check("AC6FB0 release clock", pre.Elapsed, row.GetProperty("elapsed").GetSingle(), 0);
+            if (pre.Release is { } release && !release.Locals.Prepend(release.Character)
+                .SequenceEqual(row.GetProperty("release").EnumerateArray().Select(Read)))
+                throw new InvalidDataException($"Release snapshot {index}.");
+            if (dt > 0 && !plan.Full)
+            {
+                var types = row.GetProperty("kinds").EnumerateArray().Select(k => k.GetByte()).ToArray();
+                var links = new RagdollLinks(types, types.Select((_, i) => row.GetProperty("protected").GetInt32() == i).ToArray(),
+                    row.GetProperty("mapping").Deserialize<int[]>()!,
+                    row.GetProperty("locked").EnumerateArray().Select(l => l.GetInt32() != 0).ToArray(),
+                    row.GetProperty("links").EnumerateArray().Select(l =>
+                        new RagdollConstraint(l[0].GetInt32(), l[1].GetInt32(), l[2].GetInt32() != 0)).ToArray());
+                var (dynamicBodies, changes) = links.LockedCommands();
+                if (!dynamicBodies.SequenceEqual(row.GetProperty("dynamic").Deserialize<int[]>()!) ||
+                    !changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32() != 0))))
+                    throw new InvalidDataException($"Passive commands {index}: {row}.");
+                check("AC8590 locked commands", changes.Length, row.GetProperty("changes").GetArrayLength(), 0);
+            }
+            index++;
+        }
+    }
+
     private static void Drives(JsonElement cases, Action<string, double, double, double> check)
     {
         static IEnumerable<hkbModifier> Modifiers(JsonElement test) =>
@@ -8355,6 +8416,7 @@ internal static class NativeComparison
         RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
+        DriveRouteCases(data.GetProperty("driveRoutes"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8786,7 +8848,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 795 : 773) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 798 : 776) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
