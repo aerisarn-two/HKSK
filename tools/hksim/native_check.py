@@ -137,6 +137,8 @@ class Native:
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 1, 0xb7b360),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 2, 0xb7b3e0),
                                             ("hkpLimitedHingeConstraintData", 0x19f2d88, 11, 0xb64d70),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 3, 0xb7d3b0),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
@@ -620,6 +622,9 @@ class Native:
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
                            (0xb88f88, 0xc243c0), (0xb89125, 0xc243c0),
                            (0xb88e08, 0xb8d310), (0xb8d475, 0xb53110), (0xb8d4f4, 0xb6b0a0),
+                           (0xb7d1d9, 0xb8d230), (0xb7d44a, 0xb8cd10), (0xb7d481, 0xb7e370),
+                           (0xb7e3ca, 0xaa4190), (0xb8cd50, 0xb8c8b0), (0xb8ce9b, 0xb8d890),
+                           (0xb7d7ff, 0xb7d010), (0xb7d092, 0xb7e2b0), (0xb7d0c9, 0xb8c9b0),
                            (0xb8d512, 0xb68940), (0xb8d530, 0xb68940), (0xb8d7ff, 0xb6b0a0),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
                            (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
@@ -873,6 +878,7 @@ class Native:
                        (0xb61000, 0xb62000), (0xc1a000, 0xc1b000), (0xabf000, 0xac0000),
                        (0xb83000, 0xb87000), (0xb88000, 0xb8a000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
+                       (0xb63000, 0xb64000), (0xb7d000, 0xb7f000), (0xb8c000, 0xb8d000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
@@ -1322,6 +1328,9 @@ def collect(native, args, output):
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))
+    from native_manifold import lifetimes, coefficients
+    result["contactCoefficients"] = list(coefficients(native))
+    result["contactLifetimes"] = list(lifetimes(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

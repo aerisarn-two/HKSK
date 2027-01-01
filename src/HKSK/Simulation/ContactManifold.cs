@@ -1,0 +1,137 @@
+using System.Numerics;
+using static HKSK.Simulation.RagdollMapper;
+
+namespace HKSK.Simulation;
+
+public readonly record struct ContactMaterial(ushort Rolling, float Friction, float Restitution, byte KeyCount);
+
+/// <summary>Use the end-of-sweep center and current world velocities at
+/// discovery, before accumulator creation. Keys are leaf to root.</summary>
+public readonly record struct ContactBody(Vector3 Center, Vector3 Linear, Vector3 Angular,
+    float InverseMass, ReadOnlyMemory<uint> Keys)
+{
+    internal Vector3 Velocity(Vector3 p) => Linear + Cross(Angular, p-Center);
+}
+
+public enum ContactChange { Attach, Add, Request, Remove, Detach }
+public readonly record struct ContactOperation(ContactChange Change, int Id = -1, float Speed = 0);
+
+/// <summary>Persistent point identity. Slots move, IDs are recycled
+/// only after removal. Pairing belongs to the second point.</summary>
+public sealed class ManifoldPoint
+{
+    public required int Id { get; init; }
+    public required uint[] Keys { get; init; }
+    public ContactNormal Geometry { get; set; }
+    public ContactHistory History { get; set; }
+    public byte Restitution { get; init; }
+    public bool Paired { get; internal set; }
+    public bool Fresh { get; internal set; } = true;
+}
+
+/// <summary>B7D190, B7D3B0 and B7D730 for one pair of collidables.
+/// Supply discovered points, material data, the owner and world observer
+/// decisions. The inline ID table holds up to eight simultaneous points.</summary>
+public sealed class ContactManifold
+{
+    private readonly List<ManifoldPoint> points = [];
+    private readonly List<byte> slots = [];
+    private readonly int firstKeys, secondKeys;
+    private readonly byte restitution;
+    private readonly float friction;
+    public IReadOnlyList<ManifoldPoint> Points => points;
+    public IReadOnlyList<byte> Slots => slots;
+    public FrictionHistory Friction { get; internal set; }
+    public int Capacity { get; private set; } = 1;
+    private int Stride => 64+4*(firstKeys+secondKeys);
+    public int Limit => 16384/Stride;
+    public int AtomBytes => (63+Capacity*Stride) & ~15;
+    public int PeakSchemaBytes { get; private set; }
+    public int SchemaBytes { get; private set; }
+    public int ResultCount => points.Count + (points.Count > 1 ? 1 : 0);
+    public Action<ContactOperation>? Observe { get; init; }
+
+    public ContactManifold(ContactMaterial a, ContactMaterial b)
+    {
+        firstKeys = a.KeyCount;
+        secondKeys = b.KeyCount;
+        if (firstKeys > 3 || secondKeys > 3 || !(a.Friction >= 0 && b.Friction >= 0) ||
+            !(a.Restitution >= 0 && a.Restitution <= 1 && b.Restitution >= 0 && b.Restitution <= 1))
+            throw new ArgumentException("Expected ordinary materials and at most three key slots per body.");
+        Friction = new(0,3,0,0,0,0,0) { Rolling = new(Math.Max(a.Rolling,b.Rolling),0,0,0) };
+        friction = HavokByte.Decode(HavokByte.Encode(MathF.Sqrt(a.Friction*b.Friction)));
+        restitution = (byte)(128*MathF.Sqrt(a.Restitution*b.Restitution));
+    }
+
+    private static void CopyKeys(ReadOnlySpan<uint> source, Span<uint> destination)
+    {
+        if (source.Length > 1 && source[0] == uint.MaxValue) source = source[1..];
+        source[..Math.Min(source.Length, destination.Length)].CopyTo(destination);
+    }
+
+    // B8CDF8: the second point reserves an extra 48 bytes for spin.
+    private static int SchemaDelta(int n) => (n%2 == 0 ? 64 : 48) + (n == 2 ? 48 : 0);
+
+    /// <summary>Supply bodies in manager order. Flipped means the
+    /// collision agent passed B first. Fast initialization requires
+    /// collision input +89, no body listeners and zero restitution.</summary>
+    public int Add(ContactNormal point, ContactBody a, ContactBody b, bool flipped, bool fast,
+        bool reject = false)
+    {
+        if (point.Disabled || point.ImpulseLimit != null || points.Count >= 8)
+            throw new NotSupportedException("Expected an enabled uncapped point and an available inline ID.");
+        int n = points.Count;
+        if (n == 0) Observe?.Invoke(new(ContactChange.Attach));
+        if (n == Capacity) Capacity = Math.Min(Limit, 2*Math.Max(2,n));
+        int id = slots.LastIndexOf(255);
+        if (id < 0)
+        {
+            id = slots.Count;
+            slots.Add((byte)n);
+        }
+        else slots[id] = (byte)n;
+        uint[] keys = new uint[firstKeys+secondKeys];
+        CopyKeys(a.Keys.Span, keys.AsSpan(0,firstKeys));
+        CopyKeys(b.Keys.Span, keys.AsSpan(firstKeys));
+        var entry = new ManifoldPoint
+        {
+            Id = id, Keys = keys, Geometry = point with { Coefficient = friction },
+            Restitution = restitution, Paired = n > 0 && !points[^1].Paired
+        };
+        points.Add(entry);
+        Friction = Friction with { Flags = (ushort)(Friction.Flags | 4) };
+        n++;
+        SchemaBytes += SchemaDelta(n);
+        PeakSchemaBytes = Math.Max(PeakSchemaBytes, 192+112*(n/2)+48*(n%2));
+        var relative = a.Velocity(point.Position)-b.Velocity(point.Position);
+        float speed = Dot(flipped ? -relative : relative, point.Normal);
+        Observe?.Invoke(new(ContactChange.Add, id, speed));
+        if (reject)
+        {
+            Remove(id);
+            return ushort.MaxValue;
+        }
+        if (fast && restitution == 0)
+        {
+            float impulse = 1f / (a.InverseMass+b.InverseMass+1e-10f) * -.2f * speed;
+            entry.History = new(new(impulse,0), point.Distance);
+        }
+        else Observe?.Invoke(new(ContactChange.Request));
+        return id;
+    }
+
+    public void Remove(int id)
+    {
+        if ((uint)id >= slots.Count || slots[id] == 255) throw new ArgumentOutOfRangeException(nameof(id));
+        Observe?.Invoke(new(ContactChange.Remove,id));
+        int slot = slots[id];
+        slots[id] = 255;
+        SchemaBytes -= SchemaDelta(points.Count);
+        if (2*points.Count <= Capacity) Capacity /= 2;
+        points.RemoveAt(slot);
+        if (slot < points.Count) points[slot].Paired = false;
+        for (int i = slot; i < points.Count; i++) slots[points[i].Id] = (byte)i;
+        Friction = Friction with { Flags = (ushort)(Friction.Flags | 5) };
+        if (points.Count == 0) Observe?.Invoke(new(ContactChange.Detach));
+    }
+}

@@ -2384,6 +2384,17 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   subset notified. The fixed-support route covers restitution bytes
   0–38 and observers without mutations. Its velocity uses damped world
   motion and the accumulator center before solver gravity.
+* `ContactManifold` retains point IDs, properties and pair adjacency
+  for one collidable pair. Pass the bodies in manager order, keys
+  leaf-first, and indicate reversed agent order with `flipped`.
+  `Add` returns `65535` after an observer rejection, including the
+  corresponding `Remove`. The highest vacant ID is reused; surviving
+  slots compact stably. Read `Slots` again after each operation.
+  Supply the fast-path gate including absence of body listeners.
+  `HavokByte` encodes friction and decodes the common 256-value table.
+  The manager comparison supplies collision candidates, heap blocks,
+  owner callbacks and one world observer. It covers the eight inline
+  IDs, up to three shape keys per side and no impulse caps.
 * Share one `JointReports` across islands in a world. An optional
   `JointSettings.ImpulseLimit` can trigger a `Breaches` batch at the
   end of that island's solve. Separately, `C231D7` queues violations
@@ -4110,6 +4121,7 @@ in memory for comparisons that use several groups together.
 | `B892A1`, `B6C6B0`, `B5C350`, `B6AC60` | [Joint notifications](native_registration.py): 480 paired frames, 619 world steps, 4,404 impulse batch callbacks and 12,820 pivot callbacks exact. Includes partially filled queues supplied after `104B047`, 38 excess entries, repeated listeners and null slots. `B6CFBA` drained the queue before `104B056` in every positive step. |
 | `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |
+| `B7D190`, `B7D3B0`, `B7D730`, `B8D890`, `AA4190` | [Manifold lifetime](native_manifold.py): 64 managers, 2,754 operations, 1,473 additions including 192 rejected, 1,473 removals, 535 capacity changes and 11,835 retained point records exact. Includes 311 immediate initializations and 970 owner requests. All 256 compact values and 768 neighboring encodings exact. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

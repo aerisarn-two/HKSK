@@ -1,0 +1,146 @@
+"""hkpSimpleConstraintContactMgr lifecycle, AE 1.7.104."""
+from contextlib import ExitStack
+import random
+import struct
+
+from unicorn import UC_HOOK_CODE
+from unicorn import x86_const as x
+from native_movement import bits
+
+
+def coefficients(native):
+    p = native.stack+64
+    for i, value in enumerate(struct.unpack("<256f", native.u.mem_read(native.base+0x19ba8c0,1024))):
+        codes = []
+        for word in (bits(value)-1 if i else 0, bits(value), bits(value)+1):
+            native.movement.put(p, "I", word)
+            native.call(0xaa4190, p+4, p)
+            codes.append(native.u.mem_read(p+4,1)[0])
+        yield [value, *codes]
+
+
+def lifetimes(native):
+    """Execute the constructor and add/remove virtuals. Supply the atom
+    heap, constraint owner services, one world listener and collision input."""
+    u, put, base = native.u, native.movement.put, native.base
+    def get(p, fmt="Q"):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    arena = 0x1f60000
+    manager, world, owner = arena+0x100, arena+0x300, arena+0x700
+    first, second = arena+0x1000, arena+0x1400
+    config, output, point, entry = arena+0x1800, arena+0x1900, arena+0x1a00, arena+0x1b00
+    heap, listener, dispatcher = arena+0x800, arena+0x900, arena+0x3000
+    alloc, free, attach, detach, request, added, removed = range(arena, arena+112, 16)
+    with ExitStack() as stack:
+        u.mem_map(arena, 0x7000)
+        stack.callback(u.mem_unmap, arena, 0x7000)
+        stack.callback(u.mem_write, native.tls+0x58, bytes(u.mem_read(native.tls+0x58, 8)))
+        put(native.tls+0x58, "Q", heap)
+        put(heap, "3Q", heap, alloc, free)
+        put(owner, "Q", owner+0x40)
+        put(owner+0x58, "3Q", attach, detach, request)
+        put(listener, "Q", listener+0x10)
+        put(listener+0x30, "QQ", added, removed)
+        put(listener+8, "Q", listener)
+        put(world+0x258, "QI", listener+8, 1)
+        put(world+0xd8, "Q", dispatcher)
+        put(output+8, "Q", owner)
+        blocks = {}
+        def watch(u, at, size, _):
+            arg = u.reg_read(x.UC_X86_REG_RDX)
+            if at == alloc:
+                ptr = next(arena+i*4096 for i in (2,6) if arena+i*4096 not in blocks)
+                assert 0 < arg <= 4096
+                blocks[ptr] = arg
+                u.mem_write(ptr, b"\xcd"*arg)
+                u.reg_write(x.UC_X86_REG_RAX, ptr)
+            elif at == free:
+                assert blocks.pop(arg) == u.reg_read(x.UC_X86_REG_R8D)
+            elif at == added:
+                events.append(["add", get(arg+88,"H")[0], get(arg+56,"f")[0]])
+                if reject:
+                    put(arg+60, "I", 1)
+            elif at == removed:
+                events.append(["remove", get(arg,"H")[0]])
+            else:
+                assert arg == manager+0x78
+                if at == attach:
+                    events.append(["attach"])
+                    put(arg+0x60, "Q", entry)
+                    p = get(manager+0x68)[0]
+                    put(entry+0x18, "QH", p, get(p+2,"H")[0])
+                elif at == detach:
+                    events.append(["detach"])
+                    put(arg+0x60, "Q", 0)
+                else:
+                    assert u.reg_read(x.UC_X86_REG_R8D) == 1
+                    events.append(["request"])
+        for at in (alloc, free, attach, detach, request, added, removed):
+            u.mem_write(at, b"\xc3")
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
+
+        rng = random.Random(0xb7d3b0)
+        for seed in range(64):
+            blocks.clear()
+            u.mem_write(manager, bytes(0x100))
+            u.mem_write(owner+16, bytes(16))
+            u.mem_write(entry, bytes(64))
+            materials = []
+            for i, body in enumerate((first, second)):
+                put(body+0x48, "b", -40)
+                put(body+0x139, "B", (seed >> (2*i))%4)
+                put(body+0xd2, "Hff", bits(rng.random()) >> 16,
+                    rng.choice((0,.009,.01,.217,.5,1,1.3,3,200)), (seed >> 4)*.125 if seed%3 else 0)
+                put(body+0x22c, "f", .25*(i+1))
+                materials.append([*get(body+0xd2,"Hff"), get(body+0x139,"B")[0], get(body+0x22c,"f")[0]])
+            priority = seed%7
+            put(dispatcher+0x278c, "H", priority)
+            native.call(0xb7d190, manager, world, first, second)
+            assert get(manager+0xb0, "B") == (priority,)
+            rows, live = [], []
+            for k in range(48):
+                events = []
+                if k < 8 or (k < 40 and (not live or len(live) < 8 and rng.random() < .5)):
+                    reject = k >= 8 and rng.random() < .2
+                    flip = rng.randrange(2)
+                    fast = rng.randrange(2)
+                    put(config+0x89, "B", fast)
+                    inputs, keys = [], []
+                    for i, body in enumerate((first,second)):
+                        put(body+0x1c0, "3f", *[rng.uniform(-1,1) for _ in range(3)])
+                        put(body+0x230, "3f4x3f", *[rng.uniform(-8,8) for _ in range(6)])
+                        inputs.append([*get(body+0x1c0,"3f"), *get(body+0x230,"3f4x3f")])
+                        leaf = body+0x300
+                        key = rng.choice((0xffffffff, rng.randrange(256)))
+                        put(leaf+8, "I12xQ", key, body+40)
+                        put(body+48, "I", 100+i)
+                        keys.append([key,100+i])
+                    put(point, "8f", k, rng.random(), rng.random(), 0, 0, .6, .8, rng.uniform(-.1,.1))
+                    put(native.stack+40, "3Q", output, 0, point)
+                    a,b = (second,first) if flip else (first,second)
+                    native.call(0xb7d3b0, manager, a+0x300, b+0x300, config)
+                    result = u.reg_read(x.UC_X86_REG_EAX) & 0xffff
+                    if not reject:
+                        live.append(result)
+                    op = dict(add=get(point, "8f"), fast=fast, reject=reject, flip=flip,
+                              inputs=inputs, keys=keys, result=result)
+                elif live:
+                    ident = live.pop(rng.randrange(len(live)))
+                    native.call(0xb7d730, manager, ident, owner)
+                    op = dict(remove=ident)
+                else:
+                    break
+                p = get(manager+0x68)[0]
+                count, capacity, ka,kb,stride,limit = get(p+4,"HHBBB1xH")
+                assert count == len(live) and p in blocks and len(blocks) == 1
+                assert not count or get(entry+0x18, "QH") == (p,get(p+2,"H")[0])
+                ids = list(u.mem_read(get(manager+0x40)[0], get(manager+0x48,"I")[0]))
+                slots = []
+                for j in range(count):
+                    q = p+48+capacity*32+stride*j
+                    slots.append([get(p+48+32*j,"f")[0], *get(q,"2f8x4B4xf"), *get(q+32,f"{ka+kb}I")])
+                rows.append(dict(**op, events=events, ids=ids, slots=slots, capacity=capacity,
+                    size=get(p+2,"H")[0], limit=limit, stats=get(owner+16,"4I"),
+                    manifold=get(p+16,"HHfH")))
+            yield dict(materials=materials, rows=rows)

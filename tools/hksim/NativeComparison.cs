@@ -7418,6 +7418,87 @@ internal static class NativeComparison
         }
     }
 
+    private static void CoefficientCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int i = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            float value = row[0].GetSingle();
+            check("19BA8C0 decoded float", HavokByte.Decode((byte)i++), value, 0);
+            for (int j = 0; j < 3; j++)
+            {
+                float input = j == 0 ? Math.Max(0, MathF.BitDecrement(value)) : j == 1 ? value : MathF.BitIncrement(value);
+                check("AA4190 compact float", HavokByte.Encode(input), row[j+1].GetByte(), 0);
+            }
+        }
+        if (i != 256) throw new InvalidDataException("Missing compact float codes.");
+    }
+
+    private static void ContactLifetimeCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            var materials = test.GetProperty("materials");
+            static ContactMaterial Material(JsonElement m) => new(m[0].GetUInt16(),m[1].GetSingle(),
+                m[2].GetSingle(),m[3].GetByte());
+            List<ContactOperation> calls = [];
+            ContactManifold manager = new(Material(materials[0]),Material(materials[1])) { Observe = calls.Add };
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                calls.Clear();
+                if (row.TryGetProperty("add", out var point))
+                {
+                    ContactBody Body(int i)
+                    {
+                        var input = row.GetProperty("inputs")[i];
+                        return new(SweepVector(input),SweepVector(input,3),SweepVector(input,6),
+                            materials[i][4].GetSingle(),row.GetProperty("keys")[i].Deserialize<uint[]>()!);
+                    }
+                    var id = manager.Add(new(SweepVector(point),SweepVector(point,4),point[7].GetSingle()),
+                        Body(0),Body(1),row.GetProperty("flip").GetInt32()!=0,row.GetProperty("fast").GetInt32()!=0,
+                        row.GetProperty("reject").GetBoolean());
+                    check("B7D3B0 contact ID", id, row.GetProperty("result").GetInt32(), 0);
+                }
+                else manager.Remove(row.GetProperty("remove").GetInt32());
+                var events = row.GetProperty("events");
+                if (events.GetArrayLength() != calls.Count) throw new InvalidDataException("Contact lifetime calls.");
+                for (int j = 0; j < calls.Count; j++)
+                {
+                    var e = events[j];
+                    ContactOperation expected = new(Enum.Parse<ContactChange>(e[0].GetString()!,true),
+                        e.GetArrayLength() > 1 ? e[1].GetInt32() : -1, e.GetArrayLength() > 2 ? e[2].GetSingle() : 0);
+                    if (calls[j] != expected) throw new InvalidDataException($"Contact call {calls[j]} vs {expected}.");
+                    check("B7D59B contact lifetime", calls[j].Speed,expected.Speed,0);
+                }
+                var stats = row.GetProperty("stats");
+                var m = row.GetProperty("manifold");
+                var slots = row.GetProperty("slots");
+                if (manager.PeakSchemaBytes != stats[0].GetInt32() || manager.SchemaBytes != stats[1].GetInt32() ||
+                    manager.ResultCount != stats[2].GetInt32() || manager.ResultCount != stats[3].GetInt32() ||
+                    manager.Capacity != row.GetProperty("capacity").GetInt32() || manager.Limit != row.GetProperty("limit").GetInt32() ||
+                    manager.AtomBytes != row.GetProperty("size").GetInt32() ||
+                    manager.Friction.Flags != m[0].GetUInt16() || manager.Friction.Axis != m[1].GetUInt16() ||
+                    manager.Friction.Radius != m[2].GetSingle() || manager.Friction.Rolling.Coefficient != m[3].GetUInt16() ||
+                    !manager.Slots.SequenceEqual(row.GetProperty("ids").EnumerateArray().Select(v => v.GetByte())) ||
+                    manager.Points.Count != slots.GetArrayLength())
+                    throw new InvalidDataException($"Contact storage {manager.AtomBytes} {manager.SchemaBytes} vs {row}.");
+                check("B8C8B0 contact storage", manager.Capacity,row.GetProperty("capacity").GetInt32(),0);
+                for (int j = 0; j < manager.Points.Count; j++)
+                {
+                    var p = manager.Points[j];
+                    var r = slots[j];
+                    if (manager.Slots[p.Id] != j || p.Geometry.Position.X != r[0].GetSingle() ||
+                        p.History != new ContactHistory(new(r[1].GetSingle(),r[2].GetSingle()),r[7].GetSingle()) ||
+                        HavokByte.Encode(p.Geometry.Coefficient) != r[3].GetByte() || p.Restitution != r[4].GetByte() ||
+                        r[5].GetByte() != 0 || (p.Fresh ? 1 : 0)+(p.Paired ? 2 : 0) != r[6].GetByte() ||
+                        !p.Keys.SequenceEqual(r.EnumerateArray().Skip(8).Select(v => v.GetUInt32())))
+                        throw new InvalidDataException($"Contact slot {j}: {p.Geometry} {p.History} vs {r}.");
+                    check("B7E2B0 retained point",p.Geometry.Position.X,r[0].GetSingle(),0);
+                }
+            }
+        }
+    }
+
     private static FrictionHistory ReadManifold(JsonElement h) => new(h[0].GetUInt16(), h[1].GetUInt16(),
         h[2].GetSingle(), h[7].GetSingle(), h[8].GetSingle(), h[9].GetSingle(), h[10].GetSingle())
         { Rolling = new(h[3].GetUInt16(), h[4].GetUInt16(), h[5].GetUInt16(), h[6].GetUInt16()) };
@@ -10086,6 +10167,8 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
+        CoefficientCases(data.GetProperty("contactCoefficients"), Check);
+        ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10517,7 +10600,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 898 : 876) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 904 : 882) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
