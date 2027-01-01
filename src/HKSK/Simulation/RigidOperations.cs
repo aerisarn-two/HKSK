@@ -23,6 +23,8 @@ public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion
     where T : class
 {
     public ToiQueue? Continuous { get; init; }
+    /// <summary>Share the publishing AxisSweep's Memory across placements.</summary>
+    public CollisionMemory? Memory { get; init; }
     public Action<RigidAgent<T>>? Invalidated { get; init; }
     public Action<T>? BoundsInvalidated { get; init; }
     /// <summary>Set to the preceding solver selection if world +156 is enabled.</summary>
@@ -60,11 +62,16 @@ public sealed partial class RigidIslands<T>
         // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
         // the invalidation. Do not clear the simplex or contact history.
         foreach (var link in links)
+        {
             for (int i = 0; i < 2; i++)
             {
                 if (link.Route.Command == 4) link.SetSeparation(-1,default);
                 services.Invalidated?.Invoke(link);
             }
+            // B6F0D6 tests after both calls. A prior failure still lets
+            // the first link run, then returns to bounds invalidation.
+            if (services.Memory?.Failed == true) break;
+        }
         services.BoundsInvalidated?.Invoke(body);
         services.Continuous?.CancelMoved(body);
         var motion = services.Motion(body);

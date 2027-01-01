@@ -36,6 +36,14 @@ class Native:
         if hashlib.sha256(pe.d).hexdigest() != SHA:
             raise ValueError("Expected the verified 1.7.104 unpacked executable")
         base = self.base = pe.image_base
+        # C1ECA0 writes the same flag tested after each invalidated link,
+        # broadphase batch, agent track, initial collision and retry.
+        flag = 0x3271428
+        if not pe.d.startswith(struct.pack("<2si",b"\x89\x0d",flag-0xc1eca6),pe.va2off(base+0xc1eca0)):
+            raise ValueError("Unexpected Havok memory flag writer")
+        for site in (0xb6f0d6,0x10d5751,0x10d57fe,0xb6cf94,0xb6dd28):
+            if not pe.d.startswith(struct.pack("<2siB",b"\x83\x3d",flag-site-7,1),pe.va2off(base+site)):
+                raise ValueError(f"Unexpected Havok memory flag test at {site:x}")
         if (pe.d[pe.va2off(base+0x225ad9):pe.va2off(base+0x225aeb)] !=
                 bytes.fromhex("48 8d 8b 78 05 00 00 48 89 4d 18 48 8d 15 9d e8 5d 01") or
                 pe.d[pe.va2off(base+0x1804388):pe.va2off(base+0x1804392)] != b"bIsSynced\0"):
@@ -1582,7 +1590,7 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
-    for mode in ("continuousLinks","continuousSupport","gskSupport","movedRigs","movedSleep","queuedMoves"):
+    for mode in ("continuousLinks","continuousSupport","gskSupport","movedRigs","movedSleep","queuedMoves","failedMoves"):
         result[mode] = list(synced(native, ragdoll=True, managed=True, powered=mode))
     from native_islands import merges, sleep, sleep_world, splits
     result["islandMerges"] = list(merges(native))

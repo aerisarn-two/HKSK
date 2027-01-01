@@ -1700,7 +1700,7 @@ class PressureRegistration(SleepingSupportRegistration):
 
     def __init__(self,native,wrappers,get,stack,seed,hinges):
         super().__init__(native,wrappers,get,stack,seed,hinges)
-        self.short_epochs(stack,seed)
+        if not self.queued_moves: self.short_epochs(stack,seed)
         self.specs[0]["pressure"] = seed
         attempts = 0
         def watch(u,at,size,_):
@@ -1711,7 +1711,7 @@ class PressureRegistration(SleepingSupportRegistration):
             row = self.passes[-1]
             peak = u.reg_read(x.UC_X86_REG_EDX)
             assert peak==row["budget"][0]
-            ok = peak==0 or (seed+attempts)%9>=2
+            ok = self.queued_moves or peak==0 or (seed+attempts)%9>=2
             row.update(admit=ok,status=get(self.clock.sim+56,"I")[0])
             if not ok: u.reg_write(x.UC_X86_REG_RIP,self.physics+0x2800)
         at = self.physics+0x2810
@@ -1735,13 +1735,13 @@ class RecoveryRegistration(PressureRegistration):
             nonlocal calls
             reg = u.reg_read
             if at==base+0xb56fd0 and not self.refreshing: return
+            if at==w+0x2810 and get(reg(x.UC_X86_REG_RSP))[0]!=base+0x10d4cc3: return
             row = self.passes[-1]
             flag = base+0x3271428
             if at==w+0x2810:
-                if get(reg(x.UC_X86_REG_RSP))[0]!=base+0x10d4cc3: return
                 amount = reg(x.UC_X86_REG_EDX)
                 row["sweep"][-1]["reserve"] = [amount,len(row.get("listeners",[])),len(row.get("lifetimes",[]))]
-                if amount:
+                if amount and not self.queued_moves:
                     calls += 1
                     if (calls+seed)%7==0:
                         row["failed"] = True
@@ -1793,6 +1793,35 @@ class RecoveryRegistration(PressureRegistration):
 
 class FilterRecoveryRegistration(RecoveryRegistration):
     filtering = True
+
+
+class FailedMovedRegistration(QueuedMovedRegistration,RecoveryRegistration):
+    """Only refuse B6D7F0. C1ECA0 writes the global flag. As in the
+    collision-only fixture supply memory recovery on entry to B57A30."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        w,base = self.physics,native.base
+        flag = base+0x3271428
+        calls = 0
+        def watch(u,at,size,_):
+            nonlocal calls
+            if at==w+0x2810:
+                if get(u.reg_read(x.UC_X86_REG_RSP))[0]!=base+0xb6d7f4: return
+                if u.reg_read(x.UC_X86_REG_EDX):
+                    calls += 1
+                    if (calls+seed)%3==0:
+                        self.placing["refused"] = True
+                        u.reg_write(x.UC_X86_REG_RIP,w+0x2800)
+            elif at==base+0xb6d806:
+                assert self.placing["refused"] and get(flag,"I")[0]==1
+            elif at==base+0xb4dd94:
+                self.placing["memory"] = get(flag,"I")[0]
+            elif at==base+0x104b173:
+                self.passes[-1]["memory"] = get(flag,"I")[0]
+            elif get(flag,"I")[0]:
+                self.passes[-1]["failed"] = True
+        for at in (w+0x2810,*(base+r for r in (0xb6d806,0xb4dd94,0x104b173,0xb6cf94))):
+            stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class ListenerRegistration(CapsuleRegistration):

@@ -181,8 +181,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
                         cls = SleepingRegistration
                         if config.get("moved"):
-                            from native_registration import SleepingMovedRegistration, QueuedMovedRegistration
-                            cls = QueuedMovedRegistration if config.get("queuedMoves") else SleepingMovedRegistration
+                            from native_registration import SleepingMovedRegistration, QueuedMovedRegistration, FailedMovedRegistration
+                            cls = (FailedMovedRegistration if config.get("failedMoves") else
+                                   QueuedMovedRegistration if config.get("queuedMoves") else SleepingMovedRegistration)
                         elif config.get("retry"):
                             from native_registration import RecoveryRegistration, FilterRecoveryRegistration
                             cls = FilterRecoveryRegistration if config.get("filtering") else RecoveryRegistration

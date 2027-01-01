@@ -467,7 +467,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         filtering = powered == "filterRetry"
         retry = filtering or powered == "retry"
         pressure = retry or powered == "pressure"
-        queued_moves = powered == "queuedMoves"
+        failed_moves = powered == "failedMoves"
+        queued_moves = failed_moves or powered == "queuedMoves"
         sleeping = grouped or pressure or queued_moves or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate","movedSleep")
         reports = powered == "reports"
         moving = powered == "moving"
@@ -541,6 +542,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         if gsk: config["gsk"] = True
                         if moved: config["moved"] = True
                         if queued_moves: config["queuedMoves"] = True
+                        if failed_moves: config["failedMoves"] = True
                         config["bodyLinks"] = body_links
                         config["discovery"] = discover
                         config["cluster"] = cluster

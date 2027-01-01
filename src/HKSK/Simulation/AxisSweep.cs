@@ -78,6 +78,16 @@ public readonly record struct SweepGrid(Vector3 LowOffset, Vector3 HighOffset, V
 /// <summary>One raw broadphase crossing, before pair cancellation or filtering.</summary>
 public readonly record struct SweepPair<T>(T Moving, T Other) where T : class;
 
+/// <summary>C1ECA0, the process-wide collision allocation flag at +3271428.
+/// Share across sweeps in the same simulated process. A successful offer
+/// never clears a previous failure. Reset only at external recovery.</summary>
+public sealed class CollisionMemory
+{
+    public bool Failed { get; private set; }
+    public void Fail() => Failed = true;
+    public void Recover() => Failed = false;
+}
+
 /// <summary>1.7.104 hkp3AxisSweep without interior markers. Keys are stable
 /// object identities; a removal changes the last live handle's slot.</summary>
 public sealed class AxisSweep<T> where T : class
@@ -93,6 +103,7 @@ public sealed class AxisSweep<T> where T : class
     }
 
     public int Count => slots.Count;
+    public CollisionMemory Memory { get; init; } = new();
     public T this[int index] => slots[index];
 
     /// <summary>Current collidable +24, including the reserved slot zero.</summary>
@@ -302,7 +313,8 @@ public sealed class AxisSweep<T> where T : class
     /// handle, in batch order. Dispatch removals before asking the
     /// memory system for 1024 bytes per surviving addition. A refusal
     /// skips additions without rolling back endpoints or removals.
-    /// The caller checks the world failure flag separately.</summary>
+    /// The continuous allocator supplies any Memory.Fail side effect.
+    /// Check Memory.Failed after each island, even with no crossings.</summary>
     public void UpdateContinuous(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> expanded,
         Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
         Action<IReadOnlyList<SweepPair<T>>> add) =>
@@ -310,7 +322,9 @@ public sealed class AxisSweep<T> where T : class
 
     /// <summary>B6D390. Use current keys, even for an external transform
     /// write in a continuous world. Any raw crossings enter dispatch,
-    /// including transient pairs that cancel before the 640-byte check.</summary>
+    /// including transient pairs that cancel before the 640-byte check.
+    /// On refusal B6D801 sets Memory.Failed, but does not stop the next
+    /// placement or undo the already dispatched removals.</summary>
     public void UpdateDiscrete(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> current,
         Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
         Action<IReadOnlyList<SweepPair<T>>> add) =>
@@ -327,6 +341,7 @@ public sealed class AxisSweep<T> where T : class
         if (continuous && removed.Count == 0 && added.Count == 0) return;
         remove(removed);
         if (reserve(checked(added.Count*(continuous ? 1024 : 640)))) add(added);
+        else if (!continuous) Memory.Fail();
     }
 
     private void MoveKeys(T handle, ReadOnlySpan<ushort> next, List<SweepPair<T>> added, List<SweepPair<T>> removed)
