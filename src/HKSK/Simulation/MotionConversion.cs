@@ -65,27 +65,62 @@ public sealed class RigidMotionState(MotionSlot current)
     }
 }
 
-/// <summary>Services for B4D3F0 and B56FD0 on active bodies without
-/// links. Refresh receives the two filter modes. A full query (mode 0)
-/// must have no overlaps. Notifications observe the completed operation.</summary>
+/// <summary>Published broadphase and read-only observers for B56FD0.
+/// Offers are reported before the ordered addition filter.</summary>
+public sealed record FixedRefresh<T>(AxisSweep<T> Sweep) where T : class
+{
+    public Action<RigidAgent<T>>? Retained { get; init; }
+    public Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? Visit { get; init; }
+    public Action<bool,SweepPair<T>>? Listener { get; init; }
+    public Action<bool,RigidAgent<T>>? Lifetime { get; init; }
+}
+
+/// <summary>Services for B4D3F0 and B56FD0. Refresh observes the two
+/// filter modes on entry. Supply Fixed for linked bodies or nonempty
+/// overlaps. Notifications observe the completed operation.</summary>
 public sealed record MotionServices<T>(Func<T,RigidMotionState> State, Action<T,byte,byte> Refresh) where T : class
 {
+    public FixedRefresh<T>? Fixed { get; init; }
     public Action<T>? WorldChanged { get; init; }
     public Action<T>? BodyChanged { get; init; }
 }
 
 public sealed partial class RigidIslands<T>
 {
+    /// <summary>Refresh one moving capsule against fixed boxes and capsules.
+    /// Mode 1 only visits existing links. Child mode 1 calls C05C10 on
+    /// retained links. Supply the new filter and quality if changed.</summary>
+    public void RefreshBody(T body, FixedRefresh<T> services, byte mode = 0, byte children = 1,
+        (uint Filter,byte Quality)? route = null)
+    {
+        if (mode > 1 || children > 1 || !owners.ContainsKey(body) || agents.Collidable(body).Shape != 5)
+            throw new NotSupportedException("Expected a registered moving capsule and filter modes 0 or 1.");
+        if (route is { } changed) agents.SetCapsuleRoute(body,changed);
+        agents.RefreshFixed(body,services.Sweep,services.Visit,services.Listener,services.Lifetime,
+            mode == 0,children == 1 ? services.Retained : null);
+    }
+
     /// <summary>Unlocked execution, also usable as RigidServices.Dispatch.
     /// Requests 1 and 3 select dynamic box motion; 4 selects keyframing.</summary>
     public void ApplyMotion(RigidRequest<T> request, PhysicsSelection selection, MotionServices<T> services)
     {
         T body = request.Body;
-        if (Owner(body).Sleeping || agents.Links(body).Count != 0)
-            throw new NotSupportedException("Expected an active body without collision agents.");
+        if (Owner(body).Sleeping || services.Fixed == null && agents.Links(body).Count != 0)
+            throw new NotSupportedException("Expected an active body and a sweep for linked conversions.");
+        if (services.Fixed != null)
+        {
+            if (agents.Collidable(body) is not { Shape: 5, Material: null } || Owner(body).Key is JointRagdoll)
+                throw new NotSupportedException("Linked conversions require an unconstrained capsule.");
+            agents.CheckMotionLinks(body);
+        }
+        void Refresh(byte mode,byte children)
+        {
+            services.Refresh(body,mode,children);
+            if (services.Fixed != null) RefreshBody(body,services.Fixed,mode,children);
+        }
         if (request.Kind == RigidRequestKind.Filter)
         {
-            services.Refresh(body,request.First,request.Second);
+            Refresh(request.First,request.Second);
             return;
         }
         var state = services.State(body);
@@ -99,7 +134,7 @@ public sealed partial class RigidIslands<T>
             try
             {
                 agents.SetQuality(body,state.Convert(target,agents.Quality(body),selection));
-                services.Refresh(body,request.Third,1);
+                Refresh(request.Third,1);
             }
             finally { Release(body); }
         }

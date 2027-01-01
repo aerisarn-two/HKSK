@@ -135,7 +135,7 @@ public sealed partial class RigidIslands<T>
 
     /// <summary>Queue AC7942 requests from a locked hard drive in order.
     /// Supply handles in body order. AC79CF sets quality immediately on
-    /// bodies without agents. Apply the velocity writes before draining.</summary>
+    /// the body. Apply the velocity writes before draining.</summary>
     public void QueueDrive(RagdollHardDrive drive, IReadOnlyList<T> bodies)
     {
         foreach (var op in drive.Operations)

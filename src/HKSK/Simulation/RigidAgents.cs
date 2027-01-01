@@ -278,10 +278,18 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
     public byte Quality(T handle) => bodies[handle].Quality;
+    internal void CheckMotionLinks(T handle)
+    {
+        var body = bodies[handle];
+        if (links[handle].Count != 0 && (body.Shape != 5 || body.Fixed || body.Material != null ||
+            body.Island is JointRagdoll || links[handle].Any(e => !ReferenceEquals(e.First,handle) ||
+                bodies[e.Second] is not { Fixed: true, Shape: 4 or 5, Quality: 0 } || e.Support != null)))
+            throw new NotSupportedException("Expected a moving capsule with unconstrained fixed supports.");
+    }
+
     internal void SetQuality(T handle, byte quality)
     {
-        if (links[handle].Count != 0)
-            throw new NotSupportedException("Changing the quality of an existing agent requires replacement.");
+        CheckMotionLinks(handle);
         bodies[handle] = bodies[handle] with { Quality = quality };
     }
     internal RigidCollidable Collidable(T handle) => bodies[handle];
@@ -617,40 +625,44 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     internal void SetCapsuleRoute(T handle, (uint Filter,byte Quality) route)
     {
         var body = bodies[handle];
-        if (body.Fixed || body.Shape != 5 || route.Quality is not (1 or 2))
-            throw new NotSupportedException("Expected a moving capsule with keyframed or ordinary collision quality.");
+        if (body.Fixed || body.Shape != 5 || route.Quality is < 1 or > 9 ||
+            route.Quality > 2 && (body.Island is JointRagdoll || body.Material != null))
+            throw new NotSupportedException("Expected a moving capsule with supported collision quality.");
         bodies[handle] = body with { Filter = route.Filter, Quality = route.Quality };
     }
 
-    // B56FD0(entity, 0, 1). The query uses already published integer
+    // B56FD0. The optional query uses already published integer
     // bounds, even if the previous addition batch ran out of memory.
     internal void RefreshFixed(T body, AxisSweep<T> sweep,
         Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit,
-        Action<bool,SweepPair<T>>? listener, Action<bool,RigidAgent<T>>? lifetime)
+        Action<bool,SweepPair<T>>? listener, Action<bool,RigidAgent<T>>? lifetime,
+        bool query = true, Action<RigidAgent<T>>? retained = null)
     {
         var first = bodies[body];
         var current = links[body];
-        var candidates = sweep.Query(body).Select(b => new SweepPair<T>(body,b)).ToList();
+        List<SweepPair<T>> candidates = query ? sweep.Query(body).Select(b => new SweepPair<T>(body,b)).ToList() : [];
         var attached = new List<SweepPair<T>>(current.Count);
+        bool Supports(RigidCollidable other) => other.Fixed && other.Quality == 0 &&
+            (other.Shape == 5 && first.Quality <= 2 ||
+             other.Shape is 4 or 5 && first.Material == null && first.Island is not JointRagdoll);
         foreach (var e in current)
         {
             var other = bodies[e.Opposite(body)];
-            if (!other.Fixed || e.Route is not { Slot: 1, Child: 36, Quality: 1 } ||
-                RigidAgentRoute.PairQuality(first.Quality,other.Quality) > 1)
-                throw new NotSupportedException("Expected discrete capsule support links.");
-            attached.Add(new(e.First,e.Second));
+            if (!ReferenceEquals(body,e.First) || !Supports(other) ||
+                e.Route is not ({ Slot: 1, Child: 36 } or { Slot: 10 }))
+                throw new NotSupportedException("Expected capsule links with fixed partners.");
+            if (query) attached.Add(new(e.First,e.Second));
         }
         // B572E4 cancels in this order; the residual attached list is
         // discarded. C05C10 preserves the primitive child and manifold.
-        AxisSweep<T>.CancelPairs(attached,candidates);
+        if (query) AxisSweep<T>.CancelPairs(attached,candidates);
         foreach (var pair in candidates)
         {
             var other = bodies[pair.Other];
             if (!filter.Allows(first.Filter,other.Filter)) continue;
             if (RigidAgentRoute.PairQuality(first.Quality,other.Quality) == 0) continue;
-            if (!other.Fixed || RigidAgentRoute.Select(first,other,continuousQualities)
-                is not { Slot: 1, Child: 36, Quality: 1 })
-                throw new NotSupportedException("Expected only fixed capsule supports after filtering.");
+            if (!Supports(other))
+                throw new NotSupportedException("Expected only supported fixed partners after filtering.");
         }
         // B5744A destroys an invalid child directly, without a broadphase
         // removal notice. Retry its slot because C05960 moved the tail.
@@ -658,11 +670,17 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         {
             var entry = current[i];
             var other = bodies[entry.Opposite(body)];
-            if (filter.Allows(first.Filter,other.Filter) && RigidAgentRoute.PairQuality(first.Quality,other.Quality) == 1)
+            byte quality = filter.Allows(first.Filter,other.Filter) ?
+                RigidAgentRoute.PairQuality(first.Quality,other.Quality) : (byte)0;
+            if (quality == entry.Route.Quality)
             {
+                retained?.Invoke(entry);
                 i++;
                 continue;
             }
+            // B57410 saves the original agent order after the unmatched
+            // broadphase candidates, including when mode 1 skipped the query.
+            if (quality != 0) candidates.Add(new(entry.First,entry.Second));
             Dispatch([new(entry.First,entry.Second)],[],lifetime:lifetime);
             constraints[body].Owner?.MarkSplit();
         }

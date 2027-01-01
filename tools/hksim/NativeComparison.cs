@@ -4240,15 +4240,75 @@ internal static class NativeComparison
     {
         foreach (var schedule in cases.EnumerateArray())
         {
-            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            bool linked = schedule[0].TryGetProperty("initial",out var startup);
+            var filter = new SkyrimCollisionFilter();
+            var agents = new RigidAgents<object>(filter,linked);
             var world = new RigidIslands<object>(agents);
             var key = new object();
             var body = new object();
             var initial = schedule[0].GetProperty("before");
             var state = new RigidMotionState(ReadSlot(initial));
-            agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
-                () => state.Current.Motion.Frame.Current));
-            world.Add(key,[body],default);
+            var events = startup;
+            int at = 0;
+            void Event(params int[] values)
+            {
+                var e = events[at++];
+                if (e.GetArrayLength() != values.Length) throw new InvalidDataException("Conversion event size.");
+                for (int j = 0; j < values.Length; j++) check("B6140A motion events",values[j],e[j].GetInt32(),0);
+            }
+            object[] handles = [body,new(),new(),new(),new()];
+            int Id(object b) => Array.IndexOf(handles,b);
+            FixedRefresh<object>? refresh = null;
+            if (linked)
+            {
+                var sweep = new AxisSweep<object>(new(new(-8),new(8)),new(new(8),new(8),new(134209536)));
+                var fixedKey = new object();
+                filter.SetPair(4,6,false);
+                foreach (int i in Enumerable.Range(0,handles.Length))
+                {
+                    var half = new Vector3(.25f,.25f,.5f);
+                    var shape = i%2 == 0 ? new RigidPrimitive(5,.125f,half,-half) : new RigidPrimitive(4,.125f,half);
+                    agents.Register(handles[i],new(i == 0 ? key : fixedKey,i == 0 ? 0x10004u : i == 4 ? 0x20006u : 0x20004u,
+                        i == 0 ? schedule[0].GetProperty("quality").GetByte() : (byte)0,shape,
+                        () => i == 0 ? state.Current.Motion.Frame.Current : Matrix4x4.CreateTranslation(i*.125f,0,0))
+                        { Fixed = i != 0 });
+                    var center = new Vector3(i*.125f,0,0);
+                    sweep.Add(handles[i],new(center-Vector3.One,center+Vector3.One));
+                }
+                void Agent(int code,RigidAgent<object> e) =>
+                    Event(code,Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality);
+                refresh = new(sweep)
+                {
+                    Retained = e => Agent(10,e),
+                    Lifetime = (add,e) => Agent(add ? 8 : 9,e),
+                    Visit = (_,_,offers) => { foreach (var pair in offers) Event(6,Id(pair.Other)); },
+                    Listener = (add,pair) =>
+                    {
+                        if (!add) throw new InvalidDataException("Unexpected filter removal notice.");
+                        Event(7,Id(pair.Other));
+                    }
+                };
+            }
+            else agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
+                    () => state.Current.Motion.Frame.Current));
+            var island = world.Add(key,[body],default,flags31:2,flags32:5);
+            if (linked)
+            {
+                void Start(byte mode,byte children,byte quality)
+                {
+                    Event(19,mode,children,state.Settings.Type,quality,0);
+                    if (mode == 0) Event(3);
+                    world.RefreshBody(body,refresh!,mode,children,(0x10004,quality));
+                }
+                Start(0,1,agents.Quality(body));
+                filter.SetPair(4,6,true);
+                if (schedule[0].GetProperty("change").GetBoolean())
+                {
+                    var modes = schedule[0].GetProperty("refresh");
+                    Start(modes[0].GetByte(),modes[1].GetByte(),9);
+                }
+                if (at != events.GetArrayLength()) throw new InvalidDataException("Initial filter dispatch.");
+            }
             foreach (var row in schedule.EnumerateArray())
             {
                 var input = ReadSlot(row.GetProperty("before"));
@@ -4260,14 +4320,8 @@ internal static class NativeComparison
                 state.Current = input;
                 var flags = row.GetProperty("selection");
                 var selection = new PhysicsSelection(flags[0].GetByte(),flags[1].GetByte(),flags[2].GetByte());
-                var events = row.GetProperty("events");
-                int at = 0;
-                void Event(params int[] values)
-                {
-                    var e = events[at++];
-                    if (e.GetArrayLength() != values.Length) throw new InvalidDataException("Conversion event size.");
-                    for (int j = 0; j < values.Length; j++) check("B6140A motion events",values[j],e[j].GetInt32(),0);
-                }
+                events = row.GetProperty("events");
+                at = 0;
                 bool saved = state.Saved != null;
                 var services = new MotionServices<object>(_ => state,(b,mode,children) =>
                 {
@@ -4278,7 +4332,7 @@ internal static class NativeComparison
                     }
                     Event(19,mode,children,state.Current.Settings.Type,agents.Quality(b),world.Retained(b));
                     if (mode == 0) Event(3);
-                }) { WorldChanged = _ => Event(1), BodyChanged = _ => Event(2) };
+                }) { Fixed = refresh, WorldChanged = _ => Event(1), BodyChanged = _ => Event(2) };
                 void Dispatch(RigidRequest<object> r) => world.ApplyMotion(r,selection,services);
                 var request = new RigidRequest<object>(RigidRequestKind.Motion,body,row.GetProperty("kind").GetByte(),
                     1,row.GetProperty("mode").GetByte());
@@ -4301,6 +4355,23 @@ internal static class NativeComparison
                 }
                 Match(state.Current,agents.Quality(body),after,"B61891 converted motion");
                 if (state.Saved is { } copy) Match(copy.Slot,copy.Quality,prior,"B61800 saved motion");
+                if (linked)
+                {
+                    var links = row.GetProperty("links");
+                    var track = agents.Track(key);
+                    check("B57464 conversion split",island.Flags31,row.GetProperty("flags").GetByte(),0);
+                    if (track.Count != links.GetArrayLength() || agents.Links(body).Count != track.Count)
+                        throw new InvalidDataException("Motion link count.");
+                    for (int j = 0; j < track.Count; j++)
+                    {
+                        var e = agents.Links(body)[j];
+                        if (track[e.TrackIndex] != e || e.FirstIndex != j || e.SecondIndex != 0 ||
+                            agents.Links(e.Second).Single() != e) throw new InvalidDataException("Motion link slots.");
+                        int[] actual = [Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,e.TrackIndex];
+                        for (int k = 0; k < actual.Length; k++)
+                            check("B5754A converted links",actual[k],links[j][k].GetInt32(),0);
+                    }
+                }
             }
         }
     }
@@ -14592,6 +14663,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HardDriveCases(data.GetProperty("queuedDrive"), Check);
         ConversionCases(data.GetProperty("motionConversions"), Check);
+        ConversionCases(data.GetProperty("linkedConversions"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15119,7 +15191,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1213 : 1191) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1215 : 1193) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

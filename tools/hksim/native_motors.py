@@ -7,15 +7,18 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128):
-    """Unlocked B4D3F0 and real operation-4 drains. No agents or listeners;
-    the broadphase returns an empty overlap array."""
+def conversions(native, cases=128, linked=False):
+    """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
+    actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
     from native_rigid import motion_state
     u, base, put = native.u, native.base, native.movement.put
     world = 0x1f40000
     body, queue, sweep = world+0x1000, world+0x2000, world+0x3000
     m = body+0x150
+    island = world+0x900
+    bodies = [body]+[world+0x4000+0x500*i for i in range(4)]
+    handles = [b+0x44 for b in bodies]
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -34,6 +37,11 @@ def conversions(native, cases=128):
             result["saved"] = dict(state(s),quality=get(m+0x130,"H")[0])
         return result
 
+    def agent(p):
+        a,b = get(p+24,"QQ")
+        assert a==body+32
+        return [bodies.index(b-32),*get(p,"BB14xB")]
+
     def watch(u,at,size,_):
         reg = u.reg_read
         if at in (base+0xaa2af0,base+0xaa2b50):
@@ -51,13 +59,28 @@ def conversions(native, cases=128):
             events.append([3])
         elif at==base+0xb61784:
             events.append([4])
+        elif at==base+0xc04200:
+            p = reg(x.UC_X86_REG_RDX)
+            for j in range(reg(x.UC_X86_REG_R8D)):
+                a,b = get(p+16*j,"QQ")
+                assert a==handles[0]
+                events.append([6,handles.index(b)])
+        elif at==base+0xb7b480:
+            a,b = get(reg(x.UC_X86_REG_RDX),"QQ")
+            assert a==handles[0]
+            events.append([7,handles.index(b)])
+        elif at in (base+0xc0589e,base+0xc0594a):
+            events.append([8 if at==base+0xc0589e else 9,*agent(reg(x.UC_X86_REG_RBX))])
+        elif at==base+0xc05c10:
+            assert reg(x.UC_X86_REG_R8)==island
+            events.append([10,*agent(reg(x.UC_X86_REG_RCX))])
         else:
             assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
             events.append([5])
 
     with ExitStack() as stack:
-        u.mem_map(world,0x4000)
-        stack.callback(u.mem_unmap,world,0x4000)
+        u.mem_map(world,0x9000)
+        stack.callback(u.mem_unmap,world,0x9000)
         for addr in (base+0x325a808,0x121090,STUB+32):
             stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,8)))
         put(base+0x325a808,"Q",world+0x600)
@@ -72,16 +95,66 @@ def conversions(native, cases=128):
         put(world+0x88,"Q",sweep)
         put(sweep,"Q",sweep+8)
         put(sweep+8+0x98,"Q",STUB+8)
+        if linked:
+            from native_linear import dispatcher
+            from native_sweep import sweep as axis_sweep
+            table = dispatcher(native,stack)
+            put(world+16,"Q",world+0x8000)
+            put(world+0x8000,"Q16xQ",base+0x1a96198,world)
+            put(island+32,"Q",world)
+            put(world+0xb20,"Q",world)
+            group, listeners, instance, factory, inputs = (world+j for j in (0x7000,0x7400,0x7600,0x7700,0x7800))
+            put(world+0xa0,"Q",listeners)
+            put(world+0xc8,"QQQ",inputs,group,table)
+            put(inputs,"Q8xf",table,.05)
+            put(listeners+8*9,"Q",instance)
+            put(instance,"QQ",base+0x19f5e18,world)
+            put(table+0x18,"Q",factory)
+            put(factory,"Q8xQ",base+0x19f6140,world)
+            native.call(0x107cbd0,group,limit=120000)
+            put(group+0x10,"Q",base+0x1a82618)
+            put(table+0x3500,"8f4H4B",.02,.1,9.81,30,3,4,5,6,1,3,4,5,1,0,0,0)
+            native.call(0xb35320,table,table+0x3500)
+            for r in (0xc04200,0xb7b480,0xc0589e,0xc0594a,0xc05c10):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+            grid = [(v,)*3 for v in (8,8,134209536)]
+            sweep = stack.enter_context(axis_sweep(native,[-8]*3+[8]*3,grid))
+            put(world+0x88,"Q",sweep)
+            for j,h in enumerate(handles):
+                put(sweep+0x3000,"Qii",sweep+0x3010,0,64)
+                put(sweep+0x200,"8f",j*.125-1,-1,-1,0,j*.125+1,1,1,0)
+                native.call(0xc08250,sweep,h,sweep+0x200,sweep+0x3000)
+            cursor = get(STUB+32)[0]
         for seed in range(cases):
             u.mem_write(body,bytes(0x300))
-            put(STUB+32,"Q",native.machine_scratch)
+            put(STUB+32,"Q",cursor if linked else native.machine_scratch)
             put(body+8,"HH4xQ",0x300,2,world)
-            put(body+0x4a,"B",2+seed%5)
+            quality = 2+seed%(8 if linked else 5)
+            put(body+0x4a,"B",quality)
             put(body+0x130,"Q",world+0x900)
             keyed = seed%8==7
             put(m,"QHH4xB",base+(0x19eb528 if keyed else 0x19eb900),65535,1,4 if keyed else 3)
             if not keyed: put(m+0xd0,"4f",.125,.75,1.5,.25)
             put(m+0x132,"H",(0,0x3f00,0x3f80,0xbf80)[seed%4])
+            if linked:
+                native.call(0x107cae0,group,4,6,0)
+                put(island+0x31,"BB",2,5)
+                put(island+0x98,"HB5xQii",960,2,world+0x6000,0,8)
+                put(world+0xb2c,"H",65535)
+                for j,b in enumerate(bodies):
+                    shape = b+0x300
+                    capsule = j%2==0
+                    put(b+16,"Q",world)
+                    put(b+32,"Q8xQ",shape,b+0x170)
+                    put(b+64,"b3xIBbBxI",-32,j+1,1,-36,0 if j else quality,
+                        0x20006 if j==4 else 0x20004 if j else 0x10004)
+                    put(b+0x90,"QII",world+0x6100+j*128,0,8)
+                    put(shape,"Q16xI4xf",base+(0x19e7248 if capsule else 0x19e6e00),5 if capsule else 4,.125)
+                    put(shape+0x30,"3f4x3f",.25,.25,.5,-.25,-.25,-.5)
+                    if j:
+                        put(b+0x130,"Q",world+0xb00)
+                        put(b+0x160,"B",5)
+                        put(b+0x170,"16f",1,0,0,0,0,1,0,0,0,0,1,0,j*.125,0,0,0)
             rows = []
             for i,kind in enumerate((1,4,4,1,3,4,1,4,3)):
                 k = seed*11+i
@@ -95,22 +168,43 @@ def conversions(native, cases=128):
                 put(m+0xc0,"f3H3B",.5+i,0x3e00,0x3d00+i,0x3f80,k%256,k*3%256,k%4)
                 put(m+0xe0,"8f",k*.1,i,-3,0,.4,.3,-k*.05,0)
                 put(m+0x100,"8fII",k,2,3,4,5,6,k+.5,8,0xabcdef00+k,0x85432100+k)
+                events = []
+                if linked and i==0:
+                    native.call(0xb56fd0,world,body,0,1,limit=500000)
+                    native.call(0x107cae0,group,4,6,1)
+                    if seed//8%2:
+                        put(body+0x4a,"B",9)
+                        native.call(0xb56fd0,world,body,seed//16%2,seed//32%2,limit=500000)
+                initial = events
                 locked = bool((seed+i)%2)
                 extra = locked and kind==4 and seed%3!=0
                 mode = (seed//2+i)%2
                 before = snapshot()
                 events = []
                 put(world+0xf8,"I",int(locked))
-                native.call(0xb4d3f0,body,kind,1,mode)
+                native.call(0xb4d3f0,body,kind,1,mode,limit=500000)
                 if locked:
                     if extra:
                         put(body+0x4a,"B",9)
                         native.call(0xb56fd0,world,body,0,1)
                     put(world+0xf8,"I",0)
-                    native.call(0xb5c3e0,world)
+                    native.call(0xb5c3e0,world,limit=500000)
                 assert get(body+10,"H")== (2,) and not any(get(world+0xf0,"3I"))
                 rows.append(dict(before=before,kind=kind,mode=mode,selection=selection,locked=locked,
-                                 extra=extra,events=events,after=snapshot()))
+                                  extra=extra,events=events,after=snapshot()))
+                if linked:
+                    if not i: rows[-1].update(initial=initial,quality=quality,change=bool(seed//8%2),
+                                              refresh=[seed//16%2,seed//32%2])
+                    links,n = get(body+0x90,"QI")
+                    track = get(get(island+0xa0)[0])[0] if n else 0
+                    assert not n or get(island+0x98,"H")[0]==160*n
+                    slots = []
+                    for j in range(n):
+                        p,other = get(links+j*16,"QQ")
+                        assert get(p+4,"HH")== (j,0) and get(other+0x70)[0] and get(get(other+0x70)[0])[0]==p
+                        assert (p-track)%160==0 and 0<=(p-track)//160<n
+                        slots.append([*agent(p),(p-track)//160])
+                    rows[-1].update(links=slots,flags=get(island+0x31,"B")[0])
             yield rows
 
 

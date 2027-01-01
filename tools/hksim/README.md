@@ -3317,7 +3317,7 @@ queue requests; a refresh request follows an immediate quality-9 write.
 `Changes` uses the original motion types, before queue execution.
 
 Call `RigidIslands.QueueDrive` with handles in body order for the locked
-pass (quality writes currently require unlinked bodies). Apply velocity
+pass. Apply velocity
 writes before `Drain` or `DrainJoints`. For explicit requests use
 `QueueBody` with a `RigidRequest`: motion type, activation and filter
 mode for 4, filter modes for 19, no extra arguments for 23 (body moved).
@@ -3339,10 +3339,10 @@ after the flush and **before** releasing the parent. It clears `+F0`
 on each nested entry. With world `+100` set, leave `AtUnlock` null:
 a queued parent falls back to `B80139` and can leave `+F0` positive.
 
-For active boxes without collision agents, keep a `RigidMotionState`
+For active box motions, keep a `RigidMotionState`
 per handle and use `world.ApplyMotion(request, selection, services)`
 directly or as `RigidServices.Dispatch`. Supply the current selection
-and an empty-overlap filter service. `Current` is the writable motion
+and a filter entry observer. `Current` is the writable motion
 slot; keep the same state object when writing a new sweep or velocity.
 `B61450` saves the dynamic slot and the **current** quality, then sets
 keyframed quality 1, unit gravity and zero inverse mass and inertia.
@@ -3352,6 +3352,20 @@ history vectors, resets both counts and installs the world selection
 bits. A generic dynamic request on an existing box replaces only those
 bits and refreshes the filter. A keyframed body without a saved motion
 stays keyframed. Even no-op requests notify world then body.
+
+For a moving capsule with fixed box or capsule overlaps, supply
+`MotionServices.Fixed = new FixedRefresh<T>(sweep)` and the corresponding
+read-only observers. Without it, supply only unlinked bodies with empty
+overlaps. `RefreshBody` also runs a standalone filter update and accepts
+a new moving filter word and quality. Mode 0 queries the published sweep;
+mode 1 only scans existing links. With child mode 1, `Retained` observes
+`C05C10` for each matching nonzero pair quality. A different nonzero
+quality appends the agent's pair **after** the unmatched overlaps, then
+tears down the link immediately. Recheck the swapped slot. Dispatch the
+entire offer list only after the scan. This also recreates changed links
+in mode 1. `linkedConversions` uses the real manager factory and empty
+manifolds, moving quality 1–9 and quality-0 partners. Use no materials
+on this path. No narrowphase, pending TOIs or solver steps in this fixture.
 
 On always-active free islands, build `RagdollHardDrive.Locked` from
 the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
@@ -5213,6 +5227,7 @@ in memory for comparisons that use several groups together.
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
 | `AC79CF`, `B7FB7D`, `B7FE2C` | [Queued drive](native_motors.py): same 512 inputs through the native queue. All 884 dispatch arguments, qualities, reference counts and velocity pairs exact at handler entry. 239 motion requests already saw quality 9 and two retained references. Handlers supplied. |
 | `B4D436`, `B61450`, `B61891`, `B6140A` | [Motion conversions](native_motors.py): 1,152 requests, half queued. 336 box saves and 336 restores (126 restored quality 9), 80 missing saves, 953 refreshes and 553 empty broadphase queries. Checked live and saved motion, inverse properties, deactivation histories, references and notification order. Supplied heap and empty overlap results, no external listeners. |
+| `B573D3`, `B57410`, `B5744A`, `B5752C`, `B5754A` | [Linked conversions](native_motors.py): 1,152 requests, 1,145 filter entries, 713 queries, 475 retained-child calls, 2,357 offers, 1,497 creations and 1,180 destructions. 232 nonzero replacements including 128 without a query. All four mode combinations, pair qualities 0–6, 2,143 final link snapshots. Published bounds and layer edits supplied. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |
 | `AC7061`, `AC6FB0`, `104B173`, `104B238`, `104B27A` | [Clocked hard drives](native_motors.py): 512 frames with one supplied pose per frame, 669 positive callbacks, 161 zero-only frames, 1,371 hard writes and 444 queued operations. 556 frame-end clears including 96 on zero-only frames. The all-keyframed latch remained set on 131 frames without a four-command pass. Skipping the native clear scan changed 464 body-transform frames at identical clocks. Four always-active free bodies, no contacts or joints. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |

@@ -771,6 +771,7 @@ class Native:
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
                            (0xb57b21, 0xb56fd0), (0xb57b71, 0xb56fd0), (0xb572e4, 0xc03d90),
+                           (0xb5721d, 0xc03980), (0xb57362, 0xc03980),
                            (0xb5752c, 0xc05c10), (0xb5754a, 0xc04200),
                            (0xb6cf3a, 0xb6dcb0), (0xb6d00c, 0xb6b7c0), (0xb6ddd7, 0xb6b7c0),
                            (0x10d43c2, 0xb6b4c0),
@@ -1528,6 +1529,7 @@ def collect(native, args, output):
     result["lockedDrive"] = list(hard_drive(native, locked=True))
     result["queuedDrive"] = list(hard_drive(native, locked=True, queued=True))
     result["motionConversions"] = list(conversions(native))
+    result["linkedConversions"] = list(conversions(native,linked=True))
     result["liveConversions"] = list(hard_drive(native,locked=True,queued=True,live=True))
     result["timedDrive"] = list(hard_drive(native,locked=True,queued=True,live=True,timed=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators
