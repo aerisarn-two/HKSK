@@ -35,8 +35,26 @@ public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 E
     public Matrix4x4 Sample(float time)
     {
         float t = (time - BaseTime) * InverseDelta;
-        var q = From * (1-t) + To * t;
-        float square = (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
+        return Frame(t,From * (1-t) + To * t);
+    }
+
+    /// <summary>C023C0: predictive collision interpolates through a
+    /// refined midpoint, unlike the single blend used for capture.</summary>
+    public Matrix4x4 SampleCollision(float time)
+    {
+        float t = (time - BaseTime) * InverseDelta;
+        var mid = From + To;
+        float square = Square(mid), scale = .75f - square*.125f;
+        mid *= (1.5f - square*.5f*scale*scale)*scale;
+        float f = t < .5f ? t*2 : t*2-1;
+        return Frame(t,t < .5f ? From*(1-f) + mid*f : mid*(1-f) + To*f);
+    }
+
+    private static float Square(Quaternion q) => (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
+
+    private Matrix4x4 Frame(float t, Quaternion q)
+    {
+        float square = Square(q);
         if (!float.IsFinite(square)) throw new InvalidDataException("Invalid swept body rotation.");
         var m = ControllerRotation.Basis(square == 0 ? default : q * ReciprocalRoot(square));
         m.Translation = Start * (1-t) + End * t - MovementArbiter.Rotate(LocalCenter, m);

@@ -7846,6 +7846,88 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiPlaneCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            seed++;
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
+            object island = new(), left = new(), right = new();
+            var shapes = scene.GetProperty("shapes");
+            var rows = scene.GetProperty("rows");
+            var initial = rows[0].GetProperty("motions");
+            byte bodyClass = rows[0].GetProperty("quality").GetByte() switch
+            {
+                2 => 3, 3 => 9, 4 => 4, 5 => 5, 6 => 8, _ => throw new InvalidDataException()
+            };
+            agents.Register(left,new(island,4,bodyClass,ReadPrimitive(shapes[0]),() => BodyMatrix(initial[0])));
+            agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => BodyMatrix(initial[1])));
+            agents.Dispatch([],[new(left,right)]);
+            var link = agents.Track(island).Single();
+            var ids = scene.GetProperty("initial");
+            if (link.InitialSupport != new RigidSupport(ids[0].GetInt32(),ids[1].GetInt32(),ids[6].GetInt32()))
+                throw new InvalidDataException($"Slot-10 seed {seed}.");
+            int j = -1;
+            foreach (var row in rows.EnumerateArray())
+            {
+                j++;
+                var step = row.GetProperty("step");
+                ToiInterval interval = new(step[0].GetSingle(),step[1].GetSingle());
+                byte q = row.GetProperty("quality").GetByte();
+                float levels = q == 1 ? 0 : scene.GetProperty("levels")[Math.Min((int)q,5)-2].GetSingle();
+                void Exact(string name, float actual, float expected)
+                {
+                    if (actual != expected)
+                        throw new InvalidDataException($"{name} {seed}:{j}: {actual:R} vs {expected:R}.");
+                    check(name,actual,expected,0);
+                }
+                GskBody Body(int i)
+                {
+                    var m = row.GetProperty("motions")[i];
+                    var sweep = ReadBody(m)!.Value.Sweep!.Value;
+                    if (row.TryGetProperty("start",out var frames))
+                    {
+                        var frame = sweep.SampleCollision(interval.Start);
+                        for (int r = 0; r < 4; r++)
+                            for (int c = 0; c < 3; c++)
+                                Exact("C023C0 collision frame",frame[r,c],frames[i][4*r+c].GetSingle());
+                    }
+                    return new(sweep,m[39].GetSingle(),m[40].GetSingle(),shapes[i][1].GetSingle());
+                }
+                var result = agents.PredictCapsuleBox(link,Body(0),Body(1),interval,row.GetProperty("tolerance").GetSingle(),
+                    new(q,levels,.1f),row.GetProperty("force").GetBoolean());
+                bool process = row.TryGetProperty("process",out var call);
+                bool search = row.TryGetProperty("search",out var args);
+                var expected = !process ? GskPath.Separated : search ? GskPath.SearchThenManifold :
+                    row.TryGetProperty("manifold",out _) ? GskPath.Manifold : GskPath.Keep;
+                if (result.Path != expected || result.Sampled != row.TryGetProperty("start",out _))
+                    throw new InvalidDataException($"GSK path {seed}:{j} {result} vs {expected}.");
+                if (process)
+                {
+                    Exact("C2F410 end bound",result.Bound,call[0].GetSingle());
+                    for (int k = 0; k < 4; k++)
+                        Exact("C2F410 end bound",result.Travel[k],call[1+k].GetSingle());
+                }
+                if (search)
+                {
+                    var limits = result.Search!.Value;
+                    Exact("C2F53B TOI thresholds",limits.Allowed,args[0].GetSingle());
+                    Exact("C2F53B TOI thresholds",limits.Minimum,args[1].GetSingle());
+                    Exact("C2F53B TOI thresholds",limits.Target,args[2].GetSingle());
+                }
+                var plane = row.GetProperty("plane");
+                Exact("C061CB timed plane",link.SeparatingTime!.Value,plane[0].GetSingle());
+                for (int k = 0; k < 4; k++)
+                    Exact("C061CB timed plane",link.SeparatingNormal[k],plane[1+k].GetSingle());
+                var cache = link.GskCache!.Value;
+                int[] actual = [cache.V0,cache.V1,cache.V2,cache.V3,cache.CountA,cache.CountB];
+                for (int k = 0; k < 6; k++)
+                    Exact("C2F90E timed features",actual[k],row.GetProperty("cache")[k].GetInt32());
+            }
+        }
+    }
+
     private static void SimpleToiCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int seed = 0;
@@ -12154,6 +12236,7 @@ internal static class NativeComparison
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
+        ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12675,7 +12758,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1053 : 1031) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1058 : 1036) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

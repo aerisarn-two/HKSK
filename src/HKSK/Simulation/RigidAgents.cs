@@ -136,6 +136,9 @@ public sealed class RigidAgent<T> where T : class
     public object Island { get; internal set; }
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
+    /// <summary>Slot-10 capsule/box support IDs. Null until the first
+    /// prediction, when InitialSupport supplies the seed.</summary>
+    public CapsuleBoxFeatures? GskCache { get; internal set; }
     /// <summary>Command 4's separating-normal timestamp at +28. Supply
     /// the current cache value if another pass updated this agent.</summary>
     public float? SeparatingTime { get; private set; }
@@ -185,7 +188,7 @@ public sealed class RigidAgent<T> where T : class
 /// <summary>Serial entity/entity dispatcher for registered
 /// primitives. Tracks are dense; each endpoint has a separate link list.
 /// Observers must not change the dispatcher during delivery.</summary>
-public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuousQualities) where T : class
+public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuousQualities) where T : class
 {
     private readonly Dictionary<T, RigidCollidable> bodies = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, List<RigidAgent<T>>> links = new(ReferenceEqualityComparer.Instance);

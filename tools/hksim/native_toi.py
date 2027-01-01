@@ -510,3 +510,108 @@ def limits(native, cases=96):
                         times[attempt+1][j]=rows[-1]["current"]
             assert not rows[-1]["status"]
             yield dict(capacity=capacity,stop=stop,fail=fail,tracks=tracks,times=times,rows=rows)
+
+
+def planes(native, cases=256):
+    """Command 4 on capsule/box pairs. Keep the start-time transforms,
+    GSK search, cache, separating plane and predictive dispatch native.
+    Stop at the actual TOI search and final manifold routines."""
+    from native_linear import dispatcher
+    from native_tracks import transform
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    def scalar(reg):
+        return struct.unpack("<f",struct.pack("<I",u.reg_read(reg)&0xffffffff))[0]
+    arena = 0x2180000
+    inputs,entry,output,init = arena,arena+256,arena+4096,arena+512
+    bodies = (arena+0x800,arena+0xc00)
+    stub = arena+0x700
+    def watch(u,at,size,_):
+        p = u.reg_read(x.UC_X86_REG_RCX)
+        if at == base+0xc2f850:
+            row["start"] = [get(get(q+16)[0],"16f") for q in get(p,"QQ")]
+        elif at == base+0xc2f410:
+            row["process"] = get(p+112,"f12x4f")
+        else:
+            if at == base+0xc9b230:
+                row["search"] = [scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2),
+                                 scalar(x.UC_X86_REG_XMM3)]
+            else:
+                assert at == base+0xc9a890
+                row["manifold"] = True
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+    with ExitStack() as stack:
+        u.mem_map(arena,0x5000)
+        stack.callback(u.mem_unmap,arena,0x5000)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,arena+0x4800)
+        u.mem_write(stub,b"\xc3")
+        table = dispatcher(native,stack)
+        assert [get(table+1440+off)[0] for off in (0x1cc0,0x1d10,0x1d18)] == [
+            base+r for r in (0xc2f390,0xc2f850,0xc2f410)]
+        for r in (0xc2f850,0xc2f410,0xc9b230,0xc9a890):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        put(inputs,"Q",table)
+        put(init,"QQ",*bodies)
+        for seed in range(cases):
+            rng = random.Random(0xc05d80+seed)
+            levels = [rng.randrange(2,9) for _ in range(4)]
+            put(table+0x3500,"8f4H4B",.02,.1,9.81,30,*levels,1,3,4,5,1,0,0,0)
+            native.call(0xb35320,table,table+0x3500)
+            u.mem_write(entry,bytes(160))
+            quality = 2+seed%5
+            put(entry,"4B12xB7xQQf",4,10,0,160,quality,*bodies,-1)
+            shapes = []
+            for i,(b,kind,vt) in enumerate(zip(bodies,(5,4),(0x19e7248,0x19e6e00))):
+                shape = b+0x300
+                put(b,"Q8xQ",shape,b+0x100)
+                put(b+104,"f",rng.uniform(.025,.25))
+                put(shape,"Q16xI4xf",base+vt,kind,rng.uniform(.025,.125))
+                put(shape+48,"3f4x3f",.125,.1875,.25,-.1875,.25,-.3125)
+                shapes.append([kind,get(b+104,"f")[0],get(shape+32,"f")[0],*get(shape+48,"3f4x3f")])
+            rows = []
+            previous = [None,None]
+            for j in range(8):
+                start = 1+j*.125
+                end = start+.125
+                q = 1 if j==6 and seed%2 or j==4 and seed%4==0 else quality
+                force = j==3 and seed%3==0
+                if j in (2,4,7):
+                    start += (.03125,.0625,.09375)[(seed+j)%3]
+                tolerance = (.01,.05,.1,.25)[seed%4]
+                put(inputs+16,"f",tolerance)
+                put(inputs+96,"4fQ",start,end,end-start,1/(end-start),table+0x2750+64*q)
+                row = dict(step=get(inputs+96,"3f"),tolerance=get(inputs+16,"f")[0],quality=q,
+                           force=force,motions=[])
+                for i,b in enumerate(bodies):
+                    frame = b+0x100
+                    fixed = i==1 and seed%3==0
+                    def vector(r):
+                        return [rng.uniform(-r,r) for _ in range(3)]
+                    pos = vector(.25)
+                    if not i:
+                        pos[0] += (.65,.9,1.25,2)[seed//4%4]
+                    target = pos if fixed else [x+d for x,d in zip(pos,vector(.75))]
+                    angle = rng.uniform(-1,1)
+                    delta = 0 if fixed else rng.uniform(-.75,.75)
+                    a = transform(0,angle,(seed+i)%3)[4:8]
+                    z = transform(0,angle+delta,(seed+i+seed//8%2)%3)[4:8]
+                    if seed%2 and previous[i]:
+                        pos,a = previous[i]
+                    if fixed:
+                        target,z = pos,a
+                    previous[i] = target,z
+                    put(frame+64,"25f",*pos,1+j*.125,*target,0 if fixed else 8,*a,*z,
+                        *vector(.03125),0,0,0,0,abs(delta),rng.uniform(.25,.75))
+                    native.call(0xc023c0,frame+64,0,frame,xmm1=end)
+                    row["motions"].append(get(frame,"41f"))
+                if not j:
+                    native.call(0xaa4460,init+48,bodies[0]+256,bodies[1]+256)
+                    native.call(0xc2f390,init,entry,entry+64)
+                    initial = get(entry+64,"4H3B")
+                put(entry+75,"B",16 if force else 0)
+                native.call(0xc05d80,entry,inputs,output)
+                row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
+                rows.append(row)
+            yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)

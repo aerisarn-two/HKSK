@@ -694,6 +694,9 @@ class Native:
                            (0xb83390, 0xc01fc0), (0xc02012, 0x15a97ec), (0xb82c75, 0xaa3780),
                            (0xb833b2, 0xaaa8b0), (0xb833c6, 0xaaa8b0),
                            (0xc2e791, 0xc90140), (0xc2f3c2, 0xc95760), (0xc2f9b2, 0xc9a310),
+                           (0xc060f6, 0xc023c0), (0xc06116, 0xc023c0), (0xc0250c, 0xaa3f40),
+                           (0xc06195, 0xaa4460), (0xc2f8fa, 0xc95a90), (0xc2f90e, 0xc980d0),
+                           (0xc2f53b, 0xc9b230), (0xc2f55f, 0xc9a890),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -993,7 +996,7 @@ class Native:
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
                        (0xb6a000, 0xb6f000), (0x10d4000, 0x10d8000), (0x104a000, 0x104b000),
                        (0x17e5000, 0x17e6000),
-                       (0xc81000, 0xc83000), (0xc95000, 0xc9b000), (0x1a1e000, 0x1a20000),
+                       (0xc81000, 0xc83000), (0xc95000, 0xc9c000), (0x1a1e000, 0x1a20000),
                        (0xc90000, 0xc91000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
                        (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
@@ -1398,6 +1401,8 @@ def collect(native, args, output):
     result["toiResponses"] = list(toi_responses(native))
     result["simpleToi"] = list(simple_toi(native))
     result["toiLimits"] = list(toi_limits(native))
+    from native_toi import planes as toi_planes
+    result["toiPlanes"] = list(toi_planes(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))
