@@ -3798,17 +3798,62 @@ internal static class NativeComparison
                     InverseInertia = c.TryGetProperty("inverseInertia", out var inv) ? SweepVector(inv) : default
                 };
             }).ToArray();
+            PhysicsSelection selection = default;
+            var clock = group.TryGetProperty("tolerance", out var tolerance) ? new PhysicsClock(0, 0, tolerance.GetSingle()) : null;
             foreach (var row in group.GetProperty("rows").EnumerateArray())
             {
+                if (clock is not null)
+                {
+                    var timing = row.GetProperty("timing");
+                    int body = 0, pass = 0;
+                    foreach (var v in row.GetProperty("velocity").EnumerateArray())
+                    {
+                        motions[body] = motions[body] with { Linear = SweepVector(v), Angular = SweepVector(v, 3) };
+                        body++;
+                    }
+                    var passes = row.GetProperty("passes");
+                    foreach (var step in clock.Advance(timing.GetProperty("interval").GetSingle(), timing.GetProperty("fixed").GetSingle()))
+                    {
+                        if (step.Delta == 0) continue;
+                        selection = selection.Next();
+                        var native = passes[pass++];
+                        var bits = native.GetProperty("flags");
+                        if (selection != new PhysicsSelection(bits[0].GetByte(), bits[1].GetByte(), bits[2].GetByte()))
+                            throw new InvalidDataException($"World phase {index}: {selection} vs {bits}.");
+                        check("B6E384 world phase", selection.Phase, bits[2].GetByte(), 0);
+                        Integrate(native, step);
+                    }
+                    check("B6E5A5 free passes", pass, passes.GetArrayLength(), 0);
+                    List<(int, int)> clears = [];
+                    for (int j = 0; j < motions.Length; j++)
+                    {
+                        var filter = config[j].GetProperty("layer").Deserialize<uint?>();
+                        motions[j] = motions[j].FinishFrame(settings[j].Type, filter, out bool linear, out bool angular);
+                        if (linear) clears.Add((j, 0));
+                        if (angular) clears.Add((j, 1));
+                        var expected = ReadFree(row.GetProperty("states")[j]);
+                        if (motions[j] != expected) throw new InvalidDataException($"Post-step motion {index}:{j}.");
+                        check("104B173 final velocities", motions[j].Angular.Y, expected.Angular.Y, 0);
+                    }
+                    var setters = row.GetProperty("clears");
+                    if (!clears.SequenceEqual(setters.EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()))))
+                        throw new InvalidDataException($"Keyframe setters {index}: {setters}.");
+                    check("104B238 keyframe clears", clears.Count, setters.GetArrayLength(), 0);
+                    continue;
+                }
                 var flags = row.GetProperty("flags");
                 var t = row.GetProperty("times");
                 float start = t[0].GetSingle(), end = t[1].GetSingle();
-                PhysicsSubstep step = new(1, end-start, start, start, end);
+                selection = new(flags[0].GetByte(), flags[1].GetByte(), 0);
+                Integrate(row, new(1, end-start, start, start, end));
+            }
+
+            void Integrate(JsonElement row, PhysicsSubstep step)
+            {
                 int minimum = int.MaxValue;
                 for (int j = 0; j < motions.Length; j++)
                 {
-                    var (next, count) = motions[j].Step(settings[j], step, gravity,
-                        flags[0].GetInt32() != 0, flags[1].GetInt32() != 0, out var transfer);
+                    var (next, count) = motions[j].Step(settings[j], step, gravity, selection, out var transfer);
                     if (row.TryGetProperty("momentum", out var saved))
                     {
                         var observed = new AngularTransfer(SweepVector(saved[j]), SweepVector(row.GetProperty("restored")[j]));
@@ -9297,6 +9342,7 @@ internal static class NativeComparison
         HierarchyCases(data.GetProperty("hierarchy"), Check);
         FreeMotionCases(data.GetProperty("freeMotion"), Check);
         FreeMotionCases(data.GetProperty("thinMotion"), Check);
+        FreeMotionCases(data.GetProperty("freeWorld"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9735,7 +9781,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 852 : 830) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 856 : 834) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -2160,8 +2160,9 @@ once at `clock.Current`. The marker snaps to the discrete time only
 This models successful serial steps without time-of-impact interruptions.
 
 For an unconstrained island, keep a `FreeMotion` per body. On positive
-steps call `Step` with the world gravity, decoded motion settings and
-the two solver selection bits. `Body` reads the end-of-sweep motion for
+steps call `PhysicsSelection.Next()` once per world, then `Step` on
+each body with the shared selection, world gravity and decoded motion
+settings. `Body` reads the end-of-sweep motion for
 the controller. Use the minimum `Inactive` across the island as the
 input to the separate deactivation decision.
 
@@ -2178,6 +2179,14 @@ input to the separate deactivation decision.
   and counters. Phase 255 disables both checks. Settings use the decoded
   high-word floats and limits from `19BA8C0`, not the original unrounded
   authoring values.
+* The fast selection cycles through 0, 1, 3 and 2, four steps per value.
+  The slow selection toggles every sixteen steps. Both high bits of the
+  fast counter matter, independently of the body's own phase.
+* After the last substep, including a zero-only frame, call `FinishFrame`
+  on active bodies before late graph publication. For type 4, Skyrim
+  clears linear and angular velocity independently, in that order, if
+  any absolute component exceeds .001. Layers 8, 32 and 33 (low seven
+  bits) are exempt. Missing references are eligible.
 
 For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
 from the previous physical drive. Set `GraphInput.Physics` to a
@@ -3930,6 +3939,7 @@ in memory for comparisons that use several groups together.
 | `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
+| `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

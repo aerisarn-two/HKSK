@@ -15,11 +15,25 @@ public readonly record struct FreeMotionSettings(byte Type, float GravityFactor,
 
 public readonly record struct AngularTransfer(Vector3 Momentum, Vector3 Restored);
 
+/// <summary>World solver +125..127. Advance once per positive solver
+/// interval, before visiting any island; all bodies use the same value.</summary>
+public readonly record struct PhysicsSelection(byte Fast, byte Slow, byte Phase)
+{
+    public PhysicsSelection Next()
+    {
+        int phase = Phase + 1;
+        if (phase > 16 || Fast > 3 || Slow > 1)
+            throw new InvalidOperationException("Invalid world deactivation counters.");
+        int flip = (phase & 7) switch { 4 => 1, 0 => 2, _ => 0 };
+        return new((byte)(Fast ^ flip), (byte)(phase == 16 ? 1 - Slow : Slow), (byte)(phase & 15));
+    }
+}
+
 /// <summary>One of the two deactivation reference records. The upper
-/// bits of Counter store the previous count and the solver selection bit.</summary>
+/// bits of Counter store the previous count and the solver selection bits.</summary>
 public readonly record struct MotionReference(Vector3 Center, float Peak, uint Orientation, ushort Counter)
 {
-    internal MotionReference Update(RigidMotion motion, float radius, float distance, float rotation, bool select)
+    internal MotionReference Update(RigidMotion motion, float radius, float distance, float rotation, byte select)
     {
         static float Decode(uint b) => ((int)(b & 255) - 128) * .00859375f;
         static uint Encode(float f) => (BitConverter.SingleToUInt32Bits(f * 116.363632f + 196736.5f) >> 6) & 255;
@@ -28,7 +42,7 @@ public readonly record struct MotionReference(Vector3 Center, float Peak, uint O
             Decode(Orientation >> 16), Decode(Orientation >> 24));
         var d = Center - motion.Center;
         int count = Counter & 127;
-        int history = ((select ? 1 : 0) << 14) | (count << 7);
+        int history = (select << 14) | (count << 7);
         if (Dot(d, d) > distance || MotionClip.Dot4(prior - q, prior - q) > rotation)
         {
             uint packed = Encode(q.X) | (Encode(q.Y) << 8) | (Encode(q.Z) << 16) | (Encode(q.W) << 24);
@@ -59,7 +73,11 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
     /// <summary>Also report type-6 angular momentum and the restored
     /// angular velocity before the final speed limit.</summary>
     public (FreeMotion Next, int Inactive) Step(FreeMotionSettings settings, PhysicsSubstep step,
-        Vector3 gravity, bool fastSelect, bool slowSelect, out AngularTransfer? transfer)
+        Vector3 gravity, bool fastSelect, bool slowSelect, out AngularTransfer? transfer) =>
+        Step(settings, step, gravity, new((byte)(fastSelect ? 1 : 0), (byte)(slowSelect ? 1 : 0), 0), out transfer);
+
+    public (FreeMotion Next, int Inactive) Step(FreeMotionSettings settings, PhysicsSubstep step,
+        Vector3 gravity, PhysicsSelection selection, out AngularTransfer? transfer)
     {
         transfer = null;
         if (settings.Type == 5) return (this, int.MaxValue);
@@ -131,12 +149,24 @@ public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear,
             if ((phase & 15) == 0)
             {
                 phase = 0;
-                slow = slow.Update(motion, settings.Radius, settings.DistanceSquared.Y, settings.RotationSquared.Y, slowSelect);
+                slow = slow.Update(motion, settings.Radius, settings.DistanceSquared.Y, settings.RotationSquared.Y, selection.Slow);
             }
-            else fast = fast.Update(motion, settings.Radius, settings.DistanceSquared.X, settings.RotationSquared.X, fastSelect);
+            else fast = fast.Update(motion, settings.Radius, settings.DistanceSquared.X, settings.RotationSquared.X, selection.Fast);
         }
         return (new(new(basis, next), linear, angular, delta, (byte)phase, fast, slow),
             Math.Max(fast.Counter & 127, slow.Counter & 127));
+    }
+
+    /// <summary>104B173, active island scan after all substeps, even
+    /// after a zero callback. Pass the resolved filter word or null.</summary>
+    public FreeMotion FinishFrame(byte type, uint? filter, out bool clearLinear, out bool clearAngular)
+    {
+        static bool Small(Vector3 v) =>
+            Math.Abs(v.X) <= .001f && Math.Abs(v.Y) <= .001f && Math.Abs(v.Z) <= .001f;
+        bool eligible = type == 4 && (filter & 127) is not (8 or 32 or 33);
+        clearLinear = eligible && !Small(Linear);
+        clearAngular = eligible && !Small(Angular);
+        return this with { Linear = clearLinear ? default : Linear, Angular = clearAngular ? default : Angular };
     }
 
     private static Vector3 InertialProduct(Vector3 world, Matrix4x4 basis, Vector3 diagonal) =>

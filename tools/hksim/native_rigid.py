@@ -6,7 +6,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def free_motion(native, thin=False):
+def free_motion(native, thin=False, timed=False):
     """B6E5A5, the no-constraint island. Keep both deactivation histories."""
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
@@ -32,8 +32,8 @@ def free_motion(native, thin=False):
         return struct.unpack("<f", struct.pack("<I", h << 16))[0]
 
     with ExitStack() as stack:
-        u.mem_map(world, 0x4000)
-        stack.callback(u.mem_unmap, world, 0x4000)
+        u.mem_map(world, 0x6000)
+        stack.callback(u.mem_unmap, world, 0x6000)
         # WorldClock runs through B6CE46. Discard its longer translation
         # before stopping there, and the short one before full steps resume.
         u.ctl_remove_cache(base+0xb6cdb0, base+0xb6cee0)
@@ -46,8 +46,44 @@ def free_motion(native, thin=False):
                     restored.append(get(u.reg_read(x.UC_X86_REG_RSI), "3f"))
             for r in (0xb83d0e, 0xb840c8):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
-        for i in range(96):
-            motions = [world+0x1150+0x300*j for j in range(1+i%6)]
+        if timed:
+            from native_registration import listener, WorldClock
+            registry, arena = stack.enter_context(listener(native))
+            wrapper, tls = arena+0x10000, arena+0x30000
+            stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+            u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+            put(tls+0x10, "Q", 0x100000)
+            put(tls+0x58, "Q", tls+0x100)
+            put(tls+0x100, "Q", tls+0x200)
+            put(tls+0x968, "I", 23)
+            native.call(0x104fa60, wrapper, registry)
+            stack.callback(native.call, 0xce0ed0, wrapper+0xc530)
+            clock = WorldClock(native, stack, wrapper, world, get, integrate=True)
+            put(world+0x3d4, "I", 4)
+            put(world+0x3e0, "f", .25)
+            put(world+0x40, "QI", world+0x700, 1)
+            put(world+0x700, "Q", island)
+            put(island+0x20, "Q", world)
+            put(island+0x32, "B", 4)
+            # Supply available solver memory. Skip broadphase refits and
+            # collision detection, but run B6E1B0 and the real setters.
+            stack.callback(u.mem_write, base+0x325bb70, bytes(u.mem_read(base+0x325bb70, 8)))
+            put(base+0x325bb70, "Q", world+0x2900)
+            put(world+0x2900, "Q", world+0x2a00)
+            put(world+0x2a38, "Q", arena+1)
+
+            def observe(u, at, size, _):
+                if at == base+0xb6e5aa:
+                    passes.append(dict(flags=get(info+0x125, "3B"), minimum=u.reg_read(x.UC_X86_REG_EAX),
+                                       states=list(map(state, motions))))
+                elif at in (base+0xb4f5d0, base+0xb4f5f0):
+                    clears.append((motions.index(u.reg_read(x.UC_X86_REG_RCX)), int(at == base+0xb4f5f0)))
+                else:
+                    u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
+            for r in (0xb6e5aa, 0xb4f5d0, 0xb4f5f0, 0xb67210, 0xb6de30, 0x10d5600):
+                stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
+        for i in range(48 if timed else 96):
+            motions = [world+0x3150+0x300*j for j in range(6 if timed else 1+i%6)]
             put(island+0x60, "QI", table, len(motions))
             put(world+0x20, "4f", .2*(i%3), -.125, -9.81, 0)
             settings = []
@@ -56,6 +92,17 @@ def free_motion(native, thin=False):
                 put(table+8*j, "Q", m-0x150)
                 k = i+7*j
                 kind = 6 if thin else (1, 2, 3, 4, 5, 7)[(i//2+j)%6]
+                if timed:
+                    kind = (4, 4, 4, 1, 6, 7)[j]
+                    put(m, "Q", base+0x19eb528)
+                    put(m-0x20, "Q", island)
+                    ref = world+0x5000+j*0x100
+                    layer = (None, -1, 8, 32, 33, 9, 0x120, 0x81)[k%8]
+                    put(m-0x138, "Q", 0 if layer is None else ref)
+                    put(ref+0x10, "Q", 0 if layer == -1 else ref+0x20)
+                    put(ref+0x6c, "I", (layer or 0) & 0xffffffff)
+                    if layer == -1:
+                        layer = None
                 phase = (0, 3, 8, 15, 255)[k%5]
                 put(m+16, "BBHH", kind, phase, (13*k)%80, (17*k)%80)
                 q = transform(0, .13*k, k%3)[4:8]
@@ -68,7 +115,7 @@ def free_motion(native, thin=False):
                 values = list(map(packed, (.32*(k%5), .21*(k%4), (0, .3, 1, 1.75)[k%4], (1, 0, .73, -1)[k%4])))
                 put(m+0xc0, "f3H3B", .4+j*.25, *values[:3], linear, angular, j)
                 put(m+0x132, "H", values[3])
-                if thin:
+                if kind == 6:
                     put(m+0xd0, "4f", .3+.05*(k%11), 1.3, (.125, 1, 3.75)[k%3], 1)
                 distance = (.0001, .03125, 1e4)[k%3]
                 threshold = packed((.0001, .25, 2.5)[(i+j)%3])
@@ -77,9 +124,29 @@ def free_motion(native, thin=False):
                     limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear, angular)],
                     radius=get(m+0xc0, "f")[0], distance=get(info+0x74+28*j, "ff"),
                     threshold=decoded(threshold), initial=state(m)))
-                if thin:
+                if kind == 6:
                     settings[-1]["inverseInertia"] = get(m+0xd0, "3f")
+                if timed:
+                    settings[-1]["layer"] = layer
             rows = []
+            if timed:
+                tolerance = (0, .0001, .00390625)[i%3]
+                clock.start(i%2, 0, 0, tolerance)
+                put(info+0x125, "3B", 0, 0, 0)
+                for frame in range(24):
+                    clears, passes = [], []
+                    velocity = []
+                    for j, m in enumerate(motions[:3]):
+                        a = (0, .001, -.001, .0010001, -.02, .25, -2)[(frame+i+j)%7]
+                        b = (.5, .001, 0, -.0010001)[(frame+i+j)%4]
+                        put(m+0xe0, "8f", a, .0001, 0, 0, 0, b, -.0009, 0)
+                        velocity.append(get(m+0xe0, "3f4x3f"))
+                    timing = clock.run((.004, .03125, .055, .0078125)[(i+frame)%4], (.016, 1/60, .03125)[i%3])
+                    assert len(passes) == len(timing["steps"])
+                    rows.append(dict(timing=timing, passes=passes, velocity=velocity, clears=clears,
+                                     states=list(map(state, motions))))
+                yield dict(gravity=get(world+0x20, "3f"), settings=settings, tolerance=tolerance, rows=rows)
+                continue
             sim = world+0xb00
             put(sim+0x28, "f", (0, .03125, 24, 1024)[i%4])
             for frame in range(24):

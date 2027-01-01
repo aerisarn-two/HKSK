@@ -65,12 +65,20 @@ def dispatch(native, world, start, end, delta=.03125):
 
 
 class WorldClock:
-    """104AF64 through the end of pre-step dispatch, serial, no islands.
-    Supply lock services, broadphase maintenance and the island solver."""
-    def __init__(self, native, stack, world, physics, get):
+    """104AF64 through the end of serial pre-step dispatch. Supply lock
+    services and broadphase maintenance. Optionally run the island solver."""
+    def __init__(self, native, stack, world, physics, get, integrate=False):
         u, base, put = native.u, native.base, native.movement.put
         self.native, self.get, self.world, self.physics = native, get, world, physics
         self.sim = physics+0x1000
+        self.stop = base+(0x104b2e0 if integrate else 0x104b173)
+        # A longer cached translation can run past emu_start's stop PC.
+        # The late callback starts at the same address after integration.
+        self.running = False
+        def stop(u, at, size, _):
+            if self.running:
+                u.emu_stop()
+        stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, stop, begin=self.stop, end=self.stop))
         self.visits, self.steps = [], []
         u.mem_map(base+0x3271000, 4096)
         stack.callback(u.mem_unmap, base+0x3271000, 4096)
@@ -94,6 +102,8 @@ class WorldClock:
             else:
                 if at == base+0xb6e1b0:
                     self.steps.append(get(u.reg_read(x.UC_X86_REG_RDX), "4f"))
+                    if integrate:
+                        return
                 u.reg_write(x.UC_X86_REG_RIP, physics+0x2800)
         for r in (0xaa2af0, 0xaa2b50, 0xb6e1b0, 0xbc9810):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
@@ -114,8 +124,12 @@ class WorldClock:
                            (x.UC_X86_REG_RSP, self.native.stack-0x208),
                            (x.UC_X86_REG_XMM8, bits(1)), (x.UC_X86_REG_XMM7, 0)):
             u.reg_write(reg, value)
-        u.emu_start(base+0x104af64, base+0x104b173, count=2000000)
-        assert u.reg_read(x.UC_X86_REG_RIP) == base+0x104b173
+        self.running = True
+        try:
+            u.emu_start(base+0x104af64, self.stop, count=2000000)
+        finally:
+            self.running = False
+        assert u.reg_read(x.UC_X86_REG_RIP) == self.stop
         assert self.get(self.physics+0x130, "I") == (0,)
         return dict(interval=interval, fixed=fixed, before=self.visits.copy(), steps=self.steps.copy(),
                     times=self.get(self.sim+0x24, "4f"))
