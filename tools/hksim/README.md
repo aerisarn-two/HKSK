@@ -1472,6 +1472,21 @@ materials. Supply the pair in link order with
 `Simple` set for class 2. A hit can have zero speed. The end manifold
 is a separate pass.
 
+For a complete entry visit, `RigidAgents.ProcessCapsuleBox` combines
+the cast, material discovery, endpoint manifold and queue publication.
+Pass a `GskManager` with persistent listeners, unkeyed materials and
+the manager's add, remove and process callbacks. `10D542D` processes
+nonempty discrete output before `10D5449` copies any accepted TOI.
+The return value indicates queue insertion, not the presence of points.
+
+Keep the link, body motions, queue and `SimpleToi` across frame markers.
+In `ContinuousPass.Resolve`, call `SimpleToi.Resolve` for class 2.
+In `ContinuousPass.FinishDrain`, call `SimpleToi.FinishDrain` even if
+the clock has not integrated a new step. Use `Queue.ResponseInterval`
+and class 1 for the deferred capsule/box query. `ClockedCastCases` in
+[NativeComparison.cs](NativeComparison.cs) shows the whole sequence,
+including the solver interval and the compressed broadphase keys.
+
 `ContactListener.AddToi` runs before queue insertion, in reverse list
 order within the world, first body and second body. The listeners share
 `ToiDiscovery`: speed, geometry and property edits on `Contact` reach
@@ -4725,6 +4740,7 @@ in memory for comparisons that use several groups together.
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
+| `104AF64`, `B6E5A5`, `10D4790`, `10D5280`, `10D6D90`, `10D6810` | [Clocked casts](native_toi.py): 512 free capsules, one solver step and four frame markers each, 128 origin shifts. 494 impacts: 31, 112, 101 and 250 dispatched on markers 1–4 respectively. 1,064 pending snapshots, 422 accepted points and 72 rejections. Motion, expanded keys, TOIs, cache and clock exact. Supplied fixed-box link, manager callbacks and solver availability; one moving broadphase handle. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

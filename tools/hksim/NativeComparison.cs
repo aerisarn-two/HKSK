@@ -8118,6 +8118,141 @@ internal static class NativeComparison
         }
     }
 
+    private static void ClockedCastCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var row in cases.EnumerateArray())
+        {
+            seed++;
+            var shapes = row.GetProperty("shapes");
+            var motions = row.GetProperty("motions");
+            var moving = ReadFree(row.GetProperty("initial"));
+            var obstacle = new FreeMotion { Frame = ReadBody(motions[1])!.Value };
+            float start = row.GetProperty("step")[0].GetSingle();
+            var clock = new PhysicsClock(start,start,0,PhysicsEpoch.Default);
+            var queue = new ToiQueue(1,start);
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
+            object island = new(), left = new(), right = new();
+            var capsule = ReadPrimitive(shapes[0]);
+            agents.Register(left,new(island,4,3,capsule,() => moving.Frame.Current) { EntityId = 1 });
+            agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => obstacle.Frame.Current)
+                { Fixed = true, EntityId = 2 });
+            agents.Dispatch([],[new(left,right)]);
+            var link = agents.Track(island).Single();
+            var simple = new SimpleToi<object>(queue,agents,
+                body => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default),
+                (_,motion) => moving = motion);
+            var s = row.GetProperty("settings");
+            FreeMotionSettings settings = new(3,s[3].GetSingle(),s[0].GetSingle(),s[1].GetSingle(),s[2].GetSingle(),
+                s[4].GetSingle(),s[5].GetSingle(),motions[0][40].GetSingle(),default,default);
+            GskQuality quality = new(2,row.GetProperty("levels")[0].GetSingle(),.1f)
+                { MaxVelocity = row.GetProperty("speed").GetSingle() };
+            JsonElement frame = default;
+            int before = 0, solved = 0, queries = 0, adds = 0, processes = 0;
+            void Match(string label, float value, float expected)
+            {
+                if (value != expected)
+                    throw new InvalidDataException($"Clocked cast {seed} {label}: {value:R} vs {expected:R}.");
+                check(label,value,expected,0);
+            }
+            void Values(string label, JsonElement record, params float[] actual)
+            {
+                if (actual.Length != record.GetArrayLength()) throw new InvalidDataException(label);
+                for (int i = 0; i < actual.Length; i++) Match(label,actual[i],record[i].GetSingle());
+            }
+            void Cache(JsonElement state)
+            {
+                var plane = link.SeparatingNormal;
+                var f = link.GskCache!.Value;
+                Values("C05D80 frame plane",state.GetProperty("plane"),link.SeparatingTime!.Value,plane.X,plane.Y,plane.Z,plane.W);
+                Values("C05D80 frame simplex",state.GetProperty("cache"),f.V0,f.V1,f.V2,f.V3,f.CountA,f.CountB,
+                    link.InitialSupport!.Value.Dimensions);
+            }
+            void Integrate(PhysicsSubstep step)
+            {
+                Values("B6E1B0 cast step",frame.GetProperty("steps")[solved++],step.Start,step.End,step.Duration,step.InverseDuration);
+                moving = moving.Step(settings,step,new(.125f,-.25f,-9.81f),false,false).Next;
+                if (moving != ReadFree(row.GetProperty("solved"))) throw new InvalidDataException($"Cast integration {seed}.");
+                Span<int> keys = stackalloc int[6];
+                Span<byte> expansion = stackalloc byte[6];
+                var bounds = capsule.Bounds(moving.Frame.Current,.025f);
+                BodyRefit.Create(moving,bounds,settings.Radius,.05f).Encode(new(new(16),new(16.00003f),new(67104768)),
+                    keys,expansion,out int shift);
+                BodyRefit.ExpandKeys(keys,expansion,shift);
+                for (int i = 0; i < 6; i++)
+                    check("10D4790 cast keys",keys[i],row.GetProperty("expanded")[i].GetInt32(),0);
+            }
+            ContactMaterial Material(int i)
+            {
+                var m = row.GetProperty("materials")[i];
+                return new(0,m[0].GetSingle(),m[1].GetSingle(),0);
+            }
+            GskManager manager = new(Material(0),Material(1),new(),p =>
+            {
+                adds++;
+                Values("C99EB0 frame contact",row.GetProperty("add"),p.Position.X,p.Position.Y,p.Position.Z,
+                    p.Normal.X,p.Normal.Y,p.Normal.Z,p.Distance);
+                return row.GetProperty("id").GetInt32();
+            },_ => throw new InvalidDataException("Unexpected point removal."),points =>
+            {
+                processes++;
+                Match("C99EB0 frame contact",points.Single().Id,row.GetProperty("id").GetInt32());
+            });
+            bool Query(ToiInterval interval, GskQuality config)
+            {
+                Values("C9A890 frame query",row.GetProperty("ends")[queries++],interval.Start,interval.End,
+                    interval.Duration,interval.InverseDuration);
+                return agents.ProcessCapsuleBox(link,GskBody.FromMotion(moving,settings.Radius,shapes[0][1].GetSingle()),
+                    GskBody.FromMotion(obstacle,motions[1][40].GetSingle(),shapes[1][1].GetSingle()),
+                    interval,.05f,config,.1f,.1f,manager,queue);
+            }
+            bool Collide(ToiInterval interval)
+            {
+                bool offered = Query(interval,quality);
+                Cache(row);
+                if (offered != row.TryGetProperty("hit",out var hit)) throw new InvalidDataException($"Cast offer {seed}.");
+                if (offered)
+                {
+                    var e = queue.Pending.Single();
+                    Values("10D5BE0 frame impact",hit,e.Time,e.Speed,e.Pair.Simple ? 1 : 0,e.Position.X,e.Position.Y,
+                        e.Position.Z,e.Normal.X,e.Normal.Y,e.Normal.Z,e.Normal.W);
+                    for (int j = 0; j < 60; j++)
+                        Match("10D5BE0 frame impact",e.Properties.Span[j],row.GetProperty("properties")[j].GetByte());
+                }
+                return true;
+            }
+            void Recheck(RigidAgent<object> entry, bool early)
+            {
+                if (early || entry != link || Query(queue.ResponseInterval!.Value,new(1,0,.1f)))
+                    throw new InvalidDataException($"Cast recheck {seed}.");
+            }
+            var pass = new ContinuousPass(queue,.25f,
+                (fraction,delta) => Values("104AF64 cast callback",frame.GetProperty("before")[before++],
+                    fraction,delta,clock.Current,clock.Discrete),Integrate,Collide,
+                hit => { simple.Resolve(hit,Recheck); return true; },
+                () => throw new InvalidDataException("Unexpected cast retry."))
+            {
+                Rebase = shift => moving = moving.Rebase(shift),
+                FinishDrain = () => simple.FinishDrain(Recheck)
+            };
+            foreach (var state in row.GetProperty("frames").EnumerateArray())
+            {
+                frame = state;
+                before = solved = 0;
+                clock.AdvanceContinuous(frame.GetProperty("interval").GetSingle(),frame.GetProperty("fixed").GetSingle(),pass);
+                Values("104AF64 cast frame",frame.GetProperty("times"),clock.Current,clock.Discrete,clock.LastDelta,clock.Marker);
+                Cache(frame);
+                if (before != frame.GetProperty("before").GetArrayLength() || solved != frame.GetProperty("steps").GetArrayLength() ||
+                    queue.Pending.Count != frame.GetProperty("pending").GetInt32() || queue.Processed != frame.GetProperty("processed").GetInt32() ||
+                    moving != ReadFree(frame.GetProperty("motion")) || link.GskContacts.Count != frame.GetProperty("points").GetInt32())
+                    throw new InvalidDataException($"Clocked cast {seed} at {clock.Current:R}.");
+            }
+            if (queries != row.GetProperty("ends").GetArrayLength() || adds != (row.TryGetProperty("add",out _) ? 1 : 0) ||
+                processes != (row.TryGetProperty("process",out _) ? 1 : 0))
+                throw new InvalidDataException($"Clocked cast lifecycle {seed}.");
+        }
+    }
+
     private static void GskReductionCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int seed = -1;
@@ -12774,6 +12909,7 @@ internal static class NativeComparison
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
+        ClockedCastCases(data.GetProperty("clockedCasts"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13299,7 +13435,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1096 : 1074) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1105 : 1083) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -32,6 +32,12 @@ public readonly record struct GskHit(float Time, float Speed, Vector3 Position, 
     /// removal notices before returning false. Queue overflow does not.</summary>
     public bool Offer(ToiQueue queue, ToiPair pair, ContactMaterial first, ContactMaterial second)
     {
+        var contact = Discover(pair,first,second);
+        return contact != null && queue.TryAdd(pair,Time,contact.Speed,contact.Position,contact.Normal,contact.Properties.Span);
+    }
+
+    internal ToiEvent? Discover(ToiPair pair, ContactMaterial first, ContactMaterial second)
+    {
         if (first.KeyCount != 0 || second.KeyCount != 0)
             throw new NotSupportedException("Expected unkeyed contact materials.");
         Span<byte> properties = stackalloc byte[60];
@@ -39,19 +45,24 @@ public readonly record struct GskHit(float Time, float Speed, Vector3 Position, 
         (properties[16],properties[17]) = first.Combine(second);
         BitConverter.TryWriteBytes(properties[24..],321f);
         var listeners = pair.Listeners;
-        if (listeners.World.Count == 0 && listeners.First.Count == 0 && listeners.Second.Count == 0)
-            return queue.TryAdd(pair,Time,Speed,new(Position,0),Normal,properties);
         var contact = new ToiEvent(pair,Time,Speed,new(Position,0),Normal,properties);
+        if (listeners.World.Count == 0 && listeners.First.Count == 0 && listeners.Second.Count == 0)
+            return contact;
         var discovery = new ToiDiscovery(contact,Features);
         listeners.Discover(discovery);
         if (discovery.Reject)
         {
             listeners.RemoveToi(contact);
-            return false;
+            return null;
         }
-        return queue.TryAdd(pair,Time,contact.Speed,contact.Position,contact.Normal,contact.Properties.Span);
+        return contact;
     }
 }
+
+/// <summary>Unkeyed contact manager for one predictive link. Process
+/// receives nonempty collision output in solver order.</summary>
+public sealed record GskManager(ContactMaterial First, ContactMaterial Second, ContactListeners Listeners,
+    Func<ProxyClosestPoint,int> Add, Action<int> Remove, Action<IReadOnlyList<GskContact>> Process);
 
 public readonly record struct GskSample(float Fraction, Vector4 LocalPlane, Vector3 Point);
 
@@ -66,6 +77,33 @@ public sealed class GskCastTrace
 
 public sealed partial class RigidAgents<T> where T : class
 {
+    /// <summary>10D5280 for one unwelded capsule/box entry. Discovery
+    /// precedes the endpoint manifold, but queue insertion follows Process.
+    /// Pass class 1 for a deferred recheck. Returns true on insertion.</summary>
+    public bool ProcessCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second, ToiInterval interval,
+        float tolerance, GskQuality quality, float createDistance, float createDistance4,
+        GskManager manager, ToiQueue queue)
+    {
+        if (quality.Class != 1 && quality.Class != link.Route.Quality ||
+            manager.First.KeyCount != 0 || manager.Second.KeyCount != 0)
+            throw new NotSupportedException("Expected unkeyed materials and the link quality or a discrete recheck.");
+        ToiEvent? contact = null;
+        GskPrediction prediction;
+        if (quality.Class == 1)
+            prediction = PredictCapsuleBox(link,first,second,interval,tolerance,quality);
+        else if (CastCapsuleBox(link,first,second,interval,tolerance,quality,out prediction) is { } hit)
+        {
+            var pair = new ToiPair(new(link.First,bodies[link.First].EntityId),
+                new(link.Second,bodies[link.Second].EntityId),manager.Listeners,quality.Class == 2);
+            contact = hit.Discover(pair,manager.First,manager.Second);
+        }
+        var points = UpdateCapsuleBox(link,prediction.Path,tolerance,createDistance,createDistance4,
+            manager.Add,manager.Remove);
+        if (points.Count != 0) manager.Process(points);
+        return contact != null && queue.TryAdd(contact.Pair,contact.Time,contact.Speed,
+            contact.Position,contact.Normal,contact.Properties.Span);
+    }
+
     /// <summary>Predict and, when requested, search a capsule/box
     /// link. Supply both angular deltas and the dispatcher maximum velocity.
     /// End-of-step manifold generation follows this stage independently.</summary>

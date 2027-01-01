@@ -97,6 +97,9 @@ public sealed class ToiQueue
     public IReadOnlyList<ToiEvent> Pending => pending;
     public int Processed { get; private set; }
     public float Current { get; private set; }
+    /// <summary>10D6251 publishes the last accepted impact interval to
+    /// the shared collision input, also used by deferred rechecks.</summary>
+    public ToiInterval? ResponseInterval { get; private set; }
     public ToiStatus Status { get; private set; }
     public bool Interrupted => Status != ToiStatus.Ready;
 
@@ -190,6 +193,7 @@ public sealed class ToiQueue
         if (!(Current <= horizon && horizon <= discrete && float.IsFinite(discrete) && delta > 0 && float.IsFinite(delta)))
             throw new ArgumentException("Expected ordered continuous times and a positive fixed delta.");
         ArgumentNullException.ThrowIfNull(resolve);
+        ResponseInterval = null;
         int slot;
         while ((slot = Next(horizon)) >= 0)
         {
@@ -200,6 +204,7 @@ public sealed class ToiQueue
             Remove(slot);
             if (e.Pair.Head == ImpactAtom.Ignore || (e.Flags&8) != 0) continue;
             Current = e.Time;
+            ResponseInterval = new(Current,discrete);
             bool success = resolve(new(e,response.Rotation,discrete,delta));
             Processed++;
             if (!success)

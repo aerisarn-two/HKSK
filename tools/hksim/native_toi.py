@@ -891,11 +891,13 @@ def manifolds(native, cases=512):
             yield scene
 
 
-def casts(native, cases=2048, integrated=False, listeners=False):
+def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
     Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
-    manager's ID and process callback; otherwise skip the end manifold."""
+    manager's ID and process callback; otherwise skip the end manifold.
+    Clocked runs integrate a free capsule and update its broadphase handle
+    with an already attached fixed-box link across four frame markers."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -941,7 +943,19 @@ def casts(native, cases=2048, integrated=False, listeners=False):
         if index==row["reject"]: put(p+60,"I",1)
         if index==row["restore"]: put(p+60,"I",0)
     def watch(u,at,size,_):
-        if at==base+0xc9a890:
+        if at==base+0xc0b130:
+            assert u.reg_read(x.UC_X86_REG_R9D)==1
+            row["expanded"] = get(u.reg_read(x.UC_X86_REG_R8),"3I4x3I")
+            row["solved"] = motion_state(get,bodies[0]+0x130)
+        elif at in (base+0xc042b0,base+0xc04200):
+            assert not u.reg_read(x.UC_X86_REG_R8D)
+            u.reg_write(x.UC_X86_REG_RIP,stub)
+        elif at==base+0xb6cf94:
+            assert "add" not in row
+            row.update(cache())
+            if get(sim+72,"I")[0]:
+                row.update(hit=get(record,"ffB")+get(record+112,"3f4x4f"),properties=get(record+40,"60B"))
+        elif at==base+0xc9a890:
             if integrated:
                 row["ends"].append(get(inputs+96,"4f"))
                 return
@@ -972,6 +986,38 @@ def casts(native, cases=2048, integrated=False, listeners=False):
         stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
         u.reg_write(x.UC_X86_REG_GS_BASE,arena+0x4800)
         u.mem_write(stub,b"\xc3")
+        if clocked:
+            from native_registration import listener, WorldClock
+            from native_sweep import sweep
+            from native_movement import bits
+            assert integrated
+            registry,scene = stack.enter_context(listener(native))
+            wrapper,world,tls = scene+0x10000,scene+0x20000,scene+0x30000
+            u.reg_write(x.UC_X86_REG_GS_BASE,tls)
+            put(tls+16,"Q",0x100000)
+            put(tls+88,"Q",tls+256)
+            put(tls+256,"Q",tls+512)
+            put(tls+0x968,"I",23)
+            native.call(0x104fa60,wrapper,registry)
+            stack.callback(native.call,0xce0ed0,wrapper+0xc530)
+            clock = WorldClock(native,stack,wrapper,world,get,integrate=True)
+            sim,island = clock.sim,world+0x800
+            clock.free_islands(stack,[island],refit=True,sweep=True)
+            put(world+32,"4f",.125,-.25,-9.81,0)
+            grid = [(v,)*3 for v in (16,16.00003,67104768)]
+            for i,v in enumerate(grid): put(inputs+48+16*i,"3f",*v)
+            broad = stack.enter_context(sweep(native,[-16]*3+[16]*3,grid))
+            put(world+0x88,"Q",broad)
+            put(world+0x41c,"I",64)
+            put(world+0x2a40,"Q",world+0x2810)
+            put(broad+0x3000,"Qii",broad+0x3010,0,64)
+            put(broad+0x200,"8f",-1,-1,-1,0,1,1,1,0)
+            native.call(0xc08250,broad,bodies[0]+36,broad+0x200,broad+0x3000)
+            cursor = get(STUB+32)[0]
+            native.call(0xb80a30,world+0x2000)
+            put(world+0x2010,"ff",33,63)
+            for r in (0xc0b130,0xc042b0,0xc04200,0xb6cf94):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         table = dispatcher(native,stack)
         put(inputs,"Q",table)
         put(inputs+16,"f",.05)
@@ -993,7 +1039,7 @@ def casts(native, cases=2048, integrated=False, listeners=False):
         if integrated:
             stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
             stack.callback(u.mem_write,STUB+32,bytes(u.mem_read(STUB+32,8)))
-            put(base+0x325a808,"Q",world+0x1000)
+            put(base+0x325a808,"Q",world+(0x3000 if clocked else 0x1000))
             put(world+0x288,"Q",world+0x1100)
             put(world+16,"Q",sim)
             put(world+64,"QI",world+0x500,1)
@@ -1030,6 +1076,7 @@ def casts(native, cases=2048, integrated=False, listeners=False):
             native.call(0xb35320,table,table+0x3500)
             quality = 2 if integrated else 2+seed%5
             start = (0,1,33,61.25)[seed%4]
+            if clocked and seed%4==3: start = 63
             end = start+((.03125,.0625) if grazing else (.125,.0625))[seed//4%2]
             put(inputs+96,"4fQ",start,end,end-start,1/(end-start),table+0x2750+64*quality)
             put(output+0x3030,"I",0x7f7fffee)
@@ -1045,7 +1092,7 @@ def casts(native, cases=2048, integrated=False, listeners=False):
                     put(ptr,"3Q",stub+96+16*i,0,stub+104+16*i)
                     put(addr,"QII",ptr,3,0x80000003)
             if integrated:
-                put(STUB+32,"Q",native.machine_scratch)
+                put(STUB+32,"Q",cursor if clocked else native.machine_scratch)
                 put(sim+36,"5fI",start,end,end-start,-1,0,0)
                 put(sim+104,"I",0)
                 native.call(0xaa69f0,sim+80,world+0x1300,128)
@@ -1091,18 +1138,41 @@ def casts(native, cases=2048, integrated=False, listeners=False):
                 if integrated and not i:
                     put(frame+0xc0,"3f4x3f",*[(x-y)/(end-start) for x,y in zip(target,pos)],
                         *[x/(end-start) for x in omega])
+                    if clocked:
+                        put(frame+80,"4f",*pos,0)
+                        put(frame+112,"4f",*a)
+                        put(frame+144,"4f",0,0,0,0)
+                        native.call(0xc023c0,frame+64,0,frame,xmm1=start)
+                        factors = (.125*(seed%4),.25,1,.25*(seed%5))
+                        put(frame-15,"B",255)
+                        put(frame+0xa4,"3H2B",*(bits(f)>>16 for f in factors[:3]),128,96)
+                        put(frame+0x112,"H",bits(factors[3])>>16)
+                        row["motions"][0] = get(frame,"41f")
+                        row["settings"] = [*factors,*(get(base+0x19ba8c0+4*j,"f")[0] for j in (128,96))]
                     row["initial"] = motion_state(get,frame-32)
             native.call(0xaa4460,init+48,*(get(b+16)[0] for b in bodies))
             native.call(0xc2f390,init,entry,entry+64)
             if integrated:
-                put(world+0x2b0,"4f",*get(inputs+96,"4f"))
-                native.call(0x10d5280,sim,island,inputs,limit=500000)
-                assert "add" not in row
-                row.update(cache())
-                if get(sim+72,"I")[0]:
-                    row.update(hit=get(record,"ffB")+get(record+112,"3f4x4f"),properties=get(record+40,"60B"))
-                native.call(0x10d4310,sim,limit=500000)
-                assert not u.reg_read(x.UC_X86_REG_EAX) and not get(sim+72,"I")[0]
+                if clocked:
+                    clock.start(True,start,start,0)
+                    row["frames"] = []
+                    splits = ((4,4,4,4),(1,1,1,13),(2,2,2,10),(1,2,1,12))[seed//8%4]
+                    for j,units in enumerate(splits):
+                        timing = clock.run((end-start)*units/16,(end-start) if not j else .016)
+                        assert len(timing["steps"])==int(not j)
+                        row["frames"].append(dict(timing,
+                            pending=get(sim+72,"I")[0],processed=get(sim+104,"I")[0],points=get(entry+2,"B")[0],
+                            motion=motion_state(get,bodies[0]+0x130),**cache()))
+                else:
+                    put(world+0x2b0,"4f",*get(inputs+96,"4f"))
+                    native.call(0x10d5280,sim,island,inputs,limit=500000)
+                    assert "add" not in row
+                    row.update(cache())
+                    if get(sim+72,"I")[0]:
+                        row.update(hit=get(record,"ffB")+get(record+112,"3f4x4f"),properties=get(record+40,"60B"))
+                    native.call(0x10d4310,sim,limit=500000)
+                    assert not u.reg_read(x.UC_X86_REG_EAX)
+                assert not get(sim+72,"I")[0]
                 assert get(sim+104,"I")[0]==int("hit" in row)
                 row.update(after=cache(),final=motion_state(get,bodies[0]+0x130),points=get(entry+2,"B")[0])
                 assert row["points"]==get(entry+78,"B")[0]

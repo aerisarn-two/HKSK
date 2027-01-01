@@ -65,7 +65,15 @@ public sealed class SimpleToi<T> where T : class
         Action<RigidAgent<T>,bool> recheck)
     {
         ArgumentNullException.ThrowIfNull(recheck);
-        Queue.Advance(horizon,discrete,delta,rotation,Resolve);
+        Queue.Advance(horizon,discrete,delta,rotation,hit => Resolve(hit,recheck));
+        FinishDrain(recheck);
+    }
+
+    /// <summary>10D6810. Call from ContinuousPass.FinishDrain after
+    /// resolving the horizon. Use Queue.ResponseInterval for C05D80.</summary>
+    public void FinishDrain(Action<RigidAgent<T>,bool> recheck)
+    {
+        ArgumentNullException.ThrowIfNull(recheck);
         if (count == 0) return;
 
         // 10D6810 collects unique entries before processing any. Release
@@ -84,39 +92,42 @@ public sealed class SimpleToi<T> where T : class
         Array.Clear(deferred);
         count = 0;
         foreach (var link in late) recheck(link,false);
+    }
 
-        void Resolve(ToiResolution hit)
+    /// <summary>10D6D90. Call from ContinuousPass.Resolve for a simple
+    /// event. Immediate queries run here; deferred queries wait for FinishDrain.</summary>
+    public void Resolve(ToiResolution hit, Action<RigidAgent<T>,bool> recheck)
+    {
+        ArgumentNullException.ThrowIfNull(recheck);
+        var e = hit.Contact;
+        if (!e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
+            agents.Collidable(a).Quality != 3 || !agents.Collidable(b).Fixed || agents.Collidable(b).Quality != 0)
+            throw new NotSupportedException("Expected a simple quality-3 impact against a fixed obstacle.");
+        var left = read(a);
+        var right = read(b);
+        if (left.Type != 3 || right.Type != 5 || agents.Links(a).Any(l => l.Route.Slot is not (10 or 12)))
+            throw new NotSupportedException("Expected box motion, fixed motion and slot-10/12 links.");
+        var impact = ContactImpact.SolveToi(e,hit.Rotation,left,right).Impact;
+        var motion = left.Motion with { Linear = impact.Linear, Angular = impact.Angular };
+        if (impact.Breached)
         {
-            var e = hit.Contact;
-            if (!e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
-                agents.Collidable(a).Quality != 3 || !agents.Collidable(b).Fixed || agents.Collidable(b).Quality != 0)
-                throw new NotSupportedException("Expected a simple quality-3 impact against a fixed obstacle.");
-            var left = read(a);
-            var right = read(b);
-            if (left.Type != 3 || right.Type != 5 || agents.Links(a).Any(l => l.Route.Slot is not (10 or 12)))
-                throw new NotSupportedException("Expected box motion, fixed motion and slot-10/12 links.");
-            var impact = ContactImpact.SolveToi(e,hit.Rotation,left,right).Impact;
-            var motion = left.Motion with { Linear = impact.Linear, Angular = impact.Angular };
-            if (impact.Breached)
-            {
-                write(a,motion);
-                Breached?.Invoke(e,impact);
-            }
+            write(a,motion);
+            Breached?.Invoke(e,impact);
+        }
 
-            // 10D6E53 tests body quality, not B6F414's selection.
-            write(a,motion with { Frame = IslandMotion.Freeze(motion.Frame,e.Time) });
-            foreach (var link in agents.Links(a))
-            {
-                if (link.Route.Command == 4) link.SetSeparation(-1,default);
-                Invalidated?.Invoke(link);
-            }
-            Queue.Cancel(a);
-            e.Pair.Listeners.RemoveToi(e);
-            foreach (var link in agents.Links(a))
-            {
-                if (link.Route.Quality >= 3) recheck(link,true);
-                else Retain(a);
-            }
+        // 10D6E53 tests body quality, not B6F414's selection.
+        write(a,motion with { Frame = IslandMotion.Freeze(motion.Frame,e.Time) });
+        foreach (var link in agents.Links(a))
+        {
+            if (link.Route.Command == 4) link.SetSeparation(-1,default);
+            Invalidated?.Invoke(link);
+        }
+        Queue.Cancel(a);
+        e.Pair.Listeners.RemoveToi(e);
+        foreach (var link in agents.Links(a))
+        {
+            if (link.Route.Quality >= 3) recheck(link,true);
+            else Retain(a);
         }
     }
 }
