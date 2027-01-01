@@ -202,8 +202,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                             from native_registration import ImpactRegistration
                                             cls = ImpactRegistration
                                         if config.get("edits"):
-                                            from native_registration import ListenerRegistration
-                                            cls = ListenerRegistration
+                                            from native_registration import ListenerRegistration, ResponseRegistration
+                                            cls = ResponseRegistration if config.get("responses") else ListenerRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

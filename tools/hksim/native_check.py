@@ -664,6 +664,7 @@ class Native:
                            (0xb7d7c1, 0xb6c9a0), (0xb7d7d8, 0xb68c30), (0xb7d7ef, 0xb68c30),
                            (0xb7d92a, 0xb6cb10), (0xb7d942, 0xb68db0), (0xb7d961, 0xb68db0),
                            (0xb8d512, 0xb68940), (0xb8d530, 0xb68940), (0xb8d7ff, 0xb6b0a0),
+                           (0xb8d81d, 0xb68940), (0xb8d83b, 0xb68940),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
                            (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
                            (0xc206eb, 0xc25bc0),
@@ -1387,6 +1388,7 @@ def collect(native, args, output):
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))
     result["capsuleSupport"] = list(synced(native, ragdoll=True, managed=True, powered="capsules"))
     result["listenerSupport"] = list(synced(native, ragdoll=True, managed=True, powered="edits"))
+    result["responseSupport"] = list(synced(native, ragdoll=True, managed=True, powered="responses"))
     result["impactSupport"] = list(synced(native, ragdoll=True, managed=True, powered="impacts"))
     from native_channels import channels
     result["channels"] = list(channels(native))

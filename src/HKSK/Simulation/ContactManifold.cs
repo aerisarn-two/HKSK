@@ -38,10 +38,30 @@ public sealed class ContactOutput(ManifoldPoint properties, ProxyClosestPoint hi
     public ProxyClosestPoint Hit { get; set; } = hit;
 }
 
-/// <summary>Discovery and processing virtuals of one listener. A
+/// <summary>One pre-solver callback shared by the world and both bodies.
+/// Only fresh points expose writable separating velocity storage.</summary>
+public sealed class ContactResponse(ManifoldPoint point, int slot, bool full, int count, float? speed)
+{
+    public ManifoldPoint Point { get; } = point;
+    public int Slot { get; } = slot;
+    public bool Full { get; } = full;
+    public bool First => Slot == 0;
+    public bool Last => Slot == count-1;
+    public int Source { get; internal set; }
+    public float? Speed { get; private set; } = speed;
+
+    public void SetSpeed(float value)
+    {
+        if (Speed == null) throw new InvalidOperationException("Retained point has no separating speed.");
+        Speed = value;
+    }
+}
+
+/// <summary>Discovery, processing and pre-solver virtuals of one listener. A
 /// process-only listener still inhibits fast initialization on a body.</summary>
 public sealed record ContactListener(Action<ContactEdit>? Edit = null,
-    Action<IReadOnlyList<ContactOutput>>? Process = null);
+    Action<IReadOnlyList<ContactOutput>>? Process = null,
+    Action<ContactResponse>? Respond = null);
 
 /// <summary>Share the corresponding lists among managers in the same
 /// world or on the same body. Do not edit membership during dispatch.</summary>
@@ -75,6 +95,17 @@ public sealed class ContactListeners
         Notify(World,output,Send);
         Notify(First,output,Send);
         Notify(Second,output,Send);
+    }
+
+    internal void Respond(ContactResponse response)
+    {
+        static void Send(ContactListener listener, ContactResponse e) => listener.Respond?.Invoke(e);
+        response.Source = 2;
+        Notify(World,response,Send);
+        response.Source = 0;
+        Notify(First,response,Send);
+        response.Source = 1;
+        Notify(Second,response,Send);
     }
 }
 

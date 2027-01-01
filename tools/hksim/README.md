@@ -1506,6 +1506,13 @@ live material. `Properties.Geometry` still contains the preceding hit
 on a retained point. `B7D9C8` copies the pending geometry only after
 the world and both bodies have finished processing it.
 
+`ContactListener.Respond` runs during the next notified solve. For a
+fresh point `ContactResponse.SetSpeed` edits the separating velocity
+seen by subsequent listeners and the impact test. A retained point
+in a full-manifold callback has no speed storage. `Point.Geometry`
+and `Point.Restitution` edits persist on the manager. The isolated
+`ContactObservers` hook records the incoming state before these edits.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -2562,7 +2569,8 @@ The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
-`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`, `listenerSupport`
+`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
+`listenerSupport`, `responseSupport`
 and `impactSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
@@ -4292,6 +4300,7 @@ in memory for comparisons that use several groups together.
 | `B82A45`, `B82D80`, `B82DEF` | [Articulated support](native_registration.py): four moving spheres against three fixed obstacles per rig, 7,065 visits, 438 attachments, 389 detachments, 6,638 ordered joint/contact entries, 2,924 reverse links and 2,875 solved histories. 481 contacts tied their joint's priority, of which 210 preceded it. Disabling only child collision masks reproduces the root-only replay. Enabling them changes 402 of 480 poses, 113 world tracks, 120 transform events and 50 Actor transforms at identical times. |
 | `C94190`, `C84CD0`, `C849B0` | [Capsule features](native_manifold.py): 4,096 pairs, 12,288 slots, 222 three-point outputs. [Articulated capsules](native_registration.py): 9,264 visits, 4,400 points, 4,338 solved histories, 123 holes before live end features and three cases where feature order differed from dense point order. Suppressing just the two additional slots after `C94190` changes 310 of 480 poses, 100 world tracks, 105 transform events and 43 Actor transforms at identical times. |
 | `C84D09`, `B7D840`, `B6CB10`, `B68DB0`, `B7D9C8` | [Live listeners](native_registration.py): 8,922 visits, 721 offers, 156 final rejections, 661 removals, 2,034 process batches and 4,120 solved histories. All 10,248 listener calls exact. The pending and stored distances differ for 2,072 points at world notification. Disabling only the rejection policy changes 440 of 480 poses, 152 world tracks, 159 transform events and 69 Actor transforms at identical times. |
+| `B8D4F4`, `B8D530`, `B8D7FF`, `B8D83B` | [Pre-solver edits](native_registration.py): 559 fresh and 2,246 retained notices, 8,415 ordered calls and 4,396 solved histories exact. Listeners edit separation, friction, restitution, disabled flags and speed. Omitting only speed writes raises the impact count from 68 to 148 and changes 450 of 480 poses, 153 world tracks, 160 transform events and 87 Actor transforms with identical clocks. |
 | `B8D62F`, `B8AC70`, `C27690`, `C27CE0`, `C23041` | [Pre-solver impacts](native_registration.py): 143 responses (93 sliding), eight island solves with repeated impacts on one body. All contact impulses, world and core velocities, joint runtimes and publications exact. Raising only the threshold to `1e20` removes all impacts and changes 411 of 480 poses, 143 world tracks, 149 transform events and 69 Actor transforms at identical times. |
 | `B8D5A0`, `C27DF3`, `C27E45`, `B8D663` | [Impact limits](native_manifold.py): 2,048 fresh points, 1,942 impacts (1,010 sliding), 1,191 breaches and 3,573 ordered listener calls. Exact history and velocity checks include restitution codes 38/39 and both float32 neighbors of the speed threshold. |
 | `B8D53D`, `B8D85A`, `B8D663`, `B892A1` | [Limited support](native_registration.py): 1,238 island solves, 227 impacts, 155 immediate reports, 540 point and 2,117 socket records after solving. 361 batches mix both kinds. All 4,032 listener calls exact, including their order relative to point notices. Clearing only contact caps changes 453 of 480 poses, 185 world tracks, 191 transform events and 104 Actor transforms at identical times. |

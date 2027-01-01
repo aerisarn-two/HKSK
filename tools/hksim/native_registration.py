@@ -1365,6 +1365,53 @@ class ListenerRegistration(CapsuleRegistration):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
+class ResponseRegistration(ListenerRegistration):
+    """Edit speed, material and geometry at B8D310, after discovery."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        self.specs[0]["sweep"]["responses"] = True
+        for spec in self.specs:
+            spec["solver"]["impact"] = get(world+0x3070,"f")[0]
+        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
+        bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
+        count = impacts = 0
+        def watch(u,at,size,_):
+            nonlocal count, impacts
+            if at == native.base+0xb8ac70:
+                impacts += 1
+                return
+            if at == native.base+0xb6e63e:
+                self.passes[-1]["solved"][-1]["responseImpacts"] = impacts
+                impacts = 0
+                return
+            arg = u.reg_read(x.UC_X86_REG_RDX)
+            a,b,mgr = get(arg+8,"3Q")
+            a,b = bodies.index(a),bodies.index(b)
+            observer = (u.reg_read(x.UC_X86_REG_RCX)-world-0x3400)//16
+            source = get(arg,"I")[0]
+            assert observer == (a,b,len(bodies))[source]
+            p,prop = get(arg+40,"QQ")
+            slot = (p-get(mgr+0x68)[0]-48)//32
+            speed = get(arg+64)[0]
+            flags = get(prop+19,"B")[0]
+            d = get(p+28,"f")[0]
+            self.passes[-1].setdefault("responses",[]).append([a,b,observer,slot,*get(arg+56,"3B"),
+                *get(prop+16,"BB"),flags,d,get(speed,"f")[0] if speed else None])
+            if source == 2:
+                count += 1
+                put(prop+16,"BB",28+count%15,64 if count%3 else 32)
+                put(p+28,"f",d+.001953125)
+                if speed:
+                    put(speed,"f",(-2,-.5,.25)[count%3])
+            elif source == 0:
+                put(prop+19,"B",(flags & ~8) | (8 if count%9 == 0 else 0))
+                if speed and count%5 == 0:
+                    put(speed,"f",-1.5)
+        for at in (world+0x3340,native.base+0xb8ac70,native.base+0xb6e63e):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
 class ImpactRegistration(CapsuleRegistration):
     """Execute the pre-Jacobian impact response on fresh capsule points."""
     def __init__(self,native,wrappers,get,stack,seed,hinges):

@@ -132,6 +132,16 @@ public sealed class RagdollPatch
             float? speed = fresh[j].HasValue
                 ? Dot(body.Linear + Cross(body.Angular, point.Position - accumulator.Center), point.Normal) : null;
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
+            if (Manager?.Listeners is { } listeners)
+            {
+                var properties = Manager.Points[j];
+                var edit = new ContactResponse(properties,j,RequestFullManifold,Points.Length,speed);
+                listeners.Respond(edit);
+                point = Points[j] = properties.Geometry;
+                History[j] = properties.History;
+                speed = edit.Speed;
+                if (properties.Fresh) fresh[j] = properties.Restitution;
+            }
             // B8D53D and B8D85A test the preceding cap only on notified slots.
             if (j > 0 && Points[j-1].ImpulseLimit != null)
             {

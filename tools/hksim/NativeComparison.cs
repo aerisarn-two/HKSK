@@ -7814,6 +7814,9 @@ internal static class NativeComparison
         private readonly float? tolerance;
         public readonly int[][] Keys;
         private readonly List<float[]> edits = [];
+        private readonly List<float?[]> responses = [];
+        private readonly bool respond;
+        private int responseCount;
         private int offer;
 
         private ContactListeners PairListeners(object moving, object obstacle)
@@ -7854,13 +7857,37 @@ internal static class NativeComparison
                     }
                 }
                 edits.Add(row.ToArray());
-            });
+            }, respond ? response =>
+            {
+                var p = response.Point;
+                if (observer != (response.Source == 2 ? handles.Length : response.Source == 0 ? a : b))
+                    throw new InvalidDataException("Response listener source.");
+                int flags = (p.Fresh ? 1 : 0) | (p.Paired ? 2 : 0) | (p.Geometry.Disabled ? 8 : 0);
+                responses.Add([a,b,observer,response.Slot,response.Full ? 1 : 0,response.First ? 1 : 0,
+                    response.Last ? 1 : 0,HavokByte.Encode(p.Geometry.Coefficient),p.Restitution,flags,
+                    p.Geometry.Distance,response.Speed]);
+                if (response.Source == 2)
+                {
+                    responseCount++;
+                    p.Geometry = p.Geometry with { Coefficient = HavokByte.Decode((byte)(28+responseCount%15)),
+                        Distance = p.Geometry.Distance + .001953125f };
+                    p.Restitution = (byte)(responseCount%3 == 0 ? 32 : 64);
+                    if (response.Speed.HasValue)
+                        response.SetSpeed((responseCount%3) switch { 0 => -2, 1 => -.5f, _ => .25f });
+                }
+                else if (response.Source == 0)
+                {
+                    p.Geometry = p.Geometry with { Disabled = responseCount%9 == 0 };
+                    if (response.Speed.HasValue && responseCount%5 == 0) response.SetSpeed(-1.5f);
+                }
+            } : null);
             return new() { World = [Listener(handles.Length)], First = [Listener(a)], Second = [Listener(b)] };
         }
 
         public LiveBodySweep(JsonElement spec, JsonElement rigs, RagdollIsland[] islands, Action<string, double, double, double> check)
         {
             this.islands = islands;
+            respond = spec.TryGetProperty("responses",out _);
             sweep = NewSweep<object>(spec);
             var boxes = spec.GetProperty("initial");
             handles = new object[boxes.GetArrayLength()];
@@ -7970,6 +7997,16 @@ internal static class NativeComparison
             if (j != 4*islands.Length) throw new InvalidDataException("Missing body sweep.");
             if (agents == null) return;
             int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
+            if (responses.Count != Count("responses")) throw new InvalidDataException("Response count.");
+            for (int k = 0; k < responses.Count; k++)
+            {
+                var expected = pass.GetProperty("responses")[k];
+                if (!responses[k].SequenceEqual(expected.EnumerateArray().Select(v =>
+                    v.ValueKind == JsonValueKind.Null ? (float?)null : v.GetSingle())))
+                    throw new InvalidDataException($"Response {k}: {string.Join(',',responses[k])} vs {expected}.");
+                check("B68940 response listeners",responses[k][2]!.Value,expected[2].GetInt32(),0);
+            }
+            responses.Clear();
             if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
                 throw new InvalidDataException("Missing entity callbacks.");
             for (int i = 0; i < islands.Length; i++)
@@ -8139,7 +8176,7 @@ internal static class NativeComparison
         {
             var actual = manager.Points[j];
             var r = points[j];
-            var flags = (actual.Fresh ? 1 : 0) + (actual.Paired ? 2 : 0);
+            var flags = (actual.Fresh ? 1 : 0) + (actual.Paired ? 2 : 0) + (actual.Geometry.Disabled ? 8 : 0);
             if (actual.Id != expected.GetProperty("ids")[j].GetInt32() || flags != r[2].GetInt32() ||
                 actual.History != new ContactHistory(new(r[0].GetSingle(),r[1].GetSingle()),r[3].GetSingle()))
                 throw new InvalidDataException($"Live point {actual.Id} {flags} {actual.History} vs {r}.");
@@ -8330,6 +8367,8 @@ internal static class NativeComparison
             void CheckIsland(int i, JsonElement expected)
             {
                 var island = islands![i];
+                if (expected.TryGetProperty("responseImpacts",out var count))
+                    check("B8D62F edited impacts",((JointRagdoll)island).Impacts.Count,count.GetInt32(),0);
                 if (expected.TryGetProperty("impacts",out var impacts))
                 {
                     var records = ((JointRagdoll)island).Impacts;
@@ -10796,6 +10835,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
         RagdollManagerCases(data.GetProperty("capsuleSupport"), Check);
         RagdollManagerCases(data.GetProperty("listenerSupport"), Check);
+        RagdollManagerCases(data.GetProperty("responseSupport"), Check);
         ImpactCases(data.GetProperty("impactSupport"), Check);
         ImpactLimitCases(data.GetProperty("impactLimits"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
@@ -11230,7 +11270,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 946 : 924) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 948 : 926) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
