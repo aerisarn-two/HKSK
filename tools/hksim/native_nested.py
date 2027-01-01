@@ -627,6 +627,9 @@ def install(native, graph, states, spec, tracks):
     if sibling:
         machine(native, GRAND, states[3:5], 97, sibling["event"], 64, sibling["fade"])
         destination = GRAND
+        if "assignments" in sibling:
+            from native_evaluate import SiblingAssignments
+            modifier = SiblingAssignments(native, graph, states, [CHILD, GRAND], sibling["assignments"])
         if overlay:
             modifier = SharedOverlayJob(native, graph, tracks, [states[1], states[3]], overlay)
             put(0x138558+384, "Q", 0x13c010+3*0x210)

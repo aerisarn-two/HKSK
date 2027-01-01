@@ -99,7 +99,10 @@ internal sealed class StateModifiers
             node is hkbEvaluateExpressionModifier { m_enable: true } writer &&
             writer.m_variableBindingSet?.m_bindings.Count is not > 0 &&
             writer.m_expressions?.m_expressionsData.All(s => Expression.Parse(s.m_expression)?.Effect.Target != null) == true;
-        if (context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
+        bool fixedWriters = context != null && (Writer(wrapper.m_modifier) ||
+            wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } fixedList &&
+            fixedList.m_modifiers.All(Writer));
+        if (!fixedWriters && context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
             list.m_modifiers.All(m => Writer(m) || m is hkbEventDrivenModifier gate && Writer(gate.m_modifier)))
             assignments = new(words);
         void Add(hkbModifier node, ModifierScope scope)
@@ -799,7 +802,16 @@ internal sealed class StateModifiers
                 or hkbFootIkControlsModifier or BSLookAtModifier or BSLimbIKModifier;
             if (!bound && node.m_enable && context?.SkipUpdate(node) != true && !generates)
             {
-                if (assignments != null && node is hkbEvaluateExpressionModifier)
+                if (fixedWriters && node is hkbEvaluateExpressionModifier writer)
+                {
+                    ExclusiveNodes.Remove(writer);
+                    if (actions != null) leaves.Add((pass, dt, suppressed) =>
+                    {
+                        if (pass == ModifierPass.Update)
+                            context!.Assign(writer, words, expressions, actions, dt, suppressed);
+                    });
+                }
+                else if (assignments != null && node is hkbEvaluateExpressionModifier)
                     leaves.Add((pass, dt, suppressed) =>
                     {
                         if (pass == ModifierPass.Update && assignments.Updated.Add(node))
@@ -866,6 +878,7 @@ internal sealed class StateModifiers
             Add(driven.m_modifier, root);
         }
         else Add(wrapper.m_modifier, root);
+        if (fixedWriters) ExclusiveNodes.Remove(wrapper.m_modifier);
         if (root.Generators.Count != 0 && (root.Control != null || ExclusiveNodes.Any(n =>
             n is (hkbModifierList or hkbEventDrivenModifier) && context!.SkipGenerate(n))))
             throw new NotSupportedException($"Unsupported dynamic generation container on {wrapper.m_name}.");

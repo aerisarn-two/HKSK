@@ -53,7 +53,33 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public bool GenerateLatch(BSIsActiveModifier node) =>
         !SavedSkipGenerate(node) && (cloneModifiers || modifiedInPlace.Add(node));
 
-    public void BeginUpdate() => updatedLatches.Clear();
+    private readonly Dictionary<hkbEvaluateExpressionModifier, (Variables Words, int Start, int End)> writers =
+        new(ReferenceEqualityComparer.Instance);
+
+    public void BeginUpdate()
+    {
+        updatedLatches.Clear();
+        writers.Clear();
+    }
+
+    // AF151C keeps the first update position across machine boundaries.
+    // AF1732 takes the last parent's mask. For pure assignments this bit
+    // affects only the trace, never the writes or random draws.
+    public void Assign(hkbEvaluateExpressionModifier node, Variables words, List<ExpressionUpdate> trace,
+        ModifierAction action, float dt, bool suppressed)
+    {
+        if (writers.TryGetValue(node, out var previous))
+        {
+            if (previous.Words != words)
+                throw new NotSupportedException($"Shared writer in distinct variable scopes: {node.m_name}.");
+            for (int i = previous.Start; i < previous.End; i++)
+                trace[i] = trace[i] with { Suppressed = suppressed };
+            return;
+        }
+        int start = trace.Count;
+        action(ModifierPass.Update, dt, suppressed, true);
+        writers.Add(node, (words, start, trace.Count));
+    }
 
     // AF14A9 reuses a record by node identity, not by output variable.
     // A replacement wrapper can acquire it before its old parent retires.

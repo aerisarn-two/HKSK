@@ -619,7 +619,12 @@ internal static class NativeComparison
                 }
                 states = tree.GetProperty("states").Deserialize<int[]>()!.Select(Node).ToArray();
             }
-            bool evaluate = wrapped && spec.TryGetProperty("expressions", out _);
+            JsonElement assignments = default;
+            bool siblingAssignments = nested && hierarchy.TryGetProperty("sibling", out var peers) &&
+                peers.TryGetProperty("assignments", out assignments);
+            if (siblingAssignments) spec = assignments;
+            bool evaluate = siblingAssignments || wrapped && spec.TryGetProperty("expressions", out _);
+            hkbModifier[] siblingWriters = [];
             bool enables = wrapped && spec.TryGetProperty("enable", out _);
             bool container = wrapped && spec.TryGetProperty("container", out _);
             bool signals = wrapped && spec.TryGetProperty("counter", out _);
@@ -632,7 +637,7 @@ internal static class NativeComparison
             hkbModifierGenerator[] driveWrappers = [];
             bool clone = blendLatch ? hierarchy.GetProperty("parallel").GetProperty("clone").GetBoolean() :
                 wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
-                wrapped && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
+                (wrapped || siblingAssignments) && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
             if (evaluate)
             {
@@ -688,7 +693,11 @@ internal static class NativeComparison
                     return spec.GetProperty("listed").GetBoolean()
                         ? new hkbModifierList { m_enable = true, m_userData = 1, m_modifiers = [once] } : once;
                 }
-                states = nodes.Select((node, j) => new hkbModifierGenerator
+                if (siblingAssignments)
+                    siblingWriters = Enumerable.Range(0, 4).Select(j => spec.GetProperty("listed").GetBoolean()
+                        ? new hkbModifierList { m_enable = true, m_userData = 1, m_modifiers = [Writer(j)] }
+                        : (hkbModifier)Writer(j)).ToArray();
+                else states = nodes.Select((node, j) => new hkbModifierGenerator
                 {
                     m_generator = node, m_modifier = Modifier(j)
                 }).ToArray();
@@ -1522,6 +1531,13 @@ internal static class NativeComparison
                 {
                     var other = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    if (siblingAssignments)
+                    {
+                        int j = 0;
+                        foreach (var state in child.m_states.Concat(other.m_states))
+                            state.m_generator = new hkbModifierGenerator { m_generator = state.m_generator,
+                                m_modifier = siblingWriters[spec.GetProperty("owners")[j++].GetInt32()] };
+                    }
                     if (interruptGlobal)
                     {
                         enter.m_flags = hierarchy.GetProperty("wild").GetProperty("interrupt").GetInt16();
@@ -1673,7 +1689,7 @@ internal static class NativeComparison
                 }
                 else if (edges)
                     for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetInt32());
-                else if (evaluate)
+                else if (evaluate && !siblingAssignments)
                 {
                     if (frame[2].ValueKind == JsonValueKind.Array)
                         for (int j = 0; j < variables.Count; j++) variables.Set(j, frame[2][j].GetSingle());
@@ -2300,7 +2316,7 @@ internal static class NativeComparison
                 }
                 if (evaluate)
                 {
-                    var observed = row[13];
+                    var observed = siblingAssignments ? row[14][5] : row[13];
                     var writers = result.Expressions.Where(e => e.Statement == 0).Select(e => int.Parse(e.Modifier));
                     var raised = result.Expressions.Select((e, k) => (k, e.Raised)).Where(e => e.Raised.HasValue)
                         .Select(e => (e.k, e.Raised!.Value)).ToArray();
@@ -2314,7 +2330,19 @@ internal static class NativeComparison
                             .SequenceEqual(observed[2].Deserialize<uint[]>()!))
                         throw new InvalidDataException($"Graph step {i}, statements {spec}: native {observed}, managed " +
                             JsonSerializer.Serialize(result.Expressions));
-                    if (spec.TryGetProperty("expressionSeed", out _))
+                    if (siblingAssignments)
+                    {
+                        var masks = observed[7].EnumerateArray().Select(v => v.GetInt32() != 0).ToArray();
+                        int record = -1;
+                        foreach (var expression in result.Expressions)
+                        {
+                            if (expression.Statement == 0) record++;
+                            if (expression.Suppressed != masks[record])
+                                throw new InvalidDataException($"Sibling suppression step {i}, {spec}: {observed}, {expression}");
+                        }
+                        check("AF151C sibling assignment RNG", variables.Space.RandomState!.Value, observed[5].GetUInt32(), 0);
+                    }
+                    else if (spec.TryGetProperty("expressionSeed", out _))
                         check("59686 unresolved target RNG", variables.Space.RandomState!.Value, observed[5].GetUInt32(), 0);
                     else if (spec.TryGetProperty("lists", out _))
                     {
@@ -15026,6 +15054,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("selectorChoices"), rig, Check);
         Graphs(data.GetProperty("fixedTriples"), rig, Check);
         Graphs(data.GetProperty("sharedSelectors"), rig, Check);
+        Graphs(data.GetProperty("siblingAssignments"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
@@ -16274,7 +16303,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1303 : 1281) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1304 : 1282) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

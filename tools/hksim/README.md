@@ -1299,6 +1299,14 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   whenever positive, 2 on a rising edge, and 3 every update after the
   first positive value, including that update. Activation clears the
   history. Use graph-local names. See [expression semantics](../../docs/behavior-engine.md#skyrim-expression-semantics).
+* Sibling machines can share an enabled assignment-only expression or a
+  fixed list of such expressions. `AF151C` retains the first update
+  position and `AF1732` takes suppression from the last path. Assignments
+  and RNG draws still happen once, even when that path is muted.
+  `siblingAssignments` compares 96 cloned and in-place schedules over
+  3,840 steps, 9,792 ordered writes and 3,264 RNG draws. The four Draugr
+  stance probes reach the unequip request at frame 78 using the same
+  `iStateDefaultModifierList` across the preceding change of machine.
 * `BSModifyOnceModifier` accepts fixed, enabled assignment modifiers on
   entry, exit or both. Each private child is activated, updated once at
   zero seconds and deactivated. Row zero (`InitialExpressions`) includes

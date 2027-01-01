@@ -237,6 +237,54 @@ class Probe:
             self.native.u.hook_del(hook)
 
 
+class SiblingAssignments(Probe):
+    """Two sibling state machines can reach the same saved assignment list."""
+    def __init__(self, native, graph, states, machines, spec):
+        from native_modifiers import Probe as CloneProbe
+        super().__init__(native, graph, states[1:5], spec)
+        self.graph, self.suppressed = graph, []
+        put = native.movement.put
+        groups = []
+        targets = {node: str(i) for i, node in enumerate(self.nodes)}
+        flags = dict.fromkeys(self.nodes, 2)
+        if spec["listed"]:
+            for i, node in enumerate(self.nodes):
+                group = ROOT + i*4096 + 2048
+                groups.append(group)
+                put(group, "Q", native.base+0x19e0e00)
+                put(group+40, "B7xQ", 1, 1)
+                put(group+72, "B7xQIIQ", 1, group+96, 1, 1, node)
+                targets[group], flags[group] = "list", 1
+        for i, owner in enumerate(spec["owners"]):
+            put(self.wrappers[i]+72, "Q", (groups or self.nodes)[owner])
+            put(machines[i//2]+0x258+512*(i%2), "Q", self.wrappers[i])
+        self.branches = CloneProbe(native, None, [], [], targets)
+        if spec["clone"]:
+            self.branches.clone_nodes(graph, {SM, *machines, *states, *self.wrappers}, targets, flags, reuse=groups)
+
+    def begin(self):
+        super().begin([])
+
+
+def sibling_assignments(native):
+    from native_nested import scenario
+    for owners, listed, clone, seconds, mode, switch in itertools.product(
+            ([0, 0, 0, 0], [0, 1, 0, 1], [0, 1, 0, 2]), (False, True), (False, True),
+            (0, .25), (1, 2, 3), (False, True)):
+        if not seconds and mode != 1:
+            continue
+        config = dict(variables=["count", "chain", "sample"], types=[3, 4, 4],
+                      events=["unused", "go"], limits=False, clone=clone, listed=listed, owners=owners,
+                      expressionSeed=0xfffffff1, expressions=[
+                          [("count = count + 1", 0), ("sample = rand01()", 0),
+                           (f"chain = chain * 0.5 + sample + {i}", 0)] for i in range(4)])
+        events = {1: [1], 7: [4], 15: [3], 21: [1], 27: [4], 34: [3]}
+        if switch:
+            events.update({8: [16], 12: [16], 23: [2], 29: [16]})
+        yield scenario(native, -1, -1, 4, seconds, mode, .0625, [events.get(i, []) for i in range(40)],
+                       sibling=dict(event=16, guard=-1, target=-1, fade=False, assignments=config))
+
+
 def shared_lists(native):
     for owners, clone, initial, fade, mode, interrupt in itertools.product(
             ([0, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 1]), (False, True),
