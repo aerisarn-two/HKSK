@@ -181,6 +181,7 @@ public sealed partial class BlenderPlayer
     {
         public NestedMachine? Live { get; private set; }
         public bool Borrowed { get; private set; }
+        public bool AfterLeaves { get; set; }
         public MachineArm? Previous { get; private set; }
         public hkbStateMachine Saved => saved;
 
@@ -224,6 +225,8 @@ public sealed partial class BlenderPlayer
         public hkbGenerator? Saved;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
+        public Func<OffsetAnimation>? CreateOffset;
+        public OffsetAnimation? Offset;
         public bool Switch;
         public bool SkipSwitchUpdate;
         public CyclicBlend? Cyclic;
@@ -265,7 +268,7 @@ public sealed partial class BlenderPlayer
                     throw new NotSupportedException($"Expected 1–128 selector slots on {Name}.");
                 return;
             }
-            if (Children.Length < (Matching != null || CandidateGroup ? 1 : 2) || master < -1 || master >= Children.Length ||
+            if (Children.Length < (Matching != null || CandidateGroup || CreateOffset != null ? 1 : 2) || master < -1 || master >= Children.Length ||
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
@@ -283,6 +286,14 @@ public sealed partial class BlenderPlayer
 
         public void Resolve()
         {
+            if (CreateOffset != null)
+            {
+                Offset ??= CreateOffset();
+                Offset.Update(Inputs.Parameter);
+                Slots = [0];
+                Weights = [1];
+                return;
+            }
             if (Cyclic != null)
             {
                 Cyclic.Resolve(this);
@@ -375,7 +386,9 @@ public sealed partial class BlenderPlayer
     // that one receives the cascading exit, and only while active.
     internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
-    internal bool MachineLast => !root.Split && arms is [{ SharedPath: true }];
+    // Sharing a machine through selector aliases does not put its record
+    // after the other leaves. Only the repeated overlay has a clip basis.
+    internal bool MachineLast => arms is [{ AfterLeaves: true }];
     private IEnumerable<T> Ordered<T>(Func<MotionPlayer,IEnumerable<T>> machines, Func<Leaf,T> clip, bool primary)
     {
         foreach (var node in active)
@@ -495,7 +508,8 @@ public sealed partial class BlenderPlayer
     }
 
     internal static bool IsTree(hkbGenerator? node) =>
-        node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator;
+        node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or
+            BSBoneSwitchGenerator or BSOffsetAnimationGenerator;
 
     internal static bool TransfersMachine(BlenderPlayer old, hkbGenerator next) =>
         !ReferenceEquals(old.SavedRoot, next) && next is hkbBlenderGenerator to && ActiveGenerators.FixedSlots(to) &&
@@ -517,8 +531,7 @@ public sealed partial class BlenderPlayer
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root, links);
-        bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
-            manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
+        bool singleMachine = targetMachine != null && ActiveGenerators.SingleMachine(root) == targetMachine;
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
         var independent = create != null && root is hkbBlenderGenerator
             ? ActiveGenerators.FixedMachines(root, links).ToHashSet(ReferenceEqualityComparer.Instance) : null;
@@ -538,8 +551,6 @@ public sealed partial class BlenderPlayer
                 existing.SharedPath = true;
                 return existing;
             }
-            if (selectedOverlay && ReferenceEquals(node, targetMachine) && machines.Count == 1)
-                return machines[0];
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
             // AE7110 -> ACC490: keep descriptor inputs in the enclosing
@@ -566,8 +577,25 @@ public sealed partial class BlenderPlayer
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
-                if (machine == split) controls!.Add(machine, arm);
+                if (machine == split || singleMachine) controls?.Add(machine, arm);
                 return arm;
+            }
+            if (node is BSOffsetAnimationGenerator offset)
+            {
+                if (offset.m_pOffsetClipGenerator is not hkbClipGenerator asset)
+                    throw new NotSupportedException($"Expected an offset clip on {offset.m_name}.");
+                var inputs = new BlenderBindings(offset, variables);
+                // BB5530 enumerates only the default child for active traversal.
+                // The offset binding is sampled privately, without a clock.
+                controls ??= new(ReferenceEqualityComparer.Instance);
+                var adjustment = new Branch(--group, offset.m_name, 0, 0, 0, 0,
+                    new(0, offset.m_fOffsetVariable, [1], [1]), inputs)
+                {
+                    CreateOffset = () => new(resolve(asset), offset.m_fOffsetRangeStart, offset.m_fOffsetRangeEnd),
+                    Children = [Visit(offset.m_pDefaultGenerator, inputs, 0, controls)]
+                };
+                controls.Add(offset, adjustment);
+                return adjustment;
             }
             if (node is BSBoneSwitchGenerator bones)
             {
@@ -580,7 +608,7 @@ public sealed partial class BlenderPlayer
                         group.m_children.All(c => c.m_generator is hkbClipGenerator),
                     _ => false
                 });
-                if (!overlay && !(node == root && pair) && !supported && !ActiveGenerators.SwitchesSelectors(bones))
+                if (!singleMachine && !overlay && !(node == root && pair) && !supported && !ActiveGenerators.SwitchesSelectors(bones))
                     throw new NotSupportedException($"Unsupported bone switch arms on {bones.m_name}.");
                 var switchBindings = new BlenderBindings(bones, variables, properties);
                 controls ??= new(ReferenceEqualityComparer.Instance);
@@ -593,7 +621,7 @@ public sealed partial class BlenderPlayer
                 result.Children[0] = Visit(bones.m_pDefaultGenerator, switchBindings, 0, controls);
                 for (int i = 1; i < count; i++)
                     result.Children[i] = Visit(bones.m_ChildrenA[i-1].m_pGenerator, switchBindings, i, controls);
-                if (supported && direct) controls.Add(bones, result);
+                if (singleMachine || supported && direct) controls.Add(bones, result);
                 return result;
             }
             if (node is hkbManualSelectorGenerator selector)
@@ -613,7 +641,7 @@ public sealed partial class BlenderPlayer
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();
-                if (selector.m_generators.All(g => g is hkbClipGenerator)) controls.Add(selector, manual);
+                if (singleMachine || selector.m_generators.All(g => g is hkbClipGenerator)) controls.Add(selector, manual);
                 return manual;
             }
             if (node is hkbPoseMatchingGenerator match)
@@ -673,6 +701,7 @@ public sealed partial class BlenderPlayer
                 var basis = Visit(b.m_children[0].m_generator, bindings, 0, controls);
                 var arm = (MachineArm)Visit(repeated, bindings, 1);
                 arm.SharedPath = true;
+                arm.AfterLeaves = true;
                 branch.Children = [basis, arm, arm];
                 return branch;
             }
@@ -1091,6 +1120,7 @@ public sealed partial class BlenderPlayer
             order.Add(new(BlenderAction.Activate, node.Index));
             if (node is Branch group)
             {
+                group.Offset = null;
                 group.UpdateMatch(entering: true);
                 group.Resolve();
             }
@@ -1281,12 +1311,12 @@ public sealed partial class BlenderPlayer
             return (GeneratorBlend.Transition(from.Pose, to.Pose, cyclic.Effect, cyclic.Age, cyclic.Remaining),
                 MotionClip.Blend(from.Delta, to.Delta, b.Weights[0]));
         }
-        if (b.Selector != null || b.Cyclic != null)
+        if (b.Selector != null || b.Cyclic != null || b.Offset != null)
         {
             var selected = b.Children[b.Slots[0]];
             var output = Generate(selected, weight, weights, clocks, generateModifiers);
             if (generateModifiers) b.Controls = selected.Controls;
-            return output;
+            return b.Offset == null ? output : (b.Offset.Generate(output.Pose), output.Delta);
         }
         var inputs = new BlendChild[b.Slots.Length];
         var deltas = new BoneTransform[inputs.Length];

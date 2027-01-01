@@ -174,6 +174,12 @@ public sealed class MotionClip
                 throw new InvalidDataException($"Invalid transform in {name}.");
     }
 
+    internal int BoundBone(int track)
+    {
+        var map = asset.Dense?.TrackToBone ?? asset.Mapping!;
+        return Destination(map.Count == 0 ? track : map[track]);
+    }
+
     internal double Local(double time) => Loop ? time - Math.Floor(time / Duration) * Duration :
         Math.Clamp(time, 0, Duration);
 

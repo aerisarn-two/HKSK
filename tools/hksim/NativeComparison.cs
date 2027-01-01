@@ -14836,6 +14836,31 @@ internal static class NativeComparison
                 if (pose.Has(i)) Match(pose.Local[i], native.Local[i], "pose");
             }
         }
+        foreach (var test in data.GetProperty("offsets").EnumerateArray())
+        {
+            var source = Pose(test.GetProperty("source"), mask: test.GetProperty("mask").GetUInt64());
+            var skeleton = new Skeleton { Name = "offsets", Bones = Enumerable.Range(0, source.Local.Length)
+                .Select(i => new Bone(i.ToString(), i-1, BoneTransform.Identity)).ToArray() };
+            int frames = test.GetProperty("frames").GetInt32();
+            var clip = new MotionClip("offset", skeleton, new()
+            {
+                Duration = 1.375f, FrameCount = frames, FrameDuration = 1.375f / (frames-1), TrackCount = 4,
+                TrackToBone = test.GetProperty("mapping").Deserialize<short[]>()!,
+                Transforms = test.GetProperty("keys").EnumerateArray().Select(Read).ToArray()
+            }, additive: true);
+            var bounds = test.GetProperty("bounds");
+            var offset = new OffsetAnimation(clip, bounds[0].GetSingle(), bounds[1].GetSingle());
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                offset.Update(row.GetProperty("value").GetSingle());
+                if (offset.Percentage != row.GetProperty("percentage").GetSingle() ||
+                    offset.Frame != row.GetProperty("frame").GetInt32() ||
+                    offset.Empty != (row.GetProperty("empty").GetInt32() != 0) ||
+                    !offset.BoneIndices.SequenceEqual(row.GetProperty("indices").Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Offset cache at {offset.Percentage}, frame {offset.Frame}: {row}");
+                Compare("BB4C80 offset", offset.Generate(source), row.GetProperty("result"));
+            }
+        }
         foreach (var row in data.GetProperty("boneSwitch").EnumerateArray())
         {
             var children = row.GetProperty("children").EnumerateArray()
@@ -15863,7 +15888,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1249 : 1227) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1252 : 1230) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

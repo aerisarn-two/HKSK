@@ -666,6 +666,51 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void OffsetSelectorRetainsOneMachineAndResamplesOnReactivation()
+    {
+        var words = Variables.Of(("slot", 0f), ("adjust", 0f));
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var child = Machine();
+        child.m_states[0].m_generator!.m_name = "base";
+        var offset = new BSOffsetAnimationGenerator
+        {
+            m_pDefaultGenerator = child, m_pOffsetClipGenerator = new hkbClipGenerator { m_name = "asset" },
+            m_fOffsetRangeEnd = 1, m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "fOffsetVariable", m_variableIndex = 1, m_bitIndex = -1 }] }
+        };
+        var root = Machine();
+        root.m_states[0].m_generator = new hkbManualSelectorGenerator
+        {
+            m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "selectedGeneratorIndex", m_bitIndex = -1 }] },
+            m_generators = [offset, child, new BSBoneSwitchGenerator
+            {
+                m_pDefaultGenerator = child,
+                m_ChildrenA = [new() { m_pGenerator = offset, m_spBoneWeight = new() { m_boneWeights = [1] } }]
+            }]
+        };
+        var player = new MachinePlayer(root, words, c => new(c.m_name, rig, new()
+        {
+            Duration = 1, FrameDuration = .25f, FrameCount = 5, TrackCount = 1,
+            Transforms = Enumerable.Range(0, 5).Select(i => new BoneTransform(
+                (c.m_name == "asset" ? i : 10) * Vector3.UnitX, Quaternion.Identity, Vector3.One)).ToArray()
+        }, additive: c.m_name == "asset"), int.Parse);
+        int step = 0;
+        foreach (var (slot, value, x) in new[] { (0, .125f, 11f), (1, .125f, 10f),
+                     (0, .125f, 11.375f), (2, .5f, 12.5f), (1, .5f, 10f) })
+        {
+            words.Set(0, (float)slot);
+            words.Set(1, value);
+            var frame = player.StepWrapper(.125f);
+            Assert.Empty(frame.NestedLifetimes);
+            Assert.Equal("base", Assert.Single(frame.ClipUpdates).Clip);
+            Assert.Equal(++step*.125f, Assert.Single(player.ActiveClocks).Local);
+            Assert.Equal(x, frame.Pose.Local[0].Translation.X);
+            Assert.Equal(x, player.Snapshot().Local[0].Translation.X);
+        }
+    }
+
+    [Fact]
     public void VariableClipMembershipKeepsWrappedMachineAndItsClock()
     {
         var words = Variables.Of(("weight", 0f));

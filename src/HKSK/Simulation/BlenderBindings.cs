@@ -58,6 +58,13 @@ public sealed class BlenderBindings
             }
             else Add(clip, slot, "playbackSpeed", "startTime");
         }
+        if (generator is BSOffsetAnimationGenerator offset)
+        {
+            clipCopies = [[]];
+            Add(offset, -1, "fOffsetVariable");
+            if (offset.m_pDefaultGenerator is hkbClipGenerator basis) Clip(basis, 0);
+            return;
+        }
         if (generator is BSBoneSwitchGenerator bones)
         {
             Add(bones, -1);
@@ -170,7 +177,7 @@ public sealed class BlenderBindings
             switch (path)
             {
                 case "referencePoseWeightThreshold": threshold = value; break;
-                case "blendParameter" or "fBlendParameter": parameter = value; break;
+                case "blendParameter" or "fBlendParameter" or "fOffsetVariable": parameter = value; break;
                 case "weight": keys[child] = value; break;
                 case "worldFromModelWeight": world[child] = value; break;
             }

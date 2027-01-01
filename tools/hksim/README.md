@@ -5172,6 +5172,7 @@ in memory for comparisons that use several groups together.
 |---|---|
 | 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
 | `B29D68`, `C444EE` | [Transition flags](native_tracks.py): all eight bit combinations, four curves and four prediction offsets. 128 generated outputs with exact track 0 and 256 playing entries, using supplied sampled clocks. |
+| `BB48A0`, `BB4B70`, `BB4C80`, `BB4940` | [Resident offsets](native_tracks.py): 36 schedules, 432 exact cache states, 864 root tracks and 1,728 valid locals. Includes implicit and nonidentity track maps, sparse output, clamping, same-key holds and one-epsilon ranges. `BB4A30` checks the child list for eight traversal settings. |
 | `AF2940`, `B01210`, `B00F90`, `B00F6F` | [String and rejected guards](native_machine.py): 88 schedules, 440 snapshots of state, time, effects, notifications and sync word. Six strings with a null game callback and five rejected expressions, including the Troll stagger condition. Local and wildcard priority fallback, condition bypass, cuts and fades. |
 | 59954 `B1BA30` → 59960 `B1BAB0`; 59530 `B01E50` | Effect and blender call 60046 `B26820`. The effect supplies linear progress for synchronization. |
 | 60047 `B26DE0` → 60045 `B264A0`, 58545 `ADC6B0`, 58546 `ADC8D0` | Shared IDs, phase extraction and mapping. Unit-speed cyclic pairs including no common markers, extras and rotations up to eight markers. |

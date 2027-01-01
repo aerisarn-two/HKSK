@@ -177,6 +177,42 @@ public static class ActiveGenerators
             m_ChildrenA: [{ m_pGenerator: var arm }] } &&
         (arm is hkbClipGenerator || SelectsClips(arm)) ? basis : null;
 
+    // A selector DAG may expose the same machine through several pose
+    // paths. Follow the default edges as well as override descriptors,
+    // but never descend into the machine's own states here.
+    internal static hkbStateMachine? SingleMachine(hkbGenerator? root)
+    {
+        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        Stack<hkbGenerator?> pending = new();
+        pending.Push(root);
+        hkbStateMachine? target = null;
+        while (pending.TryPop(out var node))
+        {
+            if (node == null) return null;
+            if (!seen.Add(node)) continue;
+            switch (node)
+            {
+                case hkbStateMachine machine:
+                    if (target != null && !ReferenceEquals(target, machine)) return null;
+                    target = machine;
+                    break;
+                case hkbManualSelectorGenerator selector:
+                    foreach (var child in selector.m_generators) pending.Push(child);
+                    break;
+                case BSBoneSwitchGenerator bones:
+                    pending.Push(bones.m_pDefaultGenerator);
+                    foreach (var child in bones.m_ChildrenA) pending.Push(child.m_pGenerator);
+                    break;
+                case BSOffsetAnimationGenerator offset:
+                    pending.Push(offset.m_pDefaultGenerator);
+                    break;
+                case hkbClipGenerator: break;
+                default: return null;
+            }
+        }
+        return target;
+    }
+
     // Two descriptors apply different masks to the same machine. The
     // second one is permanently active, even when the first weight is zero.
     internal static hkbStateMachine? RepeatedOverlay(hkbGenerator? node) =>
@@ -194,6 +230,8 @@ public static class ActiveGenerators
     // writes over the first even when the first is the sync master.
     internal static hkbStateMachine? NestedTarget(hkbGenerator? node, BehaviorLinks? links)
     {
+        if (node is hkbManualSelectorGenerator or BSBoneSwitchGenerator or BSOffsetAnimationGenerator &&
+            SingleMachine(node) is { } single) return single;
         if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
             return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
         if (OverlayBasis(node) is { } basis) return basis;

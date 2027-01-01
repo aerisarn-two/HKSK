@@ -576,6 +576,21 @@ published result even if the request and actual seek differ by only one
 float step. Refresh surviving trees on a parent rebuild before computing
 the next mapped delta.
 
+`BSOffsetAnimationGenerator` has two saved inputs but just one active
+child. `BB4A30` marks the default edge synchronized and `BB4D60` copies
+its clock. `BB5530` omits the offset clip during active traversal.
+`BB48A0` and `BB4B70` call `BB4E00` to sample an already resident additive
+binding. Divide the raw input by `(end - start)` and clamp to [0,1];
+do **not** subtract `start`. With `n` keys, the sampling range starts at
+`duration * (1 / (n - 1))`. A changed fraction updates the stored
+percentage, but `BB5004` keeps the whole previous sample until the lower
+key index changes. `BB5200` drops near-identity offsets using the
+componentwise 0.001 test at `AA8470`, including quaternion sign.
+`BBD9D0` precomposes offsets only onto valid local bones. Both root
+tracks, validity and the underlying machine's control remain independent
+of this adjustment. Streaming requests and retries for unloaded assets
+are outside this resident-binding path.
+
 Direct state clips and blender leaves use the same REAL binding reader.
 `AD0EA0` maps the incoming step using the last published clock before
 `ADBA30` copies `playbackSpeed` and `startTime`. The new speed affects

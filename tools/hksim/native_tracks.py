@@ -483,6 +483,58 @@ def controlled_clocks(native):
             [.1, 1/30]*6, reference, 1.3, fractions)
 
 
+def offset_vectors(native):
+    """BB48A0/BB4B70 cache an additive sample; BB4C80 applies it to track 2."""
+    t = Tracks(native, [IDENTITY])
+    t.put(NODE+80, "Q8xQ", 0x138000, 0x138400)
+    t.put(INPUTS, "Q", INPUTS+32)
+    t.put(INPUTS+32, "QII", CHILDREN, 0, 2)
+    for kind, flags in itertools.product((0, 2), range(4)):
+        t.put(NODE+66, "B", kind)
+        native.call(0xbb4a30, NODE, flags, INPUTS)
+        count, = struct.unpack("<I", t.u.mem_read(INPUTS+40, 4))
+        children = [struct.unpack("<Q2xB", t.u.mem_read(CHILDREN+16*i, 11)) for i in range(count)]
+        assert children == [(0x138000, 1), (0x138400, 0)][:1 if kind == 2 or flags & 1 else 2]
+    for frames, mapping, bounds, mask in itertools.product(
+            (2, 5, 11), ([], [3, 0, 4, 1]), ((0, 1), (-.25, .5), (1, 1.0000001192092896)), (63, 13)):
+        t = Tracks(native, [IDENTITY]*5)
+        put = t.put
+        clip, binding, table, entry = 0x138000, 0x138400, 0x13b000, 0x13b100
+        keys = []
+        for i in range(frames):
+            small = IDENTITY.copy()
+            small[0] = .001 if i % 2 else -.00101
+            keys.extend([transform(i, .15*i, i%3), IDENTITY, small, transform(2-i, .4*i)])
+        t.clip(keys, mapping or list(range(4)), 0, IDENTITY, IDENTITY, 1, duration=1.375,
+               additive=True, implicit=not mapping)
+        put(clip, "Q", native.base+0x19e3418)
+        put(CHARACTER+0x68, "Q", table)
+        put(table+16, "QIIQ", table+32, 1, 1, entry)
+        put(entry+16, "Q", binding)
+        put(NODE, "Q", native.base+0x1a038e8)
+        put(NODE+96, "Qfff", clip, 0, *bounds)
+        put(NODE+120, "QIIQII", 0x13c000, 0, 4, 0x13c200, 0, 4)
+        put(NODE+156, "iBB", -1, 1, 0)
+        put(CHILDREN, "Q", OUTPUT)
+        source = [transform(.4*i, .17*i, i%3) for i in range(7)]
+        rows = []
+        for i, value in enumerate((-.1, 0, .01, .01000001, .06, .25, .26, .49, .8, 1, 1.5, .15)):
+            put(NODE+104, "f", value)
+            native.call(0xbb4b70 if i else 0xbb48a0, NODE, CONTEXT)
+            percentage, frame, empty, ready = struct.unpack("<fiBB", t.u.mem_read(NODE+152, 10))
+            assert ready
+            indices = struct.unpack("<4h", t.u.mem_read(0x13c200, 8))
+            t.output(OUTPUT, source)
+            put(OUTPUT+176+48*5, "Q", mask)
+            native.offset(0)
+            native.call(0xbb4c80, NODE, CONTEXT, CHILDREN, OUTPUT)
+            rows.append(dict(value=value, percentage=percentage, frame=frame, empty=empty,
+                             indices=indices, result=t.result()))
+        native.call(0xbb4940, NODE, CONTEXT)
+        assert all(not any(t.u.mem_read(NODE+off, size)) for off, size in ((128,4),(144,4),(161,1)))
+        yield dict(frames=frames, mapping=mapping, bounds=bounds, mask=mask, source=source, keys=keys, rows=rows)
+
+
 def root_flags(native):
     """Same sampled clocks for every combination of sync and both root bits."""
     source, dest = [[transform(i+.2*j, .37*i+.1*j, j%3) for j in range(6)] for i in (1, 3)]
@@ -590,7 +642,7 @@ def track_vectors(native):
     masks = [Tracks(native, [IDENTITY]).event_mask(mode, project, same)
              for mode in range(4) for project in range(4) for same in (False, True)]
     return dict(weights=weights, blends=blends, transitions=transitions, clips=clips, caches=caches,
-                stacks=stacks, eventMasks=masks, rootFlags=list(root_flags(native)),
+                stacks=stacks, eventMasks=masks, rootFlags=list(root_flags(native)), offsets=list(offset_vectors(native)),
                 reentries=reentries,
                 clocks=clocks, collections=collections,
                 retirements=retirements, modifiers=modifiers)

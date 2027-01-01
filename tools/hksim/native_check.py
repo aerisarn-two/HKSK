@@ -286,6 +286,7 @@ class Native:
             (0x1a03b98, "BSiStateTaggingGenerator", 0xbb5770, 0xbb5830),
             (0x1a03548, "BSCyclicBlendTransitionGenerator", 0xbb42e0, 0xbb4400),
             (0x1a03348, "BSBoneSwitchGenerator", 0xbb35e0, 0xadc030),
+            (0x1a038e8, "BSOffsetAnimationGenerator", 0xbb4c80, 0xbb4d60),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -312,6 +313,7 @@ class Native:
                 raise ValueError(("hkbModifierList", slot))
         for tag, table, activate, update, deactivate in (
             ("BSBoneSwitchGenerator", 0x1a03348, 0xad20d0, 0xad21e0, 0xad20e0),
+            ("BSOffsetAnimationGenerator", 0x1a038e8, 0xbb48a0, 0xbb4b70, 0xbb4940),
             ("hkbModifierList", 0x19e0e00, 0xad20d0, 0xad21e0, 0xad20e0),
             ("hkbTimerModifier", 0x19e1ef0, 0xb18f90, 0xb18fa0, 0xad20e0),
             ("BSTimerModifier", 0x1a04df8, 0xbbbd20, 0xbbbd30, 0xad20e0),
