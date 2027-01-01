@@ -8998,7 +8998,8 @@ internal static class NativeComparison
                 var expected = row.GetProperty(key);
                 for (int i = 0; i < values.Length; i++) check(name,values[i],expected[i].GetSingle(),0);
             }
-            var workspace = ToiWorkspace.Default(row.GetProperty("requested").GetInt32(),row.GetProperty("offset").GetInt32());
+            var weights = row.TryGetProperty("weights",out var ratios) ? SweepVector(ratios) : new Vector3(.3333f);
+            var workspace = ToiWorkspace.Partition(row.GetProperty("requested").GetInt32(),weights,row.GetProperty("offset").GetInt32());
             Match("B894B0 TOI scratch","layout",workspace.Accumulators,workspace.Axes,workspace.First,
                 workspace.Second,workspace.Third,workspace.Results,workspace.End);
             float time = row.GetProperty("time").GetSingle(), end = row.GetProperty("end").GetSingle();
@@ -9036,10 +9037,21 @@ internal static class NativeComparison
             queue.Add(Pair(0,1),time,row.GetProperty("speed").GetSingle(),new(SweepVector(p),0),
                 new(SweepVector(p,3),p[6].GetSingle()),properties);
             bool detach = row.TryGetProperty("detach",out var mask);
+            bool budgets = row.TryGetProperty("resources",out var limits);
+            int failures = 0;
+            bool held = false;
             int retained = 0, detached = 0;
             var full = new FullToi<object>(queue,Read,(h,m) => motions[Index(h)] = m)
             {
                 Microsteps = row.TryGetProperty("microsteps",out var steps) ? steps.GetInt32() : 1,
+                Resources = budgets ? new(limits[0].GetInt32(),limits[1].GetInt32(),limits[2].GetInt32(),
+                    limits[3].GetInt32(),limits[4].GetInt32(),limits[5].GetInt32()) : new(),
+                FreezeOnFailure = !budgets ? null : reason =>
+                {
+                    int gate = row.GetProperty("failures")[failures++].GetInt32();
+                    check("10D812E island refusal",(int)reason,Math.Max(0,gate-1),0);
+                    return held = row.GetProperty("hold").GetBoolean();
+                },
                 Breached = (_,_) => calls.Add("breach"),
                 Invalidate = h => calls.Add("invalidate"+Index(h)),
                 ReferenceChanged = !detach ? null : (h,add) =>
@@ -9211,6 +9223,11 @@ internal static class NativeComparison
             queue.AdvanceUntil(end,end,delta,row.GetProperty("rotation").GetSingle(),
                 hit => island == null ? full.ResolveFree(hit,workspace,Refit,Bounds,_ => calls.Add("query"),out result)
                     : full.ResolveSockets(hit,workspace,island,Refit,Bounds,_ => calls.Add("query"),out result));
+            if (budgets)
+            {
+                check("10D812E island refusal",failures,row.GetProperty("failures").GetArrayLength(),0);
+                check("10D94D0 island hold",held ? 1 : 0,row.GetProperty("held").GetBoolean() ? 1 : 0,0);
+            }
             if (island != null)
             {
                 check("10D7E7D socket waves",waves,row.GetProperty("waves").GetArrayLength(),0);
@@ -13510,6 +13527,7 @@ internal static class NativeComparison
         FullToiCases(data.GetProperty("detachedToi"), Check);
         FullToiCases(data.GetProperty("socketToi"), Check);
         FullToiCases(data.GetProperty("mixedToi"), Check);
+        FullToiCases(data.GetProperty("islandBudgets"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
@@ -14049,7 +14067,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1148 : 1126) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1150 : 1128) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

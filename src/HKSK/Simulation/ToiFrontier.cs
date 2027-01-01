@@ -62,7 +62,12 @@ public sealed class ToiFrontier
     /// <summary>Sample receives a body slot. Query receives the gathered
     /// link indices and may update constraints before the master walk.</summary>
     public ToiWave Gather(ReadOnlySpan<int> selected, IReadOnlyList<ToiLink> links,
-        IReadOnlyList<ToiConstraint> constraints, Action<int> sample, Action<IReadOnlyList<int>> query)
+        IReadOnlyList<ToiConstraint> constraints, Action<int> sample, Action<IReadOnlyList<int>> query) =>
+        Gather(selected,links,constraints,sample,query,null,Boundary);
+
+    internal ToiWave Gather(ReadOnlySpan<int> selected, IReadOnlyList<ToiLink> links,
+        IReadOnlyList<ToiConstraint> constraints, Action<int> sample, Action<IReadOnlyList<int>> query,
+        Func<ToiWave,bool>? accept, int previousBoundary)
     {
         List<int> agents = [], added = [], collected = [];
         void Sample(int j)
@@ -73,7 +78,8 @@ public sealed class ToiFrontier
         }
         foreach (int i in selected)
         {
-            if (types[i] != 3 || flags[i] >= 8) throw new ArgumentException("Expected new dynamic selections.");
+            if (types[i] != 3 || flags[i] >= 8 && flags[i] != 12)
+                throw new ArgumentException("Expected new dynamic selections.");
             Sample(i);
             flags[i] = 8;
             for (int k = 0; k < links.Count; k++)
@@ -121,6 +127,16 @@ public sealed class ToiFrontier
             }));
             added.Sort(body,added.Count-body,Comparer<int>.Create((a,b) => ids[a].CompareTo(ids[b])));
         }
+        var wave = new ToiWave(added.ToArray(),collected.ToArray());
+        if (accept != null && !accept(wave))
+        {
+            // 10D80A7 rolls back the cursor, but not the entry swaps.
+            // A rejected selection (8) can be marked again (12).
+            foreach (int i in selected) flags[i] = 8;
+            foreach (int i in added) flags[i] = 1;
+            Boundary = previousBoundary;
+            return wave;
+        }
         for (int i = 0; i < pending.Count; i++)
             if (flags[pending[i]] == 16)
             {
@@ -142,7 +158,7 @@ public sealed class ToiFrontier
             var c = constraints[order[i]];
             if (flags[c.First] == 16 && flags[c.Second] == 16) Promote(i);
         }
-        return new(added.ToArray(),collected.ToArray());
+        return wave;
     }
 
     /// <summary>10D8690 temporarily substitutes swept velocities for

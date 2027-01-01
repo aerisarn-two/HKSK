@@ -1451,6 +1451,7 @@ def collect(native, args, output):
     result["detachedToi"] = list(full(native,512,detach=True))
     result["socketToi"] = list(full(native,512,sockets=True))
     result["mixedToi"] = list(full(native,512,contact=True))
+    result["islandBudgets"] = list(full(native,768,budgets=True))
     result["toiLimits"] = list(toi_limits(native))
     from native_toi import frames as toi_frames
     result["toiFrames"] = list(toi_frames(native))

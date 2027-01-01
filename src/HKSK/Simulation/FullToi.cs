@@ -113,16 +113,16 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result) =>
         Resolve(hit,workspace,null,0,refit,bounds,recollide,out result);
 
-    /// <summary>Dynamic island with method-1 ball sockets and sufficient
-    /// workspace. Members start with the two ordered impact endpoints.</summary>
+    /// <summary>Dynamic island with method-1 ball sockets. Members
+    /// start with the two ordered impact endpoints.</summary>
     public bool ResolveSockets(ToiResolution hit, ToiWorkspace workspace, ToiSocketIsland island,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
         out ToiImpact result)
     {
         ArgumentNullException.ThrowIfNull(island);
-        if (ImpactQuery != null || FreezeOnFailure != null || Microsteps < 1)
-            throw new NotSupportedException("Socket islands require no impact agents and the default failure decision.");
-        island.Validate<T>(hit.Contact.Pair,workspace,Resources);
+        if (ImpactQuery != null || Microsteps < 1)
+            throw new NotSupportedException("Socket islands require no impact agents and positive microsteps.");
+        island.Validate<T>(hit.Contact.Pair,Resources);
         return Resolve(hit,workspace,null,0,refit,bounds,recollide,out result,sockets:island);
     }
 
@@ -268,6 +268,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             endpoints[1] = second with { Body = right };
             for (int j = 2; j < endpoints.Length; j++) endpoints[j] = read((T)sockets.Members[j].Handle);
             sockets.Solve(endpoints,selected,step,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),Resources,Microsteps,
+                workspace,reason => freeze = FreezeOnFailure?.Invoke(reason) == true,
                 (j,m,acc) => Integrate((T)sockets.Members[j].Handle,m,endpoints[j].Settings,acc),
                 (j,m) => write((T)sockets.Members[j].Handle,m));
         }

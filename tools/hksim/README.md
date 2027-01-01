@@ -2007,8 +2007,8 @@ master storage order. Pivots are local to the bodies. Atom 3 combines the
 Z product with translation before adding X and Y; using a full atom-2
 transform instead changes the compiled Jacobians. Use decoded socket
 factors, dispatcher factors by priority and the smaller allowed penetration
-of each pair. The call requires enough workspace for the full topology,
-no additional collision agents and the default resource decisions.
+of each pair. The call requires enough workspace for the initial
+accumulators and no additional collision agents.
 `ToiImpact.Selected` records the initial choice. `Selected` on the island
 observes each wave, including newly affected bodies after a full sweep.
 The refit batch contains all selected members in wave order. Unselected
@@ -2023,6 +2023,17 @@ Fresh confirmations, restitution and history updates use the same
 shared scalar scratch: a friction block uses three consecutive slots
 for U, V and fraction, or four for U, V, spin and fraction. A later
 stream can reinterpret those slots as individual normal impulses.
+
+`Resources` and `FreezeOnFailure` apply at every wave. The storage
+check adds each new master estimate to the actual compiled byte cursor.
+Refusal restores the old partition cursor but preserves entry swaps.
+Unless the resource service requests a hold, later sweeps can retry the
+same candidates. If no wave succeeds, including with zero full sweeps,
+the original selection is reintegrated. Otherwise a rejected candidate
+in state 8 retains the sampled pose and receives accumulator velocities.
+An island hold shortens every sweep. Invalidation visits prior selections
+first, then the remaining members in island order. Queue cancellation
+still covers the whole island even though the refit batch is empty.
 
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
@@ -4902,6 +4913,7 @@ in memory for comparisons that use several groups together.
 | `B8A470`, `B8A4EF`, `C1AB60`, `10D9310` | [Mixed TOI streams](native_toi_frontier.py): 256 topologies, 669 waves, 1,117 incremental stream visits, 1,440 rewound visits and 615 critical retries. Checked 43,334 scratch values, 3,199 critical projections and 270 ordered reports (112 contact points and 158 sockets). Supplied schemas and wave schedules, native solver and report dispatch. |
 | `10D4310`, `B65B50`, `B89F2F`, `C1F640`, `10D8459` | [Socket islands](native_full_toi.py): 512 three-body chains and triangles, 137 breaches, 442 initial selections, 687 waves, 864 compiled sockets and 900 reintegrations. Six schedules select more bodies after a full sweep. 580 critical retries and 189 unresolved reports. Exact rows, selection order, reports, motion, cancellation, refits and broadphase pairs. Supplied topology and allocation, no attached agents. |
 | `B89EE3`, `B89F22`, `C1B999`, `C1BADC` | [Moving contacts and sockets](native_full_toi.py): 512 three-body schedules, 367 compiled endpoint manifolds, 485 fresh notifications, 31 immediate restitution responses and 67 friction blocks. Exact histories, 48,390 scratch values across 3,873 visits, 170 residual reports (six contact points), 879 reintegrations. Supplied attached contacts, no discovery. |
+| `B8A6B0`, `B8A6F0`, `10D80A7`, `10D83AD`, `10D94D0` | [Island budgets](native_full_toi.py): 768 schedules, 824 waves, 47 accumulator and 52 schema refusals, 135 constraint, 66 body and 150 selection refusals. 58 schedules retry rejected waves. 62 critical decisions, 155 island holds, 534 reintegrations including 13 schedules with a nonempty selection and zero sweeps. Supplied resource limits, weights and decisions. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

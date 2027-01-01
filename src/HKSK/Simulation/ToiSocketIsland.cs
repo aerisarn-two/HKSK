@@ -13,6 +13,7 @@ public sealed record ToiMovingContact(ToiConstraint Edge, RagdollPatch Patch, fl
 {
     internal int Count => Patch.Manager?.Points.Count ?? Patch.Points.Length;
     internal int Scratch => Count+(Count > 1 ? 4 : 3);
+    internal int Schema => Count switch { 1 => 192, 2 => 304, 3 => 352, _ => throw new NotSupportedException() };
 }
 
 /// <summary>One island without additional agents. Supply dynamic members
@@ -28,7 +29,7 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
     public Action<IReadOnlyList<int>>? Selected { get; init; }
     public Action<IReadOnlyList<ToiViolation>>? Unresolved { get; init; }
 
-    internal void Validate<T>(ToiPair pair, ToiWorkspace workspace, ToiResources resources) where T : class
+    internal void Validate<T>(ToiPair pair, ToiResources resources) where T : class
     {
         if (Members.Count < 2 || !ReferenceEquals(Members[0].Handle,pair.First.Handle) ||
             !ReferenceEquals(Members[1].Handle,pair.Second.Handle) ||
@@ -37,7 +38,6 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
             Members.Select(m => m.Handle).Distinct(ReferenceEqualityComparer.Instance).Count() != Members.Count ||
             Members.Select(m => m.EntityId).Distinct().Count() != Members.Count)
             throw new ArgumentException("Expected distinct members starting with the ordered TOI endpoints.");
-        int[] bytes = [4,4,4];
         foreach (var socket in sockets)
         {
             var c = socket.Edge;
@@ -45,7 +45,6 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
                 c.Master != c.First && c.Master != c.Second || c.Priority is < 3 or > 5 ||
                 !(c.AllowedPenetration > 0 && c.Factor >= 0 && socket.Factor >= 0) || socket.Limit < 0)
                 throw new ArgumentException("Invalid TOI socket.");
-            bytes[c.Priority-3] += 176;
         }
         if (Contact is { } contact)
         {
@@ -57,22 +56,15 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
                 (patch.Manager?.Friction ?? patch.Friction).Rolling.Coefficient != 0 ||
                 (patch.Manager?.Points.Select(p => p.Geometry) ?? patch.Points).Any(p => p.Disabled || p.ImpulseLimit != null))
                 throw new NotSupportedException("Expected 1–3 enabled, uncapped endpoint contacts without rolling friction.");
-            bytes[c.Priority-3] += contact.Count switch { 1 => 192, 2 => 304, _ => 352 };
         }
-        // Require space for the entire supplied topology, not just the first wave.
-        if (resources.MinimumPriority is < 3 or > 6 || resources.Sweeps < 1 || resources.Retries < 0 ||
-            resources.Bodies < Members.Count || resources.Selected < Members.Count ||
-            resources.Constraints < sockets.Count+(Contact == null ? 0 : 1) ||
-            workspace.Axes-workspace.Accumulators < 128*(Members.Count+1)+16 ||
-            workspace.First-workspace.Axes < 48*(Members.Count+1) ||
-            workspace.Second-workspace.First < bytes[0] || workspace.Third-workspace.Second < bytes[1] ||
-            workspace.Results-workspace.Third < bytes[2] ||
-            workspace.End-workspace.Results < sockets.Count*12+4*(Contact?.Scratch ?? 0))
-            throw new NotSupportedException("Socket islands require sufficient storage and positive sweep count.");
+        if (resources.MinimumPriority is < 3 or > 6 || resources.Sweeps < 0 || resources.Retries < 0 ||
+            resources.Bodies < 0 || resources.Selected < 0 || resources.Constraints < 0)
+            throw new NotSupportedException("Expected nonnegative TOI limits and a minimum priority of 3–6.");
     }
 
     internal void Solve(ToiEndpoint[] endpoints, ToiSelection selected, PhysicsSubstep step, ToiStep timing,
-        ToiResources resources, int microsteps, Action<int,SolverMotion,VelocityAccumulator> integrate, Action<int,FreeMotion> restore)
+        ToiResources resources, int microsteps, ToiWorkspace workspace, Func<ToiFailure,bool> freeze,
+        Action<int,SolverMotion,VelocityAccumulator> integrate, Action<int,FreeMotion> restore)
     {
         int count = endpoints.Length;
         if (endpoints.Any(e => e.Body.Type != 3 || e.Settings.Type != 3 || e.Body.Motion.Frame.Sweep == null))
@@ -144,11 +136,38 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
         }
         Prepare(0);
         Prepare(1);
-        int[] batch = selected switch { ToiSelection.First => [0], ToiSelection.Second => [1], _ => [0,1] };
+        int[] initial = selected switch { ToiSelection.First => [0], ToiSelection.Second => [1], _ => [0,1] };
+        var batch = initial;
+        ToiFailure? failure = null;
+        bool Accept(ToiWave wave)
+        {
+            Span<int> bytes = stackalloc int[3];
+            bytes.Clear();
+            int scratch = 0;
+            foreach (int k in wave.Constraints)
+            {
+                bytes[edges[k].Priority-3] += k == sockets.Count ? Contact!.Schema : 176;
+                scratch += k == sockets.Count ? Contact!.Scratch : 3;
+            }
+            failure = workspace.Axes-workspace.Accumulators < 128*(1+last+wave.Added.Length)+16 ||
+                !streams.Fits(workspace,bytes,scratch) ? ToiFailure.Storage :
+                frontier.Order.Count+wave.Constraints.Length > resources.Constraints ? ToiFailure.Constraints :
+                last+wave.Added.Length > resources.Bodies ? ToiFailure.Bodies :
+                affected.Count+batch.Length > resources.Selected ? ToiFailure.Selected : null;
+            return !failure.HasValue;
+        }
+        void Hold()
+        {
+            // 10D94D0 appends all other entities in island order.
+            for (int j = 0; j < count; j++)
+                if (frontier.Flags[j] != 16) affected.Add(j);
+            foreach (int j in affected) integrate(j,new(motions[j],null),default);
+        }
         for (int pass = 0; pass < resources.Sweeps; pass++)
         {
             while (true)
             {
+                int boundary = frontier.Boundary;
                 if (batch.Length == 0)
                 {
                     if (frontier.Boundary == frontier.Order.Count) break;
@@ -156,8 +175,14 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
                         slots.Select(i => solver.States[i]).ToArray(),motions);
                     if (batch.Length == 0) break;
                 }
-                var wave = frontier.Gather(batch,[],edges,Sample,_ => { });
+                var wave = frontier.Gather(batch,[],edges,Sample,_ => { },Accept,boundary);
                 Selected?.Invoke(batch);
+                if (failure is { } reason)
+                {
+                    if (freeze(reason)) { Hold(); return; }
+                    batch = [];
+                    break;
+                }
                 affected.AddRange(batch);
                 batch = [];
                 foreach (int j in wave.Added) Prepare(j);
@@ -168,16 +193,30 @@ public sealed class ToiSocketIsland(IReadOnlyList<ToiBody> members, IReadOnlyLis
             streams.Solve(false);
         }
         var reports = streams.FinishCritical(frontier,step.Duration,edges,k => blocks[k],slots,motions,axes,resources.Retries);
-        if (reports.Count != 0) Unresolved?.Invoke(reports);
+        if (reports.Count != 0)
+        {
+            Unresolved?.Invoke(reports);
+            if (freeze(ToiFailure.Critical)) { Hold(); return; }
+        }
+        // 10D83AD falls back to the original manager selection if no
+        // wave fit. Later rejections retain only earlier successful waves.
+        if (affected.Count == 0) affected.AddRange(initial);
         foreach (int j in affected)
             integrate(j,new(motions[j],accumulators[slots[j]]),Current(j));
         for (int j = 0; j < count; j++)
         {
-            if (frontier.Flags[j] != 2) continue;
-            var acc = Current(j);
+            byte state = frontier.Flags[j];
+            if (state is not (1 or 2 or 8) || affected.Contains(j)) continue;
             var sweep = motions[j].Frame.Sweep!.Value;
-            restore(j,motions[j] with { Frame = new(sweep.EndFrame(),sweep), Linear = acc.Linear,
-                Angular = MovementArbiter.Rotate(acc.Angular,Matrix4x4.Transpose(axes[j])) });
+            var motion = motions[j];
+            if (state != 8) motion = motion with { Frame = new(sweep.EndFrame(),sweep) };
+            if (state != 1)
+            {
+                var acc = Current(j);
+                motion = motion with { Linear = acc.Linear,
+                    Angular = MovementArbiter.Rotate(acc.Angular,Matrix4x4.Transpose(axes[j])) };
+            }
+            restore(j,motion);
         }
     }
 }

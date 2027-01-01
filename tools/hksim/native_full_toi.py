@@ -12,7 +12,7 @@ from native_tracks import transform
 from native_sweep import sweep
 
 
-def full(native, cases=1024, detach=False, sockets=False, contact=False):
+def full(native, cases=1024, detach=False, sockets=False, contact=False, budgets=False):
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -23,6 +23,7 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
     island,inputs,records,buffer = w+0x2000,w+0x2400,w+0x3000,w+0x4000
     table,instances,entries = w+0x18000,w+0x1b000,w+0x1c000
     atom = w+0x1c600
+    contact = contact or budgets
     sockets = sockets or contact
     count = 3 if sockets else 2
     workspace = None
@@ -39,6 +40,12 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
             assert get(b,"I")[0]==requested
             put(b,"I",allocated)
             u.reg_write(x.UC_X86_REG_RAX,buffer+offset)
+            return
+        if at==base+0x110766d:
+            p = reg(x.UC_X86_REG_RBX)
+            assert get(p,"6I")== (3,1000,1000,1000,3,4)
+            put(p,"6I",*row["resources"])
+            put(p+48,"Q",w+0x1c900)
             return
         if at==base+0xb6b0a0 and get(b+32,"I")[0]!=1: return
         assert get(w+0xf8,"I")[0]==2,hex(at-base)
@@ -61,7 +68,7 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
                 assert get(a+10,"H")[0]==(2 if retain else 3)
                 row["calls"].append(("retain" if retain else "drop")+str(j))
         elif at==base+0x10d7a70:
-            assert get(a,"6I")== (3,1000,1000,1000,3,4)
+            assert get(a,"6I")==tuple(row.get("resources",(3,1000,1000,1000,3,4)))
             assert get(a+32,"I")[0]==requested
             row["layout"] = [get(b+i)[0]-buffer for i in (24,32,56,72,104,136,176)]
             row["times"] = get(get(b)[0],"4f")+get(get(b+16)[0],"5f")
@@ -73,6 +80,16 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
             row["impact"] = [get(body+0x230,"3f4x3f") for body in bodies[:2]]
         elif at==base+0x10d8b10:
             row["waves"].append(indices(*get(reg(x.UC_X86_REG_R9),"QI")))
+        elif at in (base+0x10d7e9b,base+0x10d7ebe,base+0x10d7ed9,base+0x10d7ef0,base+0x10d7f00):
+            gate = (0x10d7e9b,0x10d7ebe,0x10d7ed9,0x10d7ef0,0x10d7f00).index(at-base)
+            row["gate"] = gate
+        elif at in (base+0x10d8131,base+0x10d82e1):
+            critical = at==base+0x10d82e1
+            assert reg(x.UC_X86_REG_EAX)==int(not critical)
+            row["failures"].append(5 if critical else row["gate"])
+            if row["hold"]: u.reg_write(x.UC_X86_REG_EAX,2)
+        elif at==base+0x10d94d0:
+            row["held"] = True
         elif at==base+0xb89f34:
             end = get(reg(x.UC_X86_REG_RSP)+0x140)[0]
             if reg(x.UC_X86_REG_RDI)==mgr+120:
@@ -181,6 +198,10 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
         if detach:
             for r in (0xaa2870,0xaa2890,0x10d76b3,0x10d7694):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if budgets:
+            put(island+32,"Q",w)
+            for r in (0x110766d,0x10d7e9b,0x10d7ebe,0x10d7ed9,0x10d7ef0,0x10d7f00,0x10d8131,0x10d82e1,0x10d94d0):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         if contact:
             active = []
             put(inputs+128,"Q",w+0x1c800)
@@ -232,6 +253,10 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
             if contact: scale = 1/(1+i%4)
             put(w+0x2c0+0x11c,"f",scale)
             requested = rng.randrange(8192,65520)
+            if budgets:
+                mode = i%17
+                if mode==0: requested = 3008
+                if mode in (1,2): requested = 3680
             allocated = (requested+255)&~255
             offset = i%16
             put(resource+20,"I",requested)
@@ -254,6 +279,17 @@ def full(native, cases=1024, detach=False, sockets=False, contact=False):
                        offset=offset,time=time,end=end,dt=dt,speed=speed,rotation=rotation,codes=codes,
                        point=get(event+112,"3f4x4f"))
             if not i: row["initial"] = initial
+            if budgets:
+                res = [3,3,3,4,3,4]
+                if mode in (3,4): res[1] = mode-2
+                if mode in (5,6,7): res[2] = mode-5
+                if mode in (8,9,10,11): res[3] = mode-8
+                if mode in (12,13,14): res[0] = mode-8
+                if mode>=15: res[4:] = [i%5,i%5]
+                weights = [.3333]*3
+                if mode in (1,2): weights[i%3] = .03 if mode==1 else .185
+                put(w+0x1c900,"3f",*weights)
+                row.update(resources=res,weights=get(w+0x1c900,"3f"),hold=bool(i//17%2),failures=[],held=False)
             if detach:
                 mask = i//8%4
                 row["detach"] = mask

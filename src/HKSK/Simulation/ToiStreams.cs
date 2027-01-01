@@ -24,6 +24,14 @@ public sealed class ToiStreams(SolverIsland solver)
     private AngularImpulse[] packed = [];
     public ToiStreamPass? AfterStream { get; init; }
 
+    // B8A6F0 adds master estimates to actual cursors, including the
+    // unused streams' terminators. Scratch uses reserved counts.
+    internal bool Fits(ToiWorkspace w, ReadOnlySpan<int> bytes, int slots) =>
+        w.Second-w.First >= streams[0].Bytes+bytes[0]+4 &&
+        w.Third-w.Second >= streams[1].Bytes+bytes[1]+4 &&
+        w.Results-w.Third >= streams[2].Bytes+bytes[2]+4 &&
+        w.End-w.Results >= (impulses.Count+slots)*4;
+
     /// <summary>Append one constraint header and its socket or contact
     /// rows. Use accumulator indices, including fixed slot zero.</summary>
     public void Append(int priority, ReadOnlySpan<JointRow> rows, int reservedSlots = 0)
