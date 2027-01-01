@@ -28,17 +28,25 @@ internal sealed class SkyrimProject
     private readonly HashSet<string> used = [];
     private bool resolve;
 
-    public SkyrimProject(string path, string cache, string? behavior)
+    private static ActorProject Open(string path, string cache)
     {
-        folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        stem = Path.GetFileNameWithoutExtension(path);
+        string stem = Path.GetFileNameWithoutExtension(path);
         var data = AnimationDataFile.Load(cache).Projects.Single(p =>
             p.Stem.Equals(stem, StringComparison.OrdinalIgnoreCase));
-        project = ActorProject.Open(data, projectHkx: path);
+        return ActorProject.Open(data, projectHkx: Path.GetFullPath(path));
+    }
+
+    public SkyrimProject(string path, string cache, string? behavior) : this(Open(path,cache),behavior) { }
+
+    public SkyrimProject(ActorProject actor, string? behavior = null)
+    {
+        project = actor;
+        stem = actor.Name;
+        folder = actor.Folder ?? throw new InvalidDataException("Missing project file.");
         var character = project.Character ?? throw new InvalidDataException("Missing character.");
         Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
-        var selected = project.Behaviors.SingleOrDefault(b => behavior == null ||
-            Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase)) ??
+        var selected = (behavior == null ? project.Graph.RootFile : project.Behaviors.SingleOrDefault(b =>
+            Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase))) ??
             throw new InvalidDataException($"Behavior {behavior} is not loaded by {stem}. Loaded files: " +
                 string.Join(", ", project.Behaviors.Select(b => Path.GetFileName(b.File.Path))));
         graph = new GraphEditor(selected.File);
@@ -108,12 +116,14 @@ internal sealed class SkyrimProject
         return clip;
     }
 
-    public (MachinePlayer Player, Variables Words) Machine(string name, Dictionary<string, double> initial,
+    public (MachinePlayer Player, Variables Words) Machine(string? name, Dictionary<string, double> initial,
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
         int? isolateStateGenerator = null)
     {
-        var machine = nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
+        var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
+            throw new NotSupportedException("Expected a root state machine.") :
+            nodes.OfType<hkbStateMachine>().Single(m => m.m_name == name);
         if (isolateStateGenerator is int id)
         {
             var state = machine.m_states.SingleOrDefault(s => s.m_stateId == id);

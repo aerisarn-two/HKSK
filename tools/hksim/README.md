@@ -25,7 +25,8 @@ working directory. The HBT adapter is specific to the author's 6.6
 are workspace regression inputs using a frozen Skyrim project or a motion bank.
 For Skyrim, pass the **project HKX** as the first argument and set `cache` to
 AnimationData, `machine` to a state machine or `capacity` to an explicit
-limit, and `behavior` if multiple files are present. Use unique clip names.
+limit. `behavior` selects a file; otherwise use the character's root file.
+Use unique clip names.
 This adapter accepts interleaved uncompressed or SE spline single-play, looping and ping-pong
 animations, including fixed `enforcedDuration`. Supported flag bits: 1 (continue
 extraction), 2 (one-leg sync in mode 3), 4 (mirror), 8 (fill missing bones),
@@ -33,6 +34,37 @@ extraction), 2 (one-leg sync in mode 3), 4 (mirror), 8 (fill missing bones),
 (disable extraction). Native clocks support head and tail trims, including
 loops, seeks, re-entry and signed playback. Check `bindingsNotEvaluated`:
 serialized defaults need not match runtime values.
+
+### Measuring general runtime coverage
+
+```sh
+dotnet "$sim" --probe-roots /path/to/extracted/meshes > roots.json
+```
+
+The denominator is every AnimationData project with an animation cache,
+including actors whose files fail to load. For each, the probe reloads the
+character's actual root separately for `MachinePlayer.Step` and `StepWrapper`.
+It uses saved defaults, SpeedData, RNG seed 0, no external events or scene
+services, and 30 updates at 30 Hz. It records the first failure per route,
+completed frame count, loaded clip count, and root references and wildcards.
+`Complete` requires a finite model pose of the expected size on each frame.
+Exit success means the report was produced; inspect individual outcomes.
+
+The first stock run on 1.7.104 loaded 49 projects. 26 stopped at activation,
+five stopped at their first direct step (linked `TargetLocation`), and 18
+completed direct playback. All 49 roots declare wildcards. The wrapper's
+local-transition guard rejected all 23 activated roots before the first
+update. This is a startup regression baseline, not a native comparison.
+
+| Scope | Evidence | What a pass does not establish |
+|---|---|---|
+| Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
+| Machine playback | Root probe, [event sequences](#machine-event-replay) and [linked cases](#nested-machines) | Arbitrary interruptions, bindings or manager scheduling |
+| Actor and scene | [Manager and subscriber fixtures](#manager-selection-and-animation-subscribers), [controller feedback](#persistent-quadruped-frames) | Autonomous planning, paired actions or general scene synchronization |
+| Physics | [Native differentials](#native-checks-skyrim-se-17104) on explicit world configurations | Arbitrary geometry, constraints, allocation or concurrent scheduling |
+
+These are different denominators. Do not convert counts of comparisons,
+loaded graphs, classes or completed startups into a completion percentage.
 
 <a id="single-machine-event-replay"></a>
 ### Machine event replay

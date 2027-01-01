@@ -451,6 +451,10 @@ Two things are less obvious than they look, and both are measured in
 
 ## Offline motion simulation
 
+Use the [actor root probe](tools/hksim/README.md#measuring-general-runtime-coverage)
+to measure managed startup across a whole extracted corpus and identify
+the first unsupported operation in each project.
+
 [`HKSK.Simulation` and `hksim`](tools/hksim/README.md) play directed clip
 changes, compare synchronization choices and measure whole-skeleton motion
 and skinned support points. They can start with an animation bank before a

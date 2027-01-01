@@ -12,16 +12,22 @@ if (args is ["--verify-native"]) return NativeComparison.Run();
 if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
-if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank", _])
+if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots", _])
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
+    Console.Error.WriteLine("hksim --probe-roots <extracted meshes> > roots.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
     return 2;
 }
 
 try
 {
+    if (args is ["--probe-roots", var meshes])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(RootProbe.Run(meshes),json));
+        return 0;
+    }
     if (args is ["--check-bank", var dir])
     {
         var input = new MotionBank(dir);
