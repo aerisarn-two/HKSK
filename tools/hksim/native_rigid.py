@@ -6,6 +6,91 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
+def free_motion(native):
+    """B6E5A5, the no-constraint island. Keep both deactivation histories."""
+    from native_movement import bits
+    u, base, put = native.u, native.base, native.movement.put
+    world = 0x1f60000
+    island, table, info = world+0x800, world+0x900, world+0x2c0
+    def get(p, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
+
+    def state(m):
+        return dict(body=get(m+0x20, "36f"), velocity=get(m+0xe0, "3f4x3f"),
+                    delta=get(m+0xb0, "4f"), phase=get(m+17, "B")[0],
+                    history=[(*get(m+0x100+j*16, "4f"), *get(m+0x120+j*4, "I"),
+                              *get(m+18+j*2, "H")) for j in range(2)])
+
+    def segment(start, end):
+        u.emu_start(base+start, base+end, count=50000)
+        assert u.reg_read(x.UC_X86_REG_RIP) == base+end
+
+    def packed(f):
+        return bits(f) >> 16
+
+    def decoded(h):
+        return struct.unpack("<f", struct.pack("<I", h << 16))[0]
+
+    with ExitStack() as stack:
+        u.mem_map(world, 0x4000)
+        stack.callback(u.mem_unmap, world, 0x4000)
+        # WorldClock runs through B6CE46. Discard its longer translation
+        # before stopping there, and the short one before full steps resume.
+        u.ctl_remove_cache(base+0xb6cdb0, base+0xb6cee0)
+        stack.callback(u.ctl_remove_cache, base+0xb6cdb0, base+0xb6cee0)
+        for i in range(96):
+            motions = [world+0x1150+0x300*j for j in range(1+i%6)]
+            put(island+0x60, "QI", table, len(motions))
+            put(world+0x20, "4f", .2*(i%3), -.125, -9.81, 0)
+            settings = []
+            for j, m in enumerate(motions):
+                u.mem_write(m, bytes(0x140))
+                put(table+8*j, "Q", m-0x150)
+                k = i+7*j
+                kind = (1, 2, 3, 4, 5, 7)[(i//2+j)%6]
+                phase = (0, 3, 8, 15, 255)[k%5]
+                put(m+16, "BBHH", kind, phase, (13*k)%80, (17*k)%80)
+                q = transform(0, .13*k, k%3)[4:8]
+                put(m+0x70, "16f", j, i*.02, .25, 0, *q, *q, .17, -.032*j, .25, 0)
+                native.call(0xaa3f40, m+0x20, m+0x90)
+                put(m+0x50, "4f", j, i*.02, .25, 0)
+                speed = (0, 1, 17, 103, 1e6)[k%5]
+                put(m+0xe0, "8f", speed, .12*j, -speed*.3, 0, .5, speed*2, -.03*i, 0)
+                linear, angular = (31*k+7)%256, (47*k+5)%256
+                values = list(map(packed, (.32*(k%5), .21*(k%4), (0, .3, 1, 1.75)[k%4], (1, 0, .73, -1)[k%4])))
+                put(m+0xc0, "f3H3B", .4+j*.25, *values[:3], linear, angular, j)
+                put(m+0x132, "H", values[3])
+                distance = (.0001, .03125, 1e4)[k%3]
+                threshold = packed((.0001, .25, 2.5)[(i+j)%3])
+                put(info+0x74+28*j, "ffHH", distance, distance*2, threshold, threshold)
+                settings.append(dict(kind=kind, factors=list(map(decoded, values)),
+                    limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear, angular)],
+                    radius=get(m+0xc0, "f")[0], distance=get(info+0x74+28*j, "ff"),
+                    threshold=decoded(threshold), initial=state(m)))
+            rows = []
+            sim = world+0xb00
+            put(sim+0x28, "f", (0, .03125, 24, 1024)[i%4])
+            for frame in range(24):
+                # B6CE19 rounds the subtraction before the reciprocal.
+                u.reg_write(x.UC_X86_REG_RSP, native.stack-0x88)
+                u.reg_write(x.UC_X86_REG_RBX, sim)
+                u.reg_write(x.UC_X86_REG_XMM6, bits((.016, .03125, .02)[(i+frame)%3]))
+                segment(0xb6cdfc, 0xb6ce46)
+                step = get(native.stack-0x68, "4f")
+                put(world+0x2b0, "4f", *step)
+                put(sim+0x28, "f", step[1])
+                put(info+0x125, "BB", frame//4%2, frame//16%2)
+                for reg, value in ((x.UC_X86_REG_RSP, native.stack-0x88), (x.UC_X86_REG_R15, world+0x2b0),
+                                   (x.UC_X86_REG_RAX, world), (x.UC_X86_REG_RCX, info),
+                                   (x.UC_X86_REG_RBX, island), (x.UC_X86_REG_RSI, world)):
+                    u.reg_write(reg, value)
+                segment(0xb6e261, 0xb6e273)
+                segment(0xb6e57d, 0xb6e5aa)
+                rows.append(dict(times=step[:2], flags=get(info+0x125, "BB"),
+                                 minimum=u.reg_read(x.UC_X86_REG_EAX), states=list(map(state, motions))))
+            yield dict(gravity=get(world+0x20, "3f"), settings=settings, rows=rows)
+
+
 def reactivate(native, driver, instance, character, setup, world, output, bodies, spec, get, stack):
     """ACA320 with attached bodies, live and saved animation and controller replacement."""
     from native_machine import STUB

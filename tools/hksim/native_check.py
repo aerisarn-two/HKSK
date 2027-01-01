@@ -608,6 +608,7 @@ class Native:
                            (0x104af67, 0xb5b3b0), (0x104af83, 0xb5b220), (0x104af8b, 0xb5b1e0),
                            (0x104af93, 0xb5b230), (0x104afc3, 0xb5b3c0), (0x104b051, 0xb5b0b0),
                            (0x104b10f, 0xb5b230), (0xb6d0a9, 0xb6e8a0), (0x10d5ac2, 0xb6e8a0),
+                           (0xb6e5a5, 0xb838a0), (0xb842ff, 0xaa3f40), (0xb84550, 0xc01f50),
                            (0xbca9bf, 0xbda2c0), (0xbca9d2, 0xbda2c0), (0xbca9ee, 0xac8590),
                            (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
                            (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
@@ -851,7 +852,7 @@ class Native:
                        (0xc2c000, 0xc2f000), (0x1a11000, 0x1a12000),
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb64000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f2000, 0x19f6000),
-                       (0xb83000, 0xb84000),
+                       (0xb83000, 0xb85000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
@@ -1268,7 +1269,8 @@ def collect(native, args, output):
     result["keyframeVelocities"] = list(keyframes(native))
     result["hardDrive"] = list(hard_drive(native))
     result["lockedDrive"] = list(hard_drive(native, locked=True))
-    from native_rigid import hierarchy, controllers
+    from native_rigid import hierarchy, controllers, free_motion
+    result["freeMotion"] = list(free_motion(native))
     result["hierarchy"] = list(hierarchy(native))
     result["rigidDrive"] = list(hard_drive(native, rigid=True))
     result["rigidControllers"] = list(controllers(native))

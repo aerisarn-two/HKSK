@@ -3767,6 +3767,58 @@ internal static class NativeComparison
         }
     }
 
+    private static void FreeMotionCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static MotionReference Reference(JsonElement r) =>
+            new(SweepVector(r), r[3].GetSingle(), r[4].GetUInt32(), r[5].GetUInt16());
+        static FreeMotion ReadFree(JsonElement r)
+        {
+            var v = r.GetProperty("velocity");
+            var d = r.GetProperty("delta");
+            var history = r.GetProperty("history");
+            return new(ReadBody(r.GetProperty("body"))!.Value, SweepVector(v), SweepVector(v, 3),
+                new(SweepVector(d), d[3].GetSingle()), r.GetProperty("phase").GetByte(),
+                Reference(history[0]), Reference(history[1]));
+        }
+        int index = 0;
+        foreach (var group in cases.EnumerateArray())
+        {
+            var gravity = SweepVector(group.GetProperty("gravity"));
+            var config = group.GetProperty("settings");
+            var motions = config.EnumerateArray().Select(c => ReadFree(c.GetProperty("initial"))).ToArray();
+            var settings = config.EnumerateArray().Select(c =>
+            {
+                var f = c.GetProperty("factors");
+                var limits = c.GetProperty("limits");
+                return new FreeMotionSettings(c.GetProperty("kind").GetByte(), f[3].GetSingle(), f[0].GetSingle(),
+                    f[1].GetSingle(), f[2].GetSingle(), limits[0].GetSingle(), limits[1].GetSingle(),
+                    c.GetProperty("radius").GetSingle(), new(c.GetProperty("distance").Deserialize<float[]>()!),
+                    new(c.GetProperty("threshold").GetSingle()));
+            }).ToArray();
+            foreach (var row in group.GetProperty("rows").EnumerateArray())
+            {
+                var flags = row.GetProperty("flags");
+                var t = row.GetProperty("times");
+                float start = t[0].GetSingle(), end = t[1].GetSingle();
+                PhysicsSubstep step = new(1, end-start, start, start, end);
+                int minimum = int.MaxValue;
+                for (int j = 0; j < motions.Length; j++)
+                {
+                    var (next, count) = motions[j].Step(settings[j], step, gravity,
+                        flags[0].GetInt32() != 0, flags[1].GetInt32() != 0);
+                    var expected = ReadFree(row.GetProperty("states")[j]);
+                    if (next != expected) throw new InvalidDataException($"Free motion {index}:{j}: {next} vs {expected}.");
+                    check("B838A0 free sweep", next.Frame.Current.M43, expected.Frame.Current.M43, 0);
+                    check("B8433A deactivation phase", next.Phase, expected.Phase, 0);
+                    motions[j] = next;
+                    minimum = Math.Min(minimum, count);
+                }
+                check("B84581 island minimum", minimum, row.GetProperty("minimum").GetInt32(), 0);
+                index++;
+            }
+        }
+    }
+
     private static void HierarchyCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Quaternion Q(JsonElement a, int i) => new(SweepVector(a, i), a[i+3].GetSingle());
@@ -9232,6 +9284,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("hardDrive"), Check);
         HardDriveCases(data.GetProperty("lockedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
+        FreeMotionCases(data.GetProperty("freeMotion"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9670,7 +9723,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 847 : 825) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 850 : 828) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

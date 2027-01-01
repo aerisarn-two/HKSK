@@ -1,0 +1,113 @@
+using System.Numerics;
+using static HKSK.Simulation.RagdollMapper;
+
+namespace HKSK.Simulation;
+
+/// <summary>Decoded hkpMotion values. Supply the speed limits from the
+/// byte-indexed float table, and the high-word floats after expansion.</summary>
+public readonly record struct FreeMotionSettings(byte Type, float GravityFactor, float LinearDamping,
+    float AngularDamping, float TimeFactor, float MaxLinear, float MaxAngular, float Radius,
+    Vector2 DistanceSquared, Vector2 RotationSquared);
+
+/// <summary>One of the two deactivation reference records. The upper
+/// bits of Counter store the previous count and the solver selection bit.</summary>
+public readonly record struct MotionReference(Vector3 Center, float Peak, uint Orientation, ushort Counter)
+{
+    internal MotionReference Update(RigidMotion motion, float radius, float distance, float rotation, bool select)
+    {
+        static float Decode(uint b) => ((int)(b & 255) - 128) * .00859375f;
+        static uint Encode(float f) => (BitConverter.SingleToUInt32Bits(f * 116.363632f + 196736.5f) >> 6) & 255;
+        var q = motion.Rotation;
+        var prior = new Quaternion(Decode(Orientation), Decode(Orientation >> 8),
+            Decode(Orientation >> 16), Decode(Orientation >> 24));
+        var d = Center - motion.Center;
+        int count = Counter & 127;
+        int history = ((select ? 1 : 0) << 14) | (count << 7);
+        if (Dot(d, d) > distance || MotionClip.Dot4(prior - q, prior - q) > rotation)
+        {
+            uint packed = Encode(q.X) | (Encode(q.Y) << 8) | (Encode(q.Z) << 16) | (Encode(q.W) << 24);
+            return new(motion.Center, 0, packed, (ushort)history);
+        }
+        float r = Math.Min(radius, 1);
+        float speed = Dot(motion.Linear, motion.Linear) + (r*r) * Dot(motion.Angular, motion.Angular);
+        return this with { Peak = Math.Max(speed, Peak), Counter = (ushort)(history | (count + 1 - (count >> 6))) };
+    }
+}
+
+/// <summary>B838A0 integration for a body in an unconstrained island.
+/// The returned sweep and velocities feed the next physical substep.</summary>
+public readonly record struct FreeMotion(RagdollBodyFrame Frame, Vector3 Linear, Vector3 Angular,
+    Vector4 Delta, byte Phase, MotionReference Fast, MotionReference Slow)
+{
+    public HierarchyBody Body => Frame.Sweep is { } sweep
+        ? new(Frame.Current.Translation, sweep.LocalCenter, new(sweep.End, sweep.To, Linear, Angular))
+        : throw new InvalidOperationException("Expected an end-of-step body sweep.");
+
+    /// <summary>Returns the next motion and its contribution to the island
+    /// minimum. A fixed body contributes int.MaxValue. Use the rounded solver
+    /// interval, not the listener delta, for gravity and damping.</summary>
+    public (FreeMotion Next, int Inactive) Step(FreeMotionSettings settings, PhysicsSubstep step,
+        Vector3 gravity, bool fastSelect, bool slowSelect)
+    {
+        if (settings.Type == 5) return (this, int.MaxValue);
+        if (settings.Type is not (1 or 2 or 3 or 4 or 7))
+            throw new NotSupportedException($"Unsupported free motion type {settings.Type}.");
+        if (Frame.Sweep is not { } sweep || !(step.Duration > 0) ||
+            !(settings.MaxLinear >= 0 && settings.MaxAngular >= 0 && settings.TimeFactor >= 0))
+            throw new ArgumentException("Expected a body sweep, positive interval and nonnegative speed limits and time factor.");
+
+        float dt = step.Duration;
+        var linear = Linear;
+        var angular = Angular;
+        if (settings.Type != 4)
+        {
+            if (settings.Type != 7) linear += gravity * dt * settings.GravityFactor;
+            linear *= Math.Max(0, 1 - settings.LinearDamping * dt);
+            angular *= Math.Max(0, 1 - settings.AngularDamping * dt);
+        }
+        static bool Valid(Vector3 v) =>
+            Math.Abs(v.X) < 1000000 && Math.Abs(v.Y) < 1000000 && Math.Abs(v.Z) < 1000000;
+        if (!Valid(linear) || !Valid(angular)) linear = angular = Vector3.UnitX;
+        float speed = Dot(linear, linear);
+        if (speed > settings.MaxLinear * settings.MaxLinear)
+            linear *= settings.MaxLinear / MathF.Sqrt(speed);
+        float time = dt * settings.TimeFactor;
+        var center = sweep.End + linear * time;
+        var half = angular * (.5f * time);
+        float square = Dot(half, half) * .4052847f;
+        float limit = Math.Min(.9f, time * settings.MaxAngular * .318309873f);
+        if (square > limit * limit)
+        {
+            float scale = limit / MathF.Sqrt(square);
+            half *= scale;
+            angular *= scale;
+            square = limit * limit;
+        }
+        float fourth = square * square;
+        float w = 1 - square * .822948f - fourth * .130529f - (square * .044408f) * fourth;
+        var q = MotionClip.Unit(Multiply(new(half, w), sweep.To));
+        var delta = new Vector4(half + half, MathF.Sqrt(square) * MathF.PI);
+        var basis = ControllerRotation.Basis(q);
+        basis.Translation = center - MovementArbiter.Rotate(sweep.LocalCenter, basis);
+        var next = new SweptBody(sweep.End, step.Start, center, step.InverseDuration, sweep.To, q, sweep.LocalCenter);
+
+        // Every fourth update checks the fast record, except every
+        // sixteenth which checks the slow one. FF disables both checks.
+        int phase = Phase + 1;
+        var fast = Fast;
+        var slow = Slow;
+        if (phase == 256) phase = 255;
+        else if ((phase & 3) == 0)
+        {
+            var motion = new RigidMotion(center, q, linear, angular);
+            if ((phase & 15) == 0)
+            {
+                phase = 0;
+                slow = slow.Update(motion, settings.Radius, settings.DistanceSquared.Y, settings.RotationSquared.Y, slowSelect);
+            }
+            else fast = fast.Update(motion, settings.Radius, settings.DistanceSquared.X, settings.RotationSquared.X, fastSelect);
+        }
+        return (new(new(basis, next), linear, angular, delta, (byte)phase, fast, slow),
+            Math.Max(fast.Counter & 127, slow.Counter & 127));
+    }
+}

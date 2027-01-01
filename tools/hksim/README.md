@@ -2159,6 +2159,24 @@ once at `clock.Current`. The marker snaps to the discrete time only
 **inside** the tolerance. Fractions use the original rounded endpoint.
 This models successful serial steps without time-of-impact interruptions.
 
+For an unconstrained island, keep a `FreeMotion` per body. On positive
+steps call `Step` with the world gravity, decoded motion settings and
+the two solver selection bits. `Body` reads the end-of-sweep motion for
+the controller. Use the minimum `Inactive` across the island as the
+input to the separate deactivation decision.
+
+* Motion types 1–3 apply gravity and damping, 7 only damping, 4 neither.
+  Type 5 preserves the body and contributes `int.MaxValue`. Type 6
+  uses a separate inertia path and is not supported by this method.
+* Velocity limits apply before updating the center and rotation.
+  `TimeFactor` scales displacement and angular increment, not the
+  base time, inverse step, gravity or damping. The new origin subtracts
+  the rotated local center. Preserve the angular `Delta` separately.
+* The fast and slow references keep packed orientations, peak speeds
+  and counters. Phase 255 disables both checks. Settings use the decoded
+  high-word floats and limits from `19BA8C0`, not the original unrounded
+  authoring values.
+
 For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
 from the previous physical drive. Set `GraphInput.Physics` to a
 `GraphPhysicsInput` with a shared `RagdollStepListener<RagdollGraph>`,
@@ -3908,6 +3926,7 @@ in memory for comparisons that use several groups together.
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
+| `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |
