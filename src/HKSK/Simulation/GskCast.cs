@@ -110,6 +110,8 @@ public sealed partial class RigidAgents<T> where T : class
             quality.Class == 7 && (interval.Duration != 0 || link.Route.Quality < 3) ||
             manager.First.KeyCount != 0 || manager.Second.KeyCount != 0)
             throw new NotSupportedException("Expected unkeyed materials and the link quality or a discrete recheck.");
+        if (!quality.Discrete && (continuous ??= queue) != queue)
+            throw new InvalidOperationException("Use one continuous queue per world.");
         ToiEvent? contact = null;
         GskPrediction prediction;
         if (quality.Discrete)
@@ -117,7 +119,8 @@ public sealed partial class RigidAgents<T> where T : class
         else if (CastCapsuleBox(link,first,second,interval,tolerance,quality,out prediction) is { } hit)
         {
             var pair = new ToiPair(new(link.First,bodies[link.First].EntityId),
-                new(link.Second,bodies[link.Second].EntityId),manager.Listeners,quality.Class == 2);
+                new(link.Second,bodies[link.Second].EntityId),manager.Listeners,quality.Class == 2)
+                { Manager = link.ManagerIdentity };
             contact = hit.Discover(pair,manager.First,manager.Second);
         }
         var points = UpdateCapsuleBox(link,prediction.Path,tolerance,createDistance,createDistance4,

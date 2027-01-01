@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128, linked=False, contacts=False):
+def conversions(native, cases=128, linked=False, contacts=False, predictive=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -20,6 +20,7 @@ def conversions(native, cases=128, linked=False, contacts=False):
     bodies = [body]+[world+0x4000+0x500*i for i in range(4)]
     handles = [b+0x44 for b in bodies]
     assert not contacts or linked
+    assert not predictive or contacts
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -69,17 +70,66 @@ def conversions(native, cases=128, linked=False, contacts=False):
                                          priority=get(mgr+0xb0,"B")[0],points=points))
         return result
 
-    def collide(i):
+    def collide(i,delta=.03125):
         start = 33+i*.03125
-        step = (start,start+.03125,.03125,32)
+        step = (start,start+delta,delta,1/delta)
         put(inputs+96,"4f",*step)
         put(world+0x2b0,"4f",*step)
         put(world+0x8024,"3f",*step[:3])
         put(world+0xf8,"I",1)
-        native.call(0x10d5280,world+0x8000,island,inputs,limit=500000)
+        native.call(0x10d5280,world+0x8000,island,inputs,limit=2000000)
         put(world+0xf8,"I",0)
-        assert not get(world+0x8048,"I")[0]
+        assert delta==.125 or not get(world+0x8048,"I")[0]
         return support()
+
+    def pending():
+        return [get(world+0x8100+144*j+40,"B")[0] for j in range(get(world+0x8048,"I")[0])]
+
+    def impact_filter():
+        # A fresh sweep after the last conversion. Keep the actual four
+        # new agents, including their initial support caches and managers.
+        center = (seed%10*.0625,1.75,.125)
+        end = (center[0],-.25 if seed%3==0 else -1.5,center[2])
+        q = transform(0,seed*.047,seed%3)[4:8]
+        put(m+0x60,"20f",*center,33.3125,*end,8,*q,*q,0,0,0,0)
+        put(m+0xc0,"f",.75)
+        put(m+0xe0,"8f",0,8*(end[1]-center[1]),0,0,0,0,0,0)
+        native.call(0xc023c0,m+0x60,0,m+0x20,xmm1=33.4375)
+        for j,b in enumerate(bodies):
+            put(b+0x88,"f",.0625)
+            if j:
+                pos = (j*.125,0,0)
+                put(b+0x1b0,"20f",*pos,33.3125,*pos,0,0,0,0,1,0,0,0,1,0,0,0,0)
+                put(b+0x210,"f",.75)
+        put(world+0x8040,"QII",world+0x8100,0,0x80000010)
+        result = dict(state=state(m),collided=collide(10,.125),offers=[],copies=[],visits=[])
+        n = get(world+0x8048,"I")[0]
+        for j in range(n):
+            p = world+0x8100+144*j
+            a,b,mgr = get(p+16,"3Q")
+            assert a==body and get(mgr+0xa0,"QQ")== (a,b)
+            result["offers"].append([bodies.index(b),*get(p,"2f"),*get(p+112,"3f4x4f")])
+            put(p+40,"B",j)
+        # Deliberately duplicate records and add controls with identical
+        # endpoints but a different manager. Label every slot independently.
+        for j in range(n*2):
+            source = (j+seed)%n
+            p = world+0x8100+144*(n+j)
+            u.mem_write(p,bytes(u.mem_read(world+0x8100+144*source,144)))
+            put(p+40,"B",n+j)
+            if j%2: put(p+32,"Q",world+0x8c00)
+            result["copies"].append([source,bool(j%2)])
+        put(world+0x8048,"I",3*n)
+        for layer,quality,mode in ((4+2*(seed%2),9,seed//2%2),(0,2,seed//4%2)):
+            if layer: native.call(0x107cae0,group,4,layer,0)
+            put(body+0x4a,"B",quality)
+            events.clear()
+            native.call(0xb56fd0,world,body,mode,1,limit=500000)
+            result["visits"].append(dict(layer=layer,quality=quality,mode=mode,events=events.copy(),
+                                         after=support(),pending=pending()))
+        put(world+0x8048,"I",0)
+        native.call(0x107cae0,group,4,4,1)
+        return result
 
     def watch(u,at,size,_):
         reg = u.reg_read
@@ -116,6 +166,12 @@ def conversions(native, cases=128, linked=False, contacts=False):
         elif at==base+0xc05c10:
             assert reg(x.UC_X86_REG_R8)==island
             events.append([10,*agent(reg(x.UC_X86_REG_RCX))])
+        elif at==base+0x10d46d0:
+            events.append([11,agent(reg(x.UC_X86_REG_RDX))[0],*pending()])
+        elif at==base+0x10d4760:
+            events.append([12,*pending()])
+        elif at==base+0xb7db50:
+            raise AssertionError("Unexpected TOI removal notification")
         else:
             assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
             events.append([5])
@@ -159,6 +215,9 @@ def conversions(native, cases=128, linked=False, contacts=False):
             native.call(0xb35320,table,table+0x3500)
             for r in (0xc04200,0xb7b480,0xc0589e,0xc0594a,0xc05c10):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+            if predictive:
+                for r in (0x10d46d0,0x10d4760,0xb7db50):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
             grid = [(v,)*3 for v in (8,8,134209536)]
             sweep = stack.enter_context(axis_sweep(native,[-8]*3+[8]*3,grid))
             put(world+0x88,"Q",sweep)
@@ -279,6 +338,9 @@ def conversions(native, cases=128, linked=False, contacts=False):
                 put(world+0xf8,"I",0)
                 native.call(0xb5c3e0,world,limit=500000)
                 rows[-1].update(replace=events,replaced=support())
+                if predictive:
+                    events = []
+                    rows[-1]["cast"] = impact_filter()
             yield rows
 
 

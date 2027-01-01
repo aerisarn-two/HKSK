@@ -4242,6 +4242,10 @@ internal static class NativeComparison
         {
             bool linked = schedule[0].TryGetProperty("initial",out var startup);
             bool contacts = schedule[0].TryGetProperty("first",out var firstContacts);
+            bool predictive = schedule[schedule.GetArrayLength()-1].TryGetProperty("cast",out var cast);
+            var queue = new ToiQueue(predictive ? 16 : 1,33);
+            int[] Pending() => queue.Pending.Select(e => (int)e.Properties.Span[0]).ToArray();
+            int[] previous = [];
             var filter = new SkyrimCollisionFilter();
             var agents = new RigidAgents<object>(filter,linked);
             var world = new RigidIslands<object>(agents);
@@ -4289,6 +4293,12 @@ internal static class NativeComparison
                     Retained = e => Agent(10,e),
                     Lifetime = (add,e) =>
                     {
+                        if (!add && predictive)
+                        {
+                            Event([11,Id(e.Second),..previous]);
+                            previous = Pending();
+                            Event([12,..previous]);
+                        }
                         if (!add && contacts)
                             Event(9,Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,e.Support!.Manager!.Points.Count);
                         else Agent(add ? 8 : 9,e);
@@ -4304,7 +4314,6 @@ internal static class NativeComparison
             else agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
                     () => state.Current.Motion.Frame.Current));
             var island = world.Add(key,[body],default,flags31:2,flags32:5);
-            var queue = new ToiQueue(1,33);
             int step = 0;
             void Support(JsonElement expected)
             {
@@ -4454,6 +4463,58 @@ internal static class NativeComparison
                         throw new InvalidDataException("Conversion replacement lifecycle.");
                     Support(row.GetProperty("replaced"));
                 }
+            }
+            if (!predictive) continue;
+            state.Current = ReadSlot(cast.GetProperty("state"));
+            var motion = state.Current;
+            var offers = cast.GetProperty("offers");
+            foreach (var e in agents.Track(key))
+            {
+                var fixedCenter = new Vector3(Id(e.Second)*.125f,0,0);
+                var manager = agents.CapsuleBoxManager(e,new(3,motion.Motion,
+                    new(motion.Settings.InverseInertia,motion.InverseMass)),schedule[0].GetProperty("fast").GetBoolean());
+                manager.Listeners.World.Add(new(RemoveToi:(_,_) => throw new InvalidDataException("Filter sent TOI removal.")));
+                agents.ProcessCapsuleBox(e,GskBody.FromMotion(motion.Motion,.75f,.0625f),
+                    new(new(fixedCenter,33.3125f,fixedCenter,0,Quaternion.Identity,Quaternion.Identity,default),0,.75f,.0625f),
+                    new(33.3125f,33.4375f),.05f,new(3,4,.1f) { MaxVelocity = 30 },.1f,.1f,manager,queue);
+            }
+            Support(cast.GetProperty("collided"));
+            if (offers.GetArrayLength() != queue.Pending.Count) throw new InvalidDataException("Filter cast count.");
+            for (int i = 0; i < queue.Pending.Count; i++)
+            {
+                var hit = queue.Pending[i];
+                var p = hit.Position;
+                var n = hit.Normal;
+                hit.Properties.Span[0] = (byte)i;
+                float[] values = [Id(hit.Pair.Second.Handle),hit.Time,hit.Speed,p.X,p.Y,p.Z,n.X,n.Y,n.Z,n.W];
+                for (int j = 0; j < values.Length; j++) check("10D5BE0 filter cast",values[j],offers[i][j].GetSingle(),0);
+            }
+            object otherManager = new();
+            foreach (var copy in cast.GetProperty("copies").EnumerateArray())
+            {
+                var hit = queue.Pending[copy[0].GetInt32()];
+                var pair = copy[1].GetBoolean() ? hit.Pair with { Manager = otherManager } : hit.Pair;
+                var properties = hit.Properties.ToArray();
+                properties[0] = (byte)queue.Pending.Count;
+                queue.Add(pair,hit.Time,hit.Speed,hit.Position,hit.Normal,properties);
+            }
+            previous = Pending();
+            foreach (var visit in cast.GetProperty("visits").EnumerateArray())
+            {
+                int layer = visit.GetProperty("layer").GetInt32();
+                if (layer != 0) filter.SetPair(4,layer,false);
+                byte quality = visit.GetProperty("quality").GetByte(), mode = visit.GetProperty("mode").GetByte();
+                events = visit.GetProperty("events");
+                at = 0;
+                Event(19,mode,1,3,quality,0);
+                if (mode == 0) Event(3);
+                world.RefreshBody(body,refresh!,mode,1,(0x10004,quality));
+                if (at != events.GetArrayLength()) throw new InvalidDataException("Filter cast callbacks.");
+                Support(visit.GetProperty("after"));
+                var pending = visit.GetProperty("pending");
+                if (queue.Pending.Count != pending.GetArrayLength()) throw new InvalidDataException("Manager purge count.");
+                for (int j = 0; j < queue.Pending.Count; j++)
+                    check("10D46D0 surviving TOIs",queue.Pending[j].Properties.Span[0],pending[j].GetInt32(),0);
             }
         }
     }
@@ -14747,6 +14808,7 @@ internal static class NativeComparison
         ConversionCases(data.GetProperty("motionConversions"), Check);
         ConversionCases(data.GetProperty("linkedConversions"), Check);
         ConversionCases(data.GetProperty("contactConversions"), Check);
+        ConversionCases(data.GetProperty("filterCasts"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15274,7 +15336,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1219 : 1197) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1221 : 1199) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -9,7 +9,12 @@ public readonly record struct ToiBody(object Handle, uint EntityId);
 /// <summary>Continuous agent +8/+18/+20 and quality-class +14.
 /// Only the first modifier atom participates in B7DC9F.</summary>
 public sealed record ToiPair(ToiBody First, ToiBody Second, ContactListeners Listeners, bool Simple,
-    ImpactAtom? Head = null);
+    ImpactAtom? Head = null)
+{
+    /// <summary>Stable manager identity at record +20. For manual offers
+    /// use the originating agent's ManagerIdentity, not its endpoints.</summary>
+    public object? Manager { get; init; }
+}
 
 /// <summary>One 10D5BE0 record. The queue copies the 60 bytes starting
 /// at collision output +3050, including flags and the seven key words.
@@ -163,6 +168,14 @@ public sealed class ToiQueue
     {
         pending[slot] = pending[^1];
         pending.RemoveAt(pending.Count-1);
+    }
+
+    // Simulation slot +70 (10D46D0) during B7EFF0. The manager is
+    // about to be destroyed: no call to B7DB50, even for duplicate TOIs.
+    internal void DiscardManager(object manager)
+    {
+        for (int i = pending.Count-1; i >= 0; i--)
+            if (ReferenceEquals(pending[i].Pair.Manager,manager)) Remove(i);
     }
 
     // 10D6EA0 scans backwards. The swapped tail has already been tested.

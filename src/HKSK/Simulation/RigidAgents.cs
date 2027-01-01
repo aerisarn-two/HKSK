@@ -167,6 +167,9 @@ public sealed class RigidAgent<T> where T : class
     }
     public RagdollPatch? Support { get; internal set; }
     internal ContactManifold? PendingManager { get; set; }
+    /// <summary>Dispatcher +8. Use the entry as the token when no
+    /// material-backed manager was requested.</summary>
+    public object ManagerIdentity => (object?)Support?.Manager ?? PendingManager ?? (object)this;
     public ushort ProcessCountdown => Support?.Manager?.ProcessCountdown ?? 0;
     public int FirstIndex { get; internal set; }
     public int SecondIndex { get; internal set; }
@@ -225,6 +228,10 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     private readonly Dictionary<T, Storage> constraints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, List<RigidAgent<T>>> tracks = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, Dictionary<T,RagdollPatch>> supports = new(ReferenceEqualityComparer.Instance);
+    private ToiQueue? continuous;
+    /// <summary>Supply the world's queue for manually inserted TOIs.
+    /// ProcessCapsuleBox binds it automatically on a predictive visit.</summary>
+    public ToiQueue? Continuous { get => continuous; init => continuous = value; }
     /// <summary>Provide the shared world and body lists for each newly
     /// created automatic support manager, in manager order.</summary>
     public Func<T,T,ContactListeners?>? Listeners { get; init; }
@@ -700,6 +707,9 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             // B57410 saves the original agent order after the unmatched
             // broadphase candidates, including when mode 1 skipped the query.
             if (quality != 0) candidates.Add(new(entry.First,entry.Second));
+            // B5744A uses B7EFF0. Ordinary broadphase removal at
+            // B7B51C jumps straight to B7EF10 and skips this call.
+            Continuous?.DiscardManager(entry.ManagerIdentity);
             Dispatch([new(entry.First,entry.Second)],[],lifetime:lifetime);
             constraints[body].Owner?.MarkSplit();
         }

@@ -184,6 +184,7 @@ class Native:
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpSimulation", 0x19f4930, 12, 0xb6da60),
                                             ("hkpContinuousSimulation", 0x1a96198, 12, 0x10d4650),
+                                            ("hkpContinuousSimulation", 0x1a96198, 14, 0x10d46d0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
                                             ("hkpContinuousSimulation", 0x1a96198, 3, 0xb6cd40),
                                             ("hkpContinuousSimulation", 0x1a96198, 5, 0xb6cee0),
@@ -857,7 +858,7 @@ class Native:
                            (0xbf44fd, 0xb4cef0), (0xbf494d, 0xb4cef0), (0xb4dd05, 0xb5c280),
                            (0xb4dd58, 0xb6d390), (0xb4dd65, 0xb4b240), (0xb4ddc6, 0xb5c3e0),
                            (0xb4dd84, 0xb4aff0), (0xb4dd8f, 0xb6c550),
-                           (0xb5744a, 0xb7eff0), (0xb7f023, 0xb7ef10),
+                           (0xb5744a, 0xb7eff0), (0xb7f023, 0xb7ef10), (0xb7b51c, 0xb7ef10),
                            (0x10d4675, 0xb6da60), (0x10d4697, 0x10d5f40), (0xb6da92, 0xb6e8f0),
                            (0xb6daa3, 0xb67eb0), (0xb6ea85, 0xc03870), (0xb6eafa, 0xc07070), (0xb6f2d6, 0xc07070),
                            (0xb6d5ef, 0xb67210),
@@ -1531,6 +1532,7 @@ def collect(native, args, output):
     result["motionConversions"] = list(conversions(native))
     result["linkedConversions"] = list(conversions(native,linked=True))
     result["contactConversions"] = list(conversions(native,linked=True,contacts=True))
+    result["filterCasts"] = list(conversions(native,linked=True,contacts=True,predictive=True))
     result["liveConversions"] = list(hard_drive(native,locked=True,queued=True,live=True))
     result["timedDrive"] = list(hard_drive(native,locked=True,queued=True,live=True,timed=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators
