@@ -1345,6 +1345,7 @@ def collect(native, args, output):
     for arena in (0x3f800000, 0x13f800000, 0xbf800000):
         result["contactAtoms"].extend(accumulators(native, solve=True, angular="contact", arena=arena, batches=64))
     result["pairedContacts"] = list(accumulators(native, solve=True, angular="paired"))
+    result["pairedLimits"] = list(accumulators(native, solve=True, angular="pairedLimits"))
     result["frictionContacts"] = list(accumulators(native, solve=True, angular="friction"))
     result["rollingContacts"] = list(accumulators(native, solve=True, angular="rolling"))
     result["freeMotion"] = list(free_motion(native))

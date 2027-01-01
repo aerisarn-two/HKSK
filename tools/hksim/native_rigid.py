@@ -108,7 +108,7 @@ def contact_atoms(native, get, atom, seed, mode):
     from native_movement import bits
     put = native.movement.put
     friction = mode in ("friction", "rolling")
-    paired = mode == "paired" or (friction and seed%3 == 1)
+    paired = mode in ("paired", "pairedLimits") or (friction and seed%3 == 1)
     count = 2+seed%4 if paired else 1+seed%5
     capacity = min(5, count+seed//5%2)
     stride = (32, 40, 48)[seed//3%3]
@@ -140,7 +140,7 @@ def contact_atoms(native, get, atom, seed, mode):
         put(props, "2f", impulse, .13*(k%9-4))
         flags = 8 if k%11 == 0 else 0
         if paired:
-            code = 0
+            code = (1, 24, 53, 95)[k%4] if mode == "pairedLimits" and (seed//4+j//2) & (1 << (j%2)) else 0
             if j%2:
                 flags |= 2
         put(props+18, "BB", code, flags)
@@ -167,7 +167,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     """Execute both priority traversals and the C1F070/C243C0 atom compilers."""
     u, put = native.u, native.movement.put
     ragdoll = mode == "ragdoll"
-    contact = mode in ("contact", "paired", "friction", "rolling")
+    contact = mode in ("contact", "paired", "pairedLimits", "friction", "rolling")
     hinge, socket = mode in ("hinge", "socket", "ragdoll"), mode in ("socket", "ragdoll")
     table, query = arena+0x300, arena+0x4500
     island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
@@ -321,7 +321,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    contact = angular in ("contact", "paired", "friction", "rolling")
+    contact = angular in ("contact", "paired", "pairedLimits", "friction", "rolling")
     socket = angular in ("socket", "ragdoll") or contact
     atoms = angular in ("atoms", "hinge") or socket
     if atoms:

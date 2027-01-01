@@ -49,14 +49,15 @@ public readonly record struct ContactPair(LinearJacobian First, LinearJacobian S
 public readonly partial record struct AngularConstraint
 {
     /// <summary>C246F1. Pass the previous point and the point with
-    /// property flag 2 in that order. Only the first normal is packed.</summary>
+    /// property flag 2 in that order. The first point's cap replaces
+    /// its denominator before coupling. The second cap is not read.</summary>
     public ContactPair Pair(ContactNormal first, ContactNormal second,
         ref ContactHistory firstHistory, ref ContactHistory secondHistory)
     {
-        if (first.ImpulseLimit != null || second.ImpulseLimit != null)
-            throw new NotSupportedException("Paired contacts with impulse limits are not verified.");
+        // C246A7 skips C246B1 on the second point. C2475A reads the
+        // first row's last word even when C246E9 wrote a cap there.
         var a = Contact(first, ref firstHistory);
-        var b = Contact(second, ref secondHistory) with { Linear = second.Normal };
+        var b = Contact(second with { ImpulseLimit = null }, ref secondHistory) with { Linear = second.Normal };
         return Couple(a, b, 21);
     }
 

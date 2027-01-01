@@ -2355,7 +2355,10 @@ from a separate solve.
   the preceding point first. Append the two `Rows` together. Both
   residuals use incoming velocities. `C139A4` either applies both
   impulses or updates one, retaining the other's previous total.
-  The pair fixture uses uncapped points.
+  The first cap replaces its diagonal denominator before `C2475A`;
+  the second point skips the cap load entirely. The resulting schema 21
+  has neither individual clamping nor point breach reports. This rule
+  applies to the solver, independently of fresh-point impacts.
 * `AngularConstraint.Friction` takes the whole manifold and the previous
   point results. The limit depends on the sum of those impulses and the
   mean coefficient, divided across solver passes. Append the returned
@@ -4225,6 +4228,7 @@ in memory for comparisons that use several groups together.
 | `B64E80`, `C207CA`, `C20154`, `C1FF3B` | [Complete ragdoll joint streams](native_rigid.py): 384 batches, 768 joints, 1,419 motor, 360 friction, 2,208 limit and 2,304 socket rows. All 58,810 impulse records, 333 breach reports and 1,728 body writebacks exact. Includes 448 changes to the persistent cone offset and 96 skipped limits. Supplied atom lists and prior joint state. |
 | `B88F88`, `B89125`, `C243C0`, `C26630` | [Independent contact normals](native_rigid.py): 576 batches including address controls, 1,720 supplied atoms, 4,000 normals (2,669 capped, 359 disabled), 30,495 impulses, 483 point-specific breach records and 2,592 body writebacks exact. Includes 78 leading-row breaches. No paired contacts, friction or automatic collision discovery in this fixture. |
 | `C246F1`, `C139A4`, `C13DA2`, `C26559` | [Paired normals](native_rigid.py): 384 batches, 1,150 atoms, 1,723 coupled pairs and 574 independent tails, including 366 disabled points. All 26,978 paired and 4,598 independent impulse records, 4,020 exports and 1,728 body writebacks exact. |
+| `C246A7`, `C246E9`, `C2475A` | [Paired limits](native_rigid.py): 1,292 of 1,723 pairs have at least one cap. 277 paired impulses exceed the corresponding cap; all 37 breach records belong to independent tails. Clearing just second-point caps changes no output. Clearing first-point caps changes 242 body writebacks. |
 | `C24C97`, `C14377`, `C144BA`, `C269E7`, `C26AD7` | [Manifold friction](native_rigid.py): 384 batches, 960 supplied manifolds, 107 tangent blocks, 786 tangent-plus-spin blocks, 67 inactive. All 7,051 block solves (5,429 limited), 893 exports and 1,728 body writebacks exact. Includes 104 axis changes, 532 successful radius refreshes and 44 coincident-point retries. |
 | `C24ACF`, `C141A3`, `C26D10` | [Rolling friction](native_rigid.py): 384 batches, 728 rolling blocks followed by 99 tangent and 629 tangent-plus-spin blocks. All 6,815 rolling solves (4,940 limited), compressed exports and 1,728 body writebacks exact. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |

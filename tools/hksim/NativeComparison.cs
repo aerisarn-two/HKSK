@@ -3938,6 +3938,9 @@ internal static class NativeComparison
                             {
                                 var (next, other) = inputs[k+1];
                                 var pair = joint.Pair(normal, next, ref state, ref other).Rows(first, second);
+                                if (normal.ImpulseLimit != null || next.ImpulseLimit != null)
+                                    check("C2475A capped pair diagonal",pair.First.Linear.Limit,
+                                        header.GetProperty("rows")[k].GetProperty("linear")[11].GetSingle(),0);
                                 linear.Enqueue(pair.First);
                                 linear.Enqueue(pair.Second);
                                 Record(k, state);
@@ -10572,6 +10575,7 @@ internal static class NativeComparison
         AccumulatorCases(data.GetProperty("ragdollAtoms"), Check);
         AccumulatorCases(data.GetProperty("contactAtoms"), Check);
         AccumulatorCases(data.GetProperty("pairedContacts"), Check);
+        AccumulatorCases(data.GetProperty("pairedLimits"), Check);
         AccumulatorCases(data.GetProperty("frictionContacts"), Check);
         AccumulatorCases(data.GetProperty("rollingContacts"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
@@ -11031,7 +11035,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 935 : 913) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 936 : 914) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
