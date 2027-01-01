@@ -368,7 +368,6 @@ public sealed partial class BlenderPlayer
     private bool Parallel => MachinePair && root.Selector == null;
     internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
         arms is [{ Wrapper: null }, { Wrapper: null }];
-    private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
     internal bool TookMachine => liveArms.Any(arm => arm.Previous?.Live != null);
     internal bool Transferred(int index) => liveArms[index].Previous?.Live != null;
@@ -407,7 +406,8 @@ public sealed partial class BlenderPlayer
     internal GraphClock Sync => root.Sync;
     // ACE720 overwrites the state lookup with the last descriptor. Only
     // that one receives the cascading exit, and only while active.
-    internal NestedMachine? Machine => arms.LastOrDefault()?.Live;
+    private MachineArm? NestedArm { get; init; }
+    internal NestedMachine? Machine => NestedArm?.Live;
     internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
     // Sharing a machine through selector aliases does not put its record
     // after the other leaves. Only the repeated overlay has a clip basis.
@@ -574,7 +574,9 @@ public sealed partial class BlenderPlayer
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root, links);
         bool singleMachine = targetMachine != null && ActiveGenerators.SingleMachine(root) == targetMachine;
-        bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
+        bool pair = create != null && ActiveGenerators.ParallelMachines(root);
+        var choices = create != null && root is hkbManualSelectorGenerator selectorRoot
+            ? ActiveGenerators.SelectedMachines(selectorRoot).ToHashSet(ReferenceEqualityComparer.Instance) : null;
         var independent = create != null && root is hkbBlenderGenerator
             ? ActiveGenerators.FixedMachines(root, links).ToHashSet(ReferenceEqualityComparer.Instance) : null;
         bool directional = create != null && ActiveGenerators.DirectionalTarget(root) != null;
@@ -622,11 +624,11 @@ public sealed partial class BlenderPlayer
                 return result;
             }
             if (node is hkbStateMachine machine && (pair || directional || ReferenceEquals(machine, targetMachine) ||
-                independent?.Contains(machine) == true))
+                independent?.Contains(machine) == true || choices?.Contains(machine) == true))
             {
                 var arm = new MachineArm(--group, machine, create!, ReferenceEquals(machine, targetMachine) ? entry : null);
                 machines.Add(arm);
-                if (machine == split || singleMachine) controls?.Add(machine, arm);
+                if (machine == split || singleMachine || choices?.Contains(machine) == true) controls?.Add(machine, arm);
                 return arm;
             }
             if (node is BSOffsetAnimationGenerator offset)
@@ -648,7 +650,8 @@ public sealed partial class BlenderPlayer
             }
             if (node is BSBoneSwitchGenerator bones)
             {
-                bool overlay = targetMachine != null && ReferenceEquals(ActiveGenerators.OverlayBasis(bones), targetMachine);
+                bool overlay = ActiveGenerators.OverlayBasis(bones) is { } basis &&
+                    (ReferenceEquals(basis, targetMachine) || choices?.Contains(basis) == true);
                 bool direct = bones.m_ChildrenA.Count > 0 && bones.m_ChildrenA.All(c => c.m_pGenerator is hkbClipGenerator);
                 bool supported = bones.m_pDefaultGenerator is hkbClipGenerator && (direct || bones.m_ChildrenA switch
                 {
@@ -815,7 +818,11 @@ public sealed partial class BlenderPlayer
             manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
             targetMachine!.m_states.Any(s =>
                 s.m_generator is hkbClipGenerator or hkbManualSelectorGenerator && seen.Contains(s.m_generator));
-        return new(top, modifiers, machines.ToArray(), owner, transfer, directional) { SavedRoot = root };
+        return new(top, modifiers, machines.ToArray(), owner, transfer, directional)
+        {
+            SavedRoot = root,
+            NestedArm = machines.Find(a => ReferenceEquals(a.Saved, targetMachine))
+        };
     }
 
     private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
@@ -869,7 +876,7 @@ public sealed partial class BlenderPlayer
         leaves = Validate(root).OrderBy(l => l.Index).ToArray();
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
-        if (Directional)
+        if (Directional || root.Selector != null && leaves.Length == 0 && arms.Length > 0)
         {
             // Only selected arms may draw a start state. Infer the rig from
             // the first actual activation, which need not be the first slot.
@@ -882,18 +889,11 @@ public sealed partial class BlenderPlayer
         }
         if (MachinePair || leaves.Length == 0 && arms.Length > 0)
         {
-            // There are no direct leaves from which to infer the skeleton.
-            // Read the selector before child activation can publish words.
-            if (root.Selector != null)
-            {
-                root.Copy([]);
-                root.Resolve();
-            }
-            FirstLiveArm.Enter();
+            arms[0].Enter();
             // The default may have activated the override directly or under
             // a turn wrapper. Keep that path's position in the active list.
-            if (root.Switch) arms[1].BorrowSwitchTarget(FirstLiveArm.Live!);
-            rig = FirstLiveArm.Live!.Player.Rig;
+            if (root.Switch) arms[1].BorrowSwitchTarget(arms[0].Live!);
+            rig = arms[0].Live!.Player.Rig;
         }
         else rig = leaves[0].Clip.Rig;
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
@@ -1187,7 +1187,7 @@ public sealed partial class BlenderPlayer
         node.Fresh = !node.Active;
         if (node.Fresh && node != directDestination)
         {
-            if (!(MachinePair && node == root && root.Selection != null)) node.Copy(order);
+            node.Copy(order);
             order.Add(new(BlenderAction.Activate, node.Index));
             if (node is Branch group)
             {

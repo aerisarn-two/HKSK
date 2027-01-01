@@ -154,9 +154,26 @@ public static class ActiveGenerators
             ? (hkbStateMachine)directions.m_children[^1].m_generator! : null;
     }
 
-    internal static bool SelectsMachines(hkbGenerator? node) =>
-        node is hkbManualSelectorGenerator { m_generators: [hkbStateMachine a, hkbStateMachine b] } &&
-        !ReferenceEquals(a, b);
+    // AD03A0 writes the lookup again for every saved occurrence, even if
+    // ACE720 has already assigned the machine a descriptor. Walk backwards
+    // so the first unique machine is the final write, including aliases.
+    internal static IEnumerable<hkbStateMachine> SelectedMachines(hkbManualSelectorGenerator selector)
+    {
+        Stack<hkbGenerator> pending = new();
+        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        pending.Push(selector);
+        while (pending.TryPop(out var node))
+        {
+            if (!seen.Add(node)) continue;
+            if (node is hkbManualSelectorGenerator choices)
+            {
+                foreach (var child in choices.m_generators)
+                    if (child != null) pending.Push(child);
+            }
+            else if (node is hkbStateMachine machine) yield return machine;
+            else if (OverlayBasis(node) is { } basis) pending.Push(basis);
+        }
+    }
 
     // Clip-only selector graphs can reuse a selector both on its own
     // and as one side of a switch. FromState checks cycles on descent.
@@ -283,26 +300,10 @@ public static class ActiveGenerators
             return (hkbStateMachine)Unwrap(armRoot)!;
         if (node is hkbManualSelectorGenerator selector)
         {
-            if (SelectsMachines(selector)) return (hkbStateMachine)selector.m_generators[1];
+            if (SelectedMachines(selector).FirstOrDefault() is { } selected) return selected;
             if (selector.m_generators.Distinct().Select(RepeatedOverlay).OfType<hkbStateMachine>().ToArray()
                 is [var repeated]) return repeated;
-            // JumpStanding_MSG has twelve aliases and one crossbow switch.
-            // The switch's default is the very same machine as the aliases.
-            if (selector.m_generators.OfType<BSBoneSwitchGenerator>().FirstOrDefault() is { } overlay &&
-                OverlayBasis(overlay) is { } common && selector.m_generators.Any(g => ReferenceEquals(g, common)) &&
-                selector.m_generators.All(g => ReferenceEquals(g, common) || ReferenceEquals(g, overlay)))
-                return common;
-            // Repeated slots can alias the machine or the same clip-only
-            // hand selection, with or without a masked base clip.
-            hkbStateMachine? machine = null;
-            hkbGenerator? alternative = null;
-            foreach (var arm in selector.m_generators.Distinct())
-                if (arm is hkbStateMachine m && machine == null) machine = m;
-                else if (alternative == null && (arm is hkbClipGenerator || SelectsClips(arm) ||
-                    arm is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbClipGenerator,
-                        m_ChildrenA: [{ m_pGenerator: var layer }] } && SelectsClips(layer))) alternative = arm;
-                else return null;
-            return alternative == null ? null : machine;
+            return null;
         }
         // A clip has no nested state descriptor, regardless of key order.
         // Membership follows the parameter at each active-list rebuild.

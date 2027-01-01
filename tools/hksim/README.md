@@ -197,6 +197,10 @@ The initial 47 schedules across 43 projects resolve all requested names.
 notification and six during a step. The 4,824 validated updates contain
 7,132 clock samples and 299 queued deliveries. These are execution probes;
 the native comparisons below test the underlying operations separately.
+Repeated machine choices add both FalmerProject schedules. The ready
+selector starts `1HM_TurnRight` on frame 61 and adds `1HM_Idle` on 62.
+Both immediate notifications select transitions (32 complete, 29 with
+both transitions).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -850,6 +854,15 @@ Only the selected machine is live. When the bound index changes, the
 outgoing machine updates once more, the new one enters, then the old
 one retires. A nested target belongs to the second descriptor even if
 the first machine is initially selected.
+
+With more slots, the last **occurrence** of a machine determines the
+nested target. In `[A, B, B, clip, A]`, `ACE720` builds descriptors
+for A and B in that order, but `AD03A0` leaves the state pointing to A.
+The same applies when B is the default of a masked switch or a third
+machine appears under another selector. `selectorChoices` checks 448
+native schedules with 12,544 generated frames, 18,912 clocks and movement
+entries, 34,333 deliveries, 22,240 machine updates, 4,128 lifetime calls,
+224 forced entries and 51,840 ordered state outputs.
 
 A selector may also alternate between one machine and one direct clip.
 Multiple slots can point to either generator. Selecting another slot

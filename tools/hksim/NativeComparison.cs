@@ -472,6 +472,8 @@ internal static class NativeComparison
             bool directDefault = defaultTurn && hierarchy.GetProperty("parallel").TryGetProperty("directDefault", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
+            string? choices = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("choices", out var choiceKind)
+                ? choiceKind.GetString() : null;
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool ladderExit = mixedMachine && hierarchy.GetProperty("parallel").TryGetProperty("ladderExit", out _);
             bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -1169,6 +1171,23 @@ internal static class NativeComparison
                             selector.m_generators = mixedMachine
                                 ? selector.m_generators.Select(g => ReferenceEquals(g, nodes[1]) ? primary : alternative).ToArray()
                                 : [child, other];
+                            if (choices != null)
+                            {
+                                hkbGenerator second = other;
+                                if (choices == "masked")
+                                    second = new BSBoneSwitchGenerator
+                                    {
+                                        m_userData = 1, m_pDefaultGenerator = other,
+                                        m_ChildrenA = [new() { m_pGenerator = nodes[5], m_spBoneWeight = new() { m_boneWeights = [.25f] } }]
+                                    };
+                                if (choices == "nested")
+                                    alternative = new hkbManualSelectorGenerator
+                                    {
+                                        m_generators = [Inner("common", 96, 68, 17, false, nodes[5], nodes[0]), child]
+                                    };
+                                else alternative = choices == "mixed" ? nodes[5] : child;
+                                selector.m_generators = [child, second, second, alternative, child];
+                            }
                         }
                         else if (directional)
                         {
@@ -1274,7 +1293,7 @@ internal static class NativeComparison
                     for (int j = 0; j < child.m_states.Count; j++)
                         child.m_states[j].m_generator = Wrap(nodes[j+1], timers, j);
                 if (selectedMachine || switchMachines)
-                    graph.m_states[2].m_generator = nodes[selectedMachine && !ladderExit &&
+                    graph.m_states[2].m_generator = nodes[choices != null || selectedMachine && !ladderExit &&
                         hierarchy.GetProperty("parallel").TryGetProperty("ladders", out _) ? 0 : 5];
                 else if (hierarchy.TryGetProperty("arm", out _))
                 {
@@ -1812,7 +1831,7 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Bridge timer step {i}: native {timer}, managed {JsonSerializer.Serialize(result.Timers)}.");
                             check("B18FA0 direct machine timer", result.Timers.Length, timer[0].GetArrayLength(), 0);
                         }
-                        if (parallel) check(machineBridge ? "65198 direct machine transfer" :
+                        if (parallel) check(choices != null ? "65198 selector choices" : machineBridge ? "65198 direct machine transfer" :
                             hands != null ? "65198 machine selector pose" :
                             directional ? "65198 directional machine pose" :
                             unwrap ? "65198 unwrapped machine pose" :
@@ -1889,8 +1908,9 @@ internal static class NativeComparison
                                 if (!live.TryAdd(Level(n.Machine), n)) return false;
                         return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
                     }
-                    if ((wrappedGlobals || directional ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
-                        (!wrappedGlobals && !directional && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
+                    bool multiple = wrappedGlobals || directional || choices == "nested";
+                    if ((multiple ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
+                        (!multiple && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonPair ? !MatchPair() : commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
@@ -1906,6 +1926,7 @@ internal static class NativeComparison
                         hierarchy.TryGetProperty("repeatClip", out _) ? "B1BB97 child clip reentry" :
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
+                        choices != null ? "58510 selector choices" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
@@ -14982,6 +15003,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("siblingClips"), rig, Check);
         Graphs(data.GetProperty("clipHandoffs"), rig, Check);
         Graphs(data.GetProperty("selectedLadders"), rig, Check);
+        Graphs(data.GetProperty("selectorChoices"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
@@ -16226,7 +16248,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1294 : 1272) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1296 : 1274) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

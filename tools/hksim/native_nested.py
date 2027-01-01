@@ -12,7 +12,7 @@ COMMON = 0x962010
 
 
 def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False, extra_arm=False, transfer=False, pairs=False, directions=()):
+                third=False, extra_arm=False, transfer=False, pairs=False, directions=(), choices=None):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -43,6 +43,11 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if choices:
+        order = [SM, CHILD, GRAND] + ([COMMON] if choices == "nested" else [])
+        assert [ptr(descriptors+48*i) for i in range(count)] == order
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, -1, -1)
+        return
     if directions:
         assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, *directions]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, count-1, -1, -1)
@@ -718,7 +723,24 @@ def install(native, graph, states, spec, tracks):
                     blender_node(native, arm, [base, CHILD, CHILD], 0, [1, 0, 0])
                     for j in range(3):
                         put(arm+384+128*j+64, "f", 1)
-                put(child+256, f"{count}Q", *(arm if p == clip else other for p in slots))
+                if "choices" in config:
+                    from native_tree import selector_node
+                    if config["choices"] == "masked":
+                        from native_switch import install as switch_node
+                        other = 0x13b800
+                        native.u.mem_write(other, bytes(512))
+                        switch_node(native, other, [GRAND, states[5]], [[.25]])
+                        put(other+0x28, "Q", 1)
+                        put(other+0x30, "Q", 1)
+                    alternative = states[5] if config["choices"] == "mixed" else arm
+                    if config["choices"] == "nested":
+                        machine(native, COMMON, [states[5], states[0]], 96, 17, 68, False)
+                        alternative = 0x13b800
+                        native.u.mem_write(alternative, bytes(512))
+                        selector_node(native, alternative, [COMMON, arm])
+                    selector_node(native, child, [arm, other, other, alternative, arm])
+                else:
+                    put(child+256, f"{count}Q", *(arm if p == clip else other for p in slots))
             elif "switch" in config:
                 from native_switch import install as switch_node
                 native.u.mem_write(child+0x48, bytes(0x240))
@@ -802,7 +824,7 @@ def install(native, graph, states, spec, tracks):
                     put(0x13be50, "f", config["first"])
                     put(0x13bf50, "f", config["second"])
             separate_exit = "ladders" in config and not config.get("ladderExit")
-            destination = states[0] if directions or separate_exit else states[5]
+            destination = states[0] if directions or separate_exit or "choices" in config else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
                 # tree. The blend itself still owns the input binding.
@@ -1027,7 +1049,7 @@ def install(native, graph, states, spec, tracks):
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
                 bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}),
-                deep and spec["grand"].get("pairs", False), directions)
+                deep and spec["grand"].get("pairs", False), directions, spec.get("parallel", {}).get("choices"))
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
     elif "machineWords" in spec:
@@ -1038,6 +1060,8 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if spec.get("parallel", {}).get("choices") == "nested":
+        probe.nodes.append(COMMON)
     if "deferState" in spec:
         probe.deferred = (SM, CHILD) if spec["deferState"] == "root" else (CHILD, GRAND)
     if directions:
@@ -1762,7 +1786,8 @@ def sibling_machines(native):
         yield replay([[1], *wait, [4], [3]])
 
 
-def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None, ladders=False, ladder_exit=False):
+def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=None, ladders=False, ladder_exit=False,
+                      choices=None):
     """Two machines or one machine and a clip, including repeated slots."""
     for initial, dt, markers, seconds, mode, fade, target in itertools.product(
             (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (-1, 32)):
@@ -1777,6 +1802,10 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 3: [2, 16], 8: [16, 2], 14: [2, 16], 18: [4]}
         frames = [(events.get(i, []), dt, [initial ^ (5 <= i < 12 or i >= 20)]) for i in range(28)]
+        if choices:
+            config["choices"] = choices
+            slots = [initial]*4 + [2 if initial else 4]*2 + [1-initial]*4 + [3]*2 + [initial]*4 + [1]*4 + [0]*8
+            frames = [(events.get(i, []), dt, [slot]) for i, slot in enumerate(slots)]
         if mixed:
             config["mixed"] = True
             if ladders:
@@ -1805,6 +1834,16 @@ def selected_machines(native, mixed=False, overlay=False, repeated=False, hands=
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=variant, tree=tree,
                               trace_modes=bool(ladder_exit))
+
+
+def selector_choices(native):
+    """Repeated machine slots, direct clips, masked and nested alternatives."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for layout in ("direct", "masked", "mixed", "nested"):
+            yield from selected_machines(native, choices=layout)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
 
 
 def directional_machines(native):
