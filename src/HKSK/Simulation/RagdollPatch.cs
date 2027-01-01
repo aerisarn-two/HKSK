@@ -34,6 +34,8 @@ public sealed class RagdollPatch
 {
     public int Body { get; }
     public int Priority { get; }
+    /// <summary>Fixed entity +13C when inserted by the discrete dispatcher.</summary>
+    public uint? ObstacleId { get; internal init; }
     public ContactNormal[] Points { get; private set; }
     public ContactHistory[] History { get; private set; }
     public ContactManifold? Manager { get; }

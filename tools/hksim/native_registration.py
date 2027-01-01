@@ -823,7 +823,7 @@ class ChangingRegistration(JointRegistration):
                 # Reserve storage only; begin with three skeletal joints.
                 put(s+0x5000,"Q",native.base+0x19f5e38)
                 put(s+0x5028,"I",3)
-                put(body+0x100,"QHH",entry,0,1)
+                put(body+0x100,"QHH",entry,0,self.obstacles)
                 put(fixed+0x110,"Qii",s+0x8800,0,1)
                 put(fixed+0x10,"Q",world)
                 continue
@@ -948,7 +948,7 @@ class SweepRegistration(RefitRegistration):
         put(world+0x2a40, "Q", world+0x2810)
         handles = [s+0x1044+0x300*j for s in self.states for j in range(4)]
         if self.discover:
-            handles.extend(s+0x8044 for s in self.states)
+            handles.extend(self.obstacle(s,h)+0x44 for h in range(self.obstacles) for s in self.states)
         p, plus = a+0x200, a+0x3000
         initial = []
         for j,h in enumerate(handles):
@@ -958,21 +958,7 @@ class SweepRegistration(RefitRegistration):
                 if j < 8:
                     put(p,"8f",-.9,-.9,-.9,0,-.8,-.8,-.8,0)
                 else:
-                    s = self.states[j-8]
-                    fixed,shape = s+0x8000,s+0x9400
-                    put(fixed+0x20,"Q",shape)
-                    put(fixed+0x130,"Q",s+0x9800)
-                    put(s+0x982c,"H",0xffff)
-                    put(fixed+0x160,"B",5)
-                    center = (.3125,.125+.125*(seed%4),(-.25,0,.1875)[seed%3])
-                    put(fixed+0x170,"16f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0,*center,0)
-                    kind,vt,radius = ((1,0x19e7178,.375),(4,0x19e6e00,.0625),
-                                      (5,0x19e7248,.25))[(seed//2+j-8)%3]
-                    put(shape,"Q16xI4xf",base+vt,kind,radius)
-                    put(shape+0x30,"3f4x3f",.3125,.25,.1875,-.3125,-.25,-.1875)
-                    native.call(get(base+vt+56)[0]-base,shape,fixed+0x170,r9=p,xmm2=get(world+0x2210,"f")[0]*.5)
-                    self.specs[j-8]["obstacle"] = dict(frame=get(fixed+0x170,"16f"),
-                        shape=[kind,0,radius,*get(shape+0x30,"3f4x3f")])
+                    self.place_obstacle(j,p)
             initial.append(get(p,"3f4x3f"))
             native.call(0xc08250, a, h, p, plus)
         self.specs[0]["sweep"] = dict(bounds=bounds,grid=grid,initial=initial)
@@ -1054,7 +1040,7 @@ class LinkedRegistration(SweepRegistration):
             word = (1+j//4)<<16 | (8,32,1,4,5,0x4001,44,3,8,2)[k%10] | ((j+1)<<8)
             if self.discover:
                 quality = 2 if j < 8 else 0
-                word = {0:0x10004,4:0x10005,8:0x20006,9:0x20007}.get(j,0x14001)
+                word = 0x20006+j%2 if j>=8 else {0:0x10004,4:0x10005}.get(j,0x14001)
             spec["filters"].append(word)
             spec["qualities"].append(quality)
             put(h+4,"BbBxI",1,-36,quality,word)
@@ -1070,6 +1056,9 @@ class LinkedRegistration(SweepRegistration):
                     (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
             elif at == base+0xb6e021:
                 i = tracks.index(reg(x.UC_X86_REG_RBP)+0x98)
+                if self.obstacles > 1:
+                    self.cluster(i,row)
+                    return
                 s = self.states[i]
                 record = None
                 self.patches[i] = []
@@ -1148,6 +1137,82 @@ class LinkedRegistration(SweepRegistration):
 class SphereRegistration(LinkedRegistration):
     """Unscripted sphere support, from the broadphase to the next solve."""
     discover = True
+    obstacles = 1
+
+    @staticmethod
+    def obstacle(s,h):
+        return s+0x8000 if h == 0 else s+0xa000+0x500*h
+
+    def place_obstacle(self,j,p):
+        native, get, seed = self.native, self.get, self.seed
+        base, put = native.base, native.movement.put
+        h, i = divmod(j-8,2)
+        s = self.states[i]
+        fixed = self.obstacle(s,h)
+        shape = fixed+0x300
+        if h:
+            put(fixed+0x10,"Q",self.physics)
+            put(fixed+0x110,"Qii",fixed+0x400,0,1)
+            put(fixed+0xd2,"Hff",*get(s+0x80d2,"Hff"))
+            put(fixed+0xfe,"H",get(s+0x80fe,"H")[0])
+        put(fixed+0x20,"Q",shape)
+        put(fixed+0x130,"Q",s+0x9800)
+        put(s+0x982c,"H",0xffff)
+        put(fixed+0x160,"B",5)
+        offset = ((0,0,0),(.25,-.1875,.125),(-.125,.25,-.125))[h]
+        center = (.3125+offset[0],.125+.125*(seed%4)+offset[1],(-.25,0,.1875)[seed%3]+offset[2])
+        put(fixed+0x170,"16f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0,*center,0)
+        kind,vt,radius = ((1,0x19e7178,.375),(4,0x19e6e00,.0625),
+                          (5,0x19e7248,.25))[(seed//2+j-8)%3]
+        put(shape,"Q16xI4xf",base+vt,kind,radius)
+        put(shape+0x30,"3f4x3f",.3125,.25,.1875,-.3125,-.25,-.1875)
+        native.call(get(base+vt+56)[0]-base,shape,fixed+0x170,r9=p,xmm2=get(self.physics+0x2210,"f")[0]*.5)
+        target = dict(frame=get(fixed+0x170,"16f"),shape=[kind,0,radius,*get(shape+0x30,"3f4x3f")])
+        if self.obstacles == 1:
+            self.specs[i]["obstacle"] = target
+        else:
+            target["uid"] = 20+((seed+2*h)%3 if seed%3 else 0)
+            put(fixed+0x13c,"I",target["uid"])
+            self.specs[i].setdefault("obstacles",[]).append(target)
+
+
+class ClusterRegistration(SphereRegistration):
+    """Multiple live obstacles on one root. Track order and constraint
+    order are independent. Compare the latter both here and at solve."""
+    obstacles = 3
+
+    def cluster(self,i,row):
+        get, s = self.get, self.states[i]
+        track, entries = s+0x5098,s+0x8700
+        fixed = [self.obstacle(s,h) for h in range(self.obstacles)]
+        count = get(s+0x1108,"H")[0]
+        assert count <= self.obstacles and get(s+0x5028,"I")[0] == 3+count
+        order = []
+        self.patches[i] = []
+        for j in range(count):
+            entry = entries+64*j
+            constraint, body, other, atom = get(entry,"4Q")
+            assert body == s+0x1000 and get(constraint+0x60)[0] == entry
+            assert get(constraint+0x10)[0] == s+0x5000 and get(constraint+0x68,"I")[0] == 0xffffffff
+            assert get(get(other+0x110)[0])[0] == constraint and get(atom+4,"H")[0] == 1
+            order.append(fixed.index(other))
+            self.patches[i].append((atom,1))
+        for h,other in enumerate(fixed):
+            assert get(other+0x118,"I")[0] == int(h in order)
+        contacts = []
+        for j,e in enumerate(row["agents"][i]):
+            agent = get(get(track+8)[0])[0]+160*j
+            mgr = get(agent+8)[0]
+            atom = get(mgr+0x68)[0]
+            n = get(atom+4,"H")[0]
+            h = fixed.index(get(mgr+0xa8)[0])
+            assert e[0] == 4*i and e[1] == 8+2*h+i and n == int(h in order)
+            entry = get(mgr+0xd8)[0]
+            contacts.append(dict(id=get(get(agent+48)[0]+24,"H")[0],delay=get(mgr+0x22,"H")[0],
+                point=get(atom+48,"3f4x4f") if n else None,properties=dict(
+                request=get(entry+0x22,"B")[0] if n else 0,ids=[0] if n else [],
+                points=[get(atom+80,"2f11xB4xf")] if n else [])))
+        row.setdefault("cluster",[]).append(dict(order=order,contacts=contacts))
 
 
 class ContactRegistration(JointRegistration):

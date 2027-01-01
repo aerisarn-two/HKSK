@@ -67,6 +67,11 @@ public readonly record struct RigidCollidable(object Island, uint Filter, byte Q
     public byte Shape => Geometry.Kind;
     public bool Fixed { get; init; }
     public ushort ProcessDelay { get; init; }
+    /// <summary>Set Body to zero on the root and provide both materials
+    /// for automatic root-sphere discovery.</summary>
+    public int? Body { get; init; }
+    public ContactMaterial? Material { get; init; }
+    public uint EntityId { get; init; }
 }
 
 /// <summary>B35320 quality matrix and C055D0 agent selection for the
@@ -197,11 +202,14 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             var manager = patch.Manager!;
             if (hit is not { } p)
             {
-                RemovePoint(patch);
+                RemovePoint(island,patch);
                 continue;
             }
             if (manager.Points.Count == 0)
+            {
+                if (patch.ObstacleId.HasValue) island.AttachRoot(patch);
                 manager.Add(new(p.Position,p.Normal,p.Distance),island.ContactBody(patch.Body),default,false,fast);
+            }
             else
             {
                 var point = manager.Points[0];
@@ -218,10 +226,14 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         }
     }
 
-    private static void RemovePoint(RagdollPatch patch)
+    private static void RemovePoint(JointRagdoll island, RagdollPatch patch)
     {
         var manager = patch.Manager!;
-        if (manager.Points.Count != 0) manager.Remove(manager.Points[0].Id);
+        if (manager.Points.Count != 0)
+        {
+            manager.Remove(manager.Points[0].Id);
+            if (patch.ObstacleId.HasValue) island.DetachRoot(patch);
+        }
         patch.RequestFullManifold = false;
     }
 
@@ -246,7 +258,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             listener?.Invoke(false,pair);
             if (Find(pair.Moving,pair.Other) is not { } entry) continue;
             lifetime?.Invoke(false,entry);
-            if (entry.Support != null) RemovePoint(entry.Support);
+            if (entry.Support != null) RemovePoint((JointRagdoll)entry.Island,entry.Support);
             Unlink(entry.First,entry.FirstIndex);
             Unlink(entry.Second,entry.SecondIndex);
             var track = tracks[entry.Island];
@@ -267,7 +279,15 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             if (first.Fixed) throw new NotSupportedException("Expected the moving body first.");
             if (!second.Fixed && !ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
-            support?.Manager!.Restart();
+            if (support != null) support.Manager!.Restart();
+            else if (second.Fixed && first.Material is { } ma && second.Material is { } mb)
+            {
+                if (first.Island is not JointRagdoll || first.Body != 0 || first.Shape != 1 ||
+                    route is not { Slot: 1, Quality: 1 } ||
+                    ma.KeyCount != 0 || mb.KeyCount != 0)
+                    throw new NotSupportedException("Expected ordinary, unkeyed root-sphere support.");
+                support = new(0,1,new ContactManifold(ma,mb)) { ObstacleId = second.EntityId };
+            }
             if (route.Flip) (a,b) = (b,a);
             var track = tracks[first.Island];
             RigidAgent<T> entry = new(a,b,first.Island,route)

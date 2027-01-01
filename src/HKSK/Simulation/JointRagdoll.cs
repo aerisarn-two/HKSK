@@ -26,15 +26,15 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly JointSettings[] joints;
     private readonly MotorConstraint[] constraints;
     private readonly float[] inverseMass;
-    private readonly int[] order;
+    private int[] order = [];
     private readonly SolverMotion[] prepared;
     private readonly VelocityAccumulator[] accumulators;
     private readonly SolverDamping[] damping;
-    private readonly JointRow[] rows;
-    private readonly AngularImpulse[] scratch;
-    private readonly (int Joint, int Slot)[] slots;
-    private readonly RagdollPatch[] patches;
-    private readonly RagdollPatch[] callbackOrder;
+    private JointRow[] rows = [];
+    private AngularImpulse[] scratch = [];
+    private (int Joint, int Slot)[] slots = [];
+    private RagdollPatch[] patches = [];
+    private RagdollPatch[] callbackOrder = [];
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
     internal ContactBody ContactBody(int index)
@@ -70,20 +70,49 @@ public sealed class JointRagdoll : RagdollIsland
             if (!hinge) c.Target ??= Matrix4x4.Identity; // B64F2E, before the first graph write
             constraints[j] = c;
         }
-        this.patches = patches.ToArray();
-        callbackOrder = this.patches.OrderBy(p => p.Body).ToArray();
-        if (this.patches.Any(p => p.Body >= n) || this.patches.Distinct().Count() != patches.Length)
+        var initialPatches = patches.ToArray();
+        if (initialPatches.Any(p => p.Body >= n || p.ObstacleId.HasValue) ||
+            initialPatches.Distinct().Count() != patches.Length)
             throw new ArgumentException("Expected distinct patches on bodies in this island.");
-        order = SolverIsland.Order(Enumerable.Range(0,n-1+patches.Length),
-            j => j < n-1 ? j+1 : this.patches[j-n+1].Body,
-            j => j < n-1 ? this.joints[j].Priority : this.patches[j-n+1].Priority).ToArray();
+        SetPatches(initialPatches);
         prepared = new SolverMotion[n];
         accumulators = new VelocityAccumulator[n+1];
         accumulators[0] = VelocityAccumulator.Fixed;
         damping = Enumerable.Repeat(solver.Class, n+1).ToArray();
-        rows = new JointRow[12*(n-1) + this.patches.Sum(p => p.MaximumPoints+2)];
-        scratch = new AngularImpulse[rows.Length];
-        slots = new (int, int)[rows.Length];
+    }
+
+    private void SetPatches(RagdollPatch[] next)
+    {
+        patches = next;
+        callbackOrder = patches.OrderBy(p => p.Body).ToArray();
+        int n = joints.Length;
+        order = SolverIsland.Order(Enumerable.Range(0,n+patches.Length),
+            j => j < n ? j+1 : patches[j-n].Body,
+            j => j < n ? joints[j].Priority : patches[j-n].Priority).ToArray();
+        int size = 12*n + patches.Sum(p => p.MaximumPoints+2);
+        if (size <= rows.Length) return;
+        rows = new JointRow[size];
+        scratch = new AngularImpulse[size];
+        slots = new (int, int)[size];
+    }
+
+    // B82A45: the ordinary contact constraints on this root share
+    // priority 1 and constraint UID ffffffff. Insert after equal entity
+    // IDs. B82DEF shifts later entries down without reordering them.
+    internal void AttachRoot(RagdollPatch patch)
+    {
+        if (patches.Any(p => p.Body == 0 && !p.ObstacleId.HasValue))
+            throw new NotSupportedException("Cannot mix supplied and automatic root supports.");
+        int i = 0;
+        while (i < patches.Length && patches[i].Body == 0 && patches[i].ObstacleId <= patch.ObstacleId) i++;
+        SetPatches([..patches.AsSpan(0,i),patch,..patches.AsSpan(i)]);
+    }
+
+    internal void DetachRoot(RagdollPatch patch)
+    {
+        int i = Array.IndexOf(patches,patch);
+        if (i < 0) throw new InvalidOperationException("Missing root support.");
+        SetPatches([..patches.AsSpan(0,i),..patches.AsSpan(i+1)]);
     }
 
     private Span<AngularResult> Results(int j) => MemoryMarshal.Cast<byte, AngularResult>(
