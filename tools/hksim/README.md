@@ -2232,6 +2232,14 @@ results as `SolverVelocities`.
   the two integration sums before writeback. A disabled or zero-torque
   friction atom reserves its runtime slots but emits no active rows;
   preserve both fields. The next friction target reads the prior error.
+* `AngularConstraint.LimitedHinge` returns five runtime slots in order:
+  motor, friction, limit and two angular locks. Skip null rows during
+  solve and export. Preserve `HingeState` separately: the first enabled
+  motor starts at the measured angle, then remembers the commanded angle.
+  The limit error in slot 2 determines winding even when limits are off.
+  Limit gain (solver +4), damping (+8) and correction (+54) are independent.
+  `AngularMotor.FromPosition` takes the live `RagdollMotor`; `C25BC0`
+  uses symmetric bounds from MaxForce even if MinForce differs.
 
 For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
 from the previous physical drive. Set `GraphInput.Physics` to a
@@ -3998,6 +4006,7 @@ in memory for comparisons that use several groups together.
 | `B891AD`, `C12E20`, `C16884` | [Solver loop](native_rigid.py): 384 batches with an empty constraint stream, 1,728 core orientations, 7,056 intermediate velocity/sum records and 1,728 writebacks exact. Final and integration velocities differed on 1,161 bodies. |
 | `C15A50`, `C156A0`, `C155A0`, `C1587E` | [Prebuilt angular rows](native_rigid.py): 384 batches, 3,072 passes, 21,430 impulse records, 17,184 angular velocities and 1,728 body writebacks exact. Friction scaled 1,402 requests and motors limited 1,381. |
 | `B6E3DB`, `B88D70`, `C1F070`, `C263A0` | [Angular atoms](native_rigid.py): 384 batches, 1,150 ordered constraints (492 deferred), 2,295 equality and 1,501 friction rows, 30,013 impulse records, 3,796 runtime exports and 801 preserved slots exact. Supplied body lists, atom streams, prior runtime and contiguous solver storage. No constraint callbacks. |
+| `B64410`, `AABB90`, `C20491`, `C25BC0` | [Limited-hinge angular prefix](native_rigid.py): 1,150 constructed joints, 433 position, 144 velocity and 142 spring motors, 986 limits (559 outside ±π after unwrapping), 190 friction and 2,300 equality rows. All 33,191 impulses, 4,195 runtime exports and 1,150 saved states exact. Stops before the ball socket. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

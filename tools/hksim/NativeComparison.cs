@@ -3779,6 +3779,47 @@ internal static class NativeComparison
             Reference(history[0]), Reference(history[1]));
     }
 
+    private static AngularJacobian?[] CompileAngular(AngularConstraint joint, JsonElement atom,
+        Action<string, double, double, double> check)
+    {
+        var history = atom.GetProperty("history");
+        var previous = Enumerable.Range(0, history.GetArrayLength()/2)
+            .Select(i => new AngularResult(history[2*i].GetSingle(), history[2*i+1].GetSingle())).ToArray();
+        bool enabled = atom.GetProperty("enabled").GetBoolean();
+        float torque = atom.GetProperty("torque").GetSingle();
+        if (atom.TryGetProperty("motor", out var motor))
+        {
+            var s = atom.GetProperty("settings").Deserialize<float[]>()!;
+            AngularMotor? drive = motor.GetInt32() switch
+            {
+                0 => null,
+                1 => AngularMotor.FromPosition(new(1, s[0], new(s[1], s[2], s[3], s[4], s[5]))),
+                2 => new AngularMotor.Velocity(s[0], s[1], s[2], s[3], atom.GetProperty("use_target").GetBoolean()),
+                3 => new AngularMotor.Spring(s[0], s[1], s[2], s[3]),
+                _ => throw new InvalidDataException("Unknown motor type.")
+            };
+            static HingeState State(JsonElement x) => new(x[0].GetInt32() != 0, x[1].GetSingle());
+            var state = State(atom.GetProperty("prior"));
+            var limits = atom.GetProperty("limits");
+            HingeLimit? limit = atom.GetProperty("limited").GetBoolean()
+                ? new(limits[0].GetSingle(), limits[1].GetSingle(), limits[2].GetSingle()) : null;
+            var result = joint.LimitedHinge(enabled, drive, atom.GetProperty("target").GetSingle(), torque,
+                limit, previous, ref state);
+            var saved = State(atom.GetProperty("saved"));
+            if (state != saved) throw new InvalidDataException($"Hinge state {state} vs {saved}.");
+            check("C20786 hinge state", state.LastTarget, saved.LastTarget, 0);
+            return result;
+        }
+        int axis = atom.GetProperty("axis").GetInt32();
+        var locks = atom.GetProperty("kind").GetInt32() == 12 ? joint.Hinge(axis) :
+            joint.Lock(axis, atom.GetProperty("locks").GetInt32());
+        var compiled = new AngularJacobian?[locks.Length + atom.GetProperty("friction").GetInt32()];
+        for (int i = 0; i < locks.Length; i++) compiled[i] = locks[i];
+        for (int i = locks.Length; i < compiled.Length; i++)
+            compiled[i] = joint.Friction(atom.GetProperty("start").GetInt32()+i-locks.Length, enabled, torque, previous[i]);
+        return compiled;
+    }
+
     private static SolverVelocities[] SolveRows(JsonElement group, VelocityAccumulator[] bodies,
         Action<string, double, double, double> check)
     {
@@ -3803,7 +3844,7 @@ internal static class NativeComparison
 
         List<(int First, int Second, AngularJacobian Row)> constraints = [];
         List<AngularImpulse> scratch = [];
-        List<(int Start, JsonElement Runtime)> exports = [];
+        List<(int Row, AngularResult Expected)> exports = [];
         float duration = group.GetProperty("dt").GetSingle();
         int repeats = 0;
         if (group.TryGetProperty("groups", out var groups))
@@ -3827,25 +3868,26 @@ internal static class NativeComparison
                     Matrix4x4 Frame(int slot) => slot == 0 ? Matrix4x4.Identity :
                         BodyBasis(rows[slot-1].GetProperty("initial").GetProperty("body"));
                     var joint = AngularConstraint.Create(bodies[first], bodies[second], Frame(first), Frame(second),
-                        duration, loop.Steps, repeats, group.GetProperty("tau").GetSingle(), group.GetProperty("damping").GetSingle());
+                        duration, loop.Steps, repeats, group.GetProperty("tau").GetSingle(), group.GetProperty("damping").GetSingle(),
+                        group.TryGetProperty("limitGain", out var gain) ? gain.GetSingle() : 0);
                     var local = atom.GetProperty("local");
                     if (local.GetArrayLength() != 0) joint = joint.LocalFrames(BodyBasis(local[0]), BodyBasis(local[1]));
-                    int axis = atom.GetProperty("axis").GetInt32();
-                    generated = new(atom.GetProperty("kind").GetInt32() == 12 ? joint.Hinge(axis) :
-                        joint.Lock(axis, atom.GetProperty("locks").GetInt32()));
+                    var compiled = CompileAngular(joint, atom, check);
+                    generated = new();
                     var history = atom.GetProperty("history");
                     var runtime = atom.GetProperty("runtime");
-                    exports.Add((constraints.Count, runtime));
-                    int start = generated.Count;
-                    for (int j = 0; j < atom.GetProperty("friction").GetInt32(); j++)
+                    if (runtime.GetArrayLength() != compiled.Length*2) throw new InvalidDataException("Angular runtime length.");
+                    for (int j = 0; j < compiled.Length; j++)
                     {
-                        int p = 2*(start+j);
-                        var previous = new AngularResult(history[p].GetSingle(), history[p+1].GetSingle());
-                        var friction = joint.Friction(atom.GetProperty("start").GetInt32()+j,
-                            atom.GetProperty("enabled").GetBoolean(), atom.GetProperty("torque").GetSingle(), previous);
-                        if (friction is { } f) generated.Enqueue(f);
-                        else if (previous != new AngularResult(runtime[p].GetSingle(), runtime[p+1].GetSingle()))
-                            throw new InvalidDataException("Skipped friction changed runtime.");
+                        int p = 2*j;
+                        var result = new AngularResult(runtime[p].GetSingle(), runtime[p+1].GetSingle());
+                        if (compiled[j] is { } active)
+                        {
+                            exports.Add((constraints.Count+generated.Count, result));
+                            generated.Enqueue(active);
+                        }
+                        else if (result != new AngularResult(history[p].GetSingle(), history[p+1].GetSingle()))
+                            throw new InvalidDataException("Skipped atom changed runtime.");
                     }
                 }
                 foreach (var row in header.GetProperty("rows").EnumerateArray())
@@ -3902,19 +3944,12 @@ internal static class NativeComparison
                 check("C16884 solver iteration", state.SumLinear.Z, observed.SumLinear.Z, 0);
             }
         }
-        for (int i = 0; i < exports.Count; i++)
+        foreach (var (j, expected) in exports)
         {
-            var (start, runtime) = exports[i];
-            int end = i+1 < exports.Count ? exports[i+1].Start : constraints.Count;
-            for (int j = start; j < end; j++)
-            {
-                var (a,b,row) = constraints[j];
-                var result = row.Export(scratch[j], states[a], states[b], duration, loop.Steps);
-                int p = (j-start)*2;
-                var expected = new AngularResult(runtime[p].GetSingle(), runtime[p+1].GetSingle());
-                if (result != expected) throw new InvalidDataException($"Runtime {row.Opcode}: {result} vs {expected}.");
-                check("C263A0 angular results", result.Error, expected.Error, 0);
-            }
+            var (a,b,row) = constraints[j];
+            var result = row.Export(scratch[j], states[a], states[b], duration, loop.Steps);
+            if (result != expected) throw new InvalidDataException($"Runtime {row.Opcode}: {result} vs {expected}.");
+            check("C263A0 angular results", result.Error, expected.Error, 0);
         }
         return states;
     }
@@ -9609,6 +9644,7 @@ internal static class NativeComparison
         AccumulatorCases(data.GetProperty("solverSteps"), Check);
         AccumulatorCases(data.GetProperty("angularRows"), Check);
         AccumulatorCases(data.GetProperty("angularAtoms"), Check);
+        AccumulatorCases(data.GetProperty("hingeAtoms"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -10048,7 +10084,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 868 : 846) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 869 : 847) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

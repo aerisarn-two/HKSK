@@ -45,7 +45,39 @@ def angular_stream(native, get, stream, scratch, count, seed):
     return groups, (results-scratch)//4
 
 
-def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed):
+def hinge_atoms(native, get, data, runtime, seed):
+    """Construct an actual limited hinge, stopping before its ball socket."""
+    put = native.movement.put
+    native.call(0xb64410, data)
+    assert get(data+0xc4, "3H") == (64, 68, 16)
+    assert [get(data+i, "H")[0] for i in (32, 176, 192, 216, 228, 244, 248)] == [2, 23, 18, 17, 14, 12, 5]
+    motor = data+0x140
+    kind = (1, 2, 1, 3, 1, 0)[seed%6]
+    enabled = seed//6%4 != 0
+    native.call(0xb64c60, data, 0, int(enabled))
+    put(data+0xd0, "Q", motor if kind else 0)
+    put(motor+16, "B", kind)
+    put(motor+24, "6f", -12, (0, 2.3, 300, 41)[seed//3%4], .25+.2*(seed%4),
+        .18*(seed%6), .6+seed%5, .15*(seed%4))
+    if kind == 2:
+        put(motor+40, "I", seed//5%2)
+    if kind == 3:
+        put(motor+32, "ff", (3, 5000, 1e6)[seed//6%3], .25*(seed%7))
+    put(data+0xcc, "f", .23*(seed%23-11))
+    put(data+0xe0, "f", (0, 2.5, 550)[seed%3])
+    put(data+0xe6, "B", seed%7 != 0)
+    put(data+0xe8, "3f", -.17*(1+seed%5), .21*(seed%7), .17*(seed%6))
+    for k in range(5):
+        put(runtime+k*8, "ff", .3*k, .22*(k+seed%17-8))
+    put(runtime+20, "f", 1.15*(seed%13-6))
+    put(runtime+64, "B3xf", seed//7%2, .37*(seed%11-5))
+    return dict(enabled=enabled, motor=kind, settings=get(motor+24, "6f" if kind == 1 else "4f"),
+                use_target=bool(get(motor+40, "B")[0]), target=get(data+0xcc, "f")[0],
+                torque=get(data+0xe0, "f")[0], limited=bool(get(data+0xe6, "B")[0]),
+                limits=get(data+0xe8, "3f"), prior=get(runtime+64, "B3xf"))
+
+
+def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed, hinge):
     """Execute the island's two priority traversals and C1F070 atom compiler."""
     u, put = native.u, native.movement.put
     table, query = arena+0x300, arena+0x4500
@@ -70,8 +102,12 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
         u.mem_write(atom, bytes(512))
         u.mem_write(runtime, bytes(256))
         cursor = atom
+        if hinge:
+            data = atom
+            config = hinge_atoms(native, get, data, runtime, seed+19*j)
+            atom += 32
         local = []
-        if (seed+j)%3:
+        if hinge or (seed+j)%3:
             put(atom, "H", 2)
             for h in range(2):
                 p = atom+16+h*64
@@ -79,27 +115,31 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                 native.call(0xaa3f40, p, p+48)
                 local.append(get(p, "12f"))
             cursor += 144
-        axis = (seed//3+j)%3
-        kind = (12, 13, 13, 13)[(seed//7+j)%4]
-        locks = 2 if kind == 12 else 1+(seed//7+j-1)%4
-        put(cursor, "HBB", kind, axis, locks)
-        cursor += 4
-        friction = 1+(seed//4+j)%3
-        start = (seed+j)%(4-friction)
-        enabled = (seed+j)%6 != 0
-        put(cursor, "HBBB3xf", 17, enabled, start, friction, (0, .37, 5, 700)[(seed//6+j)%4])
-        torque = get(cursor+8, "f")[0]
-        for k in range(locks+friction):
-            put(runtime+k*8, "ff", -.3*j, .17*(k+j-2))
+        if hinge:
+            length, slots = 0xd8, 5
+        else:
+            axis = (seed//3+j)%3
+            kind = (12, 13, 13, 13)[(seed//7+j)%4]
+            locks = 2 if kind == 12 else 1+(seed//7+j-1)%4
+            put(cursor, "HBB", kind, axis, locks)
+            cursor += 4
+            friction = 1+(seed//4+j)%3
+            start = (seed+j)%(4-friction)
+            enabled = (seed+j)%6 != 0
+            put(cursor, "HBBB3xf", 17, enabled, start, friction, (0, .37, 5, 700)[(seed//6+j)%4])
+            length, slots = cursor+12-atom, locks+friction
+            for k in range(slots):
+                put(runtime+k*8, "ff", -.3*j, .17*(k+j-2))
+            config = dict(kind=kind, axis=axis, locks=locks, start=start, friction=friction,
+                          enabled=enabled, torque=get(cursor+8, "f")[0])
         body = bodies[owner]
         n = get(body+0x108, "H")[0]
         entry = entries+0x140*(owner-1)+64*n
         put(body+0x100, "QH", entry-64*n, n+1)
         put(entry, "4QHBB12xQ", atom-16, bodies[first], bodies[second], atom,
-            cursor+12-atom, 0, priority, runtime)
+            length, 0, priority, runtime)
         inputs.append(dict(owner=owner, first=first, second=second, priority=priority, local=local,
-            kind=kind, axis=axis, locks=locks, start=start, friction=friction, enabled=enabled,
-            torque=torque, history=get(runtime, f"{2*(locks+friction)}f")))
+            **config, history=get(runtime, f"{2*slots}f")))
     # Restore the registers live at B88D04 after the independent setup calls.
     for reg, value in ((x.UC_X86_REG_RSP, rsp), (x.UC_X86_REG_RBP, rsp+0x100),
                        (x.UC_X86_REG_RBX, table), (x.UC_X86_REG_RDI, count), (x.UC_X86_REG_R12, island),
@@ -119,12 +159,13 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
             if op == 3:
                 cursor += 16
                 continue
-            assert op in (12, 14), (hex(cursor), op)
-            nr = 1 if op == 12 else 2
-            rows.append(dict(op=op, axes=get(cursor, "8f"), extra=get(cursor+32, f"{nr-1}f"),
+            assert op in (12, 13, 14, 15), (hex(cursor), op)
+            nr = (1, 1, 2, 3)[op-12]
+            ne = (0, 3, 1, 5)[op-12]
+            rows.append(dict(op=op, axes=get(cursor, "8f"), extra=get(cursor+32, f"{ne}f"),
                              initial=get(results, f"{nr}f")))
             results += nr*4
-            cursor += 32 if op == 12 else 48
+            cursor += (32, 48, 48, 64)[op-12]
         groups.append(dict(first=first, second=second, rows=rows, index=(runtime-arena-0x6000)//256))
     assert len(groups) == len(inputs)
     return inputs, groups, (results-scratch)//4
@@ -138,7 +179,7 @@ def accumulators(native, solve=False, angular=False):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1f60000
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    atoms = angular == "atoms"
+    atoms = angular in ("atoms", "hinge")
     if atoms:
         info = arena+0x42c0
     rsp = native.stack-0x1208
@@ -255,11 +296,15 @@ def accumulators(native, solve=False, angular=False):
                     passes = []
                     put(info+8, "f", .7)
                     if atoms:
+                        if angular == "hinge":
+                            put(info+4, "f", (0, .05, .6, 1, .95)[i%5])
+                            extra["limitGain"] = get(info+4, "f")[0]
                         put(info+0x54, "f", .31+.09*(i%4))
                         put(info+0x10c, "ff", dt/n, n/dt)
                         put(rbp-0x80, "Q", scratch)
                         put(rsp+0x50, "Q", stream)
-                        inputs, groups, size_results = angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, i)
+                        inputs, groups, size_results = angular_atoms(native, get, segment, arena, rsp, stream, scratch,
+                            count, i, angular == "hinge")
                         extra.update(atoms=inputs, tau=get(info+0x54, "f")[0])
                     else:
                         groups, size_results = angular_stream(native, get, stream, scratch, count, i)
@@ -275,6 +320,8 @@ def accumulators(native, solve=False, angular=False):
                     segment(0xb89232, 0xb89247)
                     for j, entry in enumerate(inputs):
                         entry["runtime"] = get(arena+0x6000+256*j, f"{len(entry['history'])}f")
+                        if angular == "hinge":
+                            entry["saved"] = get(arena+0x6040+256*j, "B3xf")
                 extra["solver"] = dict(steps=n, gravity=get(info+16, "3f"), threshold=get(info, "f")[0],
                     scale=get(info+48, "f")[0], inverse=get(info+64, "f")[0],
                     classes=[get(info+0x64+28*j, "4f") for j in range(5)])

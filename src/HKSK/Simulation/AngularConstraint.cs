@@ -9,8 +9,9 @@ public readonly record struct AngularResult(float Impulse, float Error);
 /// <summary>Angular part of the B6E3DB query input and C1F070 atom compiler.
 /// Joint frames are world-space, including any local-frame atom. The
 /// accumulators still contain their world-to-core bases at this point.</summary>
-public readonly record struct AngularConstraint(VelocityAccumulator First, VelocityAccumulator Second,
-    Matrix4x4 FrameA, Matrix4x4 FrameB, float InverseStep, float MicroDuration, float Correction, float Damping)
+public readonly partial record struct AngularConstraint(VelocityAccumulator First, VelocityAccumulator Second,
+    Matrix4x4 FrameA, Matrix4x4 FrameB, float InverseStep, float MicroDuration, float Correction, float Damping,
+    float Duration, float StepDuration, float LimitGain)
 {
     /// <summary>Atom 2 composes each local joint frame with the body's
     /// current transform, independently of its accumulator axes.</summary>
@@ -22,13 +23,14 @@ public readonly record struct AngularConstraint(VelocityAccumulator First, Veloc
 
     public static AngularConstraint Create(VelocityAccumulator first, VelocityAccumulator second,
         Matrix4x4 frameA, Matrix4x4 frameB, float duration, int steps, int microsteps,
-        float tau, float damping)
+        float tau, float damping, float limitGain)
     {
         if (!(duration > 0) || steps <= 0 || microsteps <= 0)
             throw new ArgumentException("Expected a positive interval and solver counts.");
         float inverse = steps * (1f / duration);
-        return new(first, second, frameA, frameB, inverse,
-            (duration * (1f / steps)) * (1f / microsteps), tau * inverse, damping);
+        float delta = duration * (1f / steps);
+        return new(first, second, frameA, frameB, inverse, delta * (1f / microsteps),
+            tau * inverse, damping, duration, delta, limitGain);
     }
 
     // Atoms 12 and 13. Two locked axes use the remaining hinge axis

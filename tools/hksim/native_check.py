@@ -617,6 +617,8 @@ class Native:
                            (0xb891ad, 0xc12e20),
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
+                           (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
+                           (0xc206eb, 0xc25bc0),
                            (0xbca9bf, 0xbda2c0), (0xbca9d2, 0xbda2c0), (0xbca9ee, 0xac8590),
                            (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
                            (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
@@ -880,7 +882,7 @@ class Native:
                        (0xb56000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
                        (0x1a82000, 0x1a83000),
                        (0xc07000, 0xc0d000), (0xc10000, 0xc17000), (0xc1e000, 0xc1f000),
-                       (0xc1f000, 0xc24000), (0xc26000, 0xc29000),
+                       (0xc1f000, 0xc24000), (0xc25000, 0xc29000),
                        (0x1a0f000, 0x1a11000), (0x20c6000, 0x20c7000), (0xaa9000, 0xaaa000),
                        (0x7e9000, 0x7ea000),
                        (0x18c1000, 0x18c2000), (0x1980000, 0x1981000), (0x1814000, 0x1815000),
@@ -1284,6 +1286,7 @@ def collect(native, args, output):
     result["solverSteps"] = list(accumulators(native, solve=True))
     result["angularRows"] = list(accumulators(native, solve=True, angular=True))
     result["angularAtoms"] = list(accumulators(native, solve=True, angular="atoms"))
+    result["hingeAtoms"] = list(accumulators(native, solve=True, angular="hinge"))
     result["freeMotion"] = list(free_motion(native))
     result["thinMotion"] = list(free_motion(native, thin=True))
     result["freeWorld"] = list(free_motion(native, timed=True))
