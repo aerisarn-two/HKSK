@@ -7960,10 +7960,11 @@ internal static class NativeComparison
                     check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
             }
             bool cluster = internalContacts || rigs[0].TryGetProperty("obstacles",out _);
-            ContactMaterial? Material(int i)
+            ContactMaterial? Material(int i, int bone = -1)
             {
                 if (!cluster) return null;
-                var m = rigs[i].GetProperty("patches")[0].GetProperty("material");
+                var m = bone >= 0 && rigs[i].TryGetProperty("materials",out var materials)
+                    ? materials[bone] : rigs[i].GetProperty("patches")[0].GetProperty("material");
                 return new(m[0].GetUInt16(),m[1].GetSingle(),m[2].GetSingle(),0);
             }
             for (int j = 0; j < handles.Length; j++)
@@ -7992,8 +7993,9 @@ internal static class NativeComparison
                 agents?.Register(handles[j],new(island,spec.GetProperty("filters")[j].GetUInt32(),
                     spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
                     () => island.Motions[bone].Frame.Current)
-                    { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
-                      Body = bone, Material = Material(j/4),
+                    { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].TryGetProperty("materials",out var materials)
+                          ? materials[bone][3].GetUInt16() : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
+                      Body = bone, Material = Material(j/4,bone),
                       EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() : 0 });
             }
         }
@@ -8155,6 +8157,16 @@ internal static class NativeComparison
             int request = (manager.CallbackPending ? 1 : 0) | (patch.RequestFullManifold ? 8 : 0);
             check("B7D977 solver requests",request,properties.GetProperty("request").GetInt32(),0);
             CheckProperties(manager,properties,check);
+            if (record.TryGetProperty("codes",out var codes))
+            {
+                if (manager.Points.Count != codes.GetArrayLength()) throw new InvalidDataException("Material slot count.");
+                for (int k = 0; k < manager.Points.Count; k++)
+                {
+                    var material = manager.Points[k];
+                    check("B7E370 mixed friction",HavokByte.Encode(material.Geometry.Coefficient),codes[k][0].GetByte(),0);
+                    check("B7E370 mixed restitution",material.Restitution,codes[k][1].GetByte(),0);
+                }
+            }
             if (record.TryGetProperty("features",out var features))
             {
                 if (entry.FeatureIds.Length != 3 || features.GetArrayLength() != 3)
@@ -10898,6 +10910,7 @@ internal static class NativeComparison
         ImpactLimitCases(data.GetProperty("impactPairs"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         RagdollManagerCases(data.GetProperty("internalContacts"), Check);
+        RagdollManagerCases(data.GetProperty("mixedContacts"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -11329,7 +11342,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 952 : 930) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 954 : 932) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

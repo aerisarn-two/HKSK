@@ -1277,7 +1277,7 @@ class ClusterRegistration(SphereRegistration):
             assert bool(n) == ((j,h) in attached)
             entry = get(mgr+0xd8)[0]
             assert entry == attached.get((j,h),0)
-            if self.capsules:
+            if get(get(agent+48)[0])[0] == self.native.base+0x1a1a570:
                 ids = get(get(agent+48)[0]+24,"3H")
                 table,length = get(mgr+0x40,"QI")
                 slots = get(table,f"{length}B")
@@ -1293,6 +1293,13 @@ class ClusterRegistration(SphereRegistration):
                 point=get(atom+48,"3f4x4f") if n else None,properties=dict(
                 request=get(entry+0x22,"B")[0] if n else 0,ids=[0] if n else [],
                 points=[get(atom+80,"2f11xB4xf")] if n else [])))
+        if "materials" in self.specs[i]:
+            for record,e in zip(contacts,row["agents"][i]):
+                entry = attached.get((e[0]%4,e[1]%4))
+                if entry:
+                    atom = get(entry+24)[0]
+                    n,capacity = get(atom+4,"HH")
+                    record["codes"] = [get(atom+64+32*(capacity+k),"BB") for k in range(n)]
         if self.moving == 1:
             row.setdefault("cluster",[]).append(dict(order=[h for j,h in order if not j],contacts=contacts))
         else:
@@ -1491,6 +1498,27 @@ class InternalRegistration(ImpactRegistration):
                 spec["entities"].append(uid)
             for j,c in enumerate(spec["constraints"]):
                 c["parentId"] = spec["entities"][get(s+0x102+2*j,"h")[0]]
+
+
+class MixedRegistration(InternalRegistration):
+    """Same-island ordinary primitives with asymmetric materials. The
+    sphere becomes the first endpoint even on a capsule-led crossing."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put = native.movement.put
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            spec["materials"] = []
+            for j in range(4):
+                k = (seed+i+j)%4
+                body = s+0x1000+0x300*j
+                if k >= 2:
+                    shape = get(body+32)[0]
+                    put(shape,"Q16xI",native.base+0x19e7178,1)
+                    spec["refit"]["shapes"][j][0] = 1
+                put(body+0xd2,"Hff",bits((0,.0625,.125,.25)[k])>>16,
+                    (.25,.0625,.75,1)[k],(0, .375, .75, 1)[(seed+2*i+j)%4])
+                put(body+0xfe,"H",(seed+i+3*j)%5)
+                spec["materials"].append([*get(body+0xd2,"Hff"),get(body+0xfe,"H")[0]])
 
 
 class ContactRegistration(JointRegistration):

@@ -1398,6 +1398,7 @@ def collect(native, args, output):
     result["responseSupport"] = list(synced(native, ragdoll=True, managed=True, powered="responses"))
     result["impactSupport"] = list(synced(native, ragdoll=True, managed=True, powered="impacts"))
     result["internalContacts"] = list(synced(native, ragdoll=True, managed=True, powered="internal"))
+    result["mixedContacts"] = list(synced(native, ragdoll=True, managed=True, powered="mixedContacts"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

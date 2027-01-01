@@ -350,12 +350,20 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                 throw new InvalidDataException("Expected a new pair of distinct bodies.");
             if (first.Fixed) throw new NotSupportedException("Expected the moving body first.");
             if (!second.Fixed && !ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
+            // B7EDA1 selects the island before C055D0. B7EE69 swaps
+            // the collidables before constructing the contact manager.
+            var owner = first.Island;
+            if (route.Flip)
+            {
+                (a,b) = (b,a);
+                (first,second) = (second,first);
+            }
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             if (support != null) support.Manager!.Restart();
-            else if ((second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
+            else if ((first.Fixed || second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
                 first.Material is { } ma && second.Material is { } mb)
             {
-                if (first.Island is not JointRagdoll island || first.Body is not { } body ||
+                if (first.Fixed || first.Island is not JointRagdoll island || first.Body is not { } body ||
                     (uint)body >= island.Motions.Length || (first.Shape != 1 && route.Child != 36) ||
                     route is not { Slot: 1, Quality: 1 } ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
@@ -363,17 +371,16 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                 int? partner = null;
                 if (!second.Fixed)
                 {
-                    if (route.Child != 36 || second.Body is not { } index ||
+                    if (route.Child is not (29 or 31 or 36) || second.Body is not { } index ||
                         (uint)index >= island.Motions.Length || index == body)
-                        throw new NotSupportedException("Expected two distinct capsule bodies in one island.");
+                        throw new NotSupportedException("Expected two distinct sphere or capsule bodies in one island.");
                     partner = index;
                 }
                 var manager = new ContactManifold(ma,mb) { Listeners = Listeners?.Invoke(a,b) };
                 support = new(body,1,manager) { ObstacleId = second.EntityId, Partner = partner };
             }
-            if (route.Flip) (a,b) = (b,a);
-            var track = tracks[first.Island];
-            RigidAgent<T> entry = new(a,b,first.Island,route)
+            var track = tracks[owner];
+            RigidAgent<T> entry = new(a,b,owner,route)
             {
                 FirstIndex = links[a].Count, SecondIndex = links[b].Count, TrackIndex = track.Count,
                 Support = support,

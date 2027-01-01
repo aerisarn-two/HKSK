@@ -465,7 +465,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         moving = powered == "moving"
         limited = moving or powered == "limited"
         callbacks = limited or powered == "callbacks"
-        internal = powered == "internal"
+        mixed = powered == "mixedContacts"
+        internal = mixed or powered == "internal"
         impacts = internal or powered == "impacts"
         responses = powered == "responses"
         edits = responses or powered == "edits"
@@ -519,6 +520,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["capsules"] = capsules
                         config["impacts"] = impacts
                         config["internal"] = internal
+                        config["mixedContacts"] = mixed
                         config["edits"] = edits
                         config["responses"] = responses
                     config["rigid"][1] = "release"
