@@ -414,7 +414,10 @@ public sealed partial class RigidIslands<T> where T : class
         return rig.Activity(agents.Collidable(handle).Body!.Value);
     }
 
-    private IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed)
+    /// <summary>Activity source for CreateSolverMemory on joint islands.
+    /// Pass the pre-solve selection. Motion queries follow current owners
+    /// through repeated splits in the same watchdog invocation.</summary>
+    public IslandActivity<T> JointActivity(float time, PhysicsSelection selection, Action<RigidIsland<T>>? changed = null)
         => new(time,selection,JointMotion,changed);
 
     /// <summary>B6E1B0 for isolated free type-3 bodies. Pass each positive

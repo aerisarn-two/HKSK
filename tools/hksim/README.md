@@ -2110,6 +2110,14 @@ with a positive threshold is marked for grouping instead of calling
 `Reduce`. This still consumes an attempt. The threshold is restored before
 integration; the resulting split and ownership changes persist.
 
+On two articulated rigs with automatic dynamic contacts, use
+`step => world.PrepareJoints(step, selection, true)` for preparation
+and `activity: step => world.JointActivity(step.Start, selection)`.
+Read the current selection on each call. A watchdog split can change
+the number of solvers between the first budget and `IntegrateJoints`.
+Run `DrainJoints` after all active bounds batches, before traversing
+the resulting tracks (`B6DF68` discrete, `10D578B` continuous).
+
 Status 2 retries `[discrete, discrete + lastDelta]`,
 advances discrete time and visits `PostCollision` in reverse with
 `CollisionComplete` still false. Status 3 retries `[current, discrete]`
@@ -4960,6 +4968,8 @@ in memory for comparisons that use several groups together.
 | `10D43C2`, `B6B4C0`, `104B047`, `104B08F`, `B5C350` | Same schedules with live listener growth, removal, nulling and compaction. 3,568 marker callbacks, 208 frames reaching the marker before the zero-delta listener. 7,935 pivot notifications from supplied entries, including 568 at status 2 and 1,173 at status 3; 2,323 callbacks with a residual count before reset. |
 | `B7C220`, `B6E295`, `B6CE81`, `B7C320`, `B7C4A0`, `B7C510` | [Memory pressure](native_toi.py): 1,024 frames, 2,167 budget scans, 2,529 solver probes, 202 status-1 retries and 346 reductions. 757 general memory checks, 250 refusals, 1,293 collision retries, eight ten-retry cutoffs, 8,016 pivot callbacks. Supplied allocator results, single-body accounting, watchdog operations and collision output; no island splitting or body solve. |
 | `B7C3AF`, `B7C3D1`, `B7B970`, `B7C47C` | [Watchdog splits](native_islands.py): 576 admissions, 3,481 scans, 4,084 probes, 1,239 split visits including 73 on new children, 1,196 connectivity tests, 795 threshold halvings and 1,090 reductions. Checked 27,776 union attempts and 5,987 action queries. Supplied topology, thresholds and pool availability; stopped before the body solve. |
+| `B7C3B4`, `B6E2B8`, `B889C0`, `B6DF68` | [Watchdog rigs](native_registration.py): 480 frames, 4,305 probes, 149 split visits and two extra separations before solving, 721 solves and 6,796 point histories. Against `rebasedRigs`, 32 local-pose frames and four transform-event frames changed with identical clocks. Supplied availability and reduction callbacks. |
+| `10D578B`, `10D5280`, `10D57FE` | [Continuous watchdog rigs](native_registration.py): same schedules with expanded bounds and discrete-quality sphere/capsule agents. 674 solves, 22 collision merges, 141 retained points, 7,088 queries, 6,566 solved point histories. Against the discrete fixture, 416 local-pose frames and 156 transform-event frames changed. No predictive TOIs. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `10D5280`, `C2F410`, `B7D840`, `B889C0` | [Articulated capsule/box support](native_registration.py): 480 frames, 619 positive steps, 9,556 discrete slot-10 queries, 610 creations and 432 destructions. 4,101 points including one four-point manifold. Caches, point IDs, dense slots, histories, constraints and publication exact. Fixed boxes changed 438 local-pose frames vs capsule obstacles. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |

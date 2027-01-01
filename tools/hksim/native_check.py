@@ -755,6 +755,7 @@ class Native:
                            (0xb6cf3a, 0xb6dcb0), (0xb6d00c, 0xb6b7c0), (0xb6ddd7, 0xb6b7c0),
                            (0x10d43c2, 0xb6b4c0),
                            (0x10d57f9, 0x10d5280), (0x10d53f5, 0xc05d80), (0x10d5449, 0x10d5be0),
+                           (0x10d578b, 0xb5c3e0), (0x10d58b9, 0xb5c3e0),
                            (0x10d49c9, 0xb67210), (0x10d4baf, 0xc03d90),
                            (0x10d4ca7, 0xc042b0), (0x10d4dd1, 0xc04200),
                            (0xb7f23e, 0xc07070), (0xb7db90, 0xb6c9a0), (0xb7dba7, 0xb68c30),
@@ -1532,6 +1533,8 @@ def collect(native, args, output):
     result["sleepingSeparate"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingSeparate"))
     result["groupedRigs"] = list(synced(native, ragdoll=True, managed=True, powered="grouped"))
     result["rebasedRigs"] = list(synced(native, ragdoll=True, managed=True, powered="rebased"))
+    result["watchdogRigs"] = list(synced(native, ragdoll=True, managed=True, powered="guarded"))
+    result["continuousRigs"] = list(synced(native, ragdoll=True, managed=True, powered="guardedContinuous"))
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))

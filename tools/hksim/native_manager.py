@@ -186,6 +186,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         elif config.get("pressure"):
                             from native_registration import PressureRegistration
                             cls = PressureRegistration
+                        elif config.get("guarded"):
+                            from native_registration import GuardedRegistration, ContinuousGuardedRegistration
+                            cls = ContinuousGuardedRegistration if config.get("continuousSweep") else GuardedRegistration
                         elif config.get("rebased"):
                             from native_registration import RebasedRegistration
                             cls = RebasedRegistration

@@ -461,7 +461,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                                       flags=get(c+0x218, "I")[0])
         for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
-        rebased = powered == "rebased"
+        guarded = powered in ("guarded","guardedContinuous")
+        rebased = guarded or powered == "rebased"
         grouped = rebased or powered == "grouped"
         retry = powered == "retry"
         pressure = retry or powered == "pressure"
@@ -481,7 +482,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         responses = powered == "responses"
         edits = responses or powered == "edits"
         gsk = powered == "gskSupport"
-        continuous_sweep = gsk or pressure or powered in ("continuousLinks","continuousSupport")
+        continuous_sweep = gsk or pressure or powered in ("continuousLinks","continuousSupport","guardedContinuous")
         capsules = gsk or pressure or impacts or edits or powered in ("capsules","sleepingSupport","continuousSupport")
         articulated = capsules or powered == "articulated"
         cluster = articulated or powered == "cluster"
@@ -520,6 +521,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["sleepingPair"] = sleeping_pair
                         config["grouped"] = grouped
                         config["rebased"] = rebased
+                        if guarded: config["guarded"] = True
                         if pressure: config["pressure"] = True
                         if retry: config["retry"] = True
                         config["reports"] = reports

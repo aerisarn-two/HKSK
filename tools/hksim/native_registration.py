@@ -1859,9 +1859,10 @@ class JoinedRegistration(InternalRegistration):
                 if j:
                     put(s+0x3000+0x500*(j-1)+0x10,"Q",p)
 
+        enter,leave = (0x10d5600,0x10d5912) if self.continuous_sweep else (0xb6de30,0xb6e19a)
         def watch(u,at,size,_):
             # The drive fixture holds an outer lock to observe operation
-            # 23. Supply the unlocked world at discrete collision entry.
+            # 23. Supply the unlocked world at collision entry.
             if at == base+0xb6e286:
                 first,n = get(world+0x40,"QI")
                 active = get(first,f"{n}Q")
@@ -1869,13 +1870,13 @@ class JoinedRegistration(InternalRegistration):
                 self.passes[-1]["budget"] = [peak,total,active.index(largest) if largest else -1]
             elif at == base+0xb6e295:
                 assert u.reg_read(x.UC_X86_REG_EDX) == self.passes[-1]["budget"][0]
-            elif at == base+0xb6de30:
+            elif at == base+enter:
                 assert get(world+0xf8,"I")[0] == 1
                 put(world+0xf8,"I",0)
             else:
                 assert not any(get(world+0xf0,"3I"))
                 put(world+0xf8,"I",1)
-        for r in (0xb6e286,0xb6e295,0xb6de30,0xb6e19a):
+        for r in (0xb6e286,0xb6e295,enter,leave):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
     def cluster(self,i,row):
@@ -1932,7 +1933,7 @@ class WarmRegistration(JoinedMixedRegistration):
         def watch(u,at,size,_):
             row = self.passes[-1]
             island = get(self.states[0]+0x1130)[0]
-            if "drained" not in row or u.reg_read(x.UC_X86_REG_RDX) != island+0x98:
+            if "drained" not in row or u.reg_read(x.UC_X86_REG_RDX) != island+(0 if self.continuous_sweep else 0x98):
                 return
             # After C05AA0, before any agent can refresh its points.
             records = row["retained"] = []
@@ -1952,7 +1953,7 @@ class WarmRegistration(JoinedMixedRegistration):
                     records.append(dict(pair=[j,get(b+0xfc,"H")[0]],manifold=get(atom+16,"HHf4H4f"),
                         history=[get(props+32*t,"2f16xf") for t in range(size)]))
             assert len(records)+6 == get(island+0x28,"I")[0]
-        at = native.base+0xc066e0
+        at = native.base+(0x10d5280 if self.continuous_sweep else 0xc066e0)
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
@@ -1990,6 +1991,8 @@ class SeparateRegistration(WarmRegistration):
 
         def watch(u,at,size,_):
             row = self.passes[-1]
+            if "recovery" in row:
+                row = row["recovery"]
             if at == base+0xb608c0:
                 row.setdefault("checks",[]).append(get(u.reg_read(x.UC_X86_REG_RDX)+44,"H")[0])
                 return
@@ -2032,7 +2035,9 @@ class SeparateRegistration(WarmRegistration):
                             self.patches[i].append((atom,get(atom+4,"H")[0]))
             if isinstance(self,SleepingRegistration):
                 row["owners"] = [self.island_ids(64),self.island_ids(80)]
-        for r in (0xb608c0,0xb5ff62,0xb6ce74):
+            if at==base+0xb7c3b4:
+                row.setdefault("partitions",[]).append([row.pop("owners"),row.pop("maintenance")])
+        for r in (0xb608c0,0xb5ff62,0xb6ce74,0xb7c3b4):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
@@ -2055,7 +2060,7 @@ class GroupedRegistration(SleepingSeparateRegistration):
             row = self.passes[-1]
             if at == base+0xc12900:
                 ptr,count = get(u.reg_read(x.UC_X86_REG_RDX),"QI")
-                row.setdefault("remap",[]).extend(get(ptr,f"{count}I"))
+                row.get("recovery",row).setdefault("remap",[]).extend(get(ptr,f"{count}I"))
             elif at == base+0xb62160:
                 caller = get(u.reg_read(x.UC_X86_REG_RSP))[0]-base
                 i = self.solver_islands.index(u.reg_read(x.UC_X86_REG_R9))
@@ -2077,6 +2082,62 @@ class RebasedRegistration(GroupedRegistration):
     def __init__(self,native,wrappers,get,stack,seed,hinges):
         super().__init__(native,wrappers,get,stack,seed,hinges)
         self.short_epochs(stack,seed)
+
+
+class GuardedRegistration(RebasedRegistration):
+    """Run B7C320 on the live peak rig and keep the resulting owners
+    through B889C0, collision, graph readback and publication."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        w,u,base,put = self.physics,native.u,native.base,native.movement.put
+        self.specs[0]["guarded"] = seed
+        guard,stub = w+0x2b00,w+0x2c00
+        put(w+0x78,"Q",guard)
+        put(guard,"Q",guard+16)
+        put(guard+40,"3Q",stub,stub+1,stub+2)
+        put(w+0x2a38,"Q",stub+3)
+        u.mem_write(stub,b"\xc3"*4)
+        for addr,count in ((0x121008,40),(0x122000,128)):
+            stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,count)))
+        put(0x121008,"QQQQQ",0x126000,16384,0x122000,0x126000,0)
+        steps = probes = 0
+        def watch(u,at,size,_):
+            nonlocal steps,probes
+            row = self.passes[-1]
+            reg = u.reg_read
+            minimum = get(w+0x124,"I")[0]
+            if at==stub:
+                steps += 1
+                probes = 0
+                u.reg_write(x.UC_X86_REG_EAX,1024)
+                row["guard"] = []
+            elif at==stub+1:
+                raise AssertionError("Unexpected general memory refusal")
+            elif at==stub+2:
+                row["guard"].append(["reduce",minimum,get(reg(x.UC_X86_REG_RDX),"I")[0],reg(x.UC_X86_REG_R8D)])
+            elif at==stub+3:
+                probes += 1
+                amount = reg(x.UC_X86_REG_EDX)
+                ok = not amount or probes>=5+(seed+steps)%4
+                row["guard"].append(["probe",minimum,amount,int(ok)])
+                u.reg_write(x.UC_X86_REG_EAX,int(ok))
+            elif at==base+0xb7c320:
+                row["recovery"] = {}
+            elif at==base+0xb7c416:
+                row["guard"].append(["connected",minimum,get(reg(x.UC_X86_REG_RDI)+44,"H")[0],reg(x.UC_X86_REG_AL)])
+            elif at==base+0xb58138:
+                peak,total,part = get(reg(x.UC_X86_REG_RBX),"IIQ")
+                row["guard"].append(["scan",minimum,peak,total,*get(part+44,"H3xB")] if part
+                                    else ["scan",minimum,peak,total,-1,0])
+            else:
+                assert minimum==self.specs[0]["sweep"]["minimum"]
+                row["admitted"] = [self.island_ids(64),self.island_ids(80)]
+        for at in (stub,stub+1,stub+2,stub+3,*(base+r for r in (0xb7c320,0xb7c416,0xb58138,0xb6e2b8))):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class ContinuousGuardedRegistration(GuardedRegistration):
+    continuous_sweep = True
 
 
 class StorageRegistration(MixedRegistration):
