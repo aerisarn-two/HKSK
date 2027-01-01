@@ -81,6 +81,7 @@ def allocator(native):
             tag_listener = length == 24 and origin == 0xc44e86
             mirror = (length == 80 and origin == 0xafff08) or (origin == 0xaa3992 and 32 < length <= 2080)
             atom = origin == 0xb8cac2 and length in (128, 192, 320, 640)
+            collision |= (length, origin) in ((960, 0xc076a1), (32, 0xc81b04))
             if atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
@@ -104,7 +105,11 @@ def allocator(native):
         if resize:
             old = u.reg_read(x.UC_X86_REG_RDX)
             count = u.reg_read(x.UC_X86_REG_R8D)
-            assert count <= length
+            if count > length:
+                # AA3820 shrinks collidable links or sector pointers after unlink.
+                origin = int.from_bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RSP), 8), "little") - native.base
+                assert origin == 0xaa38a5 and (count,length) in ((128,64),(64,32)), (hex(origin),count,length)
+                count = length
             if count:
                 u.mem_write(cursor, bytes(u.mem_read(old, count)))
         put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

@@ -1,0 +1,209 @@
+using System.Numerics;
+
+namespace HKSK.Simulation;
+
+/// <summary>Local primitive geometry. Vertex zero is the origin of a
+/// sphere, the positive corner of a box or the first capsule endpoint.</summary>
+public readonly record struct RigidPrimitive(byte Kind, float Radius, Vector3 Vertex0, Vector3 End = default)
+{
+    public SweepBounds Bounds(Matrix4x4 frame, float tolerance) => Kind switch
+    {
+        1 when Vertex0 == default => SweepBounds.Sphere(frame.Translation,Radius,tolerance),
+        4 => SweepBounds.Box(new(frame,Vertex0,Radius),tolerance),
+        5 => SweepBounds.Capsule(frame,Vertex0,End,Radius,tolerance),
+        _ => throw new InvalidDataException("Expected a sphere, box or capsule.")
+    };
+
+    internal int Dimension => Kind switch { 1 => 1, 4 => 15, 5 => 2, _ => throw new InvalidDataException() };
+
+    internal int Support(Vector3 direction) => Kind switch
+    {
+        1 => 0,
+        4 => CapsuleBoxCache.BoxSupport(direction),
+        5 => CapsuleBoxCache.CapsuleSupport(new(Vertex0,End,Radius),direction),
+        _ => throw new InvalidDataException()
+    };
+
+    internal Vector3 Vertex(int id) => Kind == 4 ? CapsuleBoxFeatures.Corner(Vertex0,id) :
+        id == 0 ? Vertex0 : End;
+}
+
+/// <summary>C2F390 → C95760 initialization, before any narrowphase query.</summary>
+public readonly record struct RigidSupport(int First, int Second, int Dimensions)
+{
+    public static RigidSupport Seed(RigidCollidable a, RigidCollidable b)
+    {
+        var relative = CapsuleBoxCache.Relative(a.Frame(),b.Frame());
+        var corner = ProxyStep.Raised(relative,b.Geometry.Vertex0,0);
+        int first = a.Geometry.Support(corner-a.Geometry.Vertex0);
+        var offset = corner-a.Geometry.Vertex(first);
+        int second = b.Geometry.Support(-MovementArbiter.Rotate(offset,Matrix4x4.Transpose(relative)));
+        return new(first,second,a.Geometry.Dimension | b.Geometry.Dimension << 4);
+    }
+}
+
+/// <summary>Dynamic primitive collidable. Island identity stays fixed
+/// until queued merge requests are serviced outside this dispatcher.</summary>
+public readonly record struct RigidCollidable(object Island, uint Filter, byte Quality, RigidPrimitive Geometry,
+    Func<Matrix4x4> Frame)
+{
+    public byte Shape => Geometry.Kind;
+}
+
+/// <summary>B35320 quality matrix and C055D0 agent selection for the
+/// stock dispatcher after the Skyrim extension (sphere, box, capsule).</summary>
+public readonly record struct RigidAgentRoute(byte Quality, byte Slot, bool Flip, byte Child = 0)
+{
+    public byte Command => Slot switch { 1 => 6, 10 => 4, 12 => 2, _ => throw new InvalidDataException() };
+
+    private static ReadOnlySpan<byte> Matrix =>
+    [
+        0,0,1,2,4,5,4,1,6,3,
+        0,0,1,1,3,3,3,1,3,3,
+        1,1,1,1,1,1,3,1,1,1,
+        2,1,1,1,1,1,3,1,1,1,
+        4,3,1,1,1,3,3,1,3,3,
+        5,3,1,1,3,3,3,1,3,3,
+        4,3,3,3,3,3,3,1,3,3,
+        1,1,1,1,1,1,1,1,1,1,
+        6,3,1,1,3,3,3,1,3,3,
+        3,3,1,1,3,3,3,1,3,3
+    ];
+
+    public static byte PairQuality(int a, int b)
+    {
+        if ((uint)a >= 10 || (uint)b >= 10) throw new ArgumentOutOfRangeException();
+        return Matrix[10*a+b];
+    }
+
+    public static RigidAgentRoute? Select(RigidCollidable a, RigidCollidable b, bool continuousQualities)
+    {
+        byte quality = PairQuality(a.Quality,b.Quality);
+        if (quality == 0) return null;
+        if (a.Shape is not (1 or 4 or 5) || b.Shape is not (1 or 4 or 5))
+            throw new NotSupportedException("Expected a sphere, box or capsule.");
+        if (continuousQualities && quality != 1) return new(quality,10,false);
+        if (a.Shape == 4 && b.Shape == 4) return new(quality,12,false);
+        // Slot 1 delegates orientation to the ordinary pair table.
+        if (a.Shape == 1 || b.Shape == 1)
+        {
+            byte child = Math.Max(a.Shape,b.Shape) switch { 1 => 29, 4 => 35, _ => 31 };
+            return new(quality,1,a.Shape != 1,child);
+        }
+        if (a.Shape == 5 && b.Shape == 5) return new(quality,1,false,36);
+        return new(quality,10,false);
+    }
+}
+
+/// <summary>One persistent dispatcher entry. First/second are in agent
+/// order, which can differ from the pair order that selected the island.</summary>
+public sealed class RigidAgent<T> where T : class
+{
+    public T First { get; }
+    public T Second { get; }
+    public object Island { get; }
+    public RigidAgentRoute Route { get; }
+    public RigidSupport? InitialSupport { get; internal init; }
+    public int FirstIndex { get; internal set; }
+    public int SecondIndex { get; internal set; }
+    public int TrackIndex { get; internal set; }
+
+    internal RigidAgent(T first, T second, object island, RigidAgentRoute route)
+    {
+        First = first;
+        Second = second;
+        Island = island;
+        Route = route;
+    }
+
+    public T Opposite(T body) => ReferenceEquals(body,First) ? Second :
+        ReferenceEquals(body,Second) ? First : throw new ArgumentException("Unrelated body.");
+}
+
+/// <summary>Serial entity/entity dispatcher for registered dynamic
+/// primitives. Tracks are dense; each endpoint has a separate link list.
+/// Observers must not change the dispatcher during delivery.</summary>
+public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuousQualities) where T : class
+{
+    private readonly Dictionary<T, RigidCollidable> bodies = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<T, List<RigidAgent<T>>> links = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, List<RigidAgent<T>>> tracks = new(ReferenceEqualityComparer.Instance);
+
+    public void Register(T handle, RigidCollidable body)
+    {
+        ArgumentNullException.ThrowIfNull(body.Island);
+        ArgumentNullException.ThrowIfNull(body.Frame);
+        body.Geometry.Bounds(body.Frame(),0);
+        bodies.Add(handle,body);
+        links.Add(handle,[]);
+        if (!tracks.ContainsKey(body.Island)) tracks.Add(body.Island,[]);
+    }
+
+    public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
+    public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
+
+    // C07010 scans the shorter list; equal counts select the first body.
+    private RigidAgent<T>? Find(T a, T b)
+    {
+        if (links[a].Count > links[b].Count) (a,b) = (b,a);
+        foreach (var agent in links[a])
+            if (ReferenceEquals(agent.Opposite(a),b)) return agent;
+        return null;
+    }
+
+    /// <summary>C042B0 then C04200. Supply one island's cancelled
+    /// batches. All removals reach the listener, even for absent links.
+    /// Only additions pass through the ordered Skyrim filter.</summary>
+    public void Dispatch(IEnumerable<SweepPair<T>> removed, IEnumerable<SweepPair<T>> added,
+        Action<bool,SweepPair<T>>? listener = null, Action<SweepPair<T>>? merge = null,
+        Action<bool,RigidAgent<T>>? lifetime = null)
+    {
+        foreach (var pair in removed)
+        {
+            listener?.Invoke(false,pair);
+            if (Find(pair.Moving,pair.Other) is not { } entry) continue;
+            lifetime?.Invoke(false,entry);
+            Unlink(entry.First,entry.FirstIndex);
+            Unlink(entry.Second,entry.SecondIndex);
+            var track = tracks[entry.Island];
+            track[entry.TrackIndex] = track[^1];
+            track[entry.TrackIndex].TrackIndex = entry.TrackIndex;
+            track.RemoveAt(track.Count-1);
+        }
+        foreach (var pair in added)
+        {
+            var (a,b) = pair;
+            var first = bodies[a];
+            var second = bodies[b];
+            if (!filter.Allows(first.Filter,second.Filter)) continue;
+            listener?.Invoke(true,pair);
+            if (RigidAgentRoute.Select(first,second,continuousQualities) is not { } route) continue;
+            if (ReferenceEquals(a,b) || Find(a,b) != null)
+                throw new InvalidDataException("Expected a new pair of distinct bodies.");
+            if (!ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
+            if (route.Flip) (a,b) = (b,a);
+            var track = tracks[first.Island];
+            RigidAgent<T> entry = new(a,b,first.Island,route)
+            {
+                FirstIndex = links[a].Count, SecondIndex = links[b].Count, TrackIndex = track.Count,
+                InitialSupport = route.Slot == 10 ? RigidSupport.Seed(bodies[a],bodies[b]) : null
+            };
+            links[a].Add(entry);
+            links[b].Add(entry);
+            track.Add(entry);
+            lifetime?.Invoke(true,entry);
+        }
+    }
+
+    // C05960 repairs the moved entry on whichever side owns this list.
+    private void Unlink(T body, int index)
+    {
+        var list = links[body];
+        var moved = list[^1];
+        list[index] = moved;
+        list.RemoveAt(list.Count-1);
+        if (index == list.Count) return;
+        if (ReferenceEquals(moved.First,body)) moved.FirstIndex = index;
+        else moved.SecondIndex = index;
+    }
+}

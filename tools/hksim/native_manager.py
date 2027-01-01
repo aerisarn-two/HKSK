@@ -184,8 +184,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                             from native_registration import ChangingRegistration, RefitRegistration
                             cls = RefitRegistration if config.get("refit") else ChangingRegistration
                             if config.get("sweep"):
-                                from native_registration import SweepRegistration
-                                cls = SweepRegistration
+                                from native_registration import SweepRegistration, LinkedRegistration
+                                cls = LinkedRegistration if config.get("bodyLinks") else SweepRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

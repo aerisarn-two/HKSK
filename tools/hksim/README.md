@@ -1416,6 +1416,25 @@ solver pass. Append crossings in body order and call `CancelPairs` once
 per island. Dispatch removals before additions. The compressed sweep
 expansion bytes do not enlarge these endpoints.
 
+[`RigidAgents<T>`](../../src/HKSK/Simulation/RigidAgents.cs) consumes
+those cancelled batches, one island at a time. Register stable body
+handles with a shared island identity, filter word, collision quality,
+local primitive and current-frame getter. The `continuousQualities`
+switch belongs to the dispatcher quality table, independently of the
+world scheduler. Each removal reaches the entity listener even when
+there is no link. An addition must pass the ordered Skyrim filter and
+then a nonzero pair quality to create an agent.
+
+`Track(island)` and `Links(handle)` are separate dense lists. Removal
+swaps each tail independently. `RigidAgent.First` and `Second` follow
+the selected agent's orientation; the original first body determines
+the owning track before any flip. Slot 1 constructs an ordinary child,
+slot 10 initializes a two-vertex support cache and slot 12 initializes
+an empty box manifold. These are initial states, not contact points.
+This path observes merge requests without servicing them. The fixture
+uses two dynamic rigs, supplied material manager tokens and no
+narrowphase processing of the newly created agents.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -2427,8 +2446,8 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `jointReports`, `contactLive`, `contactCallbacks` and
-`changingContacts`, `refitContacts` and `sweptIslands` carry the initial bodies
+`jointLive`, `jointReports`, `contactLive`, `contactCallbacks`,
+`changingContacts`, `refitContacts`, `sweptIslands` and `linkedIslands` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4147,6 +4166,7 @@ in memory for comparisons that use several groups together.
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
+| `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

@@ -913,6 +913,7 @@ class SweepRegistration(RefitRegistration):
     """Discrete B6DE30: real batched broadphase update, observe both
     dispatcher calls without creating agents. Both agent tracks empty."""
     sweep = True
+    linked = False
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         from native_sweep import sweep
@@ -934,6 +935,8 @@ class SweepRegistration(RefitRegistration):
             initial.append(get(p,"3f4x3f"))
             native.call(0xc08250, a, h, p, plus)
         self.specs[0]["sweep"] = dict(bounds=bounds,grid=grid,initial=initial)
+        if self.linked:
+            self.dispatcher(stack,handles)
         def watch(u, at, size, _):
             if at == base+0xc0b130:
                 ptr = u.reg_read(x.UC_X86_REG_RDX)
@@ -956,9 +959,101 @@ class SweepRegistration(RefitRegistration):
             assert count <= 64
             row["removed" if at == base+0xc042b0 else "added"] = [
                 [handles.index(h) for h in get(ptr+16*k,"2Q")] for k in range(count)]
-            u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
+            if not self.linked:
+                u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
         for r in (0xc0b130,0xb6d6c3,0xc042b0,0xc04200):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
+class LinkedRegistration(SweepRegistration):
+    """Run the entity listener, both link lists and primitive agent
+    lifetimes. Supply a manager token and defer merges and narrowphase."""
+    linked = True
+
+    def dispatcher(self, stack, handles):
+        from native_linear import dispatcher
+        native, get, world = self.native, self.get, self.physics
+        u, base, put = native.u, native.base, native.movement.put
+        table = dispatcher(native,stack)
+        group, listeners, instance, factory = (world+j for j in (0x7000,0x7400,0x7600,0x7700))
+        put(world+0xa0,"Q",listeners)
+        put(world+0xd0,"QQ",group,table)
+        put(world+0x2200,"Q",table)
+        put(listeners+8*9,"Q",instance)
+        put(instance,"QQ",base+0x19f5e18,world)
+        put(table+0x18,"Q",factory)
+        put(factory,"Q",factory+0x20)
+        put(factory+0x38,"Q",factory+0x80)
+        put(factory+0x68,"Q",world+0x2800)
+        u.mem_write(factory+0x80,b"\x48\xb8"+struct.pack("<Q",factory)+b"\xc3")
+        native.call(0x107cbd0,group,limit=120000)
+        put(group+0x10,"Q",base+0x1a82618)
+        continuous = self.seed % 3 != 0
+        put(table+0x3500,"8f4H4B",.02,.1,9.81,30,3,4,5,6,1,3,4,5,continuous,0,0,0)
+        native.call(0xb35320,table,table+0x3500)
+        spec = self.specs[0]["sweep"]
+        spec.update(continuous=continuous,filters=[],qualities=[],
+                    matrix=get(table+0x26e0,"100B"))
+        bodies = [h-36 for h in handles]
+        tracks = [s+0x5098 for s in self.states]
+        for track in tracks:
+            put(track,"HB5xQii",960,2,track+0x100,0,8)
+        for j,h in enumerate(handles):
+            k = j+3*self.seed
+            quality = (j*3+self.seed)%10
+            word = (1+j//4)<<16 | (8,32,1,4,5,0x4001,44,3,8,2)[k%10] | ((j+1)<<8)
+            spec["filters"].append(word)
+            spec["qualities"].append(quality)
+            put(h+4,"BbBxI",1,-36,quality,word)
+            put(h-4,"b",-32)
+            put(h-20,"Q",h-0x44+0x170)
+            put(h+0x4c,"Qii",world+0x8000+256*j,0,8)
+
+        def watch(u,at,size,_):
+            row = self.passes[-1]
+            reg = u.reg_read
+            if at == base+0xb5eea0:
+                row.setdefault("merges",[]).append([handles.index(reg(r)+0x44) for r in
+                    (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
+            elif at == base+0xc066e0:
+                track = reg(x.UC_X86_REG_RDX)
+                if track in tracks:
+                    used, ptr, count = get(track,"H6xQI")
+                    agents = []
+                    for j in range(count):
+                        sector = get(ptr+8*j)[0]
+                        for k in range(0,used if j==count-1 else 960,160):
+                            p = sector+k
+                            first,second = get(p+24,"QQ")
+                            indices = get(p+4,"HH")
+                            for body,slot,other in ((first,indices[0],second),(second,indices[1],first)):
+                                links,n = get(body+0x70,"QI")
+                                assert slot<n and get(links+16*slot,"QQ") == (p,other)
+                            agents.append([bodies.index(first),bodies.index(second),*indices,*get(p,"BB14xB")])
+                    row.setdefault("agents",[]).append(agents)
+            elif at == base+0xb7b480 or at == base+0xb7b4f0:
+                pair = get(reg(x.UC_X86_REG_RDX),"QQ")
+                row.setdefault("listeners",[]).append([int(at == base+0xb7b480),*[handles.index(h) for h in pair]])
+                return
+            elif at == base+0xc0589e or at == base+0xc0594a:
+                entry = reg(x.UC_X86_REG_RBX)
+                op, slot, quality = get(entry,"BB14xB")
+                if slot == 1:
+                    agent = get(entry+48)[0]
+                    assert get(agent+16)[0] == factory
+                    kind = {0x1a1a2e8:29,0x1a1a370:31,0x1a1a708:35,0x1a1a570:36}[get(agent)[0]-base]
+                    state = [kind,*get(agent+24,"3H" if kind==36 else "H")]
+                elif slot == 10:
+                    state = get(entry+64,"4H4BI")
+                else:
+                    assert slot == 12
+                    state = [*get(entry+50,"H2x"*8),*get(entry+80,"3B")]
+                row.setdefault("lifetimes",[]).append([int(at==base+0xc0589e),
+                    *[bodies.index(p) for p in get(entry+24,"QQ")],op,slot,quality,*state])
+                return
+            u.reg_write(x.UC_X86_REG_RIP,world+0x2800)
+        for r in (0xb5eea0,0xc066e0,0xb7b480,0xb7b4f0,0xc0589e,0xc0594a):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
 class ContactRegistration(JointRegistration):

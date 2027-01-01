@@ -136,6 +136,8 @@ class Native:
                                             ("hkpGskBaseAgent", 0x1a1ee58, 7, 0xcc2ed0),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 1, 0xb7b360),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 2, 0xb7b3e0),
+                                            ("hkpEntityEntityBroadPhaseListener", 0x19f5e18, 1, 0xb7b480),
+                                            ("hkpEntityEntityBroadPhaseListener", 0x19f5e18, 2, 0xb7b4f0),
                                             ("hkpLimitedHingeConstraintData", 0x19f2d88, 11, 0xb64d70),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 3, 0xb7d3b0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
@@ -157,6 +159,10 @@ class Native:
                                             ("hkpCachingShapePhantom", 0x19f4688, 15, 0xb661d0),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 4, 0xc86a90),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
+                                            ("hkpSphereSphereAgent", 0x1a1a2e8, 7, 0xc81a90),
+                                            ("hkpSphereBoxAgent", 0x1a1a708, 7, 0xc87240),
+                                            ("hkpSphereCapsuleAgent", 0x1a1a370, 7, 0xc82520),
+                                            ("hkpCapsuleCapsuleAgent", 0x1a1a570, 7, 0xc849b0),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 4, 0xc84390),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 5, 0xcc1d30),
                                             ("hkpCapsuleTriangleAgent", 0x1a1a5f8, 4, 0xc84f40),
@@ -617,6 +623,10 @@ class Native:
                            (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
                            (0xb6d8f7, 0xc04200), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
+                           (0xb5448e, 0xb35320), (0xb7b50b, 0xc07010), (0xb7ed9c, 0xb5eea0),
+                           (0xb7ee5a, 0xc055d0), (0xb7eedd, 0xc056d0), (0xc0570b, 0xc07630),
+                           (0xb7ef7a, 0xb7f030), (0xb7efc1, 0xc058e0),
+                           (0xc2e791, 0xc90140), (0xc2f3c2, 0xc95760), (0xc2f9b2, 0xc9a310),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -881,14 +891,16 @@ class Native:
                        (0xb61000, 0xb62000), (0xc1a000, 0xc1b000), (0xabf000, 0xac0000),
                        (0xb83000, 0xb87000), (0xb88000, 0xb8a000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
-                       (0xb63000, 0xb64000), (0xb7d000, 0xb7f000), (0xb8c000, 0xb8d000),
+                       (0xb63000, 0xb64000), (0xb7d000, 0xb80000), (0xb8c000, 0xb8d000),
+                       (0x1809000, 0x180a000), (0xb5e000, 0xb5f000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
                        (0xb6a000, 0xb6f000), (0x10d4000, 0x10d6000), (0x104a000, 0x104b000),
                        (0x17e5000, 0x17e6000),
-                       (0xc81000, 0xc83000), (0xc95000, 0xc9a000), (0x1a1e000, 0x1a20000),
+                       (0xc81000, 0xc83000), (0xc95000, 0xc9b000), (0x1a1e000, 0x1a20000),
+                       (0xc90000, 0xc91000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
                        (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
                        (0xb34000, 0xb36000), (0xb3c000, 0xb3d000), (0xc2f000, 0xc32000),
@@ -1337,6 +1349,7 @@ def collect(native, args, output):
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
+    result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

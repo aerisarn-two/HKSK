@@ -20,8 +20,12 @@ def dispatcher(native, stack):
     stack.callback(u.mem_unmap, table, 0x4000)
     assert u.mem_read(base+0x3262a50, 24) == bytes(24)
     # C336FD sets the collection-agent registration flag.
-    u.mem_map(base+0x3271000, 4096)
-    stack.callback(u.mem_unmap, base+0x3271000, 4096)
+    page = base+0x3271000
+    if any(lo <= page <= hi for lo,hi,_ in u.mem_regions()):
+        stack.callback(u.mem_write, page, bytes(u.mem_read(page, 4096)))
+    else:
+        u.mem_map(page, 4096)
+        stack.callback(u.mem_unmap, page, 4096)
     native.call(0xb34430, table, limit=500000)
     put(table+0x2958, "Qii", table+0x3000, 0, 64)
     native.call(0xc2e590, table, limit=6000000)

@@ -7593,26 +7593,53 @@ internal static class NativeComparison
     {
         private readonly AxisSweep<object> sweep;
         private readonly object[] handles;
+        private readonly RagdollIsland[] islands;
+        private readonly RigidAgents<object>? agents;
         public readonly int[][] Keys;
 
-        public LiveBodySweep(JsonElement spec)
+        public LiveBodySweep(JsonElement spec, JsonElement rigs, RagdollIsland[] islands, Action<string, double, double, double> check)
         {
+            this.islands = islands;
             sweep = NewSweep<object>(spec);
             var boxes = spec.GetProperty("initial");
             handles = new object[boxes.GetArrayLength()];
             Keys = new int[handles.Length][];
+            if (spec.TryGetProperty("matrix",out var matrix))
+            {
+                agents = new(new(),spec.GetProperty("continuous").GetBoolean());
+                for (int k = 0; k < 100; k++)
+                    check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
+            }
             for (int j = 0; j < handles.Length; j++)
             {
                 handles[j] = new();
                 Keys[j] = new int[6];
                 sweep.Add(handles[j],SweepBox(boxes[j]));
+                var island = islands[j/4];
+                int bone = j%4;
+                agents?.Register(handles[j],new(island,spec.GetProperty("filters")[j].GetUInt32(),
+                    spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
+                    () => island.Motions[bone].Frame.Current));
             }
         }
 
-        public void Update(JsonElement rows, Action<string, double, double, double> check)
+        public void Update(JsonElement pass, Action<string, double, double, double> check)
         {
-            int j = 0;
-            foreach (var row in rows.EnumerateArray())
+            int j = 0, listeners = 0, merges = 0, lifetimes = 0;
+            int Id(object body) => Array.IndexOf(handles,body);
+            static int[] State(RigidAgent<object> e)
+            {
+                if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
+                if (e.Route.Slot == 12) return new int[11];
+                return e.Route.Child == 36 ? [36,65535,65535,65535] : [e.Route.Child,65535];
+            }
+            void Match(string label, JsonElement expected, params int[] actual)
+            {
+                if (!actual.SequenceEqual(expected.EnumerateArray().Select(v => v.GetInt32())))
+                    throw new InvalidDataException($"{label}: {string.Join(',',actual)} vs {expected}.");
+                check(label,actual[0],expected[0].GetInt32(),0);
+            }
+            foreach (var row in pass.GetProperty("sweep").EnumerateArray())
             {
                 List<SweepPair<object>> added = [], removed = [];
                 var batch = row.GetProperty("batch");
@@ -7637,10 +7664,37 @@ internal static class NativeComparison
                 }
                 Pairs("B6D7D7 live removals",removed,row.GetProperty("removed"));
                 Pairs("B6D8F7 live additions",added,row.GetProperty("added"));
+                agents?.Dispatch(removed,added,
+                    (add,p) => Match("B7B480 entity listeners",pass.GetProperty("listeners")[listeners++],
+                        add ? 1 : 0,Id(p.Moving),Id(p.Other)),
+                    p => Match("B5EEA0 merge requests",pass.GetProperty("merges")[merges++],Id(p.Moving),Id(p.Other)),
+                    (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
+                        [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
             }
             if (j != handles.Length) throw new InvalidDataException("Missing body sweep.");
+            if (agents == null) return;
+            int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
+            if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
+                throw new InvalidDataException("Missing entity callbacks.");
+            for (int i = 0; i < islands.Length; i++)
+            {
+                var track = agents.Track(islands[i]);
+                var expected = pass.GetProperty("agents")[i];
+                if (track.Count != expected.GetArrayLength()) throw new InvalidDataException("Agent count.");
+                for (int k = 0; k < track.Count; k++)
+                {
+                    var e = track[k];
+                    if (e.TrackIndex != k || agents.Links(e.First)[e.FirstIndex] != e || agents.Links(e.Second)[e.SecondIndex] != e)
+                        throw new InvalidDataException("Broken agent links.");
+                    Match("C06DE0 agent tracks",expected[k],Id(e.First),Id(e.Second),e.FirstIndex,e.SecondIndex,
+                        e.Route.Command,e.Route.Slot,e.Route.Quality);
+                }
+            }
         }
     }
+
+    private static RigidPrimitive ReadPrimitive(JsonElement shape) =>
+        new(shape[0].GetByte(),shape[2].GetSingle(),shape[0].GetByte() == 1 ? default : SweepVector(shape,3),SweepVector(shape,6));
 
     private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record, int[]? currentKeys,
         Action<string, double, double, double> check)
@@ -7649,15 +7703,7 @@ internal static class NativeComparison
         SweepGrid grid = new(SweepVector(g[0]), SweepVector(g[1]), SweepVector(g[2]));
         var shape = spec.GetProperty("shapes")[j];
         float tolerance = spec.GetProperty("tolerance").GetSingle();
-        float radius = shape[2].GetSingle();
-        var frame = motion.Frame.Current;
-        var current = shape[0].GetInt32() switch
-        {
-            1 => SweepBounds.Sphere(frame.Translation, radius, tolerance*.5f),
-            4 => SweepBounds.Box(new(frame,SweepVector(shape,3),radius), tolerance*.5f),
-            5 => SweepBounds.Capsule(frame,SweepVector(shape,3),SweepVector(shape,6),radius,tolerance*.5f),
-            _ => throw new InvalidDataException("Unexpected refit shape.")
-        };
+        var current = ReadPrimitive(shape).Bounds(motion.Frame.Current,tolerance*.5f);
         var refit = BodyRefit.Create(motion,current,shape[1].GetSingle(),tolerance);
         Span<int> keys = stackalloc int[6];
         Span<byte> expansion = stackalloc byte[6];
@@ -7836,11 +7882,11 @@ internal static class NativeComparison
                         }).ToArray())).ToArray();
                 reports = clock != null && rigs[0].TryGetProperty("reports", out var spec)
                     ? new(spec, motors!) : null;
-                bodySweep = clock != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep) : null;
                 callbacks = clock != null && rigs[0].TryGetProperty("patches", out var support) &&
                     support[0].TryGetProperty("points", out var slots) && slots[0].TryGetProperty("restitution", out _) ? new() : null;
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
                     ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
+                bodySweep = islands != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep,rigs,islands,check) : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -8243,7 +8289,7 @@ internal static class NativeComparison
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                             }
-                            bodySweep?.Update(pass.GetProperty("sweep"), check);
+                            bodySweep?.Update(pass, check);
                             reports?.Drain(pass, check);
                         }
                     }
@@ -10312,6 +10358,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
+        RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10743,7 +10790,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 912 : 890) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 917 : 895) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
