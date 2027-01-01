@@ -10,6 +10,8 @@ public readonly record struct ProxyCastHit(int SurfaceId, Vector3 Position, Vect
     ProxyHits Hits, int Layer = 1, Vector3? SweptPosition = null)
 {
     public Vector3? SweptNormal { get; init; }
+    /// <summary>Enables the type-3 point filter before manifold refresh.</summary>
+    public CapsuleTriangleAgent? TriangleAgent { get; init; }
 }
 
 /// <summary>Persistent contact, in world space. Identity is retained for
@@ -22,6 +24,9 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
     private readonly List<ProxyContact> manifold = previous == null ? [] : [.. previous];
     private readonly List<ProxyContact> near = [];
     private readonly List<(float Fraction, ProxyContact Contact)> swept = [];
+    private readonly List<(ProxyBody Body, int Layer)> offers = [];
+    private readonly ProxyPointCollector starts = new(history: history);
+    private ProxyPointCollector? sweeps;
 
     // BA18F0 and BA06A0. Use the original body velocity, not penetration recovery.
     private float Score(ProxyPoint a, ProxyPoint b)
@@ -74,15 +79,24 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
     {
         near.Clear();
         swept.Clear();
+        offers.Clear();
+        // B9F0D1 resets only the sweep. Recasts still test the linked
+        // start planes collected by the prediction in this advance.
+        if (start) starts.Reset();
+        sweeps ??= new(starts);
+        sweeps.Reset();
         foreach (var hit in hits)
         {
             var point = new ProxyPoint(hit.Position, hit.Normal, 0, hit.Body, hit.Layer);
             Validate(point);
+            int offer = offers.Count;
+            offers.Add((hit.Body, hit.Layer));
+            var agent = hit.TriangleAgent;
             if (hit.Hits.Separation is float gap)
             {
                 if (!start || !float.IsFinite(gap)) throw new InvalidDataException("Invalid start separation.");
-                history?.Add(new(hit.SurfaceId, hit.Position, hit.Normal, gap), 1, (uint)hit.Layer);
-                near.Add(new(hit.SurfaceId, point with { Distance = gap }));
+                starts.Add(new(hit.SurfaceId, hit.Position, hit.Normal, gap), 1, (uint)hit.Layer,
+                    agent?.Triangle, agent?.Target, offer);
             }
             if (hit.Hits.Fraction is float f)
             {
@@ -95,12 +109,29 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
                     throw new InvalidDataException("Expected a forward hit on the supplied surface.");
                 var impact = point with { Position = hit.SweptPosition ?? point.Position, Normal = normal, Distance = closing * f };
                 Validate(impact);
-                swept.Add((f, new(hit.SurfaceId, impact)));
+                sweeps.Add(new(hit.SurfaceId, impact.Position, impact.Normal, f), 1, (uint)hit.Layer,
+                    agent?.Triangle, agent?.Target, offer);
             }
+        }
+        history?.InspectCast?.Invoke(starts.Points, sweeps.Points);
+        if (start)
+            foreach (var entry in starts.Points)
+                near.Add(Contact(entry, entry.Point.Distance));
+        foreach (var entry in sweeps.Points)
+        {
+            float f = entry.Point.Distance;
+            swept.Add((f, Contact(entry, -Dot(entry.Point.Normal, displacement) * f)));
         }
         if (near.Count > 4 || swept.Count > 4)
             throw new NotSupportedException("At most four points per phantom collector are verified.");
         Sort(0, swept.Count - 1);
+
+        ProxyContact Contact(ProxyCollectedPoint entry, float distance)
+        {
+            var (body, layer) = offers[entry.Offer];
+            var p = entry.Point;
+            return new(p.BodyId, new(p.Position, p.Normal, distance, body, layer));
+        }
     }
 
     public static void Validate(ProxyPoint point)

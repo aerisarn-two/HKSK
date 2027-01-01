@@ -560,7 +560,8 @@ def grazing_scenes():
             yield frame, surfaces, (0,(-8,-2,-4,-1)[i//16%4],0), old, .125, i >= 64, 1, True
 
 
-def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False, capsules=False):
+def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False, capsules=False,
+                triangles=False):
     """1098C90 through phantom publication, using planes or an attached caching phantom."""
     from native_machine import STUB
     from native_movement import bits
@@ -662,6 +663,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
             from native_collector import history_heap, snapshot
             assert multiple and not rotating and not quad
             table = dispatcher(native, shared)
+            if triangles:
+                from native_linear import welding_table
+                welding_table(native, shared, arena+0xd00)
             shared.enter_context(history_heap(native, ctx))
             persistent = controller+0x350
             seed = 0
@@ -677,19 +681,33 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 elif at == base+0xb6f9f0:
                     stores.append(read(dst, "3f4x3f"))
                 elif at == base+0xcc1d30:
+                    if triangles:
+                        assert read(u.reg_read(x.UC_X86_REG_RCX), "Q")[0] == base+0x1a1a5f8
+                        assert read(u.reg_read(x.UC_X86_REG_R9)+8,"I") == (spec["weld"],)
                     if capsules:
                         expected = 0x1a1a570 if "capsule" in spec else 0x1a1a370
                         assert read(u.reg_read(x.UC_X86_REG_RCX), "Q")[0] == base+expected
                     casts[-1]["agents"].append((u.reg_read(x.UC_X86_REG_R8)-body-32)//0x400)
+                elif at == base+0xb663a2:
+                    def retained(collector):
+                        ptr,count = read(collector+16,"QI")
+                        return [(surface(ptr+64*j),read(ptr+64*j+40,"I")[0]) for j in range(count)]
+                    casts[-1]["arrays"] = [retained(persistent),retained(collectors[1])]
+                elif at == base+0xc85161:
+                    casts[-1].setdefault("welds",[]).append(u.reg_read(x.UC_X86_REG_EAX))
                 else:
                     target = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
                     casts[-1]["hits"].append((target, (read(dst+56, "Q")[0]-body-32)//0x400, read(dst, "3f4x4f")))
             for r in (0xb661d0, 0xb6f9f0, 0xcc1d30, 0x10dd570):
                 hooks.append(u.hook_add(UC_HOOK_CODE, trace, begin=base+r, end=base+r))
+            if triangles:
+                for r in (0xb663a2,0xc85161):
+                    hooks.append(u.hook_add(UC_HOOK_CODE, trace, begin=base+r, end=base+r))
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
         assert not grazing or solid
         assert not capsules or (solid and not grazing)
+        assert not triangles or (solid and not grazing and not capsules)
         origin = (3.25, -4.1, .375) if grazing else (.25, -.5, 1.25)
         primary = itertools.product(
                 (UP, (-1, 0, 0), (.6, 0, .8)), ((1, 0, -2), ZERO, (3, -1, -3)),
@@ -759,7 +777,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                         native.call(0x10dd3d0, persistent, 0)
                     stack.close()
                     spec = corner_world(native, ctx, stack, seed, origin, surfaces, table,
-                                        grazing=grazing, capsules=capsules)
+                                        grazing=grazing, capsules=capsules, triangles=triangles)
                     seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []
@@ -785,7 +803,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
                 if solid:
                     scene["stores"] = stores
-                    if capsules:
+                    if capsules or triangles:
                         scene["history"] = snapshot(read, persistent, body, 0x400)
                     if not frame:
                         scene["solid"] = spec

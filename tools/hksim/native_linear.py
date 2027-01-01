@@ -35,7 +35,8 @@ def dispatcher(native, stack):
     return table
 
 
-def corner_world(native, scene, stack, seed, origin, surfaces, table, *, grazing=False, capsules=False):
+def corner_world(native, scene, stack, seed, origin, surfaces, table, *, grazing=False, capsules=False,
+                 triangles=False):
     """Attach a sphere or capsule proxy and two to four oriented targets.
     Let B66850 select and create each persistent agent."""
     from native_stride import attach_cache
@@ -49,7 +50,10 @@ def corner_world(native, scene, stack, seed, origin, surfaces, table, *, grazing
     put(inputs+0x100, "fi", spec["epsilon"], spec["iterations"])
     put(inputs, "Q", table)
     put(world+0xd8, "Q", table)
-    if capsules and seed//8 % 2:
+    if triangles:
+        spec["weld"] = bool(seed//8 % 2)
+        put(inputs+8,"I",spec["weld"])
+    if triangles or capsules and seed//8 % 2:
         # Alternate whole sets of eight corner layouts.
         axis = ((0,.375,0), (.25,0,0), (.125,-.125,.25))[seed//16%3]
         spec["capsule"] = (*axis, *(-v for v in axis), .25)
@@ -71,7 +75,15 @@ def corner_world(native, scene, stack, seed, origin, surfaces, table, *, grazing
                 half = (1, 1, .625 if ny else .475)
             geometry = (*half, .025)
             reach = half[2]+.275
-            if capsules:
+            if triangles:
+                w = (.25,.375,.5,1)[(seed//3+j)%4]
+                verts = [(-w,-w,0),(w,-w,0),(0,w,0)]
+                if (seed+j)%7 == 0:
+                    verts.reverse()
+                info,mode = weld_settings(seed+17*j)
+                geometry = (*verts[0],*verts[1],*verts[2],.025,info,mode)
+                reach = .275 + abs(sum(q*n for q,n in zip(spec["capsule"],normal)))
+            elif capsules:
                 radius = (.125,.25,.5)[(seed+j)%3]
                 axis = ((.75,0,0), (0,.375,0), (.125,.125,0))[(seed//3+j)%3]
                 geometry = (*axis, *(-v for v in axis), radius)
@@ -87,13 +99,18 @@ def corner_world(native, scene, stack, seed, origin, surfaces, table, *, grazing
         elif len(geometry) == 7:
             put(a+0x400, "8f", *geometry[:3], 0, *geometry[3:6], 0)
             native.call(0xb3b6e0, shape, a+0x400, a+0x410, xmm3=geometry[6])
+        elif len(geometry) == 12:
+            put(shape, "Q16xI4xf4xHBB", base+0x19ea130, 3, *geometry[9:], 0)
+            for k in range(3):
+                put(shape+48+16*k, "4f", *geometry[k*3:k*3+3], 0)
+            put(shape+96, "4f", 0,0,0,0)
         else:
             put(a+0x400, "4f", *geometry[:3], 0)
             native.call(0xb36fe0, shape, a+0x400, xmm2=.025)
         put(obj+32, "QI4xQ", shape, 0xffffffff, frame)
         kind = read(shape+0x18, "I")[0]
-        assert kind == {1:1, 4:4, 7:5}[len(geometry)]
-        native.call({1:0xb3a9c0, 4:0xb37190, 5:0xb3b840}[kind], shape, frame, 0, a+0x200,
+        assert kind == {1:1, 4:4, 7:5, 12:3}[len(geometry)]
+        native.call({1:0xb3a9c0, 3:0xb444d0, 4:0xb37190, 5:0xb3b840}[kind], shape, frame, 0, a+0x200,
                     xmm2=spec["tolerance"]*.5)
         put(a+0x3000, "Qii", a+0x3010, 0, 64)
         native.call(0xc08250, a, obj+0x44, a+0x200, a+0x3000)

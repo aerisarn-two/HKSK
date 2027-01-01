@@ -5587,6 +5587,9 @@ internal static class NativeComparison
     private static ProxyCapsule ReadCapsule(JsonElement data) =>
         new(SweepVector(data), SweepVector(data, 3), data[6].GetSingle());
 
+    private static ProxyTriangle ReadTriangle(JsonElement data) =>
+        new(SweepVector(data), SweepVector(data, 3), SweepVector(data, 6), data[9].GetSingle());
+
     private sealed class AttachedStride
     {
         public readonly FootRayScene Scene;
@@ -5615,9 +5618,12 @@ internal static class NativeComparison
             {
                 var b = spec.GetProperty("shapes")[Id.Count][2];
                 Id.Add(shape, Id.Count);
-                sweep.Add(shape, b.GetArrayLength() == 7
-                    ? SweepBounds.Capsule(shape.Transform, SweepVector(b), SweepVector(b, 3), b[6].GetSingle(), Tolerance*.5f)
-                    : SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f));
+                sweep.Add(shape, b.GetArrayLength() switch
+                {
+                    12 => ReadTriangle(b).Bounds(shape.Transform, Tolerance*.5f),
+                    7 => SweepBounds.Capsule(shape.Transform, SweepVector(b), SweepVector(b, 3), b[6].GetSingle(), Tolerance*.5f),
+                    _ => SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f)
+                });
             }
             FootPhantomWorld world = new(sweep, controller) { InspectMove = Stores.Add };
             if (capsule.HasValue && spec.TryGetProperty("epsilon", out var epsilon))
@@ -6165,11 +6171,13 @@ internal static class NativeComparison
     {
         private readonly AttachedStride world = new(spec, Matrix4x4.CreateTranslation(origin));
         private readonly ProxyCapsule? source = spec.TryGetProperty("capsule", out var data) ? ReadCapsule(data) : null;
+        private readonly Dictionary<int, CapsuleTriangleAgent> triangles = [];
 
         public IEnumerable<ProxyCastHit> Cast(JsonElement surfaces, ProxySweep query, JsonElement expected,
             Action<string, double, double, double> check)
         {
-            int agents = 0, hits = 0;
+            int agents = 0, hits = 0, welds = 0;
+            bool welded = expected.TryGetProperty("welds", out var statuses);
             var targets = expected.GetProperty("hits");
             void Match(int id, int kind, Vector3 position, Vector3 normal, float value)
             {
@@ -6186,7 +6194,9 @@ internal static class NativeComparison
                 int id = world.Id[shape];
                 var b = spec.GetProperty("shapes")[id][2];
                 bool capsule = b.GetArrayLength() == 7;
-                check(!capsule ? "CC1D30 corner agents" : source.HasValue ? "C84390 corner agents" : "C81C70 corner agents",
+                bool triangle = b.GetArrayLength() == 12;
+                check(triangle ? "C84F40 corner agents" : !capsule ? "CC1D30 corner agents" :
+                    source.HasValue ? "C84390 corner agents" : "C81C70 corner agents",
                     id, expected.GetProperty("agents")[agents++].GetInt32(), 0);
                 ProxyClosestPoint? Closest(Matrix4x4 frame, float range)
                 {
@@ -6197,9 +6207,20 @@ internal static class NativeComparison
                         : target.Sphere(frame.Translation, .25f, shape.Transform, range);
                 }
                 var speed = SweepVector(surfaces[id][2]);
-                var hit = input.Iterate(id, new(default, speed, default, speed == default ? 5 : 4), Closest,
-                    spec.GetProperty("epsilon").GetSingle(), spec.GetProperty("iterations").GetInt32(),
-                    BitConverter.Int32BitsToSingle(0x7f7fffee), surfaces[id][3].GetInt32());
+                ProxyBody body = new(default, speed, default, speed == default ? 5 : 4);
+                var epsilon = spec.GetProperty("epsilon").GetSingle();
+                int iterations = spec.GetProperty("iterations").GetInt32(), layer = surfaces[id][3].GetInt32();
+                ProxyCastHit? hit;
+                if (triangle)
+                {
+                    if (!triangles.TryGetValue(id, out var agent))
+                        triangles[id] = agent = new(source!.Value, ReadTriangle(b), shape.Transform);
+                    TriangleWelding? welding = spec.GetProperty("weld").GetBoolean()
+                        ? new(b[10].GetUInt16(), (TriangleWeldMode)b[11].GetInt32()) : null;
+                    hit = agent.Cast(input, id, body, epsilon, iterations, welding, layer,
+                        result => check("C85161 corner welds", (int)result.Status, statuses[welds++].GetInt32(), 0));
+                }
+                else hit = input.Iterate(id, body, Closest, epsilon, iterations, BitConverter.Int32BitsToSingle(0x7f7fffee), layer);
                 if (hit is not { } h) yield break;
                 if (h.Hits.Separation is { } d) Match(id, 0, h.Position, h.Normal, d);
                 if (h.Hits.Fraction is { } f) Match(id, 1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
@@ -6209,7 +6230,8 @@ internal static class NativeComparison
             var results = source is { } mover ? sweep.CastCapsule(world.Scene, mover, .05f, Matrix4x4.Identity, query)
                 : sweep.CastSphere(world.Scene, .25f, .05f, query);
             foreach (var hit in results) yield return hit;
-            if (agents != expected.GetProperty("agents").GetArrayLength() || hits != targets.GetArrayLength() ||
+            if (welds != (welded ? statuses.GetArrayLength() : 0) ||
+                agents != expected.GetProperty("agents").GetArrayLength() || hits != targets.GetArrayLength() ||
                 expected.GetProperty("limit").GetSingle() != BitConverter.Int32BitsToSingle(0x7f7fffee))
                 throw new InvalidDataException($"Solid cast {query}: {agents} agents, {hits} hits: {expected}");
         }
@@ -6400,12 +6422,27 @@ internal static class NativeComparison
         Vector3 origin = default;
         SolidCorners? solid = null;
         ProxyCollectorHistory? history = null;
+        JsonElement current = default;
+        int inspected = 0;
+        void Inspect(IReadOnlyList<ProxyCollectedPoint> starts, IReadOnlyList<ProxyCollectedPoint> sweeps)
+        {
+            if (!current.TryGetProperty("arrays", out var arrays)) return;
+            for (int i = 0; i < 2; i++)
+            {
+                var actual = (i == 0 ? starts : sweeps).Select(e => (e.Point.BodyId, (int)e.Kind));
+                var expected = arrays[i].EnumerateArray().Select(e => (e[0].GetInt32(), e[1].GetInt32()));
+                if (!actual.SequenceEqual(expected))
+                    throw new InvalidDataException($"Collector {i}: {string.Join("; ", actual)} vs {current}");
+            }
+            inspected++;
+        }
         foreach (var test in cases.EnumerateArray())
         {
             bool first = test.GetProperty("frame").GetInt32() == 0;
             if (first) origin = V(test.GetProperty("position"));
             if (first) solid = test.TryGetProperty("solid", out var spec) ? new(spec, origin) : null;
-            if (first) history = test.TryGetProperty("history", out _) ? new() : null;
+            if (first) history = test.TryGetProperty("history", out _) ? new() { InspectCast = Inspect } : null;
+            inspected = 0;
             var surfaces = test.GetProperty("surfaces");
             bool rotating = test.TryGetProperty("rotations", out var rotations);
             var start = first ? origin : previous.Position;
@@ -6419,6 +6456,7 @@ internal static class NativeComparison
                 var expected = casts[calls++];
                 if (solid != null)
                 {
+                    current = expected;
                     var q = expected.GetProperty("query");
                     if (query != new ProxySweep(V(q[1]), V(q[2]), q[0].GetBoolean()))
                         throw new InvalidDataException($"Solid cast {calls}: {test}, managed {query}");
@@ -6460,6 +6498,8 @@ internal static class NativeComparison
             if (calls != casts.GetArrayLength() || !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(p => p.GetInt32())))
                 throw new InvalidDataException($"Corner probes: {test}, managed {string.Join(", ", probes)}");
             CompareIntegration(test, result, true, check);
+            if (casts[0].ValueKind == JsonValueKind.Object && casts[0].TryGetProperty("arrays", out _))
+                check("B663A2 linked arrays", inspected, calls, 0);
             solid?.Store(result.Position, test.GetProperty("stores"));
             if (history != null)
             {
@@ -6990,6 +7030,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("triangleCasts"), Check);
         CapsuleTriangleCases(data.GetProperty("triangleWeld"), Check);
         LinearCastCases(data.GetProperty("weldCasts"), Check);
+        CornerCases(data.GetProperty("triangleCorners"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -8177,7 +8218,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 762 : 740) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 765 : 743) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8964,6 +9005,7 @@ internal static class NativeComparison
                     1 => FootRayShape.Sphere(filter, transform, b[0]),
                     4 => FootRayShape.Box(filter, new(transform, new Vector3(b), b[3])),
                     7 => FootRayShape.Capsule(filter, transform, new(new Vector3(b), new Vector3(b.AsSpan(3)), b[6])),
+                    12 => FootRayShape.Triangle(filter, transform, ReadTriangle(s[2])),
                     _ => throw new InvalidDataException("Unknown ray geometry.")
                 };
             }

@@ -22,8 +22,8 @@ public readonly record struct CapsuleTriangleResult(Vector4 Start, Vector4 End, 
 public sealed class CapsuleTriangleAgent
 {
     private readonly ProxyCapsule capsule;
-    private readonly ProxyTriangle triangle;
-    private readonly Matrix4x4 target;
+    public ProxyTriangle Triangle { get; }
+    public Matrix4x4 Target { get; }
     private readonly float radius;
     private readonly Vector3[] vertices;
     private readonly Vector3[] sides;
@@ -36,8 +36,8 @@ public sealed class CapsuleTriangleAgent
     {
         ProxyStep.CheckFrame(frame);
         this.capsule = capsule;
-        this.triangle = triangle;
-        target = frame;
+        Triangle = triangle;
+        Target = frame;
         radius = triangle.Radius;
         var x = triangle.C - triangle.B;
         var y = triangle.A - triangle.C;
@@ -73,6 +73,25 @@ public sealed class CapsuleTriangleAgent
 
     public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance) => Query(frame, tolerance).Hit(tolerance);
 
+    /// <summary>Cached phantom cast. Retain the target for the separate
+    /// character point filter, including rejected back faces.</summary>
+    public ProxyCastHit? Cast(ProxyLinearCast input, int surfaceId, ProxyBody body, float threshold,
+        int iterations, TriangleWelding? welding = null, int layer = 1,
+        Action<TriangleWeldResult>? inspectWeld = null)
+    {
+        ProxyClosestPoint? Sample(Matrix4x4 frame, float range)
+        {
+            if (welding is not { } settings) return Closest(frame, range);
+            var value = WeldedClosest(frame, range, settings, true, out var result);
+            if (result is { } output) inspectWeld?.Invoke(output);
+            return value;
+        }
+        var cast = input with { WeldNormal = welding != null };
+        var hit = cast.Iterate(surfaceId, body, Sample, threshold, iterations,
+            BitConverter.Int32BitsToSingle(0x7f7fffee), layer);
+        return hit is { } h ? h with { TriangleAgent = this } : null;
+    }
+
     /// <summary>C85161 / C85452. Iterative casts force contact acceptance;
     /// direct closest queries may drop a rejected feature.</summary>
     public ProxyClosestPoint? WeldedClosest(Matrix4x4 frame, float tolerance, TriangleWelding welding,
@@ -84,7 +103,7 @@ public sealed class CapsuleTriangleAgent
         var hit = query.Hit(tolerance);
         if (hit is not { } point || feature.Count == 0) return hit;
         var center = ProxyStep.Raised(frame, (capsule.Start + capsule.End) * .5f, 0);
-        var weld = welding.Apply(triangle, target, feature, point, center);
+        var weld = welding.Apply(Triangle, Target, feature, point, center);
         result = weld;
         return weld.Status switch
         {

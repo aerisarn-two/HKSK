@@ -1194,6 +1194,7 @@ def collect(native, args, output):
     result["triangleWeld"] = list(capsule_triangles(native, weld=True))
     result["weldCasts"] = [r for static in (False, True)
                            for r in linear_casts(native, "capsuleTriangle", static=static, weld=True)]
+    result["triangleCorners"] = list(native_proxy.integration(native, multiple=True, solid=True, triangles=True))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

@@ -26,6 +26,10 @@ public sealed class ProxyCollectorHistory
     /// <summary>New is listener slot +38, Previous is +40 (exit).</summary>
     public Action<ProxyTouch>? Notify { get; init; }
 
+    /// <summary>Observe linked point arrays immediately after the cast,
+    /// before manifold matching and sweep sorting. Lists are reused.</summary>
+    public Action<IReadOnlyList<ProxyCollectedPoint>, IReadOnlyList<ProxyCollectedPoint>>? InspectCast { get; init; }
+
     internal static bool Accepts(int bodyType, uint filter) => bodyType == 1 || (filter & 0x7f) == 30;
 
     /// <summary>10DD570 before triangle filtering. Records the first point

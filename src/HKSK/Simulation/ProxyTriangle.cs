@@ -37,7 +37,11 @@ public readonly record struct ProxyTriangle(Vector3 A, Vector3 B, Vector3 C, flo
 }
 
 public enum ProxyPointKind { Other, Face, Oblique }
-public readonly record struct ProxyCollectedPoint(ProxyCollectorPoint Point, ProxyPointKind Kind);
+public readonly record struct ProxyCollectedPoint(ProxyCollectorPoint Point, ProxyPointKind Kind)
+{
+    // Keep velocity and layer associated with the offer through tail swaps.
+    internal int Offer { get; init; }
+}
 
 /// <summary>10DD570 point array for one cast. Pass the start collector
 /// when constructing the sweep collector. Reset clears only this array.</summary>
@@ -48,17 +52,21 @@ public sealed class ProxyPointCollector(ProxyPointCollector? start = null, Proxy
     public void Reset() => points.Clear();
 
     public void Add(ProxyCollectorPoint point, int bodyType, uint filter, ProxyTriangle? triangle = null,
-        Matrix4x4? frame = null)
+        Matrix4x4? frame = null) => Add(point, bodyType, filter, triangle, frame, 0);
+
+    internal void Add(ProxyCollectorPoint point, int bodyType, uint filter, ProxyTriangle? triangle,
+        Matrix4x4? frame, int offer)
     {
         if (!(history?.Add(point, bodyType, filter) ?? ProxyCollectorHistory.Accepts(bodyType, filter))) return;
         if (triangle is not { } face)
         {
-            points.Add(new(point, ProxyPointKind.Other));
+            points.Add(new(point, ProxyPointKind.Other) { Offer = offer });
             return;
         }
         float score = face.Agreement(frame ?? Matrix4x4.Identity, point.Normal);
         if (score >= 0)
-            points.Add(new(point, score > .9999619126319885f ? ProxyPointKind.Face : ProxyPointKind.Oblique));
+            points.Add(new(point, score > .9999619126319885f ? ProxyPointKind.Face : ProxyPointKind.Oblique)
+                { Offer = offer });
 
         // 10DDAD0 runs even for back faces. Its first loop skips the
         // immediately preceding point, unlike the linked-array loop.
