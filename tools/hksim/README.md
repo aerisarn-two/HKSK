@@ -2102,8 +2102,35 @@ world pointers need not match. With all five links present:
 * `GraphInput.SuppressEvents` (`+243`) skips the `AC6F60` driver reset
   and the registration calls but does not restore scene publication.
   `RegisterRagdoll` reports the unmuted request, including on reuse.
-  The fixture has no cached ragdoll pose (`driver +90`), supplies the
+  The gate fixture has no cached ragdoll pose (`driver +90`), supplies the
   registration services and does not simulate their physics callbacks.
+
+For the pre-registration driver call use `RagdollDriveState.Prepare`.
+Pass the current character frame, the `+90` allocation flag and the
+ragdoll skeleton with its bone-to-body index table. Keep `Next`; replace
+the world cache only on a non-null `Capture`. A missing instance preserves
+all five bytes at `+C7`. Otherwise `AC6F60` clears C7/C8 and CA/CB,
+preserving C9. Either powered or rigid control triggers a capture if the
+cache exists.
+
+* `RagdollBodyFrame.Current` is the body's `+170` rigid matrix in Havok
+  units. A missing mapping or null slot composes the reference local with
+  the sampled parent. Mapped scales use the reference chain leaf-first.
+* For asynchronous capture pass the first body's world time and `+1B0`
+  sweeps. `C02200` uses `(time - baseTime) * inverseDelta` without
+  clamping or quaternion sign correction. It subtracts the rotated local
+  center of mass from the interpolated world center. No world means
+  current transforms even if the driver requested asynchronous stepping.
+* `5499FE` initializes `AC9010` via `AC8FE0` with `69.99124908447266`,
+  not the executable's initial 1. `Raw` is still in physics units.
+  `Basis`, `Locals` and `World` are in game units. Mode 4 uses the
+  **current** root for the unit-scale basis even when sampling a swept
+  pose. Other tested modes use the incoming character basis. Local
+  translations are divided by positive character scale X, otherwise
+  left at unit scale, before rebuilding `World`. The driver reads
+  supplied rigid-body states; this is not constraint integration.
+
+Trigger and prediction rules:
 
 * `BE03D0` reads raw control time `+10`, even with a trimmed head or
   enforced duration. It divides speed by enforced duration before
@@ -3632,6 +3659,7 @@ when `/tmp` is a RAM filesystem.
 | `BC0680` → `BCF480` → `BDA400` → `6B1E70` | [Live placement order](native_transform.py): 24 paired schedules, 960 frames, 1,320 graph updates, 1,728 subscribed events and 1,122 placements. Exact selected frames, process deltas, tilt, proxy and actor positions at each delivery. |
 | `BCF13D`, `AC6F60`, `BCC98D`, `BCCCB7`, `BCCD11`, `BCF512` | [Attached ragdoll gates](native_manager.py): 1,920 wrapper passes, 846 updates, 960 suppressed outputs, 256 registrations, 713 scene writes, 860 subscribed deliveries. 226 absolute placements read a suppressed wrapper. All 4,596 buffered and 7,680 persistent locals exact. |
 | `BCC98D`, `BCCC1F`, `BCCC5A`, `BCCCB7`, `BCCD0C` | [Ragdoll and quadruped IK](native_scene_foot.py): 960 frames, 1,222 updates, 970 solves, 164 ungrounded events. Of 960 suppressed outputs, 422 skipped both driver calls, 151 reset and 387 processed track 11. All 376 positive solves in that last group changed character locals without a scene write. Exact 17,822 buffered and 24,960 persistent locals. |
+| `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

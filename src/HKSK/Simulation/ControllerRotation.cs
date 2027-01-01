@@ -53,7 +53,7 @@ public static class ControllerRotation
     }
 
     // AA3F40 subtracts the two diagonal terms separately and in this order.
-    private static Matrix4x4 Basis(Quaternion q)
+    internal static Matrix4x4 Basis(Quaternion q)
     {
         var (x, y, z, w) = (q.X, q.Y, q.Z, q.W);
         float xx = x*(x+x), yy = y*(y+y), zz = z*(z+z);

@@ -60,7 +60,7 @@ public sealed class PoseMatcher
     }
 
     // AA4730: select the trace or the dominant diagonal before scaling.
-    private static Quaternion Frame(Vector3 x, Vector3 y, Vector3 z)
+    internal static Quaternion Frame(Vector3 x, Vector3 y, Vector3 z)
     {
         float trace = 1 + x.X + y.Y + z.Z;
         Quaternion q;

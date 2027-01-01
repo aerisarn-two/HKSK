@@ -6088,6 +6088,67 @@ internal static class NativeComparison
         }
     }
 
+    private static void RagdollCaptureCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Matrix4x4 Matrix(JsonElement row) => new(
+            row[0].GetSingle(), row[1].GetSingle(), row[2].GetSingle(), 0,
+            row[4].GetSingle(), row[5].GetSingle(), row[6].GetSingle(), 0,
+            row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0,
+            row[12].GetSingle(), row[13].GetSingle(), row[14].GetSingle(), 1);
+        static RagdollBodyFrame? Body(JsonElement data)
+        {
+            if (data.ValueKind == JsonValueKind.Null) return null;
+            Quaternion Q(int i) => new(data[i].GetSingle(), data[i+1].GetSingle(), data[i+2].GetSingle(), data[i+3].GetSingle());
+            return new(Matrix(data), new SweptBody(SweepVector(data, 16), data[19].GetSingle(),
+                SweepVector(data, 20), data[23].GetSingle(), Q(24), Q(28), SweepVector(data, 32)));
+        }
+        static RagdollDriveState State(JsonElement a) => new(a[0].GetInt32() != 0, a[1].GetInt32() != 0,
+            a[2].GetByte(), a[3].GetInt32() != 0, a[4].GetInt32() != 0);
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var rig = new Skeleton { Name = "capture", Bones = row.GetProperty("parents").EnumerateArray()
+                .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), Read(row.GetProperty("reference")[i]))).ToArray() };
+            float? time = row.GetProperty("interpolate").GetBoolean() ? row.GetProperty("time").Deserialize<float?>() : null;
+            var bodies = row.GetProperty("bodies").EnumerateArray().Select(Body).ToArray();
+            RagdollBodies? input = row.GetProperty("instance").GetBoolean() ? new(rig,
+                row.GetProperty("mapping").Deserialize<int[]>()!, bodies, time, row.GetProperty("mode").GetInt32()) : null;
+            var (next, capture) = State(row.GetProperty("flags")).Prepare(input, Read(row.GetProperty("character")),
+                row.GetProperty("cache").GetBoolean());
+            if (next != State(row.GetProperty("after")) || (capture != null) != row.TryGetProperty("raw", out _))
+                throw new InvalidDataException($"Ragdoll driver reset {index}.");
+            foreach (var sample in row.GetProperty("sampled").EnumerateArray())
+            {
+                var m = bodies[sample[0].GetInt32()]!.Value.Sweep!.Value.Sample(time!.Value);
+                var expected = Matrix(sample[1]);
+                if (m != expected) throw new InvalidDataException($"Swept body {index}: {m} vs {expected}.");
+                check("C02200 swept body", m.M43, expected.M43, 0);
+            }
+            if (capture != null)
+            {
+                if (capture.Basis != Read(row.GetProperty("basis")))
+                    throw new InvalidDataException($"Capture basis {index}: {capture.Basis} vs {row.GetProperty("basis")}.");
+                void Pose(string key, BoneTransform[] actual, string group)
+                {
+                    var expected = row.GetProperty(key);
+                    for (int j = 0; j < actual.Length; j++)
+                    {
+                        var t = Read(expected[j]);
+                        if (actual[j] != t) throw new InvalidDataException($"Capture {key} {index}:{j}: {actual[j]} vs {t}.");
+                        check(group, actual[j].Translation.Z, t.Translation.Z, 0);
+                    }
+                }
+                Pose("raw", capture.Raw, "BF3C40 ragdoll bodies");
+                Pose("locals", capture.Locals, "ACA1F1 ragdoll locals");
+                Pose("result", capture.World, "ACA21C ragdoll cache");
+            }
+            else if (row.GetProperty("result").EnumerateArray().Any(v => Read(v) != default))
+                throw new InvalidDataException($"Unexpected cache write {index}.");
+            check("AC6F60 capture", capture != null ? 1 : 0, row.TryGetProperty("raw", out _) ? 1 : 0, 0);
+            index++;
+        }
+    }
+
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphManager manager = null!;
@@ -8175,6 +8236,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollManager"), Check);
         RagdollManagerCases(data.GetProperty("ragdollGates"), Check);
         RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
+        RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8606,7 +8668,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 783 : 761) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 788 : 766) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
