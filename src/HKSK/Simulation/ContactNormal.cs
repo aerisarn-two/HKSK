@@ -10,8 +10,63 @@ public readonly record struct ContactNormal(Vector3 Position, Vector3 Normal, fl
 /// <summary>Contact properties +0/+4 and the persistent offset at +18.</summary>
 public readonly record struct ContactHistory(AngularResult Result, float Offset);
 
+/// <summary>One schema 21, retaining two adjacent impulse and result slots.</summary>
+public readonly record struct ContactPair(LinearJacobian First, LinearJacobian Second, float Coupling)
+{
+    public (JointRow First, JointRow Second) Rows(int a, int b) =>
+        (new JointRow(a,b,First) { Coupling = Coupling }, new(a,b,Second));
+
+    // C139A4 and the unrolled C13DA2. Both residuals see the incoming
+    // velocities. A fallback leaves the unused row's impulse untouched.
+    internal void Apply(ref SolverVelocities a, ref SolverVelocities b, Vector4 ia, Vector4 ib,
+        ref AngularImpulse one, ref AngularImpulse two)
+    {
+        float u = First.Residual(a,b), v = Second.Residual(a,b);
+        float x = u * First.Limit + v * Coupling;
+        float y = v * Second.Limit + u * Coupling;
+        if (x > -one.Total && y > -two.Total)
+        {
+            First.Add(ref a, ref b, ia, ib, x);
+            Second.Add(ref a, ref b, ia, ib, y);
+            one = new(one.Total + x);
+            two = new(two.Total + y);
+        }
+        else if (x <= -one.Total && v * Second.Mass > -two.Total)
+        {
+            y = v * Second.Mass;
+            Second.Add(ref a, ref b, ia, ib, y);
+            two = new(two.Total + y);
+        }
+        else
+        {
+            x = Math.Max(-one.Total, u * First.Mass);
+            First.Add(ref a, ref b, ia, ib, x);
+            one = new(one.Total + x);
+        }
+    }
+}
+
 public readonly partial record struct AngularConstraint
 {
+    /// <summary>C246F1. Pass the previous point and the point with
+    /// property flag 2 in that order. Only the first normal is packed.</summary>
+    public ContactPair Pair(ContactNormal first, ContactNormal second,
+        ref ContactHistory firstHistory, ref ContactHistory secondHistory)
+    {
+        if (first.ImpulseLimit != null || second.ImpulseLimit != null)
+            throw new NotSupportedException("Paired contacts with impulse limits are not verified.");
+        var a = Contact(first, ref firstHistory);
+        var b = Contact(second, ref secondHistory) with { Linear = second.Normal };
+        var n = a.Linear * b.Linear;
+        var u = a.First * b.First * new Vector3(First.Inverse.X, First.Inverse.Y, First.Inverse.Z);
+        var v = a.Second * b.Second * new Vector3(Second.Inverse.X, Second.Inverse.Y, Second.Inverse.Z);
+        var w = (u+v) + (n*First.Inverse.W + n*Second.Inverse.W);
+        float cross = (w.X+w.Y+w.Z) * .99f;
+        float factor = Damping / (a.Limit*b.Limit - cross*cross);
+        return new(a with { Opcode = 21, Linear = Packed(a.Linear, 21), Limit = factor*b.Limit },
+            b with { Opcode = 21, Limit = factor*a.Limit }, -(factor*cross));
+    }
+
     /// <summary>C243C0 with default recovery constants, without paired
     /// points or friction. Replace Result with the row export after solving.</summary>
     public LinearJacobian Contact(ContactNormal contact, ref ContactHistory history)

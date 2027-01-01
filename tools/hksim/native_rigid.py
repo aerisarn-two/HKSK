@@ -103,10 +103,10 @@ def ragdoll_atoms(native, get, data, runtime, motors, seed):
                 limits=[get(data+i, "3f") for i in (0x134, 0x148, 0x15c)], stabilize=bool(seed%3))
 
 
-def contact_atoms(native, get, atom, seed):
-    """Atom 25 with independent normal rows, supplied properties, no friction."""
+def contact_atoms(native, get, atom, seed, paired):
+    """Atom 25 with supplied properties and no friction."""
     put = native.movement.put
-    count = 1+seed%5
+    count = 2+seed%4 if paired else 1+seed%5
     capacity = min(5, count+seed//5%2)
     stride = (32, 40, 48)[seed//3%3]
     length = 48+capacity*(32+stride)
@@ -117,14 +117,24 @@ def contact_atoms(native, get, atom, seed):
         point = atom+48+j*32
         props = atom+48+capacity*32+j*stride
         normal = ((0,0,1), (0,-1,0), (.6,0,.8), (-.8,.6,0), (1,0,0))[k%5]
+        if paired and (j%2 and seed%3 or seed%7 == 0):
+            normal = points[-1]["point"][3:6] if j else (0,0,1)
         distance = (-.2, -.03125, 0, .002, .1, .5)[k%6]
         put(point, "8f", .05*(k%13-6), .25*j, -.3, 0, *normal, distance)
         code = (0, 0, 1, 24, 53, 95)[k//3%6]
         put(props, "2f", .1*(k%7), .13*(k%9-4))
-        put(props+18, "BB", code, 8 if k%11 == 0 else 0)
+        flags = 8 if k%11 == 0 else 0
+        if paired:
+            code = 0
+            if j%2:
+                flags |= 2
+        put(props+18, "BB", code, flags)
         put(props+24, "f", (0, -.01, -.125, -.75, .02)[k//4%5])
         points.append(dict(point=get(point, "3f4x4f"), prior=get(props, "2f16xf"),
                            disabled=bool(k%11 == 0), limit=get(native.base+0x19ba8c0+4*code, "f")[0] if code else None))
+    if paired:
+        for j, p in enumerate(points):
+            p["paired"] = bool(j%2)
     return length, dict(points=points, capacity=capacity, stride=stride)
 
 
@@ -132,6 +142,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     """Execute both priority traversals and the C1F070/C243C0 atom compilers."""
     u, put = native.u, native.movement.put
     ragdoll = mode == "ragdoll"
+    contact = mode in ("contact", "paired")
     hinge, socket = mode in ("hinge", "socket", "ragdoll"), mode in ("socket", "ragdoll")
     table, query = arena+0x300, arena+0x4500
     island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
@@ -161,7 +172,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                       if ragdoll else hinge_atoms(native, get, data, runtime, seed+19*j))
             atom += 32
         local = []
-        if mode != "contact" and (hinge or (seed+j)%3):
+        if not contact and (hinge or (seed+j)%3):
             put(atom, "H", 2)
             for h in range(2):
                 p = atom+16+h*64
@@ -174,8 +185,8 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                     put(p+48, "4f", -.03*(j+1), .17*h, .07*(seed%5-2), 0)
                 local.append(get(p, "16f" if socket else "12f"))
             cursor += 144
-        if mode == "contact":
-            length, config = contact_atoms(native, get, atom, seed+19*j)
+        if contact:
+            length, config = contact_atoms(native, get, atom, seed+19*j, mode == "paired")
             slots = 0
         elif hinge:
             length, slots = 0xd8, 5
@@ -224,7 +235,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
     while get(cursor, "B")[0]:
         header, first, second, runtime = get(cursor, "H2xHHQ")
         index = (runtime-arena-0x6000)//256
-        if mode == "contact":
+        if contact:
             index = (runtime-arena-0x5000)//512
             config = inputs[index]
             assert header == 1+256*config["stride"]
@@ -234,6 +245,13 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
         cursor += 32
         rows = []
         while (op := get(cursor, "B")[0]) not in (0, 1):
+            if op == 21:
+                for k in range(2):
+                    rows.append(dict(op=op, linear=get(cursor+48*k, "12f"), initial=get(results+4*k, "f")))
+                rows[-2]["cross"] = get(cursor+96, "f")[0]
+                cursor += 112
+                results += 8
+                continue
             if op in (5, 6, 17, 19):
                 rows.append(dict(op=op, linear=get(cursor, "12f"), initial=get(results, "f")))
                 cursor += 48
@@ -250,7 +268,7 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
             results += nr*4
             cursor += (32, 48, 48, 64)[op-12]
         groups.append(dict(first=first, second=second, rows=rows, index=index))
-        if mode == "contact":
+        if contact:
             groups[-1]["properties"] = runtime
     assert len(groups) == len(inputs)
     return inputs, groups, (results-scratch)//4
@@ -263,8 +281,9 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    atoms = angular in ("atoms", "hinge", "socket", "ragdoll", "contact")
-    socket = angular in ("socket", "ragdoll", "contact")
+    contact = angular in ("contact", "paired")
+    socket = angular in ("socket", "ragdoll") or contact
+    atoms = angular in ("atoms", "hinge") or socket
     if atoms:
         info = arena+0x42c0
     rsp = native.stack-0x1208
@@ -416,7 +435,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                     assert len(passes) == n*(1+i%3)
                 if atoms:
                     segment(0xb89232, 0xb89247)
-                    if angular == "contact":
+                    if contact:
                         extra["contacts"] = []
                         for k in range(get(stream, "I")[0]):
                             flag, c, props = get(stream+16+32*k, "I4xQQ")
@@ -429,7 +448,7 @@ def accumulators(native, solve=False, angular=False, *, arena=0x1f60000, batches
                                              for j in range(get(stream, "I")[0])]
                     for j, entry in enumerate(inputs):
                         entry["runtime"] = get(arena+0x6000+256*j, f"{len(entry['history'])}f")
-                        if angular == "contact":
+                        if contact:
                             p = arena+0x5030+j*512+32*entry["capacity"]
                             entry["runtime"] = [get(p+k*entry["stride"], "2f16xf") for k in range(len(entry["points"]))]
                         elif angular == "ragdoll":

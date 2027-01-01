@@ -8,6 +8,8 @@ public readonly record struct JointRow
     public int Second { get; }
     public AngularJacobian Angular { get; }
     public LinearJacobian Linear { get; }
+    /// <summary>Only present on the first row of a two-point block.</summary>
+    public float? Coupling { get; internal init; }
     public bool IsLinear => Linear.Opcode != 0;
     public byte Opcode => IsLinear ? Linear.Opcode : Angular.Opcode;
 
@@ -61,6 +63,16 @@ public sealed class SolverIsland
             if (a == b) throw new NotSupportedException("A joint must connect distinct accumulators.");
             var ia = bodies[a].Inverse;
             var ib = bodies[b].Inverse;
+            if (row.Opcode == 21)
+            {
+                if (row.Coupling is not { } cross || j+1 == rows.Length || rows[j+1].Opcode != 21 ||
+                    rows[j+1].Coupling != null || rows[j+1].First != a || rows[j+1].Second != b)
+                    throw new ArgumentException("Expected adjacent rows from the same contact pair.");
+                var pair = new ContactPair(row.Linear, rows[j+1].Linear, cross);
+                pair.Apply(ref States[a], ref States[b], ia, ib, ref scratch[j], ref scratch[j+1]);
+                j++;
+                continue;
+            }
             scratch[j] = row.IsLinear
                 ? new(row.Linear.Apply(ref States[a], ref States[b], ia, ib, scratch[j].Total))
                 : row.Angular.Apply(ref States[a], ref States[b], ia, ib, scratch[j], Pass == 0,

@@ -2264,6 +2264,11 @@ from a separate solve.
   This affects the residual, not the current impulse or body motion.
   Replaying 64 batches at three other bases changed seven residuals per
   relocation while every solver pass and writeback stayed identical.
+* For a point with property flag 2, call `AngularConstraint.Pair` with
+  the preceding point first. Append the two `Rows` together. Both
+  residuals use incoming velocities. `C139A4` either applies both
+  impulses or updates one, retaining the other's previous total.
+  The pair fixture uses uncapped points.
 * Use `SolverIsland.Order` on resolved constraints before compilation.
   Build `JointRow` entries in that order and keep the runtime slot of
   each active row. For each outer iteration call `Microstep` for every
@@ -4058,6 +4063,7 @@ in memory for comparisons that use several groups together.
 | `C23041`, `C15B30`, `C15C60`, `C26681` | [Complete limited-hinge streams](native_rigid.py): 384 batches, 1,150 hinges, 3,450 socket rows, 27,300 socket and 33,191 angular impulse records, 435 ordered breach notifications and 1,728 body writebacks exact. Includes 127 batches with multiple notifications. Supplied bodies, joint lists and runtime; downstream breach handling and broadphase refit excluded. |
 | `B64E80`, `C207CA`, `C20154`, `C1FF3B` | [Complete ragdoll joint streams](native_rigid.py): 384 batches, 768 joints, 1,419 motor, 360 friction, 2,208 limit and 2,304 socket rows. All 58,810 impulse records, 333 breach reports and 1,728 body writebacks exact. Includes 448 changes to the persistent cone offset and 96 skipped limits. Supplied atom lists and prior joint state. |
 | `B88F88`, `B89125`, `C243C0`, `C26630` | [Independent contact normals](native_rigid.py): 576 batches including address controls, 1,720 supplied atoms, 4,000 normals (2,669 capped, 359 disabled), 30,495 impulses, 483 point-specific breach records and 2,592 body writebacks exact. Includes 78 leading-row breaches. No paired contacts, friction or automatic collision discovery in this fixture. |
+| `C246F1`, `C139A4`, `C13DA2`, `C26559` | [Paired normals](native_rigid.py): 384 batches, 1,150 atoms, 1,723 coupled pairs and 574 independent tails, including 366 disabled points. All 26,978 paired and 4,598 independent impulse records, 4,020 exports and 1,728 body writebacks exact. |
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |

@@ -3,8 +3,8 @@ using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
-/// <summary>Ball-socket or independent contact normal. The last scalar
-/// stores the denominator (5/17) or accumulated impulse cap (6/19).</summary>
+/// <summary>Ball-socket or contact normal. The last scalar stores the
+/// denominator (5/17), impulse cap (6/19) or coupled diagonal (21).</summary>
 public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float Rhs, Vector3 First,
     float Mass, Vector3 Second, float Limit)
 {
@@ -14,10 +14,13 @@ public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float 
         return v.X + v.Y + v.Z;
     }
 
+    internal float Residual(SolverVelocities a, SolverVelocities b) =>
+        Rhs - Project(a.Linear - b.Linear, a.Angular, b.Angular);
+
     public float Apply(ref SolverVelocities a, ref SolverVelocities b,
         Vector4 inverseA, Vector4 inverseB, float prior)
     {
-        var impulse = (Rhs - Project(a.Linear - b.Linear, a.Angular, b.Angular)) * Mass;
+        var impulse = Residual(a,b) * Mass;
         impulse = Opcode switch
         {
             5 => impulse,
@@ -26,11 +29,16 @@ public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float 
             19 => Math.Clamp(impulse, -prior, Limit - prior),
             _ => throw new NotSupportedException($"Unsupported linear schema {Opcode}.")
         };
+        Add(ref a, ref b, inverseA, inverseB, impulse);
+        return prior + impulse;
+    }
+
+    internal void Add(ref SolverVelocities a, ref SolverVelocities b, Vector4 inverseA, Vector4 inverseB, float impulse)
+    {
         var ia = inverseA * impulse;
         var ib = inverseB * impulse;
         a = a with { Linear = a.Linear + Linear * ia.W, Angular = a.Angular + First * new Vector3(ia.X, ia.Y, ia.Z) };
         b = b with { Linear = b.Linear - Linear * ib.W, Angular = b.Angular + Second * new Vector3(ib.X, ib.Y, ib.Z) };
-        return prior + impulse;
     }
 
     // C26681 emits a single record at the end of a run of capped rows.
