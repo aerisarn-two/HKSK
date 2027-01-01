@@ -1820,8 +1820,9 @@ def collect(native, args, output):
     from native_modifiers import latch_vectors
     result["machineModifiers"].extend(latch_vectors(native))
     result["generatedLatches"] = list(latch_vectors(native, generate=True))
-    from native_modifiers import branch_vectors
+    from native_modifiers import branch_vectors, disabled_gates
     result["machineBranches"] = list(branch_vectors(native))
+    result["disabledGates"] = list(disabled_gates(native))
     from native_modifiers import enable_vectors, container_vectors
     result["machineEnables"] = list(enable_vectors(native))
     result["machineContainers"] = list(container_vectors(native))

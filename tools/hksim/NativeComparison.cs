@@ -307,7 +307,6 @@ internal static class NativeComparison
                     m_activateEventId = branches[j][0].GetInt32(), m_deactivateEventId = branches[j][1].GetInt32(),
                     m_activeByDefault = branches[j][2].GetBoolean()
                 };
-        if (spec.TryGetProperty("disabled", out _)) timer.m_enable = latch.m_enable = false;
         if (spec.TryGetProperty("depth", out var depth))
         {
             int childCount = child is hkbStateMachine ? 1 :
@@ -329,16 +328,19 @@ internal static class NativeComparison
             return child;
         }
         var wrapped = Wrapped(list);
+        hkbModifier Target(string? name) => name switch
+        {
+            "timer" => timer, "latch" => latch, "list" => list, "gate" => wrapped.m_modifier!,
+            "branch0" => list.m_modifiers[0], "branch1" => list.m_modifiers[1],
+            _ => throw new InvalidDataException()
+        };
+        if (spec.TryGetProperty("disabled", out var disabled))
+            foreach (var target in disabled.EnumerateArray()) Target(target.GetString()).m_enable = false;
         if (spec.TryGetProperty("enable", out var targets))
         {
             foreach (var target in targets.EnumerateArray())
             {
-                hkbModifier node = target.GetString() switch
-                {
-                    "timer" => timer, "latch" => latch, "list" => list, "gate" => wrapped.m_modifier!,
-                    "branch0" => list.m_modifiers[0], "branch1" => list.m_modifiers[1],
-                    _ => throw new InvalidDataException()
-                };
+                var node = Target(target.GetString());
                 node.m_enable = spec.GetProperty("stored").GetInt32() != 0;
                 if (spec.TryGetProperty("userData", out var flags)) node.m_userData = flags.GetUInt64();
                 var set = node.m_variableBindingSet ??= new();
@@ -2107,7 +2109,8 @@ internal static class NativeComparison
                             JsonSerializer.Serialize(new { result.Timers, result.Writes, result.ModifierEvents }));
                     string metric = spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
                         armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
-                        spec.TryGetProperty("branches", out _) ? enables ? "58510 bound inner gates" : "58510 sibling gates" :
+                        spec.TryGetProperty("branches", out _) ? spec.TryGetProperty("disabled", out _) ?
+                            "B09AF0 disabled gates" : enables ? "58510 bound inner gates" : "58510 sibling gates" :
                         container && clone ? "58510 cloned containers" :
                         container ? "58510 container graph" : properties != null ? "58510 property graph" :
                         nested ? "58510 nested wrapper" :
@@ -14671,6 +14674,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("generatedLatches"), rig, Check);
         Graphs(data.GetProperty("modifierPayloads"), rig, Check);
         Graphs(data.GetProperty("machineBranches"), rig, Check);
+        Graphs(data.GetProperty("disabledGates"), rig, Check);
         Graphs(data.GetProperty("machineEnables"), rig, Check);
         Graphs(data.GetProperty("machineContainers"), rig, Check);
         Graphs(data.GetProperty("machineSignals"), rig, Check);
@@ -15856,7 +15860,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1247 : 1225) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1248 : 1226) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

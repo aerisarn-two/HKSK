@@ -86,7 +86,12 @@ internal sealed class StateModifiers
         Depth = 1 + (inner?.Depth ?? 0);
         if (wrapper.m_variableBindingSet?.m_bindings.Count > 0 || wrapper.m_modifier == null)
             throw new NotSupportedException($"Expected an unbound modifier generator: {wrapper.m_name}.");
-        root = new(wrapper.m_modifier as hkbEventDrivenModifier);
+        // B09AEA/B09AF0 require both the active bit and enable. With no
+        // binding a disabled gate never enumerates its child or receives
+        // events, even when activeByDefault is true.
+        static bool Disabled(hkbEventDrivenModifier gate) =>
+            !gate.m_enable && gate.m_variableBindingSet?.m_bindings.Count is not > 0;
+        root = new(wrapper.m_modifier is hkbEventDrivenModifier top && !Disabled(top) ? top : null);
         // Adjacent gates may point to the same expression. An event statement
         // has activation history, unlike an assignment, so exclude it here.
         static bool Writer(hkbModifier? node) =>
@@ -98,6 +103,7 @@ internal sealed class StateModifiers
             assignments = new(words);
         void Add(hkbModifier node, ModifierScope scope)
         {
+            if (node is hkbEventDrivenModifier gate && Disabled(gate)) return;
             var leaves = scope.Leaves;
             var onEvent = scope.OnEvent;
             if (!ExclusiveNodes.Add(node) && !(assignments != null && node is hkbEvaluateExpressionModifier))
@@ -153,7 +159,7 @@ internal sealed class StateModifiers
                 node is hkbModifierList or hkbEventDrivenModifier;
             if (node is hkbEventDrivenModifier branch && !container)
             {
-                if (property.HasValue || bindings.Count != 0 || !bound && !node.m_enable || branch.m_modifier == null ||
+                if (property.HasValue || bindings.Count != 0 || branch.m_modifier == null ||
                     branch.m_activateEventId < -1 || branch.m_deactivateEventId < -1)
                     throw new NotSupportedException($"Unsupported inner gate: {node.m_name}.");
                 var child = new ModifierScope(branch);
@@ -778,13 +784,12 @@ internal sealed class StateModifiers
             }
             else leaves.Add(lifetime.Run);
         }
-        if (wrapper.m_modifier is hkbEventDrivenModifier driven)
+        if (wrapper.m_modifier is hkbEventDrivenModifier driven && !Disabled(driven))
         {
             if (driven.m_modifier == null || driven.m_activateEventId < -1 || driven.m_deactivateEventId < -1)
                 throw new NotSupportedException($"Invalid event gate: {driven.m_name}.");
             if (driven.m_variableBindingSet?.m_bindings.Count > 0) Add(driven, root);
-            else if (driven.m_enable) ExclusiveNodes.Add(driven);
-            else throw new NotSupportedException($"Disabled event gate: {driven.m_name}.");
+            else ExclusiveNodes.Add(driven);
             Add(driven.m_modifier, root);
         }
         else Add(wrapper.m_modifier, root);

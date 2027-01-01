@@ -686,6 +686,9 @@ fixture checks both in-place and cloned graphs, including interrupted fades.
 An `hkbEventDrivenModifier` can gate a modifier or a list. A fixed list
 can include sibling gates with BOOL inputs. `B09AC0` restores the default bit
 on entry; `B09B60` changes it on receipt of the matching event.
+`B09AEA` and `B09AF0` require both the active bit and `enable` for
+active enumeration. An unbound disabled gate receives no events and
+never exposes its child, even if `activeByDefault` is set.
 Each gate sees its active children's handlers first. The rebuild adds
 new active records before retiring outgoing records, so two gates can
 exchange control on a single event. Generation follows list order.

@@ -80,6 +80,7 @@ String conditions and rejected expression guards add Draugr, Draugr
 Skeleton and Troll. Combined transition root flags add Sabre Cat, for
 41 of 49 on both routes. Resolving a linked machine beneath a blender
 descriptor adds Wolf (`RootAnimBlend`), bringing both routes to 42 of 49.
+Skipping the two disabled combat gates in HMDaedra brings both to 43.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -977,7 +978,10 @@ See [control tracks through blenders](../../docs/behavior-engine.md#control-trac
   can contain multiple gates, including under another gate. A gate
   inside a fixed list can bind `enable` to a graph BOOL for update-only
   children. Their children write to the same wrapper output in list order.
-  A closed gate listens for activation; an open one listens for
+  An unbound disabled gate does not listen. `native_modifiers.disabled_gates`
+  checks this on outer and sibling gates, cloned and in place: 64 schedules,
+  960 frames, 1,286 handler visits, 148 timer updates and 308 BOOL writes.
+  A closed enabled gate listens for activation; an open one listens for
   deactivation. Equal IDs toggle. `-1` disables that direction. Reopening
   starts the timer at zero without restarting the underlying animation.
   A branch whose events are suppressed cannot receive the gate event.

@@ -404,7 +404,8 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     elif spec.get("clone"):
         nodes = {SM, *states, *wrappers, *gates}
         nodes.update(root + offset for root in wrappers for offset in (256, 512, 768))
-        probe.clone_nodes(graph, nodes, enabled, 1)
+        targets = {gate: str(i) for i, gate in enumerate(gates)} if spec.get("disabled") and not enabled else enabled
+        probe.clone_nodes(graph, nodes, targets, 1)
     return wrappers, probe
 
 
@@ -512,6 +513,20 @@ def bound_branches(native):
                               sync=shapes, modifiers=spec)
     finally:
         native.u.mem_unmap(0x922000, 4096)
+
+
+def disabled_gates(native):
+    """Unbound disabled gates, including an active-by-default outer gate."""
+    for disabled, default, reverse, fade, clone in itertools.product(
+            (["branch0"], ["branch1"], ["branch0", "branch1"], ["gate"]),
+            (False, True), (False, True), (False, True), (False, True)):
+        spec = dict(alarm=.125, event=60, reverse=reverse, slot=2, clone=clone,
+                    disabled=disabled, branches=[[7, 8, default], [8, 7, not default]])
+        if "gate" in disabled:
+            spec["gate"] = [9, 10, default]
+        steps = [[], [9, 7], [], [], [8], [1, 7], [8], [7], [10], [9, 8], [], [], [1], [7], []]
+        yield graph_steps(native, [(0, 5), (.31, 7)], [(events, .0625, i % 2) for i, events in enumerate(steps)],
+                          [0, .2, .125, .25], seconds=.25 if fade else 0, flags=[0]*4, mode=1, modifiers=spec)
 
 
 def branch_vectors(native):
