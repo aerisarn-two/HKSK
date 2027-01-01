@@ -33,6 +33,7 @@ public sealed class RigidIsland<T> where T : class
     public IReadOnlyList<object?> Actions => ActionSlots;
     public int ActionCapacity => ActionSlots.Capacity;
     public int DirtySlot { get; internal set; } = -1;
+    internal void MarkSplit() => Flags31 = (byte)((Flags31&~2)|1);
 
     internal RigidIsland(object key, int slot, List<T> members, IslandUsage usage, byte flags31, byte flags32)
     {
@@ -88,6 +89,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             if (island.ActionSlots.Contains(null) && (flags31&48) == 0)
                 throw new ArgumentException("Action holes require a pending compaction flag.");
         }
+        agents.TrackUsage(island);
         active.Add(island);
         foreach (var body in members) owners.Add(body,island);
         return island;

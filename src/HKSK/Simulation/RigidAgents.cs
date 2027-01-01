@@ -176,6 +176,13 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     private readonly Dictionary<T, List<RigidAgent<T>>> links = new(ReferenceEqualityComparer.Instance);
     private sealed class Storage(int count, int[] children, ConstraintCapacity capacity)
     {
+        public RigidIsland<T>? Owner;
+        public void Account(IslandUsage delta)
+        {
+            var island = Owner!;
+            island.Usage = island.Usage.Combine(delta);
+            if (delta.Constraints < 0) island.MarkSplit();
+        }
         public int Masters = count;
         public int MasterCapacity = capacity.Masters;
         public readonly int[] Children = children;
@@ -221,6 +228,12 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
     internal RigidCollidable Collidable(T handle) => bodies[handle];
+    internal void TrackUsage(RigidIsland<T> island)
+    {
+        if (island.Bodies.Any(b => constraints[b].Owner != null || links[b].Count != 0))
+            throw new InvalidOperationException("Register an island once, before dispatch.");
+        foreach (var b in island.Bodies) constraints[b].Owner = island;
+    }
 
     // C05AA0: fill the partial 960-byte sector from the other track's
     // tail. Only then append whole sectors in their original order.
@@ -255,6 +268,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         for (int i = 0; i < remaining; i++) Append(source[i]);
         source.Clear();
         tracks.Remove(retired);
+        foreach (var handle in b.Bodies) constraints[handle].Owner = a;
         if (joined == null)
         {
             foreach (var handle in b.Bodies) bodies[handle] = bodies[handle] with { Island = survivor };
@@ -415,6 +429,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             master.MasterCapacity = next;
         }
         if (e.Support!.ObstacleId.HasValue) island.AttachSupport(e.Support);
+        if (master.Owner != null) e.Support.Manager!.Account = master.Account;
         master.Masters++;
         if (reverse.SlaveCount == reverse.SlaveCapacity)
         {
@@ -438,6 +453,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         reverse.RemoveAt(reverse.Count-1);
         e.ConstraintIndex = -1;
         constraints[e.First].Masters--;
+        patch.Manager!.Account = null;
         if (patch.ObstacleId.HasValue) island.DetachSupport(patch);
         patch.RequestFullManifold = false;
     }
@@ -462,6 +478,15 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         {
             listener?.Invoke(false,pair);
             if (Find(pair.Moving,pair.Other) is not { } entry) continue;
+            // B7EF4D marks dynamic islands even if the departing
+            // agent never produced a contact constraint.
+            if (!bodies[entry.First].Fixed && !bodies[entry.Second].Fixed)
+            {
+                var left = constraints[entry.First].Owner;
+                var right = constraints[entry.Second].Owner;
+                left?.MarkSplit();
+                if (left != right) right?.MarkSplit();
+            }
             lifetime?.Invoke(false,entry);
             for (int k = 0; k < entry.Features.Length; k++)
                 if (entry.Features[k] != ushort.MaxValue) RemovePoint((JointRagdoll)entry.Island,entry,k);

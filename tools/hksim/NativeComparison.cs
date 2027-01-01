@@ -7983,6 +7983,13 @@ internal static class NativeComparison
         private readonly RigidAgents<object>? agents;
         private readonly RigidIslands<object>? topology;
         public JointRagdoll? Joined => topology?.Active.Count == 1 ? (JointRagdoll)topology.Active[0].Key : null;
+        public void Prepare(JsonElement budget, Action<string, double, double, double> check)
+        {
+            var estimate = topology!.Prepare();
+            check("B6E286 live peak bytes",estimate.PeakBytes,budget[0].GetInt32(),0);
+            check("B6E286 live total bytes",estimate.TotalBytes,budget[1].GetInt32(),0);
+            check("B6E286 largest island",estimate.Largest!.Slot,budget[2].GetInt32(),0);
+        }
         private readonly bool fast;
         private readonly float? tolerance;
         public readonly int[][] Keys;
@@ -8270,6 +8277,13 @@ internal static class NativeComparison
                 agents.Process(island,margin,fast);
                 if (pass.TryGetProperty("cluster",out var cluster))
                 {
+                    if (cluster[i].TryGetProperty("usage",out var usage))
+                    {
+                        var current = topology!.Active[i];
+                        var u = current.Usage;
+                        Match("B8CE6F live island usage",usage,u.Peak,u.Schema,u.Results,u.Scratch,u.Constraints,
+                            current.Flags31,current.Flags32);
+                    }
                     if (cluster[i].TryGetProperty("capacity",out var capacity))
                         for (int k = 0; k < 4; k++)
                         {
@@ -9012,6 +9026,7 @@ internal static class NativeComparison
                             if (solved.GetArrayLength() != islands.Length)
                                 throw new InvalidDataException($"Missing islands {index}:{j}.");
                             var joined = bodySweep?.Joined;
+                            if (pass.TryGetProperty("budget",out var budget)) bodySweep!.Prepare(budget,check);
                             if (pass.TryGetProperty("solveSizes",out var sizes))
                             {
                                 if (sizes.GetArrayLength() != (joined == null ? islands.Length : 1))
@@ -11561,7 +11576,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 976 : 954) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 980 : 958) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

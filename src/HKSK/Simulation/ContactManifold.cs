@@ -155,6 +155,7 @@ public sealed class ContactManifold
     public int SchemaBytes { get; private set; }
     public int ResultCount => points.Count + (points.Count > 1 ? 1 : 0);
     public Action<ContactOperation>? Observe { get; init; }
+    internal Action<IslandUsage>? Account { get; set; }
     public ContactListeners? Listeners { get; init; }
     public ushort ProcessCountdown { get; internal set; }
 
@@ -194,6 +195,21 @@ public sealed class ContactManifold
 
     // B8CDF8: the second point reserves an extra 48 bytes for spin.
     private static int SchemaDelta(int n) => (n%2 == 0 ? 64 : 48) + (n == 2 ? 48 : 0);
+
+    // B70080 accounts for the empty atom at attachment. B8CE24 then
+    // compares the point estimate and the full entry size separately.
+    // The high-water mark never decreases on removal or rollback.
+    private void AccountPoint(int n, int sign)
+    {
+        if (Account == null) return;
+        int rolling = (Friction.Rolling.Coefficient & 0x7fff) != 0 ? 1 : 0;
+        int header = 144+96*rolling;
+        int peak = sign < 0 ? 0 : Math.Max(header+SchemaBytes,192+112*(n/2)+48*(n%2));
+        int slots = n == 2 ? 2 : 1;
+        int first = n == 1 ? 1 : 0;
+        Account(new(peak,sign*(SchemaDelta(n)+first*header),sign*(slots+first*(2+2*rolling)),
+            sign*(slots+first*(3+3*rolling)),sign*first));
+    }
 
     /// <summary>B7D6F0. A positive delta reserves slots; release with
     /// a negative delta. Add checks the count but does not consume it.</summary>
@@ -238,6 +254,7 @@ public sealed class ContactManifold
         n++;
         SchemaBytes += SchemaDelta(n);
         PeakSchemaBytes = Math.Max(PeakSchemaBytes, 192+112*(n/2)+48*(n%2));
+        AccountPoint(n,1);
         var relative = a.Velocity(point.Position)-b.Velocity(point.Position);
         float speed = Dot(flipped ? -relative : relative, point.Normal);
         Observe?.Invoke(new(ContactChange.Add, id, speed));
@@ -277,6 +294,7 @@ public sealed class ContactManifold
         // B7D730 uses the manager's bodies even on a flipped Add rollback.
         Listeners?.Dispatch(new(this,points[slot],null),false);
         slots[id] = 255;
+        AccountPoint(points.Count,-1);
         SchemaBytes -= SchemaDelta(points.Count);
         if (2*points.Count <= Capacity) Capacity /= 2;
         points.RemoveAt(slot);

@@ -1560,14 +1560,26 @@ class JoinedRegistration(InternalRegistration):
         def watch(u,at,size,_):
             # The drive fixture holds an outer lock to observe operation
             # 23. Supply the unlocked world at discrete collision entry.
-            if at == base+0xb6de30:
+            if at == base+0xb6e286:
+                first,n = get(world+0x40,"QI")
+                active = get(first,f"{n}Q")
+                peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
+                self.passes[-1]["budget"] = [peak,total,active.index(largest)]
+            elif at == base+0xb6e295:
+                assert u.reg_read(x.UC_X86_REG_EDX) == self.passes[-1]["budget"][0]
+            elif at == base+0xb6de30:
                 assert get(world+0xf8,"I")[0] == 1
                 put(world+0xf8,"I",0)
             else:
                 assert not any(get(world+0xf0,"3I"))
                 put(world+0xf8,"I",1)
-        for r in (0xb6de30,0xb6e19a):
+        for r in (0xb6e286,0xb6e295,0xb6de30,0xb6e19a):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+    def cluster(self,i,row):
+        super().cluster(i,row)
+        p = self.states[i]+0x5000
+        row["cluster"][-1]["usage"] = self.get(p+16,"4I8xI5xBB")
 
 
 class MixedRegistration(InternalRegistration):
