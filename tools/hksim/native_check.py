@@ -1154,6 +1154,7 @@ def collect(native, args, output):
     result["stride"] = list(native_stride.stride(native))
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
     result["solidStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True))
+    result["coreStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True, penetrating=True))
     from native_linear import linear_casts, capsule_box_seeds, static_casts
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))

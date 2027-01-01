@@ -21,9 +21,12 @@ public sealed class CapsuleBoxAgent
     }
 
     /// <summary>Pass directly to ProxyLinearCast.Iterate.</summary>
-    public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance)
+    public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance) => Closest(frame, tolerance, out _);
+
+    /// <summary>Also report the selected simplex before the agent reorders its cache.</summary>
+    public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance, out CapsuleBoxSearch search)
     {
-        var search = CapsuleBoxSearch.Select(capsule, frame, box, Cache);
+        search = CapsuleBoxSearch.Select(capsule, frame, box, Cache);
         var features = search.Features;
         var solution = features.Publish(capsule, frame, box, tolerance, search.PenetrationAxis);
         if (search.Change) Cache = features.Store(Cache);

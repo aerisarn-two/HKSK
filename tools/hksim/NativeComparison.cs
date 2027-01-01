@@ -5647,7 +5647,8 @@ internal static class NativeComparison
         var fixedBody = new ProxyBody(default, default, default, 5);
         var wall = new ProxyHalfSpace(start, -Vector3.UnitX, F("wall"));
         int casts = 0, rays = 0, probes = 0, boxes = 0, phantom = 0, agents = 0;
-        int caches = 0, hits = 0;
+        int caches = 0, hits = 0, cores = 0;
+        bool penetrating = test.TryGetProperty("cores", out var axes);
         List<(int, FootRay)> visits = [];
         var local = collision == null ? null :
             RayScene(test.GetProperty("geometry"), (id, segment) => visits.Add((id, segment))) with
@@ -5691,7 +5692,13 @@ internal static class NativeComparison
             }
             ProxyClosestPoint? Sample(Matrix4x4 frame, float tolerance)
             {
-                var point = pair.Closest(frame, tolerance);
+                var point = pair.Closest(frame, tolerance, out var search);
+                if (search.PenetrationAxis is { } axis)
+                {
+                    if (!penetrating || cores >= axes.GetArrayLength() || V(axes[cores][1]) != axis)
+                        throw Error($"capsule penetration {caches} {axis}");
+                    check("C9671B stride penetration", caches, axes[cores++][0].GetInt32(), 0);
+                }
                 var row = test.GetProperty("caches")[caches++];
                 var saved = row[1].Deserialize<int[]>()!;
                 if (saved is not [_, _, _, _, _, _, 0xf2, 0] ||
@@ -5748,7 +5755,8 @@ internal static class NativeComparison
                 var cache = (FootPhantomContacts)attached.Scene.Phantom!;
                 if (attached.Iterations > 0)
                 {
-                    if (caches != test.GetProperty("caches").GetArrayLength() ||
+                    if (cores != (penetrating ? axes.GetArrayLength() : 0) ||
+                        caches != test.GetProperty("caches").GetArrayLength() ||
                         hits != test.GetProperty("hits").GetArrayLength()) throw Error("capsule queries");
                     var changes = test.GetProperty("lifecycle");
                     if (attached.Lifecycle.Count != changes.GetArrayLength()) throw Error("capsule lifetime count");
@@ -6778,6 +6786,7 @@ internal static class NativeComparison
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("attachedStride"), Check);
         StrideCases(data.GetProperty("solidStride"), Check);
+        StrideCases(data.GetProperty("coreStride"), Check);
         LinearCastCases(data.GetProperty("sphereBoxes"), Check);
         CornerCases(data.GetProperty("solidCorners"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
@@ -7963,7 +7972,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 736 : 714) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 737 : 715) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

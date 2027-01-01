@@ -1512,6 +1512,14 @@ records, controller inputs and collector storage. The test geometry keeps
 the capsule core outside the boxes. Actor move-finish positions are
 compared after every frame.
 
+`coreStride` starts 64 of the same schedules with the ledge already
+intersecting the capsule core. Only the floor is in the supplied
+manifold. The first movement discovers the ledge and subsequent casts
+reuse its live agent until separation. Of 674 penetration queries, 546
+occurred after the first frame and 334 during recasts. To inspect the
+axis before cache reordering, use `Closest(frame, range, out var search)`
+and read `search.PenetrationAxis`.
+
 For a timed velocity input, use
 `proxy = proxy with { Impulse = proxy.Impulse.Offer(gameVelocity, duration) }`.
 `1065F50` converts to Havok units and multiplies by the reciprocal
@@ -3287,6 +3295,7 @@ when `/tmp` is a RAM filesystem.
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
 | `1064D20`, `B669E4`, `CC3320`, `CC29A0`, `10DD570` | [Solid capsule stride](native_stride.py): 2,880 frames, 2,949 substeps, 10,884 bounds, 1,679 pair creations and 1,588 removals. All 5,055 casts, 3,825 agent visits, 3,963 feature caches, 2,105 initial and 186 swept contacts, 176 step tests, 3,855 tilt rays and actor publications exact. |
+| `1064D20`, `C97D30`, `C9671B`, `10DD570` | [Overlapping ledge](native_stride.py): 2,304 frames, 2,393 substeps, 4,539 casts, 5,308 feature caches and 674 penetration axes in 315 frames. All 2,539 initial and 175 swept contacts, 829 step tests, 2,600 tilt rays and actor publications exact. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |

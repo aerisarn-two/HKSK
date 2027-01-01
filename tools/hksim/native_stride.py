@@ -9,20 +9,25 @@ from native_machine import STUB
 from native_proxy import UP, ZERO, proxy_scene, with_materials
 
 
-def stride(native, jumping=False, actor_call=False, impulses=False, attached=False, solid=False):
+def stride(native, jumping=False, actor_call=False, impulses=False, attached=False, solid=False, penetrating=False):
     if actor_call and not jumping:
         raise ValueError("Actor replay needs the attached controller and jump state manager")
     with proxy_scene(native, True) as scene, ExitStack() as shared, (
             actor_frame(native, scene.arena+0x400, scene.controller) if actor_call else nullcontext()) as step:
         dispatch = None
+        if penetrating and not solid:
+            raise ValueError("Core penetration requires the solid stride fixture")
         if solid:
             from native_linear import dispatcher
             assert attached and jumping and not actor_call and not impulses
             dispatch = dispatcher(native, shared)
-        yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached, dispatch=dispatch))
+            # Keep proxy_scene's GS:[58] TLS; CC5310 also probes GS:[10].
+            native.movement.put(scene.arena+0x10, "Q", 0x100000)
+        yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached,
+                                              dispatch=dispatch, penetrating=penetrating))
 
 
-def run(native, scene, jumping, step, impulses, worker=None, attached=False, dispatch=None):
+def run(native, scene, jumping, step, impulses, worker=None, attached=False, dispatch=None, penetrating=False):
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
     c, proxy, phantom, read = scene.controller, scene.proxy, scene.phantom, scene.read
@@ -111,7 +116,11 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
             elif rva == 0xcc3320:
                 lifecycle.append((live.pop(u.reg_read(x.UC_X86_REG_RCX)), None))
             elif rva == 0xc97d30:
-                raise AssertionError(f"Core penetration at {i}:{k} agent {agents[-1]}")
+                assert penetrating
+                cores.append((len(caches), None))
+            elif rva == 0xc9671b:
+                if cores and cores[-1] == (len(caches), None):
+                    cores[-1] = (len(caches), read(u.reg_read(x.UC_X86_REG_RBX)+0x120, "3f"))
             elif rva == 0xb6f9f0:
                 stores.append(read(dst, "3f4x3f"))
             elif rva == 0x1096bd0:
@@ -202,7 +211,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
         extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0, base+0x1096bd0, base+0x1096df3) if attached else ()
         if dispatch:
             extra_hooks += tuple(base+r for r in (0x1098d94, 0x10dd504, 0x10dd570, 0xcc1d30, 0xcc2a58,
-                                                  0xc97d30, 0xb669e4, 0xcc3320))
+                                                  0xc97d30, 0xc9671b, 0xb669e4, 0xcc3320))
         for at in (stub+16, stub+64, *extra_hooks, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
                                                         0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0, 0x2f5860, 0x685a30))):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
@@ -210,7 +219,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
         rng = random.Random(78275)
         def f32(value):
             return struct.unpack("<f", struct.pack("<f", value))[0]
-        for i in range(28 if worker else 80 if jumping else 128):
+        for i in range(28 if worker else 64 if penetrating else 80 if jumping else 128):
             drop = jumping and i >= (20 if worker else 64)
             clearance = f32(.05 + ((.5, 1, 2, 3)[i % 4] if drop else 0))
             wall = rng.choice((f32(.05), .125, .25, 1))
@@ -219,6 +228,11 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
             if drop:
                 wall = 4
             top = rng.choice((1, 1.25, 1.5, 1.75, 2))
+            if penetrating:
+                # The initial manifold contains only the floor. Introduce
+                # the overlapping ledge through the real caching phantom.
+                wall = (-.3, -.375, -.5, -.625)[i%4]
+                top = (1.625, 1.75, 1.875, 2)[i//4%4]
             stairs = i // 4 % 2 == 0
             flags = 0x101 | (1 << 20 if i % 7 == 0 else 0) | ((i % 4) << 25)
             if attached:
@@ -273,7 +287,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                 if not worker:
                     put(STUB+32, "Q", heap if attached else native.machine_scratch)
                 stores, agents, box_calls = [], [], []
-                collectors, hits, caches = [], [], []
+                collectors, hits, caches, cores = [], [], [], []
                 casts, steps, checks, rays, tests, events, probes = [], [], [], [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
                 if worker:
@@ -333,6 +347,8 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                     if dispatch:
                         heap, = read(STUB+32, "Q")
                         extra.update(hits=hits, caches=caches, lifecycle=lifecycle)
+                        if penetrating:
+                            extra["cores"] = cores
                         lifecycle = []
                     array, count = read(phantom+0x1a0, "QI")
                     order = [bodies.index(read(array+16*j+8, "Q")[0]-32) for j in range(count)]
