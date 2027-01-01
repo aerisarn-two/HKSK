@@ -595,6 +595,10 @@ class Native:
                            (0xbc98a5, 0xbca840), (0xbc98d9, 0xbca840), (0xbc998d, 0xbcab40),
                            (0xbc99de, 0xbcab40), (0xbc9a3e, 0xce0ed0), (0xce0e43, 0x10c1d0),
                            (0x104b121, 0xce3250), (0x104b2e3, 0xce3250), (0x104b3e8, 0xce32d0),
+                           (0xbca9bf, 0xbda2c0), (0xbca9d2, 0xbda2c0), (0xbca9ee, 0xac8590),
+                           (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
+                           (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
+                           (0xbcadc5, 0xbdfa20),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -837,7 +841,7 @@ class Native:
                        (0x10f000, 0x110000), (0x17e1000, 0x17e2000), (0x104b000, 0x104c000),
                        (0xbd6000, 0xbd8000), (0xbd9000, 0xbda000), (0xbdf000, 0xbe1000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
-                       (0xac6000, 0xac7000), (0xac8000, 0xaca000), (0x20be000, 0x20bf000),
+                       (0xac6000, 0xaca000), (0x20be000, 0x20bf000),
                        (0xb1b000, 0xb1d000), (0x19e2000, 0x19e3000), (0xaa5000, 0xaa6000),
                        (0xaca000, 0xad2000), (0xada000, 0xadb000), (0x15a9000, 0x15aa000),
                        (0xafe000, 0xb04000), (0xb20000, 0xb26000), (0xb29000, 0xb2b000),
@@ -1188,6 +1192,7 @@ def collect(native, args, output):
     result["ragdollCapture"] = list(captures(native))
     from native_registration import registrations
     result["ragdollRegistration"] = list(registrations(native))
+    result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

@@ -21,13 +21,7 @@ public sealed record PosePublication(GeneratorPose Pose, WorldPublication World,
         if (blend)
         {
             Validate(older);
-            float t = weights.X;
-            int count = Math.Min(requested, Math.Min(older.Local.Length, newer.Local.Length));
-            var local = new BoneTransform[count];
-            for (int i = 0; i < count; i++)
-                local[i] = MotionClip.Blend(older.Local[i], newer.Local[i], t);
-            pose = new(GeneratorBlend.BlendRoot(older.World, newer.World, t),
-                GeneratorBlend.BlendRoot(older.Extracted, newer.Extracted, t), local);
+            pose = Blend(older, newer, weights.X, requested);
         }
         else
         {
@@ -36,6 +30,16 @@ public sealed record PosePublication(GeneratorPose Pose, WorldPublication World,
             pose = newer with { Local = requested == 0 ? [] : newer.Local.ToArray() };
         }
         return new(pose, WorldPublication.Publish(character, pose.World), weights, blend);
+    }
+
+    internal static GeneratorPose Blend(GeneratorPose older, GeneratorPose newer, float t, int requested)
+    {
+        int count = Math.Min(requested, Math.Min(older.Local.Length, newer.Local.Length));
+        var local = new BoneTransform[count];
+        for (int i = 0; i < count; i++)
+            local[i] = MotionClip.Blend(older.Local[i], newer.Local[i], t);
+        return new(GeneratorBlend.BlendRoot(older.World, newer.World, t),
+            GeneratorBlend.BlendRoot(older.Extracted, newer.Extracted, t), local);
     }
 
     // Both positive-count paths update the weights before testing BCAE00's result.

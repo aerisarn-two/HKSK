@@ -42,7 +42,8 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
 {
     public Vector2 Weights { get; init; } = Output?.Weights ?? default;
     /// <summary>BCF187 resets driver C7/C8 and CA/CB before requesting
-    /// registration with BD9AD0 and 104FA60. No cached drive pose (+90).</summary>
+    /// registration with BD9AD0 and 104FA60. Supply GraphInput.Physics
+    /// to execute capture and retain the wrapper in the listener.</summary>
     public bool RegisterRagdoll { get; init; }
     /// <summary>Current buffer tracks before interpolation. Reused frames
     /// keep these even when their published world and motion change.</summary>
@@ -189,6 +190,28 @@ public sealed class GraphCadence
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
             BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
         };
+    }
+
+    internal RagdollPose RagdollPose(float? fraction)
+    {
+        var next = current?.Pose ?? throw new InvalidOperationException("Missing graph output.");
+        float weight = fraction is float t ? weights.Y + (weights.X-weights.Y)*t : weights.X;
+        // BCAC09 uses both buffered counts, not +240 or the IK-corrected
+        // character prefix. BCACAE restores the incoming character scale.
+        var pose = older != null ? PosePublication.Blend(older.Pose, next, weight, short.MaxValue)
+            : next with { Local = next.Local.ToArray() };
+        var root = pose.World;
+        if (fraction == null)
+            root = older == null && pose.Local.Length == 0 ? Character : root with { Scale = Character.Scale };
+        return new(root, pose.Local, older != null);
+    }
+
+    internal RagdollPublication PublishUndriven()
+    {
+        var pose = RagdollPose(null);
+        var world = WorldPublication.Publish(Character, pose.World);
+        Character = world.Character;
+        return new(world, pose);
     }
 
     // BCC2C0 uses XY only. Each matching threshold takes the larger

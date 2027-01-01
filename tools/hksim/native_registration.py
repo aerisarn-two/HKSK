@@ -54,6 +54,16 @@ def listener(native):
         assert not blocks, blocks
 
 
+def dispatch(native, world, start, end):
+    u, base = native.u, native.base
+    for reg, value in ((x.UC_X86_REG_R14, world), (x.UC_X86_REG_RBX, world+0xc5a0),
+                       (x.UC_X86_REG_RBP, 0), (x.UC_X86_REG_RSP, native.stack-0x88),
+                       (x.UC_X86_REG_XMM8, bits(.625)), (x.UC_X86_REG_XMM7, bits(.03125))):
+        u.reg_write(reg, value)
+    u.emu_start(base+start, base+end, count=500000)
+    assert u.reg_read(x.UC_X86_REG_RIP) == base+end
+
+
 def registrations(native):
     """Run both world dispatch loops. Wrappers have no generated output."""
     u, base, put = native.u, native.base, native.movement.put
@@ -84,14 +94,6 @@ def registrations(native):
         for r in (0xbca840, 0xbcab40):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
 
-        def dispatch(world, start, end):
-            for reg, value in ((x.UC_X86_REG_R14, world), (x.UC_X86_REG_RBX, world+0xc5a0),
-                               (x.UC_X86_REG_RBP, 0), (x.UC_X86_REG_RSP, native.stack-0x88),
-                               (x.UC_X86_REG_XMM8, bits(.625)), (x.UC_X86_REG_XMM7, bits(.03125))):
-                u.reg_write(reg, value)
-            u.emu_start(base+start, base+end, count=500000)
-            assert u.reg_read(x.UC_X86_REG_RIP) == base+end
-
         def snapshot():
             count, = get(registry+16, "I")
             ptr, capacity, extra = get(registry+0x108, "QI4xI")
@@ -120,11 +122,118 @@ def registrations(native):
                 world = worlds[wi]
                 for _ in range(i % 3):
                     visits = []
-                    dispatch(world, 0x104b11e, 0x104b173)
+                    dispatch(native, world, 0x104b11e, 0x104b173)
                     yield dict(before=visits, world=wi, **snapshot())
                 visits = []
-                dispatch(world, 0x104b2e0, 0x104b32c)
-                dispatch(world, 0x104b3e5, 0x104b40d)
+                dispatch(native, world, 0x104b2e0, 0x104b32c)
+                dispatch(native, world, 0x104b3e5, 0x104b40d)
                 yield dict(after=visits, world=wi, **snapshot())
         for world in worlds:
             native.call(0xce0ed0, world+0xc530)
+
+
+class LiveRegistration:
+    """One shared world. C6 is clear: no constraint drive or pose insertion."""
+    def __init__(self, native, wrappers, get, stack, seed):
+        from native_capture import game_units
+        from native_tracks import transform
+        self.native, self.wrappers, self.get, self.seed = native, wrappers, get, seed
+        stack.enter_context(game_units(native))
+        self.registry, arena = stack.enter_context(listener(native))
+        self.world = arena+0x10000
+        self.physics = arena+0x20000
+        self.states = [arena+0x30000, arena+0x40000]
+        u, base, put = native.u, native.base, native.movement.put
+        put(wrappers[0]+0x6010, "Q", 0x100000)
+        put(self.world, "QQ", arena+0x800, self.physics)
+        put(arena+0x940, "Q", arena+16)
+        u.mem_write(arena+16, b"\x48\x8b\x41\x08\xc3")
+        put(self.physics+0x10, "Q", self.physics+64)
+        for i, w in enumerate(wrappers):
+            s = self.states[i]
+            put(w+8, "I", 7)
+            put(w+0x8680, "Q", w+0xc0)
+            put(w+0x8730, "QI", s+0x200, 4)
+            put(w+0x8740, "Q", s)
+            put(s+0x18, "QI", s+0x100, 4)
+            put(s+0x30, "I4xQI", 4, s+0x300, 4)
+            put(s+0x100, "4h", -1, 0, 0, 2)
+            put(s+0x200, "4i", 1, -1, 0, 2)
+            for j in range(4):
+                put(s+0x300+48*j, "12f", *transform(.25*(j+1), (.1+i)*j, j%3))
+        self.calls = []
+        self.tracks = []
+        def watch(u, at, size, _):
+            ptr = u.reg_read(x.UC_X86_REG_RCX)
+            self.calls.append([at-base, wrappers.index(ptr-0x8600)])
+            if at != base+0xaca000:
+                reg = x.UC_X86_REG_R8 if at == base+0xac8b80 else x.UC_X86_REG_R9
+                p = get(u.reg_read(reg))[0]
+                count, offset = get(p+0x32, "hh")
+                self.tracks.append(dict(world=get(p+get(p+20, "h")[0], "12f"),
+                                        locals=[get(p+offset+48*j, "12f") for j in range(count)]))
+        for r in (0xaca000, 0xac8590, 0xac6fb0, 0xac8b80):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+
+    def prepare(self, step, links):
+        from native_tracks import transform
+        self.calls.clear()
+        self.tracks.clear()
+        get, put = self.get, self.native.movement.put
+        time = (.0625, .15625, .21875, .3125)[step % 4]
+        put(self.physics+0x64, "f", time)
+        inputs = []
+        for i, (w, s) in enumerate(zip(self.wrappers, self.states)):
+            world, _, _, first, attached = links[i]
+            k = step+self.seed+3*i
+            put(w+0x238, "Q", self.world if world else 0)
+            put(w+0x8710, "QI", w+0x8800, 3)
+            put(w+0x861d, "B", k%3 != 0)
+            put(w+0x8656, "B", k%5)
+            put(w+0x8690, "Q", s+0x500 if k%7 else 0)
+            flags = [k%2, k//2%2, 9, 1, 1] if step == 0 or k%4 != 2 else None
+            if flags:
+                put(w+0x86c7, "5B", *flags)
+            bodies = []
+            for j in range(3):
+                addr = s+0x1000+0x300*j
+                present = first if not j else (k+j)%6 != 0
+                put(w+0x8800+8*j, "Q", addr if present else 0)
+                if not present:
+                    bodies.append(None)
+                    continue
+                put(addr+0x10, "Q", self.physics if attached else 0)
+                t = transform(.015625*k+j, k*.11, j)
+                put(addr+0x280, "12f", *t)
+                self.native.call(0xaa8260, addr+0x280, addr+0x170)
+                put(addr+0x1b0, "20f", *t[:3], .125, j+k*.01, 1, .125, 8, *t[4:8],
+                    *transform(0, .125*k, (j+1)%3)[4:8], .25, 0, -.125, 0)
+                bodies.append(get(addr+0x170, "36f"))
+            row = dict(flags=flags, bodies=bodies, cache=bool(k%7), mode=k%5, time=time if k%3 else None)
+            if not step:
+                row.update(parents=get(s+0x100, "4h"), mapping=get(s+0x200, "4i"),
+                           reference=[get(s+0x300+48*j, "12f") for j in range(4)])
+            inputs.append(row)
+        return inputs
+
+    def finish(self, bones, events, writes):
+        get, world = self.get, self.world
+        n = get(self.registry+16, "I")[0]
+        pending = [self.wrappers.index(w) for w in get(self.registry+24, f"{n}Q")]
+        assert get(world+0xc540, "I")[0] == bool(n)
+        for w in self.wrappers:
+            assert get(w+8, "I")[0] == 7+(self.wrappers.index(w) in pending)
+        a, b = len(events), len(writes)
+        dispatch(self.native, world, 0x104b11e, 0x104b173)
+        dispatch(self.native, world, 0x104b2e0, 0x104b32c)
+        dispatch(self.native, world, 0x104b3e5, 0x104b40d)
+        assert get(self.registry+16, "I") == get(world+0xc540, "I") == (0,)
+        assert all(get(w+8, "I") == (7,) for w in self.wrappers)
+        return dict(pending=pending, calls=self.calls.copy(), tracks=self.tracks.copy(), events=events[a:], writes=writes[b:],
+                    cache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
+                    locals=[[get(w+0xa00+48*j, "12f") for j in range(bones)] for w in self.wrappers],
+                    worlds=[get(w+0x900, "12f") for w in self.wrappers])
+
+    def close(self):
+        if self.get(self.world+0xc530)[0]:
+            self.native.call(0xce0ed0, self.world+0xc530)

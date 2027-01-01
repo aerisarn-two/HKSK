@@ -21,6 +21,8 @@ public readonly record struct GraphInput(GraphFrame Frame, BoneTransform? Charac
     /// character is written and before the next wrapper publishes, including
     /// on pose reuse. Independent of Subscribed (animation events only).</summary>
     public Action<WorldPublication>? TransformSink { get; init; }
+    /// <summary>Capture and register on an unmuted attached pass.</summary>
+    public GraphPhysicsInput? Physics { get; init; }
 }
 
 /// <summary>BCF360 uses the selected wrapper's strings but the recipient's
@@ -47,6 +49,7 @@ public sealed class GraphManager
 {
     private readonly GraphBinding[] graphs;
     private readonly GraphCadence[] cadence;
+    private readonly RagdollGraph[] ragdolls;
     public MovementTypeRuntime? MovementTypes { get; init; }
 
     public GraphManager(params GraphBinding[] graphs)
@@ -58,12 +61,14 @@ public sealed class GraphManager
             throw new ArgumentException("Each character needs its own foot driver.");
         this.graphs = graphs.ToArray();
         cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
+        ragdolls = cadence.Select((clock, i) => new RagdollGraph(i, clock)).ToArray();
     }
 
     /// <summary>Absolute character frame. During a transform callback this
     /// is the current publication for wrappers already visited and the
     /// incoming scene frame for wrappers still waiting to publish.</summary>
     public BoneTransform Character(int wrapper) => cadence[wrapper].Character;
+    public RagdollGraph Ragdoll(int wrapper) => ragdolls[wrapper];
 
     /// <summary>BC0B20, fresh registry. Offer the twelve standard channels
     /// by default. The attached actor getter supplies initial samples.</summary>
@@ -182,6 +187,8 @@ public sealed class GraphManager
             if (inputs[i].Character is { } input) cadence[i].Character = input;
             var player = graphs[i].Player;
             plans[i] = cadence[i].Schedule(inputs[i].Frame, player.Deadline(), inputs[i].SuppressEvents);
+            if (plans[i].RegisterRagdoll && inputs[i].Physics is { } physics)
+                ragdolls[i].Register(physics, inputs[i].TransformSink);
         }
         List<MovementTypeVisit> visits = [];
         for (int i = 0; i < graphs.Length; i++)

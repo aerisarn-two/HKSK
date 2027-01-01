@@ -1,5 +1,6 @@
 """BC0680 on two independent live graphs; observe TES animation sink calls."""
 import struct
+from contextlib import ExitStack
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_machine import QUEUE, SM, STUB
@@ -102,6 +103,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
         put(slot, "f", .125)
     trace, sent, jobs_seen, requested = [], [], [], []
     registration, writes = [], []
+    physics = None
+    stack = ExitStack()
 
     def observe(u, at, size, _):
         r = at-base
@@ -110,7 +113,12 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
         if r == 0xbd9ad0:
             assert rcx == base+0x20c5b40
             registration.append(wrappers.index(rdx))
+            if physics:
+                return
         elif r == 0x104fa60:
+            if physics:
+                assert rdx == base+0x20c5b40 and rcx == physics.world
+                return
             assert rdx == base+0x20c5b40 and rcx == wrappers[registration[-1]]+0x8200
         elif r == 0xbdfa20:
             writes.append([wrappers.index(rdx-0x160), u.reg_read(x.UC_X86_REG_R8)])
@@ -151,6 +159,10 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                           0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480, *ragdoll_hooks))]]
     probe = feedback = notify = actions = movt = feet = None
     try:
+        if "registration" in config:
+            from native_registration import LiveRegistration
+            physics = LiveRegistration(native, wrappers, get, stack, config["registration"])
+            stack.callback(physics.close)
         if "writers" in config:
             from native_scene_foot import LiveFeet
             feet = LiveFeet(native, wrappers, frame, get, shift, config)
@@ -205,7 +217,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         put(w+0x8710, "QI", w+0x8800, 1)
                         put(w+0x8800, "Q", w+0x8900 if body else 0)
                         put(w+0x8910, "Q", w+0x8a00 if attached else 0)
-                        put(w+0x86c7, "5B", 1, 1, 9, 1, 1)
+                        if not physics:
+                            put(w+0x86c7, "5B", 1, 1, 9, 1, 1)
                 if "actor" in config:
                     put(w+0x10, "Q8xI", w+0x5b00, (config["sources"] >> i) & 1)
                     put(w+0x5b00, "Q", config["actor"]+0xd0)
@@ -213,7 +226,7 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 put(w+0x243, "B", (muted >> i) & 1)
                 if step % 3 != 1 and not config.get("carry"):
                     track = transform(.75*step+i, .11*step+.25*i, (step//4+i)%3)
-                    scaled = config.get("quadruped") or fade and fade.get("pairs")
+                    scaled = physics or config.get("quadruped") or fade and fade.get("pairs")
                     scale = (.5, .875, 1.25, 2)[(step+i) % 4] if scaled else 1
                     track[8:11] = [scale]*3
                     put(w+0x900, "12f", *track)
@@ -225,6 +238,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             if probe:
                 probe.prepare(step)
             extra = {}
+            if physics:
+                extra["bodies"] = physics.prepare(step, config["gates"])
             if fade and fade["bound"]:
                 extra["rates"] = [[(.625, 1, 1.375, .875)[(step//3+i+j)%4] for j in range(4)] for i in range(2)]
                 for i, rates in enumerate(extra["rates"]):
@@ -323,11 +338,15 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                          for p, count in zip(roots, extra["bufferCounts"])]
             if config.get("zero") or config.get("prepared") or "bones" in config:
                 extra["counts"] = [get(w+0x240, "H")[0] for w in wrappers]
-            yield dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
+            row = dict(**extra, selected=selected, mask=mask, muted=muted, sent=sent.copy(), passes=passes.copy(),
                        states=[get(SM+d+0x80, "i")[0] for d in (0, shift)],
                        inputs=inputs, worlds=[get(w+0x900, "12f") for w in wrappers], events=events.copy(),
                        updates=updates.copy(), poses=[get(w+0xa00, "12f") for w in wrappers])
+            if physics:
+                row["post"] = physics.finish(config["bones"], events, writes)
+            yield row
     finally:
+        stack.close()
         if feet:
             feet.close()
         if movt:

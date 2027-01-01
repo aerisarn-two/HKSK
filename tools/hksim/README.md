@@ -2095,7 +2095,8 @@ world pointers need not match. With all five links present:
 
 * `BCEDB0` still schedules updates and `BCF480` can generate new prediction
   buffers. `GraphPublication.Weights` advances on positive requests. No
-  `BDA400` transform or `BDFA20` scene write occurs. `Output` is null;
+  `BDA400` transform or `BDFA20` scene write occurs during that
+  animation pass. `Output` is null;
   keep the incoming character and use `BufferedRoot` and `BufferedLocals`
   to inspect generation. Both `TransformSink` and `SyncedMotion.Receive`
   skip the absent event.
@@ -2146,6 +2147,31 @@ not the actor. Two details affect callback counts:
   that list but removes the subscription only for this world. The
   differential drives the two world loops and clear explicitly with
   empty wrapper outputs, supplied heap blocks and a single thread.
+
+For live wrappers, keep `manager.Ragdoll(i)` and update its `State`
+from the previous physical drive. Set `GraphInput.Physics` to a
+`GraphPhysicsInput` with a shared `RagdollStepListener<RagdollGraph>`,
+world identity, current bodies and cache availability. `Step` now
+performs the gated capture and registration, including on pose reuse.
+`LastCapture` persists until replaced. Dispatch the listener after
+the manager, before the next animation frame:
+
+* In `Before`, `graph.BeforePhysics(fraction)` returns the `AC6FB0`
+  input. `BCA8C7` interpolates from the previous publication weight to
+  the current one. The caller supplies the substep fraction and delta.
+* In `After`, call `graph.PublishUndriven()` for `+C6 == 0`. This is a
+  **second publication phase**. `BCAB40` blends at the current weight
+  whenever the older pose is active, with no request cap. Otherwise it
+  copies the current pose, using the character frame for an empty pose.
+  It restores character scale and reads the buffers, not the private
+  foot solve. It updates `manager.Character(i)` and invokes the
+  registered `TransformSink` before returning `Pose.Locals` for scene
+  writeback. An empty prefix still sends the transform.
+
+The live comparison keeps the bodies in the same world through both
+callbacks and supplies the `BD72C0` temporary pool. It exercises the
+full-track route with the physical driver disabled, not constraint
+stepping, body migration or active ragdoll pose insertion.
 
 Trigger and prediction rules:
 
@@ -3678,6 +3704,7 @@ when `/tmp` is a RAM filesystem.
 | `BCC98D`, `BCCC1F`, `BCCC5A`, `BCCCB7`, `BCCD0C` | [Ragdoll and quadruped IK](native_scene_foot.py): 960 frames, 1,222 updates, 970 solves, 164 ungrounded events. Of 960 suppressed outputs, 422 skipped both driver calls, 151 reset and 387 processed track 11. All 376 positive solves in that last group changed character locals without a scene write. Exact 17,822 buffered and 24,960 persistent locals. |
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
 | `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
+| `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

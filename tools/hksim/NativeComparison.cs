@@ -6133,39 +6133,47 @@ internal static class NativeComparison
         }
     }
 
+    private static Matrix4x4 BodyMatrix(JsonElement row) => new(
+        row[0].GetSingle(), row[1].GetSingle(), row[2].GetSingle(), 0,
+        row[4].GetSingle(), row[5].GetSingle(), row[6].GetSingle(), 0,
+        row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0,
+        row[12].GetSingle(), row[13].GetSingle(), row[14].GetSingle(), 1);
+
+    private static RagdollBodyFrame? ReadBody(JsonElement data)
+    {
+        if (data.ValueKind == JsonValueKind.Null) return null;
+        Quaternion Q(int i) => new(data[i].GetSingle(), data[i+1].GetSingle(), data[i+2].GetSingle(), data[i+3].GetSingle());
+        return new(BodyMatrix(data), new SweptBody(SweepVector(data, 16), data[19].GetSingle(),
+            SweepVector(data, 20), data[23].GetSingle(), Q(24), Q(28), SweepVector(data, 32)));
+    }
+
+    private static RagdollDriveState DriveState(JsonElement a) => new(a[0].GetInt32() != 0, a[1].GetInt32() != 0,
+        a[2].GetByte(), a[3].GetInt32() != 0, a[4].GetInt32() != 0);
+
+    private static RagdollBodies ReadBodies(JsonElement row, JsonElement rig)
+    {
+        var skeleton = new Skeleton { Name = "capture", Bones = rig.GetProperty("parents").EnumerateArray()
+            .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), Read(rig.GetProperty("reference")[i]))).ToArray() };
+        float? time = row.TryGetProperty("interpolate", out var enabled) && !enabled.GetBoolean()
+            ? null : row.GetProperty("time").Deserialize<float?>();
+        return new(skeleton, rig.GetProperty("mapping").Deserialize<int[]>()!,
+            row.GetProperty("bodies").EnumerateArray().Select(ReadBody).ToArray(), time, row.GetProperty("mode").GetInt32());
+    }
+
     private static void RagdollCaptureCases(JsonElement cases, Action<string, double, double, double> check)
     {
-        static Matrix4x4 Matrix(JsonElement row) => new(
-            row[0].GetSingle(), row[1].GetSingle(), row[2].GetSingle(), 0,
-            row[4].GetSingle(), row[5].GetSingle(), row[6].GetSingle(), 0,
-            row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0,
-            row[12].GetSingle(), row[13].GetSingle(), row[14].GetSingle(), 1);
-        static RagdollBodyFrame? Body(JsonElement data)
-        {
-            if (data.ValueKind == JsonValueKind.Null) return null;
-            Quaternion Q(int i) => new(data[i].GetSingle(), data[i+1].GetSingle(), data[i+2].GetSingle(), data[i+3].GetSingle());
-            return new(Matrix(data), new SweptBody(SweepVector(data, 16), data[19].GetSingle(),
-                SweepVector(data, 20), data[23].GetSingle(), Q(24), Q(28), SweepVector(data, 32)));
-        }
-        static RagdollDriveState State(JsonElement a) => new(a[0].GetInt32() != 0, a[1].GetInt32() != 0,
-            a[2].GetByte(), a[3].GetInt32() != 0, a[4].GetInt32() != 0);
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
-            var rig = new Skeleton { Name = "capture", Bones = row.GetProperty("parents").EnumerateArray()
-                .Select((p, i) => new Bone(i.ToString(), p.GetInt32(), Read(row.GetProperty("reference")[i]))).ToArray() };
-            float? time = row.GetProperty("interpolate").GetBoolean() ? row.GetProperty("time").Deserialize<float?>() : null;
-            var bodies = row.GetProperty("bodies").EnumerateArray().Select(Body).ToArray();
-            RagdollBodies? input = row.GetProperty("instance").GetBoolean() ? new(rig,
-                row.GetProperty("mapping").Deserialize<int[]>()!, bodies, time, row.GetProperty("mode").GetInt32()) : null;
-            var (next, capture) = State(row.GetProperty("flags")).Prepare(input, Read(row.GetProperty("character")),
+            var input = row.GetProperty("instance").GetBoolean() ? ReadBodies(row, row) : null;
+            var (next, capture) = DriveState(row.GetProperty("flags")).Prepare(input, Read(row.GetProperty("character")),
                 row.GetProperty("cache").GetBoolean());
-            if (next != State(row.GetProperty("after")) || (capture != null) != row.TryGetProperty("raw", out _))
+            if (next != DriveState(row.GetProperty("after")) || (capture != null) != row.TryGetProperty("raw", out _))
                 throw new InvalidDataException($"Ragdoll driver reset {index}.");
             foreach (var sample in row.GetProperty("sampled").EnumerateArray())
             {
-                var m = bodies[sample[0].GetInt32()]!.Value.Sweep!.Value.Sample(time!.Value);
-                var expected = Matrix(sample[1]);
+                var m = input!.Bodies[sample[0].GetInt32()]!.Value.Sweep!.Value.Sample(input.WorldTime!.Value);
+                var expected = BodyMatrix(sample[1]);
                 if (m != expected) throw new InvalidDataException($"Swept body {index}: {m} vs {expected}.");
                 check("C02200 swept body", m.M43, expected.M43, 0);
             }
@@ -6197,6 +6205,9 @@ internal static class NativeComparison
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphManager manager = null!;
+        RagdollStepListener<RagdollGraph> listener = new();
+        object physicsWorld = new();
+        JsonElement rigs = default;
         BoneTransform[][] locals = [];
         LiveFeet[]? live = null;
         NpcJobState job = default;
@@ -6206,8 +6217,10 @@ internal static class NativeComparison
         foreach (var row in cases.EnumerateArray())
         {
             bool gated = row.TryGetProperty("gates", out var gates);
+            bool physics = row.TryGetProperty("post", out var post);
             if (row.TryGetProperty("references", out _))
             {
+                if (physics) rigs = row.GetProperty("bodies");
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -6261,6 +6274,14 @@ internal static class NativeComparison
             GraphInput Input(int i)
             {
                 var input = ManagerInput(row, i);
+                if (physics)
+                {
+                    var body = row.GetProperty("bodies")[i];
+                    if (body.GetProperty("flags").ValueKind != JsonValueKind.Null)
+                        manager.Ragdoll(i).State = DriveState(body.GetProperty("flags"));
+                    input = input with { Physics = new(listener, physicsWorld, ReadBodies(body, rigs[i]),
+                        body.GetProperty("cache").GetBoolean()) };
+                }
                 return input with
                 {
                     Frame = input.Frame with { Ragdoll = links[i] },
@@ -6269,9 +6290,9 @@ internal static class NativeComparison
             }
             if (live != null)
                 for (int i = 0; i < 2; i++) live[i].Prepare(row.GetProperty("feet").GetProperty("drivers")[i]);
+            var prior = physics ? new[] { manager.Ragdoll(0).LastCapture, manager.Ragdoll(1).LastCapture } : null;
             var frame = manager.Step(selected, Input(0), Input(1));
-            if (seen != deliveries.GetArrayLength() ||
-                !frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
+            if (!frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
                     .SequenceEqual(row.GetProperty("updates").Deserialize<float[]>()!) ||
                 !Enumerable.Range(0, 2).Select(manager.Character).SequenceEqual(row.GetProperty("worlds").EnumerateArray().Select(Read)))
                 throw new InvalidDataException($"Ragdoll manager publication {index}.");
@@ -6311,8 +6332,9 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Ragdoll transform {index}:{i}.");
                         if (output.Pose.Local.Length > 0) writes.Add((i, output.Pose.Local.Length));
                     }
-                    int[] reset = p.RegisterRagdoll ? [0,0,9,0,0] : [1,1,9,1,1];
-                    if (!reset.SequenceEqual(row.GetProperty("resets")[i].Deserialize<int[]>()!) ||
+                    RagdollDriveState reset = physics ? manager.Ragdoll(i).State : new(!p.RegisterRagdoll,
+                        !p.RegisterRagdoll, 9, !p.RegisterRagdoll, !p.RegisterRagdoll);
+                    if (reset != DriveState(row.GetProperty("resets")[i]) ||
                         p.Requested != row.GetProperty("requested")[i].GetInt32() ||
                         (p.Output?.Pose.Local.Length ?? p.Requested) != row.GetProperty("counts")[i].GetInt32() ||
                         p.Weights != new Vector2(row.GetProperty("weights")[i].Deserialize<float[]>()!) ||
@@ -6329,6 +6351,55 @@ internal static class NativeComparison
                 check("BCF196 ragdoll registration", registrations.Count, row.GetProperty("registration").GetArrayLength(), 0);
                 check("BCF512 scene writes", writes.Count, row.GetProperty("writes").GetArrayLength(), 0);
             }
+            if (physics)
+            {
+                if (!listener.Pending.Select(g => g.Index).SequenceEqual(post.GetProperty("pending").Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Live registration {index}.");
+                List<(int, int)> calls = [], writes = [];
+                for (int i = 0; i < 2; i++)
+                {
+                    var capture = manager.Ragdoll(i).LastCapture;
+                    if (!ReferenceEquals(prior![i], capture)) calls.Add((0xaca000, i));
+                    var cache = post.GetProperty("cache")[i].EnumerateArray().Select(Read).ToArray();
+                    if (!(capture?.World ?? new BoneTransform[cache.Length]).SequenceEqual(cache))
+                        throw new InvalidDataException($"Live cache {index}:{i}.");
+                    check("ACA000 live cache", capture?.World[0].Translation.Z ?? 0, cache[0].Translation.Z, 0);
+                }
+                int tracks = 0, events = 0;
+                void VerifyPose(RagdollPose pose, int i, string group)
+                {
+                    var expected = post.GetProperty("tracks")[tracks++];
+                    if (pose.World != Read(expected.GetProperty("world")) ||
+                        !pose.Locals.SequenceEqual(expected.GetProperty("locals").EnumerateArray().Select(Read)))
+                        throw new InvalidDataException($"Physics pose {index}:{i} {group}: {pose} vs {expected}.");
+                    check(group, pose.Locals.Length, expected.GetProperty("locals").GetArrayLength(), 0);
+                }
+                listener.Before(physicsWorld, .625f, .03125f, (graph, t, _) =>
+                {
+                    calls.Add((0xac6fb0, graph.Index));
+                    VerifyPose(graph.BeforePhysics(t), graph.Index, "AC6FB0 pre-step pose");
+                });
+                listener.After(physicsWorld, graph =>
+                {
+                    int i = graph.Index;
+                    calls.Add((0xac8b80, i));
+                    var output = graph.PublishUndriven();
+                    VerifyPose(output.Pose, i, "AC8B80 post-step pose");
+                    output.Pose.Locals.CopyTo(locals[i], 0);
+                    if (output.Pose.Locals.Length > 0) writes.Add((i, output.Pose.Locals.Length));
+                    if (output.World.Event != ReadNode(post.GetProperty("events")[events++]).Rigid)
+                        throw new InvalidDataException($"Post-physics transform {index}:{i}.");
+                });
+                static (int, int) Pair(JsonElement v) => (v[0].GetInt32(), v[1].GetInt32());
+                if (events != post.GetProperty("events").GetArrayLength() || tracks != post.GetProperty("tracks").GetArrayLength() ||
+                    !calls.SequenceEqual(post.GetProperty("calls").EnumerateArray().Select(Pair)) ||
+                    !writes.SequenceEqual(post.GetProperty("writes").EnumerateArray().Select(Pair)) ||
+                    !Enumerable.Range(0, 2).Select(manager.Character).SequenceEqual(post.GetProperty("worlds").EnumerateArray().Select(Read)) ||
+                    locals.Where((values, i) => !values.SequenceEqual(post.GetProperty("locals")[i].EnumerateArray().Select(Read))).Any())
+                    throw new InvalidDataException($"Post-physics publication {index}.");
+                check("BCADC5 post-step writes", writes.Count, post.GetProperty("writes").GetArrayLength(), 0);
+            }
+            if (seen != deliveries.GetArrayLength()) throw new InvalidDataException($"Missing live deliveries {index}.");
             check("BCF480 live subscribers", seen, deliveries.GetArrayLength(), 0);
             index++;
         }
@@ -8283,6 +8354,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
         RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
+        RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8714,7 +8786,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 791 : 769) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 795 : 773) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

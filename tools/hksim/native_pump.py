@@ -76,7 +76,10 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
         else:
             if r == 0xbd72c0:
                 output(temp)
-                put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, 0)
+                # The physics listener supplies stack storage in R9. Its
+                # two callers free an unmarked result as a heap allocation.
+                caller = get(u.reg_read(x.UC_X86_REG_RSP), "Q")[0]-base
+                put(u.reg_read(x.UC_X86_REG_RCX), "QB", temp+16, caller in (0xbcaa18, 0xbcabd9))
             elif r == 0xbda400:
                 events.append(get(u.reg_read(x.UC_X86_REG_RDX), "12f"))
                 if manager and "actor" in manager:
