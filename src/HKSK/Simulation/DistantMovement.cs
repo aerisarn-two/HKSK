@@ -86,7 +86,22 @@ public readonly record struct NpcControllerScene(Vector3 Position, Vector3 Viewe
     /// <summary>6BE2F0 with a resolved current triangle and a non-broadphase
     /// phantom. This path replaces normal controller integration.</summary>
     public DistantPlacement Place(NavTriangle triangle, Vector3 move, float yaw,
-        Matrix4x4 phantom, Vector3 offset, ControllerTilt tilt, Vector3 previousNormal)
+        Matrix4x4 phantom, Vector3 offset, ControllerTilt tilt, Vector3 previousNormal) =>
+        PlaceCore(triangle, move, yaw, phantom, offset, tilt, previousNormal, null, default);
+
+    /// <summary>6BE2F0 with persistent overlaps. Rotation and position
+    /// stores precede the filter write. Retain the updated scene.</summary>
+    public DistantPlacement Place(NavTriangle triangle, Vector3 move, float yaw,
+        QuadrupedProxy proxy, Vector3 previousNormal, ref ProxyScene scene)
+    {
+        var result = PlaceCore(triangle, move, yaw, proxy.Phantom, proxy.Body.Offset, proxy.Tilt,
+            previousNormal, scene, proxy.Body);
+        scene = scene.DispatchFilter(NpcControllerRoute.Navmesh, Flags, out var filter);
+        return result with { Filter = filter };
+    }
+
+    private DistantPlacement PlaceCore(NavTriangle triangle, Vector3 move, float yaw, Matrix4x4 phantom,
+        Vector3 offset, ControllerTilt tilt, Vector3 previousNormal, ProxyScene? scene, QuadrupedBody body)
     {
         if (!QueryNavmesh) throw new InvalidOperationException("No distant placement on this frame.");
         ProxyStep.CheckFrame(phantom);
@@ -106,9 +121,10 @@ public readonly record struct NpcControllerScene(Vector3 Position, Vector3 Viewe
             var flags = (RotationFlags)Flags;
             if ((flags & RotationFlags.CanRoll) != 0) tilt = tilt with { Roll = Filter(tilt.Roll, -local.X) };
             if ((flags & RotationFlags.CanPitch) != 0) tilt = tilt with { Pitch = Filter(tilt.Pitch, local.Y) };
-            ControllerRotation.Apply(ref phantom, ControllerRotation.Yaw(yaw), tilt, flags);
+            if (ControllerRotation.Apply(ref phantom, ControllerRotation.Yaw(yaw), tilt, flags))
+                scene?.Store(body, phantom, true);
         }
-        phantom.Translation = target * CharacterJump.ToHavok + MovementArbiter.Rotate(offset, phantom);
+        ProxyScene.Place(ref phantom, target, offset, scene, body);
         return new(target, phantom, normal, tilt, rotate ? 5 : null, (target - Position) * CharacterJump.ToHavok);
     }
 }
@@ -117,4 +133,7 @@ public readonly record struct NpcControllerScene(Vector3 Position, Vector3 Viewe
 /// Havok displacement without division by time. 1098800 clears proxy
 /// +70 and the manifold. Null TiltTime retains the previous timer.</summary>
 public readonly record struct DistantPlacement(Vector3 EventPosition, Matrix4x4 Phantom, Vector3 Normal,
-    ControllerTilt Tilt, float? TiltTime, Vector3 ControllerOutput);
+    ControllerTilt Tilt, float? TiltTime, Vector3 ControllerOutput)
+{
+    public ControllerFilterChange? Filter { get; init; }
+}

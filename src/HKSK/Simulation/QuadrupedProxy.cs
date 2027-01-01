@@ -88,11 +88,32 @@ public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<Pr
     /// <summary>Optional persistent start-contact history for this controller.</summary>
     public ProxyCollectorHistory? History { get; init; }
 
+    /// <summary>Apply a controller filter write to the current overlaps.
+    /// Retain the returned scene for subsequent motion and local rays.</summary>
+    public ProxyScene DispatchFilter(NpcControllerRoute route, uint flags, out ControllerFilterChange? change)
+    {
+        change = null;
+        if (LocalRays is not { } local) return this;
+        if (local.Phantom == null) throw new InvalidDataException("Expected an attached phantom.");
+        change = ControllerFilterChange.Dispatch(local.ControllerFilter, route, flags);
+        local = local.Apply(change.Value);
+        return this with { LocalRays = local, PhantomTiltFraction = local.LocalTiltFraction };
+    }
+
     internal void Store(QuadrupedBody body, Matrix4x4 frame, bool full)
     {
         if (Broadphase is { } sweep)
             (LocalRays ?? throw new InvalidDataException("Missing attached proxy scene."))
                 .MovePhantom(sweep.Bounds(body, frame, full), frame);
+    }
+
+    // 1098800 with R8B set. B9DDA0 uses the rotated offset and includes
+    // both proxy margins, unlike the preceding full rotation store.
+    internal static void Place(ref Matrix4x4 frame, Vector3 target, Vector3 offset,
+        ProxyScene? scene, QuadrupedBody body)
+    {
+        frame.Translation = target * CharacterJump.ToHavok + MovementArbiter.Rotate(offset, frame);
+        scene?.Store(body, frame, false);
     }
 }
 

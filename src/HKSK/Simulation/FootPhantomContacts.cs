@@ -9,6 +9,7 @@ namespace HKSK.Simulation;
 public sealed record FootPhantomWorld(AxisSweep<FootRayShape> Sweep, FootRayShape Controller)
 {
     public Action<SweepBounds>? InspectMove { get; init; }
+    public Action<uint>? InspectRefresh { get; init; }
     public Action<FootRayShape>? InspectPair { get; init; }
     public Func<FootRayShape, bool>? Accept { get; init; }
     public Action<FootRayShape>? Removed { get; init; }
@@ -74,6 +75,7 @@ public sealed class FootPhantomContacts : IReadOnlyList<FootRayShape>
     internal void Refresh(uint word, SkyrimCollisionFilter filter)
     {
         if (World is not { } world) return;
+        world.InspectRefresh?.Invoke(word);
         foreach (var other in world.Sweep.Query(world.Controller))
         {
             // B5D5A0 checks membership before the ordered pair filter.

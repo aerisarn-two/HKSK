@@ -17,7 +17,7 @@ public readonly record struct NpcPhysicalFrame(NpcJobState Next, NpcBody Body, N
 
 /// <summary>Ordinary 689370 route for a loaded standing quadruped in one
 /// cell. Use NpcControllerScene.Route first. No mounted actor, flight
-/// correction, broadphase relocation or special yaw storage.</summary>
+/// correction or special yaw storage.</summary>
 public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Actor)
 {
     /// <summary>Execute the resolved movement job. Null delta retains newly
@@ -39,13 +39,7 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
             (flags.Controller & ((1u << 17) | (1u << 11) | 32)) != 0)
             throw new NotSupportedException("Expected a loaded standing NPC on the simulated proxy route.");
         var (movement, next) = state.Move(dt, scale, getter, mover, actor, suppressTranslation: suppressTranslation);
-        if (scene.LocalRays is { } local)
-        {
-            if (local.Phantom == null) throw new InvalidDataException("Expected an attached phantom.");
-            filter = ControllerFilterChange.Dispatch(local.ControllerFilter, NpcControllerRoute.Simulate, flags.Controller);
-            local = local.Apply(filter.Value);
-            scene = scene with { LocalRays = local, PhantomTiltFraction = local.LocalTiltFraction };
-        }
+        scene = scene.DispatchFilter(NpcControllerRoute.Simulate, flags.Controller, out filter);
         if ((flags.Controller & (1u << 18)) != 0)
             scene = scene with { TiltFraction = scene.PhantomTiltFraction ??
                 throw new InvalidDataException("Missing phantom tilt query.") };
@@ -71,20 +65,20 @@ public readonly record struct NpcBody(QuadrupedProxy Proxy, MoveFinishActor Acto
             var point = frame.Finish?.EventPosition ??
                 ProxyMoveFinish.Position(updated.Phantom, updated.Body.Offset) * CharacterJump.ToGame;
             sample = terrain.Query(point, (post.Controller & 256) != 0, preserve);
-            if (sample?.Target is { } target) (body, post) = body.Relocate(target, post);
+            if (sample?.Target is { } target) (body, post) = body.Relocate(target, post, scene);
         }
         return new(next, body, post, movement, simulation, action) { Terrain = sample, Filter = filter };
     }
 
-    /// <summary>6770A0 with R8B set and an attached non-broadphase proxy.
-    /// Clears the measured velocity, contact history, fall peak and impact
+    /// <summary>6770A0 with R8B set. Pass the current scene to update an
+    /// attached sweep. Clears measured velocity, manifold, fall peak and impact
     /// bit. Controller output +90 and elapsed fall time remain live.</summary>
-    public (NpcBody Body, NpcJobFlags Flags) Relocate(Vector3 target, NpcJobFlags flags)
+    public (NpcBody Body, NpcJobFlags Flags) Relocate(Vector3 target, NpcJobFlags flags, ProxyScene? scene = null)
     {
         if (!Actor.HasController || !Actor.HasCell || !Actor.Has3D || !float.IsFinite(target.LengthSquared()))
             throw new InvalidDataException("Expected a loaded actor and finite relocation target.");
         var phantom = Proxy.Phantom;
-        phantom.Translation = target * CharacterJump.ToHavok + MovementArbiter.Rotate(Proxy.Body.Offset, phantom);
+        ProxyScene.Place(ref phantom, target, Proxy.Body.Offset, scene, Proxy.Body);
         var controller = Proxy.Controller;
         var moved = Proxy with
         {

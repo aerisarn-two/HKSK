@@ -5599,6 +5599,7 @@ internal static class NativeComparison
         public readonly List<int> Boxes = [];
         public readonly List<(int Id, CapsuleBoxCache? Seed)> Lifecycle = [];
         public readonly List<SweepBounds> Stores = [];
+        public Action<uint>? Refresh;
         public readonly Dictionary<FootRayShape, int> Id = new(ReferenceEqualityComparer.Instance);
 
         public AttachedStride(JsonElement spec, QuadrupedProxy state) : this(spec, state.Phantom, state.Body) { }
@@ -5625,7 +5626,8 @@ internal static class NativeComparison
                     _ => SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f)
                 });
             }
-            FootPhantomWorld world = new(sweep, controller) { InspectMove = Stores.Add };
+            FootPhantomWorld world = new(sweep, controller)
+                { InspectMove = Stores.Add, InspectRefresh = word => Refresh?.Invoke(word) };
             if (capsule.HasValue && spec.TryGetProperty("epsilon", out var epsilon))
             {
                 Epsilon = epsilon.GetSingle();
@@ -6004,6 +6006,9 @@ internal static class NativeComparison
 
     private static void DistantCases(JsonElement cases, Action<string, double, double, double> check)
     {
+        AttachedStride? attached = null;
+        ProxyScene physics = null!;
+        QuadrupedProxy proxy = null!;
         foreach (var row in cases.EnumerateArray())
         {
             bool B(string name) => row.GetProperty(name).GetBoolean();
@@ -6033,6 +6038,73 @@ internal static class NativeComparison
                 if (change.Written) check("66CEA0 controller filter", change.Word, writes[0].GetUInt32(), 0);
             }
             var move = V("move");
+            NavTriangle triangle = new(V("vertices", 3), V("vertices"), V("vertices", 6));
+            DistantPlacement? placement = null;
+            if (row.TryGetProperty("stores", out var stores))
+            {
+                if (row.TryGetProperty("world", out var spec))
+                {
+                    float[] m0 = row.GetProperty("initial").Deserialize<float[]>()!;
+                    Matrix4x4 initialFrame = new(m0[0],m0[1],m0[2],0, m0[4],m0[5],m0[6],0,
+                        m0[8],m0[9],m0[10],0, m0[12],m0[13],m0[14],1);
+                    proxy = StrideProxy(row) with { Phantom = initialFrame };
+                    attached = new(spec, proxy);
+                    physics = new(default, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+                        _ => 0, _ => false, (_,_) => null, (_,_) => null)
+                    {
+                        LocalRays = attached.Scene,
+                        Broadphase = new(attached.Tolerance, .025f, (_,_) => throw new InvalidOperationException())
+                    };
+                }
+                var world = attached!;
+                world.Stores.Clear();
+                void Order(JsonElement expected)
+                {
+                    var ids = physics.LocalRays!.Phantom!.Select(s => world.Id[s]);
+                    if (!ids.SequenceEqual(expected.Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Placement cache {string.Join(",", ids)} vs {row}");
+                    check("B57710 placement cache", physics.LocalRays.Phantom!.Count, expected.GetArrayLength(), 0);
+                }
+                int refreshes = 0;
+                world.Refresh = word =>
+                {
+                    var before = row.GetProperty("refresh");
+                    if (word != row.GetProperty("after").GetUInt32()) throw new InvalidDataException($"Filter: {row}");
+                    check("6BE94B store order", world.Stores.Count, before[0].GetInt32(), 0);
+                    Order(before[1]);
+                    refreshes++;
+                };
+                if (physics.LocalRays!.ControllerFilter != row.GetProperty("before").GetUInt32() ||
+                    proxy.Phantom.Translation != V("initial", 12))
+                    throw new InvalidDataException($"Placement state: {row}");
+                ControllerFilterChange? actual;
+                if (route == NpcControllerRoute.Navmesh)
+                {
+                    proxy = proxy with { Tilt = new(-.125f, .33f, 0) };
+                    placement = scene.Place(triangle, move, F("yaw"), proxy, Vector3.UnitZ, ref physics);
+                    actual = placement.Value.Filter;
+                    proxy = proxy with { Phantom = placement.Value.Phantom };
+                }
+                else physics = physics.DispatchFilter(route, scene.Flags, out actual);
+                if (actual != new ControllerFilterChange(row.GetProperty("after").GetUInt32(), writes.GetArrayLength() > 0) ||
+                    refreshes != writes.GetArrayLength() || physics.LocalRays!.ControllerFilter != actual.Value.Word)
+                    throw new InvalidDataException($"Placement refresh: {row}");
+                Order(row.GetProperty("order"));
+                if (row.TryGetProperty("relocate", out _))
+                {
+                    NpcBody body = new(proxy, new(scene.Position, -500, 100));
+                    proxy = body.Relocate(V("relocate"), new(0, scene.Flags), physics).Body.Proxy;
+                    if (proxy.Phantom.Translation != V("placed")) throw new InvalidDataException($"Relocate: {row}");
+                    Order(row.GetProperty("moved"));
+                }
+                if (world.Stores.Count != stores.GetArrayLength()) throw new InvalidDataException($"Stores: {row}");
+                for (int i = 0; i < world.Stores.Count; i++)
+                {
+                    if (world.Stores[i] != SweepBox(stores[i]))
+                        throw new InvalidDataException($"Placement bounds {world.Stores[i]} vs {row}");
+                    check("B65F06 placement bounds", world.Stores[i].Max.Z, stores[i][5].GetSingle(), 0);
+                }
+            }
             if (route != NpcControllerRoute.Navmesh)
             {
                 var input = new ActorFrame(.03125f, move, F("yaw"), 0, 77, scene.Visible).Input(false, false);
@@ -6044,7 +6116,7 @@ internal static class NativeComparison
             }
             float A(int index) => row.GetProperty("basis")[index].GetSingle();
             Matrix4x4 initial = new(A(0), A(1), A(2), 0, A(4), A(5), A(6), 0, A(8), A(9), A(10), 0, .5f, 1, 2, 1);
-            var result = scene.Place(new(V("vertices", 3), V("vertices"), V("vertices", 6)), move, F("yaw"),
+            var result = placement ?? scene.Place(triangle, move, F("yaw"),
                 initial, new(.125f, -.25f, .375f), new(-.125f, .33f, 0), Vector3.UnitZ);
             var m = result.Phantom;
             void Match(string key, params float[] actual)
@@ -7044,6 +7116,7 @@ internal static class NativeComparison
         RotationCases(data.GetProperty("rotation"), Check);
         DistantCases(data.GetProperty("distant"), Check);
         DistantCases(data.GetProperty("distantFilters"), Check);
+        DistantCases(data.GetProperty("distantSweep"), Check);
         TerrainCases(data.GetProperty("terrain"), Check);
         ControllerFrames(data.GetProperty("yawFrames"), Check);
         StrideCases(data.GetProperty("stride"), Check);
@@ -8250,7 +8323,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 768 : 746) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 771 : 749) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

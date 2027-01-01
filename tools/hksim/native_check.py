@@ -1212,6 +1212,7 @@ def collect(native, args, output):
     from native_distant import distant
     result["distant"] = list(distant(native))
     result["distantFilters"] = list(distant(native, filters=True))
+    result["distantSweep"] = list(distant(native, sweep=True))
     from native_terrain import terrain
     result["terrain"] = list(terrain(native))
     result["actorStride"] = list(native_stride.stride(native, jumping=True, actor_call=True))

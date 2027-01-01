@@ -1656,8 +1656,17 @@ basis converts the triangle normal to local space for pitch/roll filtering;
 the new basis rotates the proxy offset. The move-finish event uses the
 target in game units. Controller `+90` is the actual delta in Havok units,
 without division by time. Clear the old manifold and previous displacement.
-The comparison supplies visibility, lookup and a proxy outside the
-broadphase; it stops at event dispatch or either controller call.
+The comparisons supply visibility and lookup and stop at event dispatch
+or either controller call.
+
+With an attached sweep use `Place(triangle, move, yaw, proxy, normal,
+ref scene)`. `1066290` can first publish rotation at the **old** center
+with half the world tolerance. `1098800` then stores the new center with
+both proxy margins added. Only then does `6BE94B` mark the controller
+and refresh overlaps. Carry `scene` forward; `DistantPlacement.Filter`
+reports the write. For a direct actor relocation, pass the current scene
+to `NpcBody.Relocate(target, flags, scene)`. This does only the padded
+position store. `NpcBody.Move` passes the scene during terrain correction.
 
 Carry `ControllerFilterChange.Dispatch(word, route, flags, attached).Word`
 between calls for the collidable attached at `+18`. Navmesh placement
@@ -1665,8 +1674,10 @@ sets bit 15 on layer 30 and skips the write if already set. Other layers
 receive the unchanged word, **with** a write. Both controller routes
 clear the mark on layer 30 unless controller bit 17 (`NoSim`) is set.
 `Written` reports the `66CEA0` call independently of word equality.
-The comparison supplies a null world lock and refresh target; it carries
-the filter across routes while resetting the remaining simulation inputs.
+`distantFilters` isolates writes with a null refresh target. `distantSweep`
+retains the filter, transform and caching phantom across 32 calls per
+world, including extra actor relocations. The scene and controller
+inputs (including tilt, actor position and mode) are supplied each call.
 
 For an attached, unlocked world, create `FootPhantomContacts` with a
 `World` built from an `AxisSweep<FootRayShape>` and its controller handle.
@@ -3534,6 +3545,7 @@ when `/tmp` is a RAM filesystem.
 | `789320` → `689370` → `1064D20` → `6B21B0`, then `7898E0` → `2FDEB0` | [Physical NPC feedback](native_physical.py): 1,120 frames, 966 integrations, 981 substeps, 1,487 sweeps, 1,361 tilt rays (531 via the phantom), 24 impacts, 200 Fall and 28 Land calls. 63 air calls precede a skipped manager pass. 1,428 graph updates including 698 jobs. Exact casts, anchors, controller flags, actor positions, actions, poses and feedback. |
 | `7DD894`, `68A00C` → `54ABE0`, `6E5280` → `54ABA0`, `AD2300` → `54AF00` | [Physical foot feedback](native_physical.py): 1,120 frames, 1,932 height reads, 155 retained heights, 104 skipped unsupported terrain queries, 1,449 graph updates, 832 solves, 4,256 phantom and 2,876 world rays. Exact 14,964 published locals and 568 ungrounded FIFO events. |
 | `689911`, `6BE94B` → `66CEA0` | [Controller filter transitions](native_distant.py): 1,024 calls in 64 sequences. 107 marks, 99 clears (24 before alternate dispatch), 68 unchanged writes on another layer and 93 calls without an attached wrapper. |
+| `6BE83B`, `10988D0`, `B65F06`, `6BE94B`, `67711D` | [Attached placement](native_distant.py): 1,024 dispatches, 271 rotation stores, 325 navmesh placements, 341 actor relocations, 293 filter refreshes. Exact 937 bounds and ordered caches. Refresh changed membership in 204 calls; relocation changed the cache in 253. |
 | `10CA760` → `1096BD0` / `10542D0`, `54AF00` | [Tilt rays](native_foot_cast.py): 480 phantom and 480 rigid queries, 3,509 box calls, 532 hits. [Shared box feedback](native_physical.py): 1,120 frames, 138 filter clears, 571 local tilt rays (1,486 box calls), 7,122 foot rays (21,968 box calls), 831 solves, 352 retained heights, 14,961 exact published locals. |
 | `BCF2A6` → `6B2320`, `6B5240`, `BD0560`, `7A7340` | [Movement types](native_movt.py): 960 manager frames, 1,068 callbacks, 645 selected lookups, 324 stores including 56 without a receiver. 268 messages; 20,944 exact profile components, including both message snapshots and the persistent process record. |
 | `C44D00`/`C44D30` → `BD69E0` → `BCF2A6` | [Live tags](native_movt.py): another 960 frames with installed listeners, 228 ordered writes, 645 samples, 148 stores and 127 messages. Both callbacks saw different values in 14 frames; three frames sent two changes. Synchronous and job traces identical. |
