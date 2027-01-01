@@ -25,7 +25,7 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
     private readonly List<ProxyContact> near = [];
     private readonly List<(float Fraction, ProxyContact Contact)> swept = [];
     private readonly List<(ProxyBody Body, int Layer)> offers = [];
-    private readonly ProxyPointCollector starts = new(history: history);
+    private readonly ProxyPointCollector starts = history?.Starts ?? new();
     private ProxyPointCollector? sweeps;
 
     // BA18F0 and BA06A0. Use the original body velocity, not penetration recovery.
@@ -53,26 +53,6 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
     {
         list[index] = list[^1];
         list.RemoveAt(list.Count - 1);
-    }
-
-    // 7E9810 partitions around the middle element. A stable sort would
-    // choose the wrong first hit for simultaneous wall and floor impacts.
-    private void Sort(int left, int right)
-    {
-        if (left >= right) return;
-        int i = left, j = right;
-        float pivot = swept[(left + right) / 2].Fraction;
-        while (i <= j)
-        {
-            while (swept[i].Fraction < pivot) i++;
-            while (swept[j].Fraction > pivot) j--;
-            if (i > j) break;
-            (swept[i], swept[j]) = (swept[j], swept[i]);
-            i++;
-            j--;
-        }
-        Sort(left, j);
-        Sort(i, right);
     }
 
     private void Collect(IEnumerable<ProxyCastHit> hits, Vector3 displacement, bool start)
@@ -114,6 +94,10 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
             }
         }
         history?.InspectCast?.Invoke(starts.Points, sweeps.Points);
+        if (starts.Points.Count > 65 || sweeps.Points.Count > 65)
+            throw new NotSupportedException("At most 65 points per phantom collector are verified.");
+        sweeps.SortSweeps();
+        history?.InspectSorted?.Invoke(starts.Capacity, sweeps.Capacity, sweeps.Points);
         if (start)
             foreach (var entry in starts.Points)
                 near.Add(Contact(entry, entry.Point.Distance));
@@ -122,9 +106,6 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
             float f = entry.Point.Distance;
             swept.Add((f, Contact(entry, -Dot(entry.Point.Normal, displacement) * f)));
         }
-        if (near.Count > 4 || swept.Count > 4)
-            throw new NotSupportedException("At most four points per phantom collector are verified.");
-        Sort(0, swept.Count - 1);
 
         ProxyContact Contact(ProxyCollectedPoint entry, float distance)
         {

@@ -6426,6 +6426,12 @@ internal static class NativeComparison
         int inspected = 0;
         void Inspect(IReadOnlyList<ProxyCollectedPoint> starts, IReadOnlyList<ProxyCollectedPoint> sweeps)
         {
+            if (current.TryGetProperty("capacity", out var capacity))
+            {
+                if (starts.Count != capacity[0][0].GetInt32() || sweeps.Count != capacity[1][0].GetInt32())
+                    throw new InvalidDataException($"Point counts {starts.Count}/{sweeps.Count} vs {current}");
+                return;
+            }
             if (!current.TryGetProperty("arrays", out var arrays)) return;
             for (int i = 0; i < 2; i++)
             {
@@ -6436,12 +6442,23 @@ internal static class NativeComparison
             }
             inspected++;
         }
+        void Sorted(int startCapacity, int sweepCapacity, IReadOnlyList<ProxyCollectedPoint> sweeps)
+        {
+            if (!current.TryGetProperty("capacity", out var capacity)) return;
+            check("AA3780 start capacity", startCapacity, capacity[0][1].GetInt32(), 0);
+            check("AA3780 sweep capacity", sweepCapacity, capacity[1][1].GetInt32(), 0);
+            var order = current.GetProperty("sorted");
+            if (sweeps.Count != order.GetArrayLength()) throw new InvalidDataException($"Sorted count: {current}");
+            for (int i = 0; i < sweeps.Count; i++)
+                check("7E9810 sorted offers", sweeps[i].Point.Position.X, order[i].GetInt32(), 0);
+        }
         foreach (var test in cases.EnumerateArray())
         {
             bool first = test.GetProperty("frame").GetInt32() == 0;
             if (first) origin = V(test.GetProperty("position"));
             if (first) solid = test.TryGetProperty("solid", out var spec) ? new(spec, origin) : null;
-            if (first) history = test.TryGetProperty("history", out _) ? new() { InspectCast = Inspect } : null;
+            if (first) history = test.TryGetProperty("history", out _)
+                ? new() { InspectCast = Inspect, InspectSorted = Sorted } : null;
             inspected = 0;
             var surfaces = test.GetProperty("surfaces");
             bool rotating = test.TryGetProperty("rotations", out var rotations);
@@ -6454,13 +6471,27 @@ internal static class NativeComparison
             {
                 if (calls >= casts.GetArrayLength()) throw new InvalidDataException($"Unexpected cast {query}: {test}");
                 var expected = casts[calls++];
-                if (solid != null)
+                if (expected.ValueKind == JsonValueKind.Object)
                 {
                     current = expected;
                     var q = expected.GetProperty("query");
                     if (query != new ProxySweep(V(q[1]), V(q[2]), q[0].GetBoolean()))
                         throw new InvalidDataException($"Solid cast {calls}: {test}, managed {query}");
-                    foreach (var hit in solid.Cast(surfaces, query, expected, check)) yield return hit;
+                    if (solid != null)
+                    {
+                        foreach (var hit in solid.Cast(surfaces, query, expected, check)) yield return hit;
+                        yield break;
+                    }
+                    int index = 0;
+                    foreach (var offer in expected.GetProperty("dense").EnumerateArray())
+                    {
+                        int id = offer[0].GetInt32();
+                        var s = surfaces[id];
+                        var velocity = V(s[2]);
+                        yield return new(id, new(index++, id, 0), V(s[0]),
+                            new(default, velocity, default, velocity == default ? 5 : 4),
+                            new(Optional(offer[1]), Optional(offer[2])), s[3].GetInt32());
+                    }
                     yield break;
                 }
                 if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
@@ -7031,6 +7062,7 @@ internal static class NativeComparison
         CapsuleTriangleCases(data.GetProperty("triangleWeld"), Check);
         LinearCastCases(data.GetProperty("weldCasts"), Check);
         CornerCases(data.GetProperty("triangleCorners"), Check);
+        CornerCases(data.GetProperty("densePoints"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -8218,7 +8250,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 765 : 743) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 768 : 746) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -55,6 +55,85 @@ def snapshot(read, collector, body, stride):
     return capacity, rows
 
 
+class DensePoints:
+    """Supply repeated leaf contacts on a few unkeyed bodies. Each offer
+    executes 10DD570 inside the running integration, including AA3780."""
+    def __init__(self, native, scene, stack):
+        self.native, self.scene = native, scene
+        self.persistent = scene.controller+0x350
+        self.point = scene.arena+0x800
+        self.resume = scene.stub+32
+        self.pending = []
+        u, put = native.u, native.movement.put
+        # B9E85E allocates per-point scratch in addition to the two arrays.
+        # Reserve a larger contiguous TLS slab for the dense schedules.
+        tls = 0x121000
+        stack.callback(u.mem_write,tls+8,bytes(u.mem_read(tls+8,40)))
+        stack.callback(u.mem_write,tls+0x1000,bytes(u.mem_read(tls+0x1000,0x5000)))
+        put(tls+8,"QQQQ",scene.arena+0x5d00,0x5000,tls+0x1000,tls+0x6000)
+        u.mem_write(self.resume,b"\xc3")
+        shape = scene.arena+0x900
+        put(shape+24,"I",4)
+        put(scene.phantom+32,"QI",shape,0xffffffff)
+        for i in range(4):
+            put(scene.body+i*0x400+32,"QI",shape,0xffffffff)
+        for addr in (self.resume,native.base+0xb9eb19,native.base+0xb9f1df):
+            scene.hooks.append(u.hook_add(UC_HOOK_CODE,self.observe,begin=addr,end=addr))
+
+    def begin(self, seed, frame):
+        self.seed, self.frame, self.casts = seed, frame, []
+
+    def cast(self, start, end, near, surfaces):
+        u, scene = self.native.u, self.scene
+        self.sp = u.reg_read(x.UC_X86_REG_RSP)
+        self.sweep = u.reg_read(x.UC_X86_REG_R9)
+        assert not self.pending and near in (0,self.persistent)
+        count = (5,7,8,9,15,16,17,31,32,33,63,64,65)[(self.seed+5*self.frame+len(self.casts))%13]
+        hits = []
+        for i in range(count):
+            j = (i+self.seed)%len(surfaces)
+            normal = surfaces[j][0]
+            closing = sum((a-b)*c for a,b,c in zip(start,end,normal))
+            gap = (.025,.05,.0625)[(i//3)%3] if near else None
+            fraction = None
+            if closing > 0:
+                fraction = (.25,(i%5)*.125, (count-i)/128, ((i*29+7)%127)/128)[self.seed//13%4]
+            # Distinct position tags identify tied candidates after sorting.
+            hits.append((j,gap,fraction))
+            for ptr,d in ((near,gap),(self.sweep,fraction)):
+                if d is not None:
+                    self.pending.append((ptr,i,j,normal,d))
+        self.casts.append(dict(query=(bool(near),start,end),dense=hits,sorted=[]))
+        self.pending.reverse()
+        self.next(u)
+
+    def next(self,u):
+        read, put = self.scene.read, self.native.movement.put
+        if self.pending:
+            collector,i,j,n,d = self.pending.pop()
+            put(self.point,"8f16xQQ",i,j,0,0,*n,d,self.scene.phantom+32,self.scene.body+0x400*j+32)
+            put(self.sp-48,"Q",self.resume)
+            u.reg_write(x.UC_X86_REG_RSP,self.sp-48)
+            u.reg_write(x.UC_X86_REG_RCX,collector)
+            u.reg_write(x.UC_X86_REG_RDX,self.point)
+            u.reg_write(x.UC_X86_REG_RIP,self.native.base+0x10dd570)
+        else:
+            caps = []
+            for collector in (self.persistent,self.sweep):
+                ptr,count,capacity = read(collector+16,"QII")
+                assert (ptr == collector+32) == (capacity == 0x80000008)
+                caps.append((count,capacity&0x3fffffff))
+            self.casts[-1]["capacity"] = caps
+            u.reg_write(x.UC_X86_REG_RSP,self.sp)
+
+    def observe(self,u,at,size,_):
+        if at == self.resume:
+            self.next(u)
+            return
+        ptr,count = self.scene.read(self.sweep+16,"QI")
+        self.casts[-1]["sorted"] = [int(self.scene.read(ptr+64*j,"f")[0]) for j in range(count)]
+
+
 def histories(native):
     """Persistent start collector. Vary parent chains, repeated leaf keys,
     filtered candidates and layer-specific callback sinks independently."""

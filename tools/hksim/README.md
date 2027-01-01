@@ -1159,8 +1159,8 @@ step's constraint edits.
 
 The single-surface overload starts with an empty manifold. For corners,
 supply the proxy's `+B0` contact angle sensitivity and `ProxyCastHit`
-records in collector order (up to four start contacts and four swept
-hits). Pass `result.Advances[^1].Manifold` as `previous` on the next
+records in collector order (verified through 65 start contacts and 65
+swept hits, on up to four bodies). Pass `result.Advances[^1].Manifold` as `previous` on the next
 frame, alongside `Position` and `PreviousDisplacement`.
 
 * `B9F720` refreshes prior contacts in reverse order, matching by
@@ -1171,6 +1171,13 @@ frame, alongside `Position` and `PreviousDisplacement`.
 * `7E9810` partitions swept hits by fraction. For two equal fractions
   it swaps them. A stable sort can therefore change which wall stops
   the proxy first, even when both casts have identical lengths.
+  `ProxyCollectorHistory.InspectSorted` receives both point capacities
+  and the sorted sweep array before conversion to signed distances.
+  With the exact-size allocator the eight inline points grow to 16,
+  32, 64 and 128. Start capacity survives frame boundaries with the
+  history instance; sweep capacity survives only within one integration.
+  The dense fixture uses repeated offers with tagged positions. It does
+  not establish support for 65 independent solver constraints.
 * For rotating bodies, `ProxyPoint.SurfaceVelocity` is the linear
   velocity plus angular velocity crossed with the radius from the body
   center to the contact. Both matching and constraint extraction use it.
@@ -3415,6 +3422,7 @@ when `/tmp` is a RAM filesystem.
 | `C93F60`, `C94B90`, `C84F40`, `C85210` | [Capsule-triangle](native_linear.py): cached and static queries agree on 4,096 cases, including 533 interior crossings and 235 equal-distance pairs with different points. Exact caches, planes, both slots, vertex IDs and 2,837 hits. Another 8,192 casts matched 13,882 evaluations, 2,834 start and 4,654 sweep deliveries. |
 | `B4DFA0`, `C05380`, `B43D80`, `C85161`, `C85452` | [Triangle welding](native_linear.py): 186 exact table values, 2,837 callbacks including 576 modifications, 291 suppressed and 312 forced rejections. 8,192 casts matched 13,462 evaluations, 2,834 start and 4,463 sweep deliveries. Welding changed the emitted records in 1,328 casts. |
 | `B663A2`, `10DD570`, `B9F0D1`, `1098C90` | [Triangle corners](native_proxy.py): 512 worlds, 1,536 frames, 3,716 casts including 1,850 recasts, 8,331 agent visits and 4,831 weld decisions. Exact 4,744 offers, 6,241 linked array entries, 2,369 history entries, 1,866 solver advances and 5,252 bounds. Fixed transforms, supplied velocities, edge codes and step decisions. |
+| `10DD570`, `AA3780`, `B3A110`, `7E9810` | [Dense collectors](native_collector.py): 192 schedules, 576 frames, 1,166 casts, 16,233 start and 4,888 sweep offers. Exact array sizes, capacities, sweep permutations and 584 solver advances. A stable sort differed in 168 casts. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |

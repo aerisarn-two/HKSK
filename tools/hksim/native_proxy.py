@@ -561,7 +561,7 @@ def grazing_scenes():
 
 
 def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False, capsules=False,
-                triangles=False):
+                triangles=False, dense=False):
     """1098C90 through phantom publication, using planes or an attached caching phantom."""
     from native_machine import STUB
     from native_movement import bits
@@ -609,6 +609,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 start = read(u.reg_read(x.UC_X86_REG_RDX), "3f")
                 end = read(u.reg_read(x.UC_X86_REG_R8), "3f")
                 near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                if dense:
+                    dense_points.cast(start,end,near,surfaces)
+                    return
                 hits = []
                 for j, (normal, distance, _, _, _) in enumerate(surfaces):
                     gap = distance + sum((a-b)*c for a,b,c in zip(start, origin, normal))
@@ -658,17 +661,20 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 advances.append((read(bp+0x20, "3f"), remaining, points if multiple else points[0][2] if points else None))
             else:
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
+        if solid or dense:
+            from native_collector import DensePoints, history_heap, snapshot
+            assert multiple and not (rotating or quad or solid and dense)
+            shared.enter_context(history_heap(native,ctx))
+            persistent = controller+0x350
+            seed = 0
+        if dense:
+            dense_points = DensePoints(native,ctx,shared)
         if solid:
             from native_linear import dispatcher, corner_world
-            from native_collector import history_heap, snapshot
-            assert multiple and not rotating and not quad
             table = dispatcher(native, shared)
             if triangles:
                 from native_linear import welding_table
                 welding_table(native, shared, arena+0xd00)
-            shared.enter_context(history_heap(native, ctx))
-            persistent = controller+0x350
-            seed = 0
             def trace(u, at, size, _):
                 dst = u.reg_read(x.UC_X86_REG_RDX)
                 if at == base+0xb661d0:
@@ -726,10 +732,12 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                     ((*r, ZERO, False, True) for r in primary), extra()):
                 yield 0, [(n, d, speed, 1, allow)], v, old, dt, quick, 0, moving
         scenes = grazing_scenes() if grazing else corner_scenes() if multiple else singles()
+        if dense:
+            scenes = itertools.islice(scenes, 192*3)
         for frame, rows, velocity, old, dt, quick, sensitivity, moving in scenes:
             casts, inputs, outputs, advances, probes, refreshed = [], [], [], [], [], []
             surfaces = []
-            put(STUB+32, "Q", heap if solid and frame else native.machine_scratch)
+            put(STUB+32, "Q", heap if (solid or dense) and frame else native.machine_scratch)
             put(controller+0x80, "8f", 0, dt, dt, 1/dt, *velocity, 0)
             put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
             if not frame:
@@ -769,16 +777,20 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
             position = read(phantom+0x120, "3f")
             if frame:
                 old = read(proxy+0x70, "3f")
+            if (solid or dense) and not frame:
+                if seed:
+                    native.call(0x10dd460,persistent)
+                    native.call(0x10dd3d0,persistent)
+                seed += 1
+            if dense:
+                dense_points.begin(seed-1,frame)
+                casts = dense_points.casts
             if solid:
                 stores, collectors = [], []
                 if not frame:
-                    if seed:
-                        native.call(0x10dd460, persistent)
-                        native.call(0x10dd3d0, persistent, 0)
                     stack.close()
-                    spec = corner_world(native, ctx, stack, seed, origin, surfaces, table,
+                    spec = corner_world(native, ctx, stack, seed-1, origin, surfaces, table,
                                         grazing=grazing, capsules=capsules, triangles=triangles)
-                    seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
@@ -793,9 +805,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 anchors = []
                 before = read(controller+0x24c, "3f")
                 native.call(0x10c9ca0, orient, controller)
-            native.call(0x1098c90, controller, limit=500000)
-            if solid:
-                # Agent objects created by this frame remain live in the cache.
+            native.call(0x1098c90, controller, limit=2000000 if dense else 500000)
+            if solid or dense:
+                # Cached agents and grown start arrays can survive the frame.
                 heap, = read(STUB+32, "Q")
             assert u.reg_read(x.UC_X86_REG_RAX) & 255 and read(proxy+0xe0, "i")[0] == 10
             assert len(inputs) == len(outputs) == len(advances)
@@ -803,10 +815,10 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
                 if solid:
                     scene["stores"] = stores
-                    if capsules or triangles:
-                        scene["history"] = snapshot(read, persistent, body, 0x400)
-                    if not frame:
-                        scene["solid"] = spec
+                if dense or capsules or triangles:
+                    scene["history"] = snapshot(read,persistent,body,0x400)
+                if solid and not frame:
+                    scene["solid"] = spec
                 if rotating:
                     scene["rotations"] = rotations
                 if quad:
@@ -824,7 +836,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                        **scene, moving=moving, advances=advances,
                        casts=casts, inputs=inputs, outputs=outputs, result=read(phantom+0x120, "3f"),
                        final=read(proxy+0x60, "3f4x3f"), fast=bool(read(controller+0x598, "B")[0]))
-        if solid:
+        if solid or dense:
             native.call(0x10dd460, persistent)
 
 

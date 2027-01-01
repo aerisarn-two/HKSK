@@ -355,6 +355,7 @@ class Native:
                            (0x10dd6b5, 0xaa26b0), (0x10dd6de, 0xce0a20), (0x10dd9fe, 0xaa2770),
                            (0x10dda5e, 0xce0980), (0x10dd504, 0xce1470), (0x10de0cc, 0xce1250),
                            (0x10dd7a5, 0x10941a0), (0x109427e, 0xaa7180), (0x10dd836, 0x10ddad0),
+                           (0x10dd7f1, 0xaa3780), (0xaa37ed, 0x15a97ec),
                            (0xb44502, 0xaa71c0), (0xb44513, 0xaa71c0), (0xb44524, 0xaa71c0),
                            (0xc85a09, 0xc93f60), (0xc850c5, 0xc94b90), (0xc954fd, 0xc01870),
                            (0xc85288, 0xc93f60), (0xc853b5, 0xc94b90),
@@ -1195,6 +1196,7 @@ def collect(native, args, output):
     result["weldCasts"] = [r for static in (False, True)
                            for r in linear_casts(native, "capsuleTriangle", static=static, weld=True)]
     result["triangleCorners"] = list(native_proxy.integration(native, multiple=True, solid=True, triangles=True))
+    result["densePoints"] = list(native_proxy.integration(native, multiple=True, dense=True))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

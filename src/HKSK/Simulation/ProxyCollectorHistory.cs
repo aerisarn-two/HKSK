@@ -19,6 +19,8 @@ public sealed class ProxyCollectorHistory
     private readonly List<ProxyTouch> entries = [];
     public IReadOnlyList<ProxyTouch> Entries => entries;
     public int Capacity => entries.Capacity;
+    private ProxyPointCollector? starts;
+    internal ProxyPointCollector Starts => starts ??= new(history: this);
 
     /// <summary>Resolve the target body's current filter word and world
     /// listener at finish time. Null means no listener is available.</summary>
@@ -29,6 +31,9 @@ public sealed class ProxyCollectorHistory
     /// <summary>Observe linked point arrays immediately after the cast,
     /// before manifold matching and sweep sorting. Lists are reused.</summary>
     public Action<IReadOnlyList<ProxyCollectedPoint>, IReadOnlyList<ProxyCollectedPoint>>? InspectCast { get; init; }
+    /// <summary>Start and sweep capacities and sorted swept points. The
+    /// list is reused and its distances are still signed fractions.</summary>
+    public Action<int, int, IReadOnlyList<ProxyCollectedPoint>>? InspectSorted { get; init; }
 
     internal static bool Accepts(int bodyType, uint filter) => bodyType == 1 || (filter & 0x7f) == 30;
 
@@ -47,6 +52,7 @@ public sealed class ProxyCollectorHistory
     /// with no contacts. Deliver in old array order before compacting it.</summary>
     public void Finish()
     {
+        starts?.Reset();
         if (ListenerFilter != null)
             foreach (var touch in entries)
                 if (ListenerFilter(touch.Point.BodyId) is uint filter && (filter & 0x7f) is 14 or 16 &&

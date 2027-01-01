@@ -47,9 +47,36 @@ public readonly record struct ProxyCollectedPoint(ProxyCollectorPoint Point, Pro
 /// when constructing the sweep collector. Reset clears only this array.</summary>
 public sealed class ProxyPointCollector(ProxyPointCollector? start = null, ProxyCollectorHistory? history = null)
 {
-    private readonly List<ProxyCollectedPoint> points = [];
+    // 10DD3D0 starts with eight inline entries. AA3780 doubles capacity
+    // when the allocator returns exactly the requested number of bytes.
+    private readonly List<ProxyCollectedPoint> points = new(8);
     public IReadOnlyList<ProxyCollectedPoint> Points => points;
+    public int Capacity => points.Capacity;
     public void Reset() => points.Clear();
+
+    // B3A110 / 7E9810. Partition on the middle fraction, including
+    // equal-fraction swaps. The second partition is a tail loop.
+    internal void SortSweeps() => Sort(0, points.Count-1);
+
+    private void Sort(int left, int right)
+    {
+        while (left < right)
+        {
+            int i = left, j = right;
+            float pivot = points[(left+right)/2].Point.Distance;
+            while (i <= j)
+            {
+                while (points[i].Point.Distance < pivot) i++;
+                while (points[j].Point.Distance > pivot) j--;
+                if (i > j) break;
+                (points[i], points[j]) = (points[j], points[i]);
+                i++;
+                j--;
+            }
+            Sort(left, j);
+            left = i;
+        }
+    }
 
     public void Add(ProxyCollectorPoint point, int bodyType, uint filter, ProxyTriangle? triangle = null,
         Matrix4x4? frame = null) => Add(point, bodyType, filter, triangle, frame, 0);
