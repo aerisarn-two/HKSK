@@ -1911,6 +1911,8 @@ def collect(native, args, output):
     result["commonExits"] = list(common_child(native, branch_exit=True))
     result["innerArms"] = list(parallel_arms(native, inner=True)) + list(parallel_arms(native, mixed=True, inner=True))
     result["wrapperAliases"] = list(parallel_arms(native, mixed=True, latch=True, alias=True))
+    result["directSiblings"] = list(parallel_arms(native, shared=True, direct=True))
+    result["siblingClips"] = list(parallel_arms(native, clip_sibling=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))

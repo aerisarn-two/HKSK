@@ -257,6 +257,8 @@ class ParallelJob(MachineWords):
         self.latch = "latch" in config or "unwrap" in config
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
+        self.direct_sibling = config.get("directSibling", False)
+        self.clip_sibling = config.get("clipSibling")
         self.transfer = config.get("transfer")
         self.split = config.get("split")
         self.unwrap = "unwrap" in config
@@ -327,7 +329,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns:
+        if self.turns or self.direct_sibling or self.clip_sibling:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -335,11 +337,20 @@ class ParallelJob(MachineWords):
                 return struct.unpack("<Q", read(at, 8))[0]
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
-            upper, = (r for r in records if ptr(r+0x58) == self.shared)
-            assert struct.unpack("<i", read(upper+0x6c, 4))[0] == 2
-            parent, = struct.unpack("<i", read(upper+0x78, 4))
-            assert 0 <= parent < count
-            assert ptr(records[parent]+0x58) == (self.blend if self.master == 0 else 0x13b800)
+            nodes = [ptr(r+0x58) for r in records]
+            if self.turns or GRAND in nodes:
+                target = ptr(GRAND+0x258) if self.clip_sibling else self.shared
+                upper, = (r for r in records if ptr(r+0x58) == target)
+                refs, parent = struct.unpack("<i8xi", read(upper+0x6c, 16))
+                assert 0 <= parent < count
+                exited = (self.direct_sibling or self.clip_sibling) and struct.unpack("<i", read(GRAND+0x80, 4))[0] == 32
+                assert refs == (1 if exited else 2)
+                if self.clip_sibling:
+                    expected = (CHILD if self.clip_sibling == "direct" else 0x13b800) if exited else GRAND
+                else:
+                    owner = GRAND if self.direct_sibling else 0x13b800
+                    expected = self.blend if self.master == 0 or exited else owner
+                assert nodes[parent] == expected, (self.master, refs, hex(nodes[parent]), hex(expected))
         value, = struct.unpack("<f", self.native.u.mem_read(self.pose.output+176, 4))
         rotation = struct.unpack("<4f", self.native.u.mem_read(self.pose.output+96, 16))
         result = [*super().snapshot(), value, rotation, self.turns.copy()]
@@ -646,6 +657,16 @@ def install(native, graph, states, spec, tracks):
                     put(destination+384+48, "Q", second)
             if config.get("directDefault"):
                 put(CHILD+0x258, "Q", GRAND)
+            elif config.get("directSibling"):
+                put(GRAND+0x258, "Q", CHILD)
+            elif config.get("clipSibling"):
+                put(GRAND+0x258, "Q", clip)
+                if config["clipSibling"] == "selector":
+                    from native_tree import selector_node
+                    selector = 0x13b800
+                    native.u.mem_write(selector, bytes(512))
+                    selector_node(native, selector, [clip, states[3]])
+                    put(CHILD+0x258, "Q", selector)
             elif config.get("shared"):
                 # Either arm can reach the other through a turn modifier.
                 owner, target = (CHILD, GRAND) if config.get("defaultTurn") else (GRAND, CHILD)
@@ -1619,7 +1640,7 @@ def split_machines(native, unwrap=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False, inner=False, alias=False):
+                  hands=False, inner=False, alias=False, clip_sibling=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1660,9 +1681,19 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             events = {1: [1], 5: [16], 15: [4]}
             if simultaneous:
                 events[10] = [16]
+        elif clip_sibling:
+            if master != -1:
+                continue
+            spec.update(target=-1, guard=-1)
+            spec["parallel"].update(clipSibling="selector" if fade else "direct", event=16, fade=False)
+            events = {1: [1], 15: [4]}
+            if simultaneous:
+                events[10] = [16]
         elif shared:
             spec.update(target=-1, guard=-1)
             spec["parallel"].update(shared=True, event=16, fade=False)
+            if direct:
+                spec["parallel"]["directSibling"] = True
             events = {1: [1], 5: [2], 15: [4]}
             if simultaneous:
                 events[10] = [16]

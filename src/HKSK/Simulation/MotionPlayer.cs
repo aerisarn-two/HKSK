@@ -191,7 +191,8 @@ public sealed class MotionPlayer
         public readonly NestedMachine? Nested = nested;
         // A second path may consume a sibling's pose and clock. Only the
         // owning path enumerates, updates and retires the shared records.
-        public readonly bool Borrowed = borrowed;
+        public MotionPlayer? ClipOwner;
+        public bool Borrowed => borrowed || ClipOwner != null;
         private readonly NestedMachine[] direct = nested == null || borrowed ? [] : [nested];
         public NestedMachine[] Machines => Tree?.Machines ?? direct;
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
@@ -288,11 +289,36 @@ public sealed class MotionPlayer
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
     internal bool Borrowed => layers[^1].Borrowed;
+    private ClipClock? SingleControl(MotionClip clip)
+    {
+        if (layers is not [{ Modifiers: null, Borrowed: false } only]) return null;
+        return only.Leaf == clip ? only.Clock : only.Tree?.SelectedControl(clip);
+    }
+
+    // AF14B1 preserves the first record when two sibling machines start
+    // on one clip. Both masks see its sample, but only one path updates it.
+    internal void ShareDirectClip(MotionPlayer owner)
+    {
+        if (layers is not [{ Leaf: { } clip, Inputs: null, Modifiers: null } layer]) return;
+        var clock = owner.SingleControl(clip);
+        if (clock == null || layer.ClipOwner != null) return;
+        layer.ClipOwner = owner;
+        layer.Clock = clock;
+        layer.Time = clock.Local;
+    }
+
+    private static void RequireControl(Layer layer)
+    {
+        if (layer.ClipOwner?.SingleControl(layer.Clip) != layer.Clock)
+            throw new NotSupportedException($"Changing the owner of shared clip {layer.Clip.Name}.");
+    }
+
     internal float MapBorrowedStep(float step)
     {
         var layer = layers[^1];
         var clock = layer.Published(null);
-        var mapped = layer.Modifiers!.MapStep(clock.ChildStep(clock, step), clock, layer.SeekClocks);
+        float childStep = clock.ChildStep(clock, step);
+        var mapped = layer.Modifiers?.MapStep(childStep, clock, layer.SeekClocks) ?? childStep;
         layer.SeekClocks = null;
         return mapped;
     }
@@ -376,7 +402,7 @@ public sealed class MotionPlayer
                 layer.Controls = owner.Controls;
                 continue;
             }
-            layer.Controls = layer.UnwrappedBy?.Controls ?? (layer.Borrowed ? layer.Nested!.Player.generated : layer.Tree != null
+            layer.Controls = layer.UnwrappedBy?.Controls ?? (layer.Borrowed ? layer.Nested?.Player.generated ?? default : layer.Tree != null
                 ? layer.Tree.Recompose(generateModifiers: true, characterPose: characterPose)
                 : layer.Nested?.Player.GenerateModifiers(characterPose) ?? default);
             if (layer.Modifiers is not { } modifiers) continue;
@@ -997,7 +1023,7 @@ public sealed class MotionPlayer
             foreach (var (clip, seconds) in tree.MachineSeeks) Seeked?.Invoke(clip, seconds);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
-        else ActivationChanged?.Invoke(initial.Clip, true);
+        else if (!initial.Borrowed) ActivationChanged?.Invoke(initial.Clip, true);
     }
 
     private void RefreshDescendants()
@@ -1085,7 +1111,7 @@ public sealed class MotionPlayer
                         if (tree.Primary(j)) ActivationChanged?.Invoke(tree.ClipAt(j), false);
                 if (tree.MachineLast) tree.Deactivate(shared);
             }
-            else if (!layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
+            else if (!layers[i].Borrowed && !layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
             layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
         }
     }
@@ -1382,6 +1408,12 @@ public sealed class MotionPlayer
         {
             var layer = layers[i];
             var clock = layer.Clock!;
+            if (layer.ClipOwner != null)
+            {
+                RequireControl(layer);
+                layer.Time = clock.Local;
+                continue;
+            }
             if (layer.RepeatedClip)
             {
                 layer.Time = layer.RepeatedBy!.Time;
@@ -1470,6 +1502,11 @@ public sealed class MotionPlayer
             var l = layers[i];
             if (l.Fade != null && l.FixedWeight == null) l.Age += effectSteps[i - 1];
             if (l.UnwrappedBy != null) continue;
+            if (l.ClipOwner != null)
+            {
+                delta = l.ClipOwner.LastDelta;
+                continue;
+            }
             if (l.Nested != null || l.Tree != null)
             {
                 if (i >= retire) delta = MotionClip.Blend(delta, l.Nested?.Player.LastDelta ?? l.Tree!.LastDelta, (float)l.Weight);
@@ -1571,6 +1608,7 @@ public sealed class MotionPlayer
         for (int i = 0; i < layers.Count; i++)
         {
             var l = layers[i];
+            if (l.ClipOwner != null) RequireControl(l);
             if (l.SourcePose != null)
             {
                 // B29D02 replaces 48 bytes per bone, not the following
@@ -1620,7 +1658,7 @@ public sealed class MotionPlayer
             if (i == 0) valid = bits?.ToArray();
             if (l.Clock != null) l.Clock.Sample(local, (float)l.Weight);
             else l.Clip.Sample(time, local, (float)l.Weight, resolved: true);
-            if (!l.RepeatedClip) clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
+            if (!l.Borrowed && !l.RepeatedClip) clocks.Add(new(l.Clip.Name, time, l.Share, l.Speed));
         }
         var frame = Frame(Rig, Time, local, root, clocks.ToArray(), events, valid);
         // AED8CA: the effect keeps the hint only while both inputs are

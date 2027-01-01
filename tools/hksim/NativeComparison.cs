@@ -961,6 +961,14 @@ internal static class NativeComparison
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
                         if (directDefault) child.m_states[0].m_generator = other;
+                        else if (config.TryGetProperty("clipSibling", out var pathKind))
+                        {
+                            other.m_states[0].m_generator = nodes[1];
+                            if (pathKind.GetString() == "selector")
+                                child.m_states[0].m_generator = new hkbManualSelectorGenerator
+                                    { m_generators = [nodes[1], nodes[3]] };
+                        }
+                        else if (config.TryGetProperty("directSibling", out _)) other.m_states[0].m_generator = child;
                         else if (sharedMachine)
                             (defaultTurn ? child : other).m_states[0].m_generator = new hkbModifierGenerator
                             {
@@ -1720,6 +1728,8 @@ internal static class NativeComparison
                         parallel && hierarchy.GetProperty("parallel").TryGetProperty("innerWeight", out _) ? "58510 inner machine arms" :
                         transfer != null ? "58510 transferred machine" : mixedBlend ? "58510 mixed blender" :
                         directDefault ? "58510 switch direct default" :
+                        parallel && hierarchy.GetProperty("parallel").TryGetProperty("clipSibling", out _) ? "58510 sibling clips" :
+                        sharedMachine && hierarchy.GetProperty("parallel").TryGetProperty("directSibling", out _) ? "58510 direct sibling" :
                         defaultTurn ? "58510 switch default turn" : commonChild ?
                             hierarchy.GetProperty("parallel").TryGetProperty("branchExit", out _) ?
                                 "58510 common branch exit" : "58510 common child" : switchMachines ? "58510 switch machines" :
@@ -14683,6 +14693,8 @@ internal static class NativeComparison
         Graphs(data.GetProperty("commonExits"), rig, Check);
         Graphs(data.GetProperty("innerArms"), rig, Check);
         Graphs(data.GetProperty("wrapperAliases"), rig, Check);
+        Graphs(data.GetProperty("directSiblings"), rig, Check);
+        Graphs(data.GetProperty("siblingClips"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("repeatedMachines"), rig, Check);
@@ -15915,7 +15927,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1254 : 1232) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1256 : 1234) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

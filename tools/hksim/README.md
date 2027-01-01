@@ -611,6 +611,23 @@ zero, partial and full weight using a bound REAL. Its 224 schedules cover
 5,600 frames, 9,104 clocks, 9,400 deliveries, 10,160 machine updates and
 6,112 observed latch writes across cloned and in-place modifiers.
 
+The second machine of a parallel blender may itself start on the
+first machine. In `directSiblings`, `AF175D` selects the second machine
+as delta parent for independent arms, but keeps the synchronized blender
+when the first arm is master. After a cut to a private clip, the blender
+is the sole parent. The native probe checks the actual reference count
+and parent index alongside 112 schedules, 2,800 frames, 4,464 clocks,
+7,352 deliveries and 7,088 machine updates.
+
+Two independent machines can start on the same saved clip, directly or
+via a manual selector on the first path. The first path owns playback
+and movement enumeration. The second samples the same control and can
+cut to a private clip. `siblingClips` checks 56 schedules, 1,400 frames,
+2,140 clocks, 2,968 deliveries and 3,544 machine updates. The second
+machine supplies the delta edge until its cut. Both machines receive
+the same incoming step here. Changing the first path's control while
+the other still depends on it is unsupported.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or

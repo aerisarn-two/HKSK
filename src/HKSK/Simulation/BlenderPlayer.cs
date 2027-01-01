@@ -403,6 +403,9 @@ public sealed partial class BlenderPlayer
     internal IEnumerable<(string Clip, ClipClock Clock, float Rate)> ActiveControls =>
         Ordered(m => m.ActiveControls,c => (c.Name, c.Clock, c.Rate),true);
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
+    internal ClipClock? SelectedControl(MotionClip clip) =>
+        root.Selector != null && root.Children[root.Slots[0]] is Leaf { Alias: null, Wrapper: null } leaf &&
+        leaf.Clip == clip ? leaf.Clock : null;
     internal bool Primary(int index) => leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
 
@@ -1553,6 +1556,9 @@ public sealed partial class BlenderPlayer
         if (!Directional && arms.Length > 0)
         {
             RefreshMachines();
+            if (Parallel && !root.Synchronized && !root.Switch && liveArms is [{ Fresh: true }, { Fresh: true }] &&
+                Machines is [var first, var second])
+                second.Player.ShareDirectClip(first.Player);
             if (Machines.Length > 1)
             {
                 HashSet<MotionClip> seen = [];

@@ -106,9 +106,9 @@ internal sealed class NestedMachine
         var saved = MachineRuntime.Playback(Runtime.Current);
         var generator = BehaviorLinks.Generator(saved, links);
         bool shared = sibling != null && ReferenceEquals(generator, sibling.Saved);
-        if (shared && saved is not hkbModifierGenerator
-                { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine })
-            throw new NotSupportedException($"Expected a turn wrapper around shared machine {generator!.m_name}.");
+        if (shared && saved is not (hkbStateMachine or hkbModifierGenerator
+                { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine }))
+            throw new NotSupportedException($"Expected a direct or turn-wrapped shared machine {generator!.m_name}.");
         // Two parents can alias a third machine directly. Only the
         // first path owns the child, including dispatch and retirement.
         NestedMachine? borrowed = shared ? sibling : null;
