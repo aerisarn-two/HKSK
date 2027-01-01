@@ -806,6 +806,92 @@ class JointRegistration(FreeRegistration):
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))
 
 
+class SleepingRegistration(JointRegistration):
+    """Keep the live graph drives. Enable type-3 deactivation on two
+    articulated islands and supply independent requests between frames."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,w,u,base = native.movement.put,self.physics,native.u,native.base
+        stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
+        put(base+0x325a808,"Q",w+0x6800)
+        put(w+0x4c,"IQIIQII",2,w+0x740,0,2,w+0x780,0,2)
+        put(w+0x155,"B",1)
+        put(w+0x3e5,"3B",0,0,0)
+        put(w+0x334,"ffHH",10000,10000,0x4180,0x4180)
+        requests,offers = [],[]
+        for i,p in enumerate(self.solver_islands):
+            put(p+40,"IHH2xB",3,i,65535,5)
+            for j in range(4):
+                b = self.states[i]+0x1000+0x300*j
+                put(b+8,"HH",0x300,2)
+                put(b+0x13c,"I",10+(seed+i)%2)
+        def watch(u,at,size,_):
+            if not self.clock.running:
+                return
+            if at == base+0xb4aff0:
+                body = u.reg_read(x.UC_X86_REG_RCX)
+                i,j = next((i,j) for i,s in enumerate(self.states) for j in range(4) if body == s+0x1000+j*0x300)
+                offers.append([i,j,get(u.reg_read(x.UC_X86_REG_RSP))[0]-base])
+                return
+            if at in (base+0xb61ea0,base+0xb61e10):
+                p = u.reg_read(x.UC_X86_REG_RDX)
+                assert at == base+0xb61ea0 and get(u.reg_read(x.UC_X86_REG_RSP))[0] == base+0xb4b040
+                assert self.solver_islands[offers[-1][0]] == p
+                requests.append(offers[-1])
+                return
+            row = self.passes[-1]
+            if at in (base+0x104b037,base+0x104b16d):
+                row["requests"] = requests.copy()
+                row["offers"] = offers.copy()
+                requests.clear()
+                offers.clear()
+            elif at == base+0xb6e286:
+                peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
+                row.update(active=self.ids(64),inactive=self.ids(80),solved=[],
+                           budget=[peak,total,self.solver_islands.index(largest) if largest else -1])
+            elif at == base+0xb6e63e:
+                row["solved"][-1]["minimum"] = u.reg_read(x.UC_X86_REG_EAX)
+            else:
+                island = u.reg_read(x.UC_X86_REG_RDX)
+                row.setdefault("activity",[]).append([at-base,self.solver_islands.index(island)])
+        for r in (0xb6e286,0xb6e63e,0xb6bc60,0xb6b930,0xb61ea0,0xb61e10,0xb4aff0,0x104b037,0x104b16d):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+    def ids(self,offset):
+        arr,n = self.get(self.physics+offset,"QI")
+        return [self.solver_islands.index(p) for p in self.get(arr,f"{n}Q")]
+
+    def prepare(self,step,links):
+        from native_rigid import motion_state
+        rows = super().prepare(step,links)
+        get,put = self.get,self.native.movement.put
+        # LiveRegistration's simple time stub aliases the dirty array.
+        put(self.physics+0x60,"Q",self.physics+0x780)
+        if not step:
+            for i,(s,row) in enumerate(zip(self.states,rows)):
+                row["sleep"] = []
+                for j in range(4):
+                    m = s+0x1150+0x300*j
+                    put(m+17,"BHH",(self.seed+2*i+3*j)%16,(self.seed+2*i)%6,0)
+                    put(m+0xc0,"f",.25+.25*j)
+                    put(m+0xcc,"B",0)
+                    row["sleep"].append(dict(initial=motion_state(get,m),radius=get(m+0xc0,"f")[0],
+                                             uid=get(m-0x14,"I")[0]))
+        return rows
+
+    def before(self,dt,extra):
+        from native_rigid import motion_state
+        wake = []
+        for i,p in enumerate(self.solver_islands):
+            if (self.step+self.seed+3*i)%17 == 0 or self.step in (19,36):
+                wake.append(i)
+                self.native.call(0xb61ea0,self.physics,p)
+        super().before(dt,extra)
+        extra["sleep"] = dict(wake=wake,dirty=self.ids(96),selection=self.get(self.physics+0x3e5,"3B"),
+            flags=[self.get(p+50,"B")[0] for p in self.solver_islands],
+            states=[[motion_state(self.get,s+0x1150+0x300*j) for j in range(4)] for s in self.states])
+
+
 class ChangingRegistration(JointRegistration):
     """Run real contact-manager virtuals before each world marker.
     Keep the manager and its atom across graph drives and solver calls."""

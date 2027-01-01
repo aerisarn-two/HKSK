@@ -155,12 +155,15 @@ public sealed partial class RigidIslands<T> where T : class
     /// Supply activity for sleeping and waking isolated type-3 bodies.
     /// Consolidation can change the owner of the island being processed.</summary>
     public IslandBudget<T> Prepare(Action<RigidIsland<T>?>? cleanup = null, IslandActivity<T>? activity = null)
+        => PrepareCore(cleanup,activity,false);
+
+    private IslandBudget<T> PrepareCore(Action<RigidIsland<T>?>? cleanup, IslandActivity<T>? activity, bool joints)
     {
         if (MinimumIslandSize > 0 && dirty.Count > 0) RequireFree();
         foreach (var i in dirty)
         {
             if (i == null || (i.Flags32&63) is 5 or 21) continue;
-            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 || i.Key is RagdollIsland ||
+            if ((i.Flags32&63) is not (1 or 4) || activity == null || pending.Count != 0 || (!joints && i.Key is RagdollIsland) ||
                 i.Members.Any(b => agents.Links(b).Any(e => !agents.Collidable(e.Opposite(b)).Fixed)))
                 throw new NotSupportedException("Sleep and wake require external motions with only fixed partners.");
         }
@@ -259,6 +262,70 @@ public sealed partial class RigidIslands<T> where T : class
             throw new InvalidOperationException("Prepare active action lists before dispatch.");
         foreach (var island in active)
             foreach (var action in island.ActionSlots) apply(island,action!,step);
+    }
+
+    /// <summary>B4AFF0 before each linear and angular setter. Call for
+    /// each drive, including zero-step placements, before AdvanceJoints.
+    /// The observer receives body index and whether activation was requested.</summary>
+    public void ApplyDrive(RigidIsland<T> island, RagdollDriveFrame drive, PhysicsSelection selection,
+        Action<int,bool>? offer = null)
+    {
+        if (island.Key is not JointRagdoll { Independent: true } rig || island.Slot < 0 ||
+            owners[island.Bodies[0]] != island)
+            throw new ArgumentException("Expected an independent rig in this world.");
+        rig.Apply(drive);
+        void Write(int index)
+        {
+            for (int j = 0; j < 2; j++)
+            {
+                bool request = (island.Flags32&12) == 0;
+                if (request)
+                {
+                    rig.ResetCounters(index,selection);
+                    RequestActive(island);
+                }
+                offer?.Invoke(index,request);
+            }
+        }
+        if (drive.Reactivation != null)
+            for (int j = 0; j < island.Bodies.Count; j++) Write(j);
+        if (drive.Rigid?.Hierarchy is { } hierarchy)
+            foreach (var write in hierarchy.Writes) Write(write.Body);
+    }
+
+    /// <summary>Serial type-3 joint islands with independent skeletons.
+    /// Drives run first. Visit active slots in reverse after sleep/wake,
+    /// even when the previous step had all islands asleep.</summary>
+    public IslandBudget<T> AdvanceJoints(PhysicsSubstep step, ref PhysicsSelection selection, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>>? changed = null, Action<RigidIsland<T>,int>? solved = null)
+    {
+        if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
+        if (pending.Count != 0 || MinimumIslandSize != 0 ||
+            active.Concat(inactive).Any(i => i.Key is not JointRagdoll { Independent: true } ||
+                i.Actions.Count != 0 || agents.Track(i.Key).Count != 0))
+            throw new NotSupportedException("Expected independent rigs without agent tracks, actions or pending merges.");
+        var records = new Dictionary<T,IslandMotion>(ReferenceEqualityComparer.Instance);
+        IslandMotion Motion(T handle)
+        {
+            var rig = (JointRagdoll)owners[handle].Key;
+            return records[handle] = rig.Activity(agents.Collidable(handle).Body!.Value);
+        }
+        void Publish(RigidIsland<T> island)
+        {
+            var rig = (JointRagdoll)island.Key;
+            for (int i = 0; i < island.Bodies.Count; i++) rig.StoreActivity(i,records[island.Bodies[i]]);
+            changed?.Invoke(island);
+        }
+        var budget = PrepareCore(null,new(step.Start,selection,Motion,Publish),true);
+        selection = selection.Next();
+        for (int j = active.Count-1; j >= 0; j--)
+        {
+            var island = active[j];
+            int minimum = ((JointRagdoll)island.Key).Solve(step,gravity,selection);
+            solved?.Invoke(island,minimum);
+            AfterSolve(island,minimum,deactivationEnabled);
+        }
+        return budget;
     }
 
     /// <summary>B6E1B0 for isolated free type-3 bodies. Pass each positive

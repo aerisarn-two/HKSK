@@ -31,7 +31,8 @@ public readonly record struct JointSettings(int Parent, int Priority, Vector3 Ch
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
 /// body, position motors, method-1 sockets and optional contact
 /// patches. Supplied patches follow the joint; automatically discovered
-/// patches use the native insertion keys. Sleeping is disabled.
+/// patches use the native insertion keys. Use RigidIslands.AdvanceJoints
+/// for bodies with deactivation enabled.
 /// Share the same motors with RagdollGraph.Drive: toggles clear the
 /// first runtime slots but keep the saved targets and cone offset.</summary>
 public sealed class JointRagdoll : RagdollIsland
@@ -59,6 +60,15 @@ public sealed class JointRagdoll : RagdollIsland
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
     internal int[] JointChildren(int body) => children.Where(child => joints[parentJoint[child]].Parent == body).ToArray();
+    internal bool Independent => rigs == null;
+    internal IslandMotion Activity(int body) => new(motions[body],settings[body].Radius);
+    internal void ResetCounters(int body, PhysicsSelection selection) =>
+        motions[body] = IslandMotion.ResetCounters(motions[body],selection);
+    internal void StoreActivity(int body, IslandMotion record)
+    {
+        motions[body] = record.Motion;
+        bodies[body] = record.Motion.Body;
+    }
     internal ContactBody ContactBody(int index)
     {
         var m = motions[index];
@@ -114,7 +124,7 @@ public sealed class JointRagdoll : RagdollIsland
     // objects and runtime arrays shared with those drivers.
     internal static JointRagdoll Join(JointRagdoll a, JointRagdoll b)
     {
-        if (a.rigs != null || b.rigs != null || a.solver != b.solver ||
+        if (a.rigs != null || b.rigs != null || a.solver != b.solver || a.motions.Concat(b.motions).Any(m => m.Phase != 255) ||
             a.Reports != b.Reports || a.patches.Concat(b.patches).Any(p => !p.ObstacleId.HasValue || !p.Partner.HasValue))
             throw new NotSupportedException("Expected two independent skeletons with common solver settings and automatic dynamic contacts.");
         return new(a,b);
@@ -293,6 +303,13 @@ public sealed class JointRagdoll : RagdollIsland
 
     public override void Advance(PhysicsSubstep step, Vector3 gravity)
     {
+        if (motions.Any(m => m.Phase != 255))
+            throw new InvalidOperationException("Use AdvanceJoints with a persistent world selection.");
+        Solve(step,gravity,default);
+    }
+
+    internal int Solve(PhysicsSubstep step, Vector3 gravity, PhysicsSelection selection)
+    {
         if (rigs != null)
         {
             rigs[0].motions.CopyTo(motions,0);
@@ -375,9 +392,12 @@ public sealed class JointRagdoll : RagdollIsland
                     breaches.Add(new(constraints[j],null,-1,false));
             }
         }
+        int minimum = int.MaxValue;
         for (int i = 0; i < motions.Length; i++)
         {
-            motions[i] = prepared[i].WriteBack(settings[i], step, default, island.States[i+1]).Next;
+            var result = prepared[i].WriteBack(settings[i],step,selection,island.States[i+1]);
+            motions[i] = result.Next;
+            minimum = Math.Min(minimum,result.Inactive);
             bodies[i] = motions[i].Body;
         }
         if (rigs != null)
@@ -391,5 +411,6 @@ public sealed class JointRagdoll : RagdollIsland
             }
         }
         if (breaches != null) Reports!.Breach(breaches);
+        return minimum;
     }
 }

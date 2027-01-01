@@ -461,6 +461,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                                       flags=get(c+0x218, "I")[0])
         for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        sleeping = powered == "sleeping"
         reports = powered == "reports"
         moving = powered == "moving"
         limited = moving or powered == "limited"
@@ -484,7 +485,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         growing = powered == "growing"
         changing = powered == "changing" or growing or refit
         patches = powered == "patches" or callbacks or changing
-        if reports or patches:
+        if reports or patches or sleeping:
             powered = "joint"
         for k in range(12 if reports or patches else 24):
             config = dict(actor=actor, middle=middle, first=k%2, mask=k%4, mute=False, jobs=bool(k%2),
@@ -508,6 +509,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                                   timed=powered != "release", integrate=powered in ("free", "joint"))
                     if powered == "joint":
                         config["joint"] = True
+                        config["sleeping"] = sleeping
                         config["reports"] = reports
                         config["patches"] = patches
                         config["callbacks"] = callbacks

@@ -46,11 +46,17 @@ public sealed class IslandMotion(FreeMotion motion, float radius)
     {
         var m = Motion;
         var sweep = m.Frame.Sweep!.Value with { BaseTime = 0, InverseDelta = 0 };
+        Motion = ResetCounters(m,selection) with { Frame = new(m.Frame.Current,sweep) };
+    }
+
+    // B4B028 also resets a single writer before the island wakes,
+    // without touching its sweep or the other bodies.
+    internal static FreeMotion ResetCounters(FreeMotion m, PhysicsSelection selection)
+    {
         int fast = (selection.Phase&3) < (m.Phase&3) ? ~selection.Fast : selection.Fast;
         int slow = selection.Phase < m.Phase ? ~selection.Slow : selection.Slow;
-        Motion = m with
+        return m with
         {
-            Frame = new(m.Frame.Current,sweep),
             Fast = m.Fast with { Counter = (ushort)((fast&3)<<14) },
             Slow = m.Slow with { Counter = (ushort)((slow&3)<<14) }
         };

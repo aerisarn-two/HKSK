@@ -8857,6 +8857,13 @@ internal static class NativeComparison
         var initial = rig.GetProperty("bodies").EnumerateArray().Select((b,j) =>
             new FreeMotion(ReadBody(b)!.Value, SweepVector(v[j]), SweepVector(v[j], 3),
                 default, 255, default, default)).ToArray();
+        if (rig.TryGetProperty("sleep",out var sleep))
+            for (int j = 0; j < initial.Length; j++)
+            {
+                initial[j] = ReadFree(sleep[j].GetProperty("initial"));
+                settings[j] = settings[j] with { Radius = sleep[j].GetProperty("radius").GetSingle(),
+                    DistanceSquared = new(10000), RotationSquared = new(16) };
+            }
         if (!constrained) return new FreeRagdoll(settings, initial);
         var s = rig.GetProperty("solver");
         var g = s.GetProperty("gains");
@@ -8931,6 +8938,103 @@ internal static class NativeComparison
         }
     }
 
+    private sealed class LiveJointSleep
+    {
+        private readonly RigidIslands<object> world;
+        private PhysicsSelection selection;
+        private readonly List<RigidIsland<object>> slots = [];
+        private readonly List<(int,int)> offers = [], requests = [];
+        private readonly Vector3 gravity;
+        private readonly Action<string,double,double,double> check;
+
+        public LiveJointSleep(JsonElement rigs, RagdollIsland[] islands, Action<string,double,double,double> check)
+        {
+            this.check = check;
+            gravity = SweepVector(rigs[0].GetProperty("gravity"));
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            world = new(agents);
+            for (int i = 0; i < islands.Length; i++)
+            {
+                var members = new object[islands[i].Bodies.Length];
+                for (int j = 0; j < members.Length; j++)
+                    agents.Register(members[j] = new(),new(islands[i],4,2,new(1,.125f,default),() => Matrix4x4.Identity)
+                        { Body = j, EntityId = rigs[i].GetProperty("sleep")[j].GetProperty("uid").GetUInt32() });
+                slots.Add(world.Add(islands[i],members,new(0,0x900,0,128,3),flags32:5));
+            }
+        }
+
+        public void Wake(JsonElement frame)
+        {
+            foreach (var i in frame.GetProperty("wake").EnumerateArray()) world.RequestActive(slots[i.GetInt32()]);
+        }
+
+        public void Apply(int i,RagdollDriveFrame drive) => world.ApplyDrive(slots[i],drive,selection,(body,requested) =>
+        {
+            offers.Add((i,body));
+            if (requested) requests.Add((i,body));
+        });
+
+        public void Step(PhysicsSubstep step,JsonElement pass,Action<int,JsonElement> verify)
+        {
+            void Match(string label,List<(int,int)> list,JsonElement rows)
+            {
+                if (list.Count != rows.GetArrayLength()) throw new InvalidDataException($"{label}: {list.Count} vs {rows}.");
+                for (int j = 0; j < list.Count; j++)
+                {
+                    if (list[j].Item1 != rows[j][0].GetInt32()) throw new InvalidDataException(label);
+                    check(label,list[j].Item2,rows[j][1].GetInt32(),0);
+                }
+                list.Clear();
+            }
+            Match("B4AFF0 joint setters",offers,pass.GetProperty("offers"));
+            Match("B4B03B joint activation",requests,pass.GetProperty("requests"));
+            if (step.Delta == 0) return;
+            int visits = 0, solves = 0;
+            var expected = pass.GetProperty("solved");
+            bool notified = pass.TryGetProperty("activity",out var events);
+            var budget = world.AdvanceJoints(step,ref selection,gravity,true,i =>
+            {
+                var call = events[visits++];
+                if (slots.IndexOf(i) != call[1].GetInt32()) throw new InvalidDataException("Joint notification slot.");
+                check("B6BC60 joint activity",i.Sleeping ? 0xb6bc60 : 0xb6b930,call[0].GetInt32(),0);
+            },(i,minimum) =>
+            {
+                var solved = expected[solves++];
+                int slot = slots.IndexOf(i);
+                if (slot != solved.GetProperty("slot").GetInt32()) throw new InvalidDataException("Joint solve order.");
+                check("B6E63E joint minimum",minimum,solved.GetProperty("minimum").GetInt32(),0);
+                verify(slot,solved);
+            });
+            var bytes = pass.GetProperty("budget");
+            if (visits != (notified ? events.GetArrayLength() : 0) || solves != expected.GetArrayLength() ||
+                !world.Active.Select(i => slots.IndexOf(i)).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
+                !world.Inactive.Select(i => slots.IndexOf(i)).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
+                budget.TotalBytes != bytes[1].GetInt32() || slots.IndexOf(budget.Largest!) != bytes[2].GetInt32())
+                throw new InvalidDataException("Joint activity budget.");
+            check("B6E286 joint budget",budget.PeakBytes,bytes[0].GetInt32(),0);
+        }
+
+        public void Finish(JsonElement frame,int index)
+        {
+            var bits = frame.GetProperty("selection");
+            if (selection != new PhysicsSelection(bits[0].GetByte(),bits[1].GetByte(),bits[2].GetByte()) ||
+                !world.Dirty.Select(i => slots.IndexOf(i!)).SequenceEqual(frame.GetProperty("dirty").Deserialize<int[]>()!) ||
+                !slots.Select(i => (int)i.Flags32).SequenceEqual(frame.GetProperty("flags").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Joint activity {index}.");
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var motions = ((JointRagdoll)slots[i].Key).Motions;
+                for (int j = 0; j < motions.Length; j++)
+                {
+                    var state = ReadFree(frame.GetProperty("states")[i][j]);
+                    if (motions[j] != state)
+                        throw new InvalidDataException($"Joint sleep {index}:{i}:{j}: {motions[j]} vs {state}.");
+                    check("B860F0 joint history",motions[j].Fast.Counter,state.Fast.Counter,0);
+                }
+            }
+        }
+    }
+
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphManager manager = null!;
@@ -8941,6 +9045,7 @@ internal static class NativeComparison
         LiveJointReports? reports = null;
         LiveContactCallbacks? callbacks = null;
         LiveBodySweep? bodySweep = null;
+        LiveJointSleep? sleeping = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -8985,6 +9090,7 @@ internal static class NativeComparison
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
                     ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World, callbacks)).ToArray() : null;
                 bodySweep = islands != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep,rigs,islands,check) : null;
+                sleeping = islands != null && rigs[0].TryGetProperty("sleep",out _) ? new(rigs,islands,check) : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -9303,7 +9409,8 @@ internal static class NativeComparison
                         }
                         if (islands != null)
                         {
-                            islands[i].Apply(drive);
+                            if (sleeping != null) sleeping.Apply(i,drive);
+                            else islands[i].Apply(drive);
                             motions = islands[i].Bodies.ToArray();
                             bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                         }
@@ -9371,6 +9478,7 @@ internal static class NativeComparison
                             CheckProperties(contacts,changes[i].GetProperty("before"),check);
                         }
                     }
+                    sleeping?.Wake(post.GetProperty("sleep"));
                     var steps = clock.Advance(timing.GetProperty("interval").GetSingle(), timing.GetProperty("fixed").GetSingle());
                     var passes = post.GetProperty("passes");
                     if (steps.Length != passes.GetArrayLength() || clock.Current != timing.GetProperty("times")[0].GetSingle())
@@ -9384,6 +9492,13 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Live substep {index}:{j}.");
                         check("104B01B live substeps", step.Fraction, call[0].GetSingle(), 0);
                         listener.Before(physicsWorld, step.Fraction, step.Delta, Before);
+                        if (sleeping != null)
+                        {
+                            sleeping.Step(step,pass,CheckIsland);
+                            for (int i = 0; i < islands!.Length; i++)
+                                bodies[i] = islands[i].Snapshot(bodies[i],bodies[i].WorldTime);
+                            continue;
+                        }
                         if (islands != null && step.Delta > 0)
                         {
                             var solved = pass.GetProperty("solved");
@@ -9417,6 +9532,7 @@ internal static class NativeComparison
                             reports?.Drain(pass, check);
                         }
                     }
+                    sleeping?.Finish(post.GetProperty("sleep"),index);
                     if (changes.ValueKind != JsonValueKind.Undefined)
                         for (int i = 0; i < islands!.Length; i++)
                             CheckProperties(((JointRagdoll)islands[i]).Patches[0].Manager!,changes[i].GetProperty("after"),check);
@@ -11475,6 +11591,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("timedLive"), Check);
         RagdollManagerCases(data.GetProperty("freeLive"), Check);
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
+        RagdollManagerCases(data.GetProperty("sleepingLive"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
@@ -11947,7 +12064,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1007 : 985) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1013 : 991) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

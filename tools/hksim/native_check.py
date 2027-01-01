@@ -656,6 +656,9 @@ class Native:
                            (0xb5ed6a, 0xb869c0), (0xb5ee27, 0xc02dc0), (0xc02f5c, 0xaa3f40),
                            (0xb5eba5, 0xc02fc0), (0xb5ec27, 0xb7f270), (0xb5ec41, 0xb6b930),
                            (0xb7f2fd, 0xc07140), (0xb7f36c, 0xc07140),
+                           (0xb4b03b, 0xb61ea0), (0xbf4505, 0xb4aff0), (0xbf4528, 0xb4aff0),
+                           (0xbf496e, 0xb4aff0), (0xbf4b5c, 0xb4aff0),
+                           (0xc45691, 0xb4aff0), (0xc4598c, 0xb4aff0),
                            (0xb6e65b, 0xb61da0), (0xb61cde, 0xb5eae0), (0xb61ce5, 0xb5ed40),
                            (0xb61d12, 0xb62160), (0xb5ec83, 0xb62160),
                            (0xb61d30, 0xb5eef0), (0xb61d53, 0xb62160),
@@ -1400,6 +1403,7 @@ def collect(native, args, output):
     result["timedLive"] = list(synced(native, ragdoll=True, managed=True, powered="timed"))
     result["freeLive"] = list(synced(native, ragdoll=True, managed=True, powered="free"))
     result["jointLive"] = list(synced(native, ragdoll=True, managed=True, powered="joint"))
+    result["sleepingLive"] = list(synced(native, ragdoll=True, managed=True, powered="sleeping"))
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))

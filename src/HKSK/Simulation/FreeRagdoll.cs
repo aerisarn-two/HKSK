@@ -22,8 +22,8 @@ public abstract class RagdollIsland
         bodies = new HierarchyBody[initial.Length];
         for (int i = 0; i < initial.Length; i++)
         {
-            if (settings[i].Type != type || initial[i].Phase != 255)
-                throw new NotSupportedException($"Expected type {type} bodies with deactivation disabled.");
+            if (settings[i].Type != type || initial[i].Phase != 255 && (type != 3 || initial[i].Phase > 15))
+                throw new NotSupportedException($"Expected type {type} bodies with verified deactivation phases.");
             bodies[i] = initial[i].Body;
         }
     }

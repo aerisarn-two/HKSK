@@ -177,6 +177,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 if config.get("joint"):
                     from native_registration import JointRegistration, ReportRegistration
                     cls = ReportRegistration if config.get("reports") else JointRegistration
+                    if config.get("sleeping"):
+                        from native_registration import SleepingRegistration
+                        cls = SleepingRegistration
                     if config.get("patches"):
                         from native_registration import ContactRegistration, CallbackRegistration
                         cls = CallbackRegistration if config.get("callbacks") else ContactRegistration
