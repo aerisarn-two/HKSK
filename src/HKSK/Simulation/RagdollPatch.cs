@@ -85,14 +85,13 @@ public sealed class RagdollPatch
     public void MarkNew(int point, byte restitution)
     {
         if (Manager != null) throw new InvalidOperationException("Add points through the contact manager.");
-        if (restitution > 38)
-            throw new NotSupportedException("High restitution may require the separate impact solver.");
         fresh[point] = restitution;
         pending = true;
     }
 
     // B88E08 runs in body order even for deferred-priority constraints.
-    internal void Prepare(SolverMotion motion, float iterationDuration)
+    internal void Prepare(ref SolverMotion motion, float iterationDuration, float? threshold,
+        List<(int Body, int Point, ContactImpact Response)> impacts)
     {
         if (Manager is { } manager)
         {
@@ -127,7 +126,19 @@ public sealed class RagdollPatch
             var velocity = body.Linear + Cross(body.Angular, point.Position - accumulator.Center);
             float speed = Dot(velocity, point.Normal);
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
-            History[j] = InitialResponse(point, speed, accumulator.Inverse.W, iterationDuration, code);
+            if (!point.Disabled && code > 38 && threshold is not (>= 0 and < float.PositiveInfinity))
+                throw new NotSupportedException("High restitution requires an impact threshold.");
+            if (!point.Disabled && code > 38 && speed < -threshold)
+            {
+                var response = ContactImpact.Solve(accumulator,point,speed,code);
+                impacts.Add((Body,j,response));
+                body = body with { Linear = response.Linear, Angular = response.Angular };
+                accumulator = accumulator with { Linear = response.Linear, Angular = response.CoreAngular };
+                motion = new(body,accumulator);
+                // B8D668 clears impulse and offset, preserving the old error.
+                History[j] = new(new(0,History[j].Result.Error),0);
+            }
+            else History[j] = OrdinaryResponse(point,speed,accumulator.Inverse.W,iterationDuration,code);
             if (Manager != null) Manager.Points[j].Fresh = false;
             fresh[j] = null;
         }
@@ -142,6 +153,13 @@ public sealed class RagdollPatch
     {
         if (point.Disabled) return default;
         if (restitution > 38) throw new NotSupportedException("High restitution requires an impact threshold.");
+        return OrdinaryResponse(point,speed,inverseMass,iterationDuration,restitution);
+    }
+
+    private static ContactHistory OrdinaryResponse(ContactNormal point, float speed, float inverseMass,
+        float iterationDuration, byte restitution)
+    {
+        if (point.Disabled) return default;
         float bounce = restitution * (1f/128);
         float impulse = (1f / (inverseMass + 1e-10f)) * -.2f * speed * (bounce + 1);
         float error = bounce * speed * iterationDuration * -1.3f;

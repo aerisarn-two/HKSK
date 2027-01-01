@@ -6,7 +6,12 @@ namespace HKSK.Simulation;
 /// <summary>Serial solver parameters for a single deactivation class.</summary>
 public readonly record struct JointSolver(int Steps, int Microsteps, float Threshold, float LimitGain,
     float Damping, float ExportScale, float Tau, SolverDamping Class, float Scale = 1, float InverseScale = 1,
-    float FrictionScale = 1, float FrictionGain = 0);
+    float FrictionScale = 1, float FrictionGain = 0)
+{
+    /// <summary>World collision input +80 → +70. Required for fresh
+    /// points with restitution above .3.</summary>
+    public float? ImpactThreshold { get; init; }
+}
 
 /// <summary>One joint owned by the child body. Parent is a zero-based
 /// body index. For a hinge supply only Twist; for a ragdoll supply all
@@ -33,7 +38,8 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly JointSettings[] joints;
     private readonly MotorConstraint[] constraints;
     private readonly float[] inverseMass;
-    private int[] order = [];
+    private int[] entries = [];
+    private int[] deferred = [];
     private readonly SolverMotion[] prepared;
     private readonly VelocityAccumulator[] accumulators;
     private readonly SolverDamping[] damping;
@@ -41,7 +47,6 @@ public sealed class JointRagdoll : RagdollIsland
     private AngularImpulse[] scratch = [];
     private (int Joint, int Slot)[] slots = [];
     private RagdollPatch[] patches = [];
-    private RagdollPatch[] callbackOrder = [];
     private (int Body, RagdollPatch? Contact)[] masters = [];
     /// <summary>Body lists before priority deferral. Null contact denotes
     /// the parent joint. Read again after attachment or removal.</summary>
@@ -54,6 +59,9 @@ public sealed class JointRagdoll : RagdollIsland
         return new(m.Frame.Sweep!.Value.End, m.Linear, m.Angular, inverseMass[index], default);
     }
     public JointReports? Reports { get; init; }
+    private readonly List<(int Body, int Point, ContactImpact Response)> impacts = [];
+    /// <summary>Pre-solver impacts during the last positive step, in callback order.</summary>
+    public IReadOnlyList<(int Body, int Point, ContactImpact Response)> Impacts => impacts;
 
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
         ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
@@ -95,7 +103,6 @@ public sealed class JointRagdoll : RagdollIsland
     private void SetPatches(RagdollPatch[] next)
     {
         patches = next;
-        callbackOrder = patches.OrderBy(p => p.Body).ToArray();
         int n = joints.Length;
         int Body(int j) => j < n ? j+1 : patches[j-n].Body;
         int Rank(int j)
@@ -107,15 +114,17 @@ public sealed class JointRagdoll : RagdollIsland
             if (joint.Priority != p.Priority) return joint.Priority > p.Priority ? 0 : 2;
             return joint.ConstraintId == uint.MaxValue && uid < joint.ParentEntityId ? 0 : 2;
         }
-        var entries = Enumerable.Range(0,n+patches.Length).OrderBy(Body).ThenBy(Rank).ToArray();
+        entries = Enumerable.Range(0,n+patches.Length).OrderBy(Body).ThenBy(Rank).ToArray();
         masters = entries.Select(j => (Body(j),j < n ? null : patches[j-n])).ToArray();
-        order = SolverIsland.Order(entries,Body,j => j < n ? joints[j].Priority : patches[j-n].Priority).ToArray();
+        deferred = entries.Where(j => Priority(j) >= 4).ToArray();
         int size = 12*n + patches.Sum(p => p.MaximumPoints+2);
         if (size <= rows.Length) return;
         rows = new JointRow[size];
         scratch = new AngularImpulse[size];
         slots = new (int, int)[size];
     }
+
+    private int Priority(int j) => j < joints.Length ? joints[j].Priority : patches[j-joints.Length].Priority;
 
     // B82A45: the ordinary contact constraints on each body share
     // priority 1 and constraint UID ffffffff. Insert after equal entity
@@ -199,18 +208,32 @@ public sealed class JointRagdoll : RagdollIsland
             prepared[i] = SolverMotion.Prepare(motions[i], settings[i], step, inverseMass[i], 0);
             accumulators[i+1] = prepared[i].Accumulator!.Value;
         }
-        foreach (var patch in callbackOrder)
-            patch.Prepare(prepared[patch.Body], step.Duration * (1f / solver.Steps));
+        impacts.Clear();
+        // B88E08 precedes the priority test for each entry, not for
+        // the whole island. C23041 samples angular velocities at compile
+        // time, so later impacts must not change earlier socket rows.
         int count = 0;
-        foreach (int j in order)
+        foreach (int j in entries)
+        {
+            if (j >= joints.Length)
+            {
+                var patch = patches[j-joints.Length];
+                ref var motion = ref prepared[patch.Body];
+                patch.Prepare(ref motion, step.Duration * (1f / solver.Steps),solver.ImpactThreshold,impacts);
+                accumulators[patch.Body+1] = motion.Accumulator!.Value;
+            }
+            if (Priority(j) < 4) Emit(j);
+        }
+        foreach (int j in deferred) Emit(j);
+        void Emit(int j)
         {
             if (j < joints.Length)
             {
                 count = Compile(j, count, step.Duration);
-                continue;
+                return;
             }
             var patch = patches[j-joints.Length];
-            if (patch.Points.Length == 0) continue;
+            if (patch.Points.Length == 0) return;
             var query = AngularConstraint.Create(accumulators[patch.Body+1], accumulators[0],
                 motions[patch.Body].Frame.Current, Matrix4x4.Identity, step.Duration,
                 solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain);

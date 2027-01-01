@@ -2459,18 +2459,28 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 * Optional `RagdollPatch` entries attach a body to fixed accumulator
   zero. Refresh `Points` in world coordinates after `Apply` and before
   each positive `Advance`. Preserve patch, slot and pair identities.
-  Each body's joint precedes its patches before priority grouping.
+  Each body's joint precedes its supplied patches before priority grouping.
   Supply uncapped points, friction settings and initial histories;
   subsequent solves update those histories in place. The live fixture
   supplies planar samples; it does not discover collisions.
 * Use `MarkNew(slot, restitutionByte)` and `RequestFullManifold` to
   request `B8D310` processing on the next positive step. Entry requests
-  are consumed once, before deferred priority sorting. `ContactObservers`
+  are consumed once, before testing that entry's priority. `ContactObservers`
   receives world, body and fixed notices in that order; only new points
   carry a separating velocity. First/last refer to all slots, not the
-  subset notified. The fixed-support route covers restitution bytes
-  0–38 and observers without mutations. Its velocity uses damped world
-  motion and the accumulator center before solver gravity.
+  subset notified. The initial velocity uses damped world motion and the
+  accumulator center before solver gravity. Observers are passive.
+* For restitution bytes above 38 set `JointSolver.ImpactThreshold` from
+  world `+C8` → `+80` → `+70`. `B8D5A0` selects the separate impact
+  response only when separating speed is strictly below the negative
+  threshold. `ContactImpact.Solve` takes an uncapped point and a dynamic
+  accumulator against a stationary fixed body. `JointRagdoll.Impacts`
+  exposes the contact impulse and both world and core velocities.
+  Later points see the updated velocities. `B88E08` and primary row
+  compilation interleave: `C23041` uses angular velocity at that entry,
+  even if a later impact changes it again. Priorities 4 and above still
+  compile after the full traversal. Impact limits, modifier chains and
+  moving partners are outside this comparison.
 * `ContactManifold` retains point IDs, properties and pair adjacency
   for one collidable pair. Pass the bodies in manager order, keys
   leaf-first, and indicate reversed agent order with `flipped`.
@@ -2509,7 +2519,8 @@ The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`,
 `changingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
-`sphereDiscovery`, `supportCluster`, `articulatedSupport` and `capsuleSupport` carry the initial bodies
+`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`
+and `impactSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4233,6 +4244,7 @@ in memory for comparisons that use several groups together.
 | `B82800`, `B82A45`, `B83330`, `B82CC0` | [Simultaneous support](native_registration.py): 2,071 visits, 131 attachments, 118 detachments, 989 active entries and 976 solved histories. Of 1,238 island passes, 304 had multiple contacts, 53 had equal entity IDs and 167 differed from agent order. Setting only the obstacle IDs to 20 changes 70 frames of constraint order, 184 poses, 17 world tracks, 23 transform events and nine Actor transforms with identical clocks. |
 | `B82A45`, `B82D80`, `B82DEF` | [Articulated support](native_registration.py): four moving spheres against three fixed obstacles per rig, 7,065 visits, 438 attachments, 389 detachments, 6,638 ordered joint/contact entries, 2,924 reverse links and 2,875 solved histories. 481 contacts tied their joint's priority, of which 210 preceded it. Disabling only child collision masks reproduces the root-only replay. Enabling them changes 402 of 480 poses, 113 world tracks, 120 transform events and 50 Actor transforms at identical times. |
 | `C94190`, `C84CD0`, `C849B0` | [Capsule features](native_manifold.py): 4,096 pairs, 12,288 slots, 222 three-point outputs. [Articulated capsules](native_registration.py): 9,264 visits, 4,400 points, 4,338 solved histories, 123 holes before live end features and three cases where feature order differed from dense point order. Suppressing just the two additional slots after `C94190` changes 310 of 480 poses, 100 world tracks, 105 transform events and 43 Actor transforms at identical times. |
+| `B8D62F`, `B8AC70`, `C27690`, `C27CE0`, `C23041` | [Pre-solver impacts](native_registration.py): 143 responses (93 sliding), eight island solves with repeated impacts on one body. All contact impulses, world and core velocities, joint runtimes and publications exact. Raising only the threshold to `1e20` removes all impacts and changes 411 of 480 poses, 143 world tracks, 149 transform events and 69 Actor transforms at identical times. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

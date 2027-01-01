@@ -144,6 +144,8 @@ class Native:
                                             ("hkpSimulationIsland", 0x19f5e38, 4, 0xb7bd70),
                                             ("hkpSimulationIsland", 0x19f5e38, 5, 0xb7bd90),
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 18, 0xb8ced0),
+                                            ("hkpSimpleContactConstraintData", 0x19f6090, 19, 0xb8cf20),
+                                            ("hkpSimpleContactConstraintData", 0x19f6090, 20, 0xb8d030),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 3, 0xb7d3b0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 6, 0xb7d840),
@@ -650,6 +652,8 @@ class Native:
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
                            (0xb88f88, 0xc243c0), (0xb89125, 0xc243c0),
                            (0xb88e08, 0xb8d310), (0xb8d475, 0xb53110), (0xb8d4f4, 0xb6b0a0),
+                           (0xb8d62f, 0xb8ac70), (0xb8af35, 0xc27690), (0xb8af52, 0xc27ce0),
+                           (0xc27d37, 0xc27ab0), (0xc28003, 0xc27bc0),
                            (0xb7d1d9, 0xb8d230), (0xb7d44a, 0xb8cd10), (0xb7d481, 0xb7e370),
                            (0xb7e3ca, 0xaa4190), (0xb8cd50, 0xb8c8b0), (0xb8ce9b, 0xb8d890),
                            (0xb7d7ff, 0xb7d010), (0xb7d092, 0xb7e2b0), (0xb7d0c9, 0xb8c9b0),
@@ -904,7 +908,7 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb64000, 0xb68000), (0xb3a000, 0xb3c000), (0x19f2000, 0x19f6000),
                        (0xb61000, 0xb62000), (0xc1a000, 0xc1b000), (0xabf000, 0xac0000),
-                       (0xb82000, 0xb87000), (0xb88000, 0xb8a000),
+                       (0xb82000, 0xb87000), (0xb88000, 0xb8c000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
                        (0xb63000, 0xb64000), (0xb7d000, 0xb80000), (0xb8c000, 0xb8d000),
                        (0x1809000, 0x180a000), (0xb5e000, 0xb5f000),
@@ -1370,6 +1374,7 @@ def collect(native, args, output):
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))
     result["capsuleSupport"] = list(synced(native, ragdoll=True, managed=True, powered="capsules"))
+    result["impactSupport"] = list(synced(native, ragdoll=True, managed=True, powered="impacts"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

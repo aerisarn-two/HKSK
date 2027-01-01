@@ -192,6 +192,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                     if config.get("articulated"):
                                         from native_registration import ArticulatedRegistration, CapsuleRegistration
                                         cls = CapsuleRegistration if config.get("capsules") else ArticulatedRegistration
+                                        if config.get("impacts"):
+                                            from native_registration import ImpactRegistration
+                                            cls = ImpactRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)

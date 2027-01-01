@@ -7256,10 +7256,10 @@ internal static class NativeComparison
         }
     }
 
-    private static Matrix4x4 BodyBasis(JsonElement row) => new(
-        row[0].GetSingle(), row[1].GetSingle(), row[2].GetSingle(), 0,
-        row[4].GetSingle(), row[5].GetSingle(), row[6].GetSingle(), 0,
-        row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0, 0, 0, 0, 1);
+    private static Matrix4x4 BodyBasis(JsonElement row, int i = 0) => new(
+        row[i].GetSingle(), row[i+1].GetSingle(), row[i+2].GetSingle(), 0,
+        row[i+4].GetSingle(), row[i+5].GetSingle(), row[i+6].GetSingle(), 0,
+        row[i+8].GetSingle(), row[i+9].GetSingle(), row[i+10].GetSingle(), 0, 0, 0, 0, 1);
 
     private static Matrix4x4 BodyMatrix(JsonElement row) => BodyBasis(row) with { Translation = SweepVector(row, 12) };
 
@@ -7415,6 +7415,35 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Unexpected cache write {index}.");
             check("AC6F60 capture", capture != null ? 1 : 0, row.TryGetProperty("raw", out _) ? 1 : 0, 0);
             index++;
+        }
+    }
+
+    private static ContactImpact ReadImpact(JsonElement r)
+    {
+        var w = r.GetProperty("world");
+        return new(SweepVector(r.GetProperty("impulse")),r.TryGetProperty("sliding",out _),
+            SweepVector(w),SweepVector(w,3),SweepVector(r.GetProperty("core")));
+    }
+
+    private static void ImpactCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var frame in cases.EnumerateArray())
+        foreach (var pass in frame.GetProperty("post").GetProperty("passes").EnumerateArray())
+        {
+            if (!pass.TryGetProperty("solved",out var solved)) continue;
+            foreach (var island in solved.EnumerateArray())
+            foreach (var r in island.GetProperty("impacts").EnumerateArray())
+            {
+                var a = r.GetProperty("initial");
+                var p = r.GetProperty("point");
+                var args = r.GetProperty("args");
+                VelocityAccumulator acc = new(0,0,0,SweepVector(a),SweepVector(a,3),
+                    new(SweepVector(a,6),a[9].GetSingle()),BodyBasis(a,10),SweepVector(a,22));
+                var actual = ContactImpact.Solve(acc,new(SweepVector(p),SweepVector(p,3),p[6].GetSingle(),
+                    Coefficient:args[0].GetSingle()),args[3].GetSingle(),(byte)(args[1].GetSingle()*128));
+                if (actual != ReadImpact(r)) throw new InvalidDataException($"Impact {actual} vs {r}.");
+                check("C27CE0 fixed impact",actual.Impulse.X,ReadImpact(r).Impulse.X,0);
+            }
         }
     }
 
@@ -7930,6 +7959,7 @@ internal static class NativeComparison
             g[0].GetSingle(), g[1].GetSingle(), g[2].GetSingle(), e[0].GetSingle(), e[1].GetSingle(),
             new(d[0].GetSingle(), d[1].GetSingle(), d[2].GetSingle(), d[3].GetSingle()));
         RagdollPatch[] patches = [];
+        if (s.TryGetProperty("impact",out var threshold)) solver = solver with { ImpactThreshold = threshold.GetSingle() };
         if (s.TryGetProperty("friction", out var friction))
         {
             solver = solver with { FrictionScale = friction[0].GetSingle(), FrictionGain = friction[1].GetSingle() };
@@ -8074,6 +8104,18 @@ internal static class NativeComparison
             void CheckIsland(int i, JsonElement expected)
             {
                 var island = islands![i];
+                if (expected.TryGetProperty("impacts",out var impacts))
+                {
+                    var records = ((JointRagdoll)island).Impacts;
+                    if (records.Count != impacts.GetArrayLength()) throw new InvalidDataException($"Impact count {index}:{i}.");
+                    for (int k = 0; k < records.Count; k++)
+                    {
+                        var impact = records[k];
+                        if (impact.Body != impacts[k].GetProperty("body").GetInt32() || impact.Response != ReadImpact(impacts[k]))
+                            throw new InvalidDataException($"Live impact {index}:{i}:{k} {impact} vs {impacts[k]}.");
+                        check("B8AC70 live impact",impact.Response.Impulse.X,ReadImpact(impacts[k]).Impulse.X,0);
+                    }
+                }
                 if (expected.TryGetProperty("slot", out _) && expected.TryGetProperty("patches", out var patches))
                 {
                     var actual = ((JointRagdoll)island).Patches;
@@ -10522,6 +10564,8 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
         RagdollManagerCases(data.GetProperty("capsuleSupport"), Check);
+        ImpactCases(data.GetProperty("impactSupport"), Check);
+        RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10953,7 +10997,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 931 : 909) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 933 : 911) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

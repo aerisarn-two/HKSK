@@ -1282,6 +1282,47 @@ class CapsuleRegistration(ArticulatedRegistration):
     capsules = True
 
 
+class ImpactRegistration(CapsuleRegistration):
+    """Execute the pre-Jacobian impact response on fresh capsule points."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put, u, base = native.movement.put,native.u,native.base
+        threshold = (0,.25,1,4)[seed%4]
+        put(self.physics+0x3070,"f",threshold)
+        for i,s in enumerate(self.states):
+            spec = self.specs[i]
+            spec["solver"]["impact"] = threshold
+            bodies = [s+0x1000+0x300*j for j in range(4)]
+            fixed = [self.obstacle(s,h) for h in range(self.obstacles)]
+            for ptr in bodies+fixed:
+                put(ptr+0xd8,"f",(38,39,64,96,128)[(seed+i)%5]/128)
+            spec["patches"][0]["material"] = get(bodies[0]+0xd2,"Hff")
+        impacts = []
+        def watch(u,at,size,_):
+            reg = u.reg_read
+            if at == base+0xb8ac70:
+                ptr = reg(x.UC_X86_REG_RDX)
+                acc = get(reg(x.UC_X86_REG_RSP)+48)[0]
+                args = get(reg(x.UC_X86_REG_R8),"6f")
+                assert args[1] > .3 and args[3] < -threshold and args[4:] == (0,0)
+                impacts.append(dict(body=((reg(x.UC_X86_REG_R9)&65535)-0x1000)//0x300,
+                    point=get(ptr,"3f4x4f"),args=args[:4],initial=get(acc+16,"3f4x3f4x4f12f3f")))
+            elif at == base+0xc27e45:
+                impacts[-1]["sliding"] = True
+            elif at == base+0xc27bc0:
+                impacts[-1]["impulse"] = get(reg(x.UC_X86_REG_RDX),"3f")
+            elif at == base+0xb8d634:
+                body = reg(x.UC_X86_REG_R13)
+                acc = get(reg(x.UC_X86_REG_R12)+48)[0]
+                impacts[-1].update(world=get(body+0x230,"3f4x3f"),core=get(acc+32,"3f"))
+            else:
+                solved = self.passes[-1]["solved"][-1]
+                solved["impacts"] = impacts.copy()
+                impacts.clear()
+        for r in (0xb8ac70,0xc27e45,0xc27bc0,0xb8d634,0xb6e63e):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
 class ContactRegistration(JointRegistration):
     """Two persistent support patches per island. Supply planar point
     geometry at solver entry, preserving all native property writes."""
