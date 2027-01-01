@@ -29,7 +29,7 @@ def dispatcher(native, stack):
     assert struct.unpack("<I", u.mem_read(table+0x2a0, 4)) == (47,)
     assert struct.unpack("<I", u.mem_read(table+0x2960, 4)) == (18,)
     for first, second, slot, create in ((1,4,35,0xc87280), (1,5,31,0xc82560),
-                                        (5,5,36,0xc84a40), (5,4,27,0xc79a50)):
+                                        (5,5,36,0xc84a40), (5,4,27,0xc79a50), (5,3,38,0xc859a0)):
         assert u.mem_read(table+0x2b0+32*first+second, 1)[0] == slot
         assert struct.unpack("<Q", u.mem_read(table+0xab0+40*slot, 8)) == (base+create,)
     return table
@@ -264,6 +264,84 @@ def capsule_box_seeds(native, contacts=False, *, ties=False):
             yield row
 
 
+def capsule_triangles(native):
+    """Unwelded C84F40 / C85210. Observe the four-plane coordinates,
+    rejection paths and both distance slots before choosing a point."""
+    from native_machine import STUB
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1e50000
+    a,b,capsule,triangle,fa,fb,inputs,out = (arena+j*256 for j in range(8))
+    rng = random.Random(0xc94b90)
+    def read(at,fmt):
+        return struct.unpack("<"+fmt,u.mem_read(at,struct.calcsize("<"+fmt)))
+    def observe(u,at,size,_):
+        sp = u.reg_read(x.UC_X86_REG_RSP)
+        if at == base+0xc94de3:
+            sample["planes"] = read(sp+48,"8f")
+        elif at in (base+0xc94e81,base+0xc94ef7,base+0xc951c2,base+0xc953c1):
+            sample["route"] = at-base
+        elif at == base+0xc95377:
+            ptr = u.reg_read(x.UC_X86_REG_RBP)
+            slots = read(ptr+0x118,"Q")[0]
+            keys = u.reg_read(x.UC_X86_REG_RBX)
+            sample["features"] = [read(keys+8*i+2, "H"*read(keys+8*i,"B")[0]) for i in range(2)]
+            sample["points"] = [read(slots+32*i,"3f4x4f") if read(slots+32*i+28,"f")[0]<1e18 else None
+                                for i in range(2)]
+        else:
+            assert u.reg_read(x.UC_X86_REG_RCX) == out
+            sample["hit"] = read(u.reg_read(x.UC_X86_REG_RDX),"3f4x4f")
+    with ExitStack() as stack:
+        table = dispatcher(native,stack)
+        assert read(table+0xac0+40*38,"QQ") == (base+0xc85210,base+0xcc2120)
+        u.mem_map(arena,4096)
+        stack.callback(u.mem_unmap,arena,4096)
+        stack.callback(u.mem_write, STUB+32,bytes(u.mem_read(STUB+32,8)))
+        for r in (0xc94de3,0xc94e81,0xc94ef7,0xc951c2,0xc953c1,0xc95377,0xb3b650):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,observe,begin=base+r,end=base+r))
+        put(a,"QI4xQ",capsule,0xffffffff,fa)
+        put(b,"QI4xQ",triangle,0xffffffff,fb)
+        put(triangle,"Q16xI",base+0x19ea130,3)
+        put(inputs,"Q",table)
+        bases = [(1,0,0,0, 0,1,0,0, 0,0,1,0), (0,1,0,0, -1,0,0,0, 0,0,1,0),
+                 (.6,.8,0,0, -.64,.48,.6,0, .48,-.36,.8,0), (1,0,0,0, 0,.8,.6,0, 0,-.6,.8,0)]
+        for i in range(4096):
+            put(STUB+32,"Q",native.machine_scratch)
+            def vector(r):
+                return tuple(rng.uniform(-r,r) for _ in range(3))
+            verts = [(-1,-1,0),(1,-1,0),(0,1,0)] if i<2048 else [vector(1) for _ in range(3)]
+            for j,v in enumerate(verts):
+                put(triangle+48+16*j,"4f",*v,0)
+            put(triangle+32,"f",(0,.025,.125)[i//7%3])
+            if i<1024:
+                loc = ((0,0,0),(-1,-1,0),(0,-1,0),(0,1,0),(.5,0,0),(.5,.5,0),(0,0,.25),(0,0,-.25))[i%8]
+                axis = ((0,0,.5),(.5,0,0),(0,.5,0),(.5,.5,.5),(.25,0,.25),(0,.5,.125),
+                        (2,0,.5),(0,2,.75))[i//8%8]
+            else:
+                loc,axis = vector(1),vector(.875)
+            put(arena+0x900,"8f",*axis,0,*(-v for v in axis),0)
+            native.call(0xb3b6e0,capsule,arena+0x900,arena+0x910,xmm3=(.25,.125,.4)[i//17%3])
+            put(fa,"16f",*bases[0 if i<512 else i//64%4],*loc,0)
+            put(fb,"16f",*bases[0 if i<1024 else i%4],*((0,0,0) if i<1024 else vector(.5)),0)
+            put(inputs+16,"f",(0,.075,.5,2)[i//19%4])
+            native.call(0xc859a0,a,b,inputs,0)
+            agent = u.reg_read(x.UC_X86_REG_RAX)
+            assert read(agent,"Q") == (base+0x1a1a5f8,)
+            routes = []
+            for static in (False,True):
+                sample = dict(route=0)
+                put(out,"Qf",base+0x19568f0,1e30)
+                if static:
+                    native.call(0xc85210,a,b,inputs,out)
+                else:
+                    put(native.stack+40,"Q",out)
+                    native.call(0xc84f40,agent,a,b,inputs)
+                routes.append(sample)
+            assert routes[0] == routes[1], (i,routes)
+            yield dict(a=read(fa,"3f4x3f4x3f4x3f"),b=read(fb,"3f4x3f4x3f4x3f"),vertices=read(triangle+48,"3f4x3f4x3f"),
+                       capsule=read(capsule+48,"3f4x3f")+read(capsule+32,"f"),radius=read(triangle+32,"f")[0],
+                       tolerance=read(inputs+16,"f")[0],cache=read(agent+32,"5f"),**sample)
+
+
 def cast_boundaries(native):
     """Supply closest results at the two cast ABIs; keep both native collectors."""
     u, base, put = native.u, native.base, native.movement.put
@@ -355,11 +433,13 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
     agent, a, b, sphere, box, fa, fb, inputs, config, sweep, start = (
         arena+j*256 for j in range(11))
     closest, table = {"sphereBox": (0xc86a90, 0x1a1a708), "capsules": (0xc84390, 0x1a1a570),
-                      "sphereCapsule": (0xc81c70, 0x1a1a370), "capsuleBox": (0xcc29a0, 0x1a1ee58)}[pair]
+                      "sphereCapsule": (0xc81c70, 0x1a1a370), "capsuleBox": (0xcc29a0, 0x1a1ee58),
+                      "capsuleTriangle": (0xc84f40, 0x1a1a5f8)}[pair]
     rng = random.Random(closest)
     if static:
         closest, slot = {"sphereBox": (0xc86da0, 35), "capsules": (0xc84590, 36),
-                         "sphereCapsule": (0xc81ff0, 31), "capsuleBox": (0xcc2b00, 27)}[pair]
+                         "sphereCapsule": (0xc81ff0, 31), "capsuleBox": (0xcc2b00, 27),
+                         "capsuleTriangle": (0xc85210, 38)}[pair]
     if inside and pair != "capsuleBox":
         raise ValueError("Core penetration requires a capsule and a box")
 
@@ -465,6 +545,23 @@ def linear_casts(native, pair="sphereBox", *, inside=False, static=False):
                     end = (-local[0], *local[1:])
                 elif mode < 8:
                     end = (local[0]-sign*(extra, gap, gap*2, 1)[mode-4], 0, 0)
+            elif pair == "capsuleTriangle":
+                moving = (identity, tilt, basis)[i//3%3]
+                axis = ((0,.5,0), (.375,0,.25), (0,0,.625), (.21,-.37,.65))[i//9%4]
+                put(arena+0xc00, "8f", *axis, 0, *(-v for v in axis), 0)
+                native.call(0xb3b6e0, sphere, arena+0xc00, arena+0xc10, xmm3=radius)
+                put(box, "Q16xI4xf6xB", base+0x19ea130, 3, convex, 6)
+                vertices = [(0,-1,-1),(0,1,-1),(0,0,1)] if i<2048 else [
+                    tuple(rng.uniform(-1,1) for _ in range(3)) for _ in range(3)]
+                for j,v in enumerate(vertices):
+                    put(box+48+16*j,"4f",*v,0)
+                if not static:
+                    native.call(0xc93f60, box+48, agent+32)
+                if 4 <= mode < 8:
+                    local = (radius+convex+gap, 0, 0)
+                    end = (-1, 0, 0)
+                geometry = dict(a=read(sphere+48,"3f4x4f"), vertices=read(box+48,"3f4x3f4x3f"),
+                                convex=convex, moving=tuple(v for j,v in enumerate(moving) if j%4 != 3))
             elif pair != "sphereBox":
                 # Coincident, parallel, antiparallel, near-parallel and
                 # crossed shafts, then oblique frames and endpoint contacts.

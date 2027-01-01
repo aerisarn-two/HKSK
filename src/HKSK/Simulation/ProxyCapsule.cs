@@ -48,7 +48,7 @@ public readonly record struct SegmentPair(Vector3 First, Vector3 Delta, float Sq
 /// <summary>Local endpoints and convex radius of an hkpCapsuleShape.</summary>
 public readonly record struct ProxyCapsule(Vector3 Start, Vector3 End, float Radius)
 {
-    private (Vector3 Start, Vector3 End, Vector3 Direction) Axis(Matrix4x4 frame)
+    internal (Vector3 Start, Vector3 End, Vector3 Direction) Axis(Matrix4x4 frame)
     {
         ProxyStep.CheckFrame(frame);
         var start = ProxyStep.Raised(frame, Start, 0);

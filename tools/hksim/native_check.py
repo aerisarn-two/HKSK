@@ -122,6 +122,7 @@ class Native:
                                             ("hkpTriangleShape", 0x19ea130, 1, 0xaa2c30),
                                             ("hkpTriangleShape", 0x19ea130, 7, 0xb444d0),
                                             ("hkpTriangleShape", 0x19ea130, 8, 0xb445a0),
+                                            ("hkpTriangleShape", 0x19ea130, 16, 0xb43d80),
                                             ("hkpCapsuleShape", 0x19e7248, 7, 0xb3b840),
                                             ("hkpCapsuleShape", 0x19e7248, 8, 0xb3b8f0),
                                             ("hkpCapsuleShape", 0x19e7248, 14, 0xb3b730),
@@ -145,6 +146,8 @@ class Native:
                                             ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 4, 0xc84390),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 5, 0xcc1d30),
+                                            ("hkpCapsuleTriangleAgent", 0x1a1a5f8, 4, 0xc84f40),
+                                            ("hkpCapsuleTriangleAgent", 0x1a1a5f8, 5, 0xcc1d30),
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 4, 0xc81c70),
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 5, 0xcc1d30),
                                             ("hkpClosestCdPointCollector", 0x19568f0, 1, 0xb3b650),
@@ -352,6 +355,8 @@ class Native:
                            (0x10dda5e, 0xce0980), (0x10dd504, 0xce1470), (0x10de0cc, 0xce1250),
                            (0x10dd7a5, 0x10941a0), (0x109427e, 0xaa7180), (0x10dd836, 0x10ddad0),
                            (0xb44502, 0xaa71c0), (0xb44513, 0xaa71c0), (0xb44524, 0xaa71c0),
+                           (0xc85a09, 0xc93f60), (0xc850c5, 0xc94b90), (0xc954fd, 0xc01870),
+                           (0xc85288, 0xc93f60), (0xc853b5, 0xc94b90),
                            (0x10de115, 0xce12e0), (0xce13d0, 0x10c1d0), (0x10c229, 0x15a97f2),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
                            (0xb9eb14, 0xb3a110), (0xb9f1da, 0xb3a110), (0x7e9969, 0x7e9810),
@@ -758,7 +763,8 @@ class Native:
                        (0xb65000, 0xb67000), (0xb3a000, 0xb3c000), (0x19f4000, 0x19f6000),
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
-                       (0xc84000, 0xc85000), (0xc94000, 0xc95000), (0xc01000, 0xc02000),
+                       (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc02000),
+                       (0x17e5000, 0x17e6000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9a000), (0x1a1e000, 0x1a20000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
                        (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
@@ -792,7 +798,7 @@ class Native:
                        (0x1051000, 0x1053000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
                        (0x1054000, 0x1055000), (0x322000, 0x323000), (0x207e000, 0x207f000),
                        (0xb36000, 0xb38000), (0x19e6000, 0x19e8000),
-                       (0xb44000, 0xb45000), (0x19ea000, 0x19eb000), (0x1094000, 0x1095000),
+                       (0xb43000, 0xb45000), (0x19ea000, 0x19eb000), (0x1094000, 0x1095000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219f000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -1170,7 +1176,7 @@ def collect(native, args, output):
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
     result["solidStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True))
     result["coreStride"] = list(native_stride.stride(native, jumping=True, attached=True, solid=True, penetrating=True))
-    from native_linear import linear_casts, capsule_box_seeds, static_casts, cast_boundaries
+    from native_linear import linear_casts, capsule_box_seeds, static_casts, cast_boundaries, capsule_triangles
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["negativeCasts"] = list(native_proxy.integration(native, multiple=True, solid=True, grazing=True))
@@ -1179,6 +1185,9 @@ def collect(native, args, output):
     result["collectorHistory"] = list(histories(native))
     result["triangleRays"] = list(triangle_rays(native))
     result["trianglePoints"] = list(triangle_points(native))
+    result["capsuleTriangles"] = list(capsule_triangles(native))
+    result["triangleCasts"] = [r for static in (False, True)
+                               for r in linear_casts(native, "capsuleTriangle", static=static)]
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

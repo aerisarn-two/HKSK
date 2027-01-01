@@ -6237,6 +6237,53 @@ internal static class NativeComparison
             throw new InvalidDataException($"Collector {history.Capacity}: {string.Join("; ", history.Entries)} vs {snapshot}");
     }
 
+    private static void CapsuleTriangleCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static ProxyClosestPoint? Point(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null :
+            new(SweepVector(v), SweepVector(v, 3), v[6].GetSingle());
+        static TriangleFeature Feature(JsonElement v) => v.GetArrayLength() switch
+        {
+            0 => default,
+            1 => new(1, v[0].GetInt32()),
+            2 => new(2, v[0].GetInt32(), v[1].GetInt32()),
+            3 => new(3, v[0].GetInt32(), v[1].GetInt32(), v[2].GetInt32()),
+            _ => throw new InvalidDataException("Invalid triangle feature.")
+        };
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var v = row.GetProperty("vertices");
+            ProxyTriangle face = new(SweepVector(v), SweepVector(v, 3), SweepVector(v, 6), row.GetProperty("radius").GetSingle());
+            var agent = new CapsuleTriangleAgent(ReadCapsule(row.GetProperty("capsule")), face, CollisionFrame(row.GetProperty("b")));
+            var cache = row.GetProperty("cache");
+            if (agent.InverseLengths != new Vector4(SweepVector(cache), cache[3].GetSingle()))
+                throw new InvalidDataException($"Triangle cache {index}: {agent.InverseLengths} vs {row}");
+            check("C93F60 triangle cache", agent.DoubleArea, cache[4].GetSingle(), 0);
+            float tolerance = row.GetProperty("tolerance").GetSingle();
+            var result = agent.Query(CollisionFrame(row.GetProperty("a")), tolerance);
+            var planes = row.GetProperty("planes");
+            var points = row.GetProperty("points");
+            var features = row.GetProperty("features");
+            var route = row.GetProperty("route").GetInt32() switch
+            {
+                0 => CapsuleTriangleRoute.Rejected,
+                0xc94ef7 => CapsuleTriangleRoute.Crossing,
+                0xc951c2 => CapsuleTriangleRoute.Endpoints,
+                0xc953c1 => CapsuleTriangleRoute.SharedEdges,
+                _ => throw new InvalidDataException("Unknown triangle path.")
+            };
+            CapsuleTriangleResult expected = new(new(SweepVector(planes), planes[3].GetSingle()),
+                new(SweepVector(planes, 4), planes[7].GetSingle()), route, Point(points[0]), Point(points[1]),
+                Feature(features[0]), Feature(features[1]));
+            if (result != expected) throw new InvalidDataException($"Triangle {index}: {result} vs {expected}: {row}");
+            var hit = row.TryGetProperty("hit", out var h) ? Point(h) : null;
+            if (result.Hit(tolerance) != hit) throw new InvalidDataException($"Triangle hit {index}: {row}");
+            check("C94B90 triangle route", (int)result.Route, (int)route, 0);
+            check("C84F40 capsule-triangle closest", result.Hit(tolerance)?.Distance ?? 0, hit?.Distance ?? 0, 0);
+            index++;
+        }
+    }
+
     private static void TriangleRayCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var row in cases.EnumerateArray())
@@ -6917,6 +6964,8 @@ internal static class NativeComparison
         CollectorCases(data.GetProperty("collectorHistory"), Check);
         TriangleRayCases(data.GetProperty("triangleRays"), Check);
         TrianglePointCases(data.GetProperty("trianglePoints"), Check);
+        CapsuleTriangleCases(data.GetProperty("capsuleTriangles"), Check);
+        LinearCastCases(data.GetProperty("triangleCasts"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -8104,7 +8153,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 753 : 731) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 758 : 736) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8605,13 +8654,15 @@ internal static class NativeComparison
             {
                 var r = moving.Deserialize<float[]>()!;
                 initial = new(r[0],r[1],r[2],0, r[3],r[4],r[5],0, r[6],r[7],r[8],0, start.X,start.Y,start.Z,1);
-                static ProxyCapsule Shape(JsonElement s) => new(SweepVector(s), SweepVector(s, 3), s[6].GetSingle());
-                if (movingCapsule) a = Shape(first);
-                if (targetCapsule) b = Shape(second);
+                if (movingCapsule) a = ReadCapsule(first);
+                if (targetCapsule) b = ReadCapsule(second);
             }
-            if (!targetCapsule) box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
+            CapsuleTriangleAgent? triangle = null;
+            if (row.TryGetProperty("vertices", out var v))
+                triangle = new(a, new(SweepVector(v), SweepVector(v, 3), SweepVector(v, 6), F("convex")), basis);
+            else if (!targetCapsule) box = new(basis, SweepVector(row.GetProperty("half")), F("convex"));
             bool dispatcher = row.TryGetProperty("static", out _);
-            CapsuleBoxAgent? agent = movingCapsule && !targetCapsule && !dispatcher ? new(a, initial, box) : null;
+            CapsuleBoxAgent? agent = movingCapsule && !targetCapsule && triangle == null && !dispatcher ? new(a, initial, box) : null;
             ProxyLinearCast cast = new(initial,
                 new(start, start+path, row.GetProperty("collect").GetBoolean()), F("tolerance"), F("extra"), path, F("length"));
             int count = 0;
@@ -8619,7 +8670,8 @@ internal static class NativeComparison
             {
                 var target = samples[count++];
                 ProxyClosestPoint? value;
-                if (agent != null)
+                if (triangle != null) value = triangle.Closest(frame, range);
+                else if (agent != null)
                 {
                     value = agent.Closest(frame, range);
                     var saved = target[3].Deserialize<int[]>()!;
@@ -8652,6 +8704,7 @@ internal static class NativeComparison
                     throw new InvalidDataException($"Closest {index}:{count}: {value} vs {expected} at {frame.Translation}: {row}");
                 string metric = (movingCapsule, targetCapsule) switch
                 {
+                    (true, false) when triangle != null => dispatcher ? "C85210 triangle casts" : "C84F40 triangle casts",
                     (true, false) => dispatcher ? "CC2B00 static capsule-box" : "CC29A0 capsule-box closest",
                     (true, true) => dispatcher ? "C84590 static capsules" : "C84390 capsule closest",
                     (false, true) => dispatcher ? "C81FF0 static sphere-capsule" : "C81C70 sphere-capsule closest",

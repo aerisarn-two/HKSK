@@ -1293,6 +1293,19 @@ Within one array the immediately preceding point is skipped; across
 the linked arrays every start face participates. The fixture supplies
 contact geometry; it does not exercise triangle welding or a mesh tree.
 
+For an ordinary, non-extruded triangle use
+`new CapsuleTriangleAgent(capsule, triangle, triangleFrame)`. Pass
+`agent.Closest` to `ProxyLinearCast.Iterate` or `IterateStatic`. The
+five cached values are local inverse lengths and double area. The four
+planes use transformed vertices and the cached local scales. Rebuilding
+those scales from the transformed edges changes boundary decisions.
+`Query` exposes both endpoint plane tuples, contact slots and feature
+IDs. An interior crossing chooses the shallowest escape, whereas a
+shared outside half-plane uses one edge search. An edge can overwrite
+the feature IDs even if it loses the distance test. The second slot
+wins ties and the final tolerance test is strict. These comparisons
+use unwelded geometry, including welding mode 6 in the cast fixture.
+
 The standard dispatcher with the world extension (`104AB4E`, `104D647`)
 uses 18 alternate types and 47 slots with optional hooks absent. The
 `B66850` phantom reads `+2B0[32*A+B]` and calls the factory at
@@ -3376,6 +3389,7 @@ when `/tmp` is a RAM filesystem.
 | `C82560`, `C84A40`, `CC1D30`, `1098C90` | [Capsule corners](native_proxy.py): 512 worlds, 1,536 frames, 4,073 casts including 2,019 recasts. Exact 4,594 sphere-capsule and 4,662 capsule-pair agent visits, 2,935 initial and 1,895 swept contacts, 2,054 solver advances and 5,609 bounds. |
 | `10DD570`, `10DD880`, `10DD8A0`, `10DD460`, `CE0A20` | [Collector history](native_collector.py): 768 updates, 6,845 offers, 4,880 solver acceptances, 1,466 enters and 1,315 exits. Exact ordered points, original keys, capacity growth through 16 and 12,288 retained-body counts. Native allocation, copy, compaction and destruction use a supplied raw heap. Another 2,192 retained entries match through `1098DC1` in capsule corners. |
 | `B444D0`, `B445A0`, `10941A0`, `10DDAD0` | [Triangle bounds, rays and point arrays](native_collector.py): 4,096 bounds and segments, 2,148 hits including 144 at zero. Exact 6,589 agreement scores and 8,192 ordered lists, with 1,495 rejected back faces and 1,213 removals. In 67 calls a rejected point still triggered removals. |
+| `C93F60`, `C94B90`, `C84F40`, `C85210` | [Capsule-triangle](native_linear.py): cached and static queries agree on 4,096 cases, including 533 interior crossings and 235 equal-distance pairs with different points. Exact caches, planes, both slots, vertex IDs and 2,837 hits. Another 8,192 casts matched 13,882 evaluations, 2,834 start and 4,654 sweep deliveries. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |
