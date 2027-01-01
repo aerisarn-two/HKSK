@@ -5,7 +5,8 @@ namespace HKSK.Simulation;
 
 /// <summary>Serial solver parameters for a single deactivation class.</summary>
 public readonly record struct JointSolver(int Steps, int Microsteps, float Threshold, float LimitGain,
-    float Damping, float ExportScale, float Tau, SolverDamping Class, float Scale = 1, float InverseScale = 1);
+    float Damping, float ExportScale, float Tau, SolverDamping Class, float Scale = 1, float InverseScale = 1,
+    float FrictionScale = 1, float FrictionGain = 0);
 
 /// <summary>One joint owned by the child body. Parent is a zero-based
 /// body index. For a hinge supply only Twist; for a ragdoll supply all
@@ -15,7 +16,8 @@ public readonly record struct JointSettings(int Parent, int Priority, Vector3 Ch
     bool Stabilize = true, float? ImpulseLimit = null);
 
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
-/// body, position motors, method-1 sockets, no contacts or sleeping.
+/// body, position motors, method-1 sockets and optional fixed support
+/// patches after each body's joint. Sleeping is disabled.
 /// Share the same motors with RagdollGraph.Drive: toggles clear the
 /// first runtime slots but keep the saved targets and cone offset.</summary>
 public sealed class JointRagdoll : RagdollIsland
@@ -31,11 +33,13 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly JointRow[] rows;
     private readonly AngularImpulse[] scratch;
     private readonly (int Joint, int Slot)[] slots;
+    private readonly RagdollPatch[] patches;
+    public ReadOnlySpan<RagdollPatch> Patches => patches;
     public JointReports? Reports { get; init; }
 
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
         ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
-        RagdollMotors motors) : base(settings, initial, 3)
+        RagdollMotors motors, ReadOnlySpan<RagdollPatch> patches = default) : base(settings, initial, 3)
     {
         int n = initial.Length;
         if (n < 2 || inverseMass.Length != n || joints.Length != n-1 ||
@@ -59,12 +63,17 @@ public sealed class JointRagdoll : RagdollIsland
             if (!hinge) c.Target ??= Matrix4x4.Identity; // B64F2E, before the first graph write
             constraints[j] = c;
         }
-        order = SolverIsland.Order(Enumerable.Range(0,n-1), j => j, j => this.joints[j].Priority).ToArray();
+        this.patches = patches.ToArray();
+        if (this.patches.Any(p => p.Body >= n) || this.patches.Distinct().Count() != patches.Length)
+            throw new ArgumentException("Expected distinct patches on bodies in this island.");
+        order = SolverIsland.Order(Enumerable.Range(0,n-1+patches.Length),
+            j => j < n-1 ? j+1 : this.patches[j-n+1].Body,
+            j => j < n-1 ? this.joints[j].Priority : this.patches[j-n+1].Priority).ToArray();
         prepared = new SolverMotion[n];
         accumulators = new VelocityAccumulator[n+1];
         accumulators[0] = VelocityAccumulator.Fixed;
         damping = Enumerable.Repeat(solver.Class, n+1).ToArray();
-        rows = new JointRow[12*(n-1)];
+        rows = new JointRow[12*(n-1) + this.patches.Sum(p => p.Points.Length+2)];
         scratch = new AngularImpulse[rows.Length];
         slots = new (int, int)[rows.Length];
     }
@@ -132,7 +141,21 @@ public sealed class JointRagdoll : RagdollIsland
             accumulators[i+1] = prepared[i].Accumulator!.Value;
         }
         int count = 0;
-        foreach (int j in order) count = Compile(j, count, step.Duration);
+        foreach (int j in order)
+        {
+            if (j < joints.Length)
+            {
+                count = Compile(j, count, step.Duration);
+                continue;
+            }
+            var patch = patches[j-joints.Length];
+            var query = AngularConstraint.Create(accumulators[patch.Body+1], accumulators[0],
+                motions[patch.Body].Frame.Current, Matrix4x4.Identity, step.Duration,
+                solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain);
+            int length = patch.Compile(rows.AsSpan(count), query, solver);
+            slots[count] = (j,length);
+            count += length;
+        }
         var loop = new SolverIteration(solver.Steps, gravity * (step.Duration * (1f / solver.Steps)),
             solver.Threshold, solver.Scale, solver.InverseScale);
         var island = new SolverIsland(loop, accumulators, damping);
@@ -148,6 +171,13 @@ public sealed class JointRagdoll : RagdollIsland
         for (int k = 0; k < count; k++)
         {
             var (j, slot) = slots[k];
+            if (j >= joints.Length)
+            {
+                patches[j-joints.Length].Export(rows.AsSpan(k,slot), impulses.Slice(k,slot),
+                    island.States, step.Duration, solver);
+                k += slot-1;
+                continue;
+            }
             Results(j)[slot] = rows[k].Export(impulses[k], island.States, step.Duration, solver.Steps, solver.ExportScale);
             if (Reports != null && rows[k].Linear.Breached(impulses[k].Total))
             {

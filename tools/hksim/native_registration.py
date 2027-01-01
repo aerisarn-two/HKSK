@@ -701,6 +701,10 @@ class FreeRegistration(TimedRegistration):
             if self.constrained:
                 solved["runtime"] = [get(s+0x3400+j*0x500, "16fB3xf" if j == self.hinge else "24f3Bx4f")
                                      for j in range(3)]
+                if "patches" in self.specs[i]:
+                    solved["patches"] = [dict(manifold=get(p+16, "HHf4H4f"),
+                        history=[get(p+48+32*(count+j), "2f16xf") for j in range(count)])
+                        for p, count in self.patches[i]]
             self.passes[-1].setdefault("solved", []).append(solved)
         at = native.base+(0xb6e63e if self.constrained else 0xb6e5aa)
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
@@ -775,6 +779,65 @@ class JointRegistration(FreeRegistration):
             put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
         at = native.base+0xb889c0
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))
+
+
+class ContactRegistration(JointRegistration):
+    """Two persistent support patches per island. Supply planar point
+    geometry at solver entry, preserving all native property writes."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        put, u = native.movement.put, native.u
+        info = self.physics+0x2c0
+        put(info+0x58, "ff", .95, .4)
+        self.patches = []
+        for i, (s, spec) in enumerate(zip(self.states, self.specs)):
+            spec["solver"]["friction"] = get(info+0x58, "ff")
+            spec["patches"] = []
+            fixed = s+0x8000
+            put(fixed+0xf8, "I", 0)
+            patches = []
+            for h, owner in enumerate((0, 1+(seed+i)%3)):
+                k = seed+3*i+5*h
+                count, priority = 1+k%3, k%7
+                body = s+0x1000+0x300*owner
+                c = s+0x8400+0x400*h
+                entry, atom = c+0x80, c+0x100
+                if owner:
+                    old = get(body+0x100)[0]
+                    u.mem_write(entry, bytes(u.mem_read(old, 64)))
+                    put(get(old)[0]+0x60, "Q", entry)
+                put(body+0x100, "QH", entry, 1+bool(owner))
+                entry += 64*bool(owner)
+                put(c+0x28, "QQ", body, fixed)
+                length = 48+count*64
+                put(entry, "4QHBB12xQ", c, body, fixed, atom, length, 0, priority, 0)
+                put(atom, "4H2xB", 25, length, count, count, 32)
+                put(atom+16, "HHfH", 4, k%3, 0, bits(.125 if k%4 else 0) >> 16)
+                points = []
+                for j in range(count):
+                    props = atom+48+32*(count+j)
+                    coef = (24, 35, 44, 49)[(k+j)%4]
+                    paired = j == 1 and k%2
+                    put(props, "f", .125*j)
+                    put(props+16, "B2xB", coef, 2 if paired else 0)
+                    points.append(dict(offset=[.0625*(j-1), .03125*(j%2), -.125], paired=bool(paired),
+                        coefficient=get(native.base+0x19ba8c0+4*coef, "f")[0], impulse=get(props, "f")[0]))
+                spec["patches"].append(dict(owner=owner, priority=priority, height=(0, .125, -.25)[k%3],
+                    manifold=get(atom+16, "HHf4H4f"), points=points))
+                patches.append((atom,count))
+            self.patches.append(patches)
+
+        def place(u, at, size, _):
+            i = self.states.index(u.reg_read(x.UC_X86_REG_R9)-0x5000)
+            for (p, _), patch in zip(self.patches[i], self.specs[i]["patches"]):
+                a = self.states[i]+0x1000+0x300*patch["owner"]
+                origin = get(a+0x1a0, "3f")
+                for j, point in enumerate(patch["points"]):
+                    v = p+48+32*j
+                    put(v, "4f", *(a+b for a,b in zip(origin, point["offset"])), 0)
+                    put(v+16, "4f", 0, 0, 1, get(v+8, "f")[0]-patch["height"])
+        at = native.base+0xb889c0
+        stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, place, begin=at, end=at))
 
 
 class ReportRegistration(JointRegistration):

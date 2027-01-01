@@ -2368,7 +2368,14 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   `B64E80` initializes the ragdoll target to identity before the first
   powered write. Parents precede children; body zero is the root.
   This route covers one damping class, phase 255, position motors and
-  method-1 sockets. It excludes contacts, sleeping and body migration.
+  method-1 sockets. It excludes sleeping and body migration.
+* Optional `RagdollPatch` entries attach a body to fixed accumulator
+  zero. Refresh `Points` in world coordinates after `Apply` and before
+  each positive `Advance`. Preserve patch, slot and pair identities.
+  Each body's joint precedes its patches before priority grouping.
+  Supply uncapped points, friction settings and initial histories;
+  subsequent solves update those histories in place. The live fixture
+  supplies planar samples; it does not discover collisions.
 * Share one `JointReports` across islands in a world. An optional
   `JointSettings.ImpulseLimit` can trigger a `Breaches` batch at the
   end of that island's solve. Separately, `C231D7` queues violations
@@ -2379,9 +2386,9 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   duplicates. The tests use observers without callback-side mutation.
 
 The live comparisons keep the bodies in the same world through both
-callbacks and supply the `BD72C0` temporary pool. `freeLive` and
-`jointLive` carry the initial bodies across frames; the other cases
-supply new snapshots.
+callbacks and supply the `BD72C0` temporary pool. `freeLive`,
+`jointLive`, `jointReports` and `contactLive` carry the initial bodies
+across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
 to and from zero force. It verifies commands through `BF07E0`, not
@@ -4093,6 +4100,7 @@ in memory for comparisons that use several groups together.
 | `BC9810`, `B6E530`, `B838A0`, `BC9920` | [Live free islands](native_registration.py): 960 paired frames, 2,482 island visits, 9,928 body advances, 7,680 incoming body records, 1,920 late writes and 1,488 Actor placements exact. Skipping integration with identical clocks and persistent bodies changed local poses in 921 frames and subscriber Actor transforms in 332. |
 | `BC9810`, `B6E639`, `B889C0`, `BC9920` | [Live constrained islands](native_registration.py): 960 paired frames, 1,241 positive intervals, 283 zero callbacks, 2,482 island solves, 12,880 microsteps, 9,928 body advances and 198,560 runtime fields exact. Two four-body rigs, each with one hinge and two ragdoll joints. Supplied contiguous scratch, no contacts or broadphase refit. Zeroing only motor force inside `B889C0` changed local poses in 306 frames, world tracks in 218 and Actor transforms in 165 with identical clocks. |
 | `B892A1`, `B6C6B0`, `B5C350`, `B6AC60` | [Joint notifications](native_registration.py): 480 paired frames, 619 world steps, 4,404 impulse batch callbacks and 12,820 pivot callbacks exact. Includes partially filled queues supplied after `104B047`, 38 excess entries, repeated listeners and null slots. `B6CFBA` drained the queue before `104B056` in every positive step. |
+| `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

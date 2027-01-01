@@ -1317,6 +1317,7 @@ def collect(native, args, output):
     result["freeLive"] = list(synced(native, ragdoll=True, managed=True, powered="free"))
     result["jointLive"] = list(synced(native, ragdoll=True, managed=True, powered="joint"))
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
+    result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
