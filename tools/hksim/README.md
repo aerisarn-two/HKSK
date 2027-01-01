@@ -2402,6 +2402,13 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   back to their owners. A zero-only frame can still change membership;
   it does not consume pending solver callbacks. The fast initialization
   leaves the fresh bit set without requesting a callback by itself.
+* For primitive bodies after a positive `Advance`, compute shape
+  `SweepBounds` at `Frame.Current` with **half** the collision tolerance.
+  `BodyRefit.Create` takes that box, the motion, the body radius and
+  the **full** tolerance. `Encode` uses the collision input grid to
+  write six current keys, six expansion bytes and their shared shift.
+  The original box survives even if the body radius is too small to
+  enclose it. The expanded box is not the current box.
 * Share one `JointReports` across islands in a world. An optional
   `JointSettings.ImpulseLimit` can trigger a `Breaches` batch at the
   end of that island's solve. Separately, `C231D7` queues violations
@@ -2414,7 +2421,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks` and
-`changingContacts` carry the initial bodies
+`changingContacts` and `refitContacts` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4131,6 +4138,7 @@ in memory for comparisons that use several groups together.
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |
 | `B7D190`, `B7D3B0`, `B7D730`, `B8D890`, `AA4190` | [Manifold lifetime](native_manifold.py): 64 managers, 2,754 operations, 1,473 additions including 192 rejected, 1,473 removals, 535 capacity changes and 11,835 retained point records exact. Includes 311 immediate initializations and 970 owner requests. All 256 compact values and 768 neighboring encodings exact. |
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
+| `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

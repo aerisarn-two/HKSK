@@ -108,9 +108,9 @@ class WorldClock:
         for r in (0xaa2af0, 0xaa2b50, 0xb6e1b0, 0xbc9810):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
 
-    def free_islands(self, stack, islands):
+    def free_islands(self, stack, islands, refit=False):
         """Real B6E1B0 scan, supplied solver memory availability and
-        no collision detection or broadphase refit."""
+        optional B67210 body refit, no collision detection."""
         native, world = self.native, self.physics
         u, base, put = native.u, native.base, native.movement.put
         put(world+0x3d4, "I", 4)
@@ -128,6 +128,8 @@ class WorldClock:
         def skip(u, at, size, _):
             u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
         for r in (0xb67210, 0xb6de30, 0x10d5600):
+            if refit and r == 0xb67210:
+                continue
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, skip, begin=base+r, end=base+r))
 
     def start(self, continuous, current, discrete, tolerance):
@@ -683,12 +685,13 @@ class FreeRegistration(TimedRegistration):
     """Keep all eight bodies between frames. The graph still writes motor
     targets, but neither island has solver constraints or contacts."""
     integrate = True
+    refit = False
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         put = native.movement.put
         islands = [s+0x5000 for s in self.states]
-        self.clock.free_islands(stack, islands)
+        self.clock.free_islands(stack, islands, self.refit)
         put(self.physics+0x20, "4f", .125, -.25, -9.81, 0)
         for island, w in zip(islands, wrappers):
             put(island+0x60, "QI", w+0x8800, 4)
@@ -698,6 +701,8 @@ class FreeRegistration(TimedRegistration):
             solved = dict(slot=i,
                 bodies=[get(s+0x1170+0x300*j, "36f") for j in range(4)],
                 velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)])
+            if self.refit:
+                solved["refit"] = [get(s+0x1050+0x300*j,"3I4B3I3B") for j in range(4)]
             if self.constrained:
                 solved["runtime"] = [get(s+0x3400+j*0x500, "16fB3xf" if j == self.hinge else "24f3Bx4f")
                                      for j in range(3)]
@@ -868,6 +873,37 @@ class ChangingRegistration(JointRegistration):
         first = p+48+32*self.get(p+6,"H")[0]
         return dict(request=self.get(s+0x8722,"B")[0], ids=self.ids[i].copy(),
             points=[self.get(first+32*j,"2f11xB4xf") for j in range(count)])
+
+
+class RefitRegistration(ChangingRegistration):
+    """Keep B8928B enabled on three primitive shapes, no child AABBs."""
+    refit = True
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        put = native.movement.put
+        query = self.physics+0x2200
+        put(query+0x10, "f", (0,.01,.0625)[seed%3])
+        extent = (1,8,128,4096)[seed%4]
+        for j in range(3):
+            put(query+0x30+16*j,"4f",*[extent*(1+.25*k)+(j/32768 if j else 0)
+                if j < 2 else 1073676288/(extent*(1+.25*k)) for k in range(3)],0)
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            shapes = []
+            spec["refit"] = dict(tolerance=get(query+16,"f")[0],
+                grid=[get(query+48+16*j,"3f") for j in range(3)], shapes=shapes)
+            for j in range(4):
+                k = seed+3*i+j
+                body, shape = s+0x1000+0x300*j, s+0x9000+0x100*j
+                kind, vt = ((1,0x19e7178),(4,0x19e6e00),(5,0x19e7248))[k%3]
+                put(body+0x20, "Q", shape)
+                put(body+0x210, "f", (.0625,.25,.625,1.5)[k%4])
+                put(shape, "Q", native.base+vt)
+                put(shape+0x18,"I",kind)
+                put(shape+0x20,"f", .03125*(1+k%4))
+                put(shape+0x30,"3f4x3f", .125,.1875,.25, -.1875,.25,-.3125)
+                shapes.append([kind,get(body+0x210,"f")[0],get(shape+0x20,"f")[0],
+                               *get(shape+0x30,"3f4x3f")])
 
 
 class ContactRegistration(JointRegistration):

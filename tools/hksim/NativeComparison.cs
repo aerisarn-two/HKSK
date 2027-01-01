@@ -7589,6 +7589,38 @@ internal static class NativeComparison
             { Observers = callbacks?.Observers() };
     }
 
+    private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record,
+        Action<string, double, double, double> check)
+    {
+        var g = spec.GetProperty("grid");
+        SweepGrid grid = new(SweepVector(g[0]), SweepVector(g[1]), SweepVector(g[2]));
+        var shape = spec.GetProperty("shapes")[j];
+        float tolerance = spec.GetProperty("tolerance").GetSingle();
+        float radius = shape[2].GetSingle();
+        var frame = motion.Frame.Current;
+        var current = shape[0].GetInt32() switch
+        {
+            1 => SweepBounds.Sphere(frame.Translation, radius, tolerance*.5f),
+            4 => SweepBounds.Box(new(frame,SweepVector(shape,3),radius), tolerance*.5f),
+            5 => SweepBounds.Capsule(frame,SweepVector(shape,3),SweepVector(shape,6),radius,tolerance*.5f),
+            _ => throw new InvalidDataException("Unexpected refit shape.")
+        };
+        var refit = BodyRefit.Create(motion,current,shape[1].GetSingle(),tolerance);
+        Span<int> keys = stackalloc int[6];
+        Span<byte> expansion = stackalloc byte[6];
+        refit.Encode(grid,keys,expansion,out int shift);
+        for (int k = 0; k < 6; k++)
+        {
+            int offset = k < 3 ? k : k+4;
+            if (keys[k] != record[offset].GetInt32() || expansion[k] != record[offset+3].GetByte() ||
+                shift != record[6].GetByte())
+                throw new InvalidDataException($"Refit {j}:{k} {keys[k]} + {expansion[k]} << {shift} vs {record}.");
+            check("B67C55 current grid",keys[k],record[offset].GetInt32(),0);
+            check("B67DA2 sweep expansion",expansion[k],record[offset+3].GetByte(),0);
+        }
+        check("B67D9F sweep shift",shift,record[6].GetByte(),0);
+    }
+
     private static void CheckProperties(ContactManifold manager, JsonElement expected,
         Action<string, double, double, double> check)
     {
@@ -7828,6 +7860,8 @@ internal static class NativeComparison
                 for (int j = 0; j < island.Motions.Length; j++)
                 {
                     var m = island.Motions[j];
+                    if (expected.TryGetProperty("slot", out _) && expected.TryGetProperty("refit",out var refit))
+                        CheckRefit(m,rigs[i].GetProperty("refit"),j,refit[j],check);
                     var v = expected.GetProperty("velocities")[j];
                     if (m.Frame != ReadBody(expected.GetProperty("bodies")[j]) ||
                         m.Linear != SweepVector(v) || m.Angular != SweepVector(v, 3))
@@ -10219,6 +10253,7 @@ internal static class NativeComparison
         CoefficientCases(data.GetProperty("contactCoefficients"), Check);
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
+        RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10650,7 +10685,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 906 : 884) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 909 : 887) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

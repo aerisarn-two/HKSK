@@ -613,7 +613,7 @@ class Native:
                            (0xb6e5a5, 0xb838a0), (0xb842ff, 0xaa3f40), (0xb84550, 0xc01f50),
                            (0xb83d09, 0xaa7180), (0xb84023, 0xaa3f40), (0xb840c3, 0xaa7180),
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
-                           (0xb6e5bf, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
+                           (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -1332,6 +1332,7 @@ def collect(native, args, output):
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
+    result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
