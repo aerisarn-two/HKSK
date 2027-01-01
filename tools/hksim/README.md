@@ -1495,10 +1495,11 @@ and class 1 for the deferred capsule/box query. `ClockedCastCases` in
 [NativeComparison.cs](NativeComparison.cs) shows the whole sequence,
 including the solver interval and the compressed broadphase keys.
 
-For class 2 with a real contact manager, register a single moving
+For classes 2–4 with a real contact manager, register a single moving
 capsule (`Body` unset) and a fixed box with unkeyed materials. Add the
 capsule to `RigidIslands` before dispatch. `SimplePriority` is the
-dispatcher configuration word at +22 (3 in the fixture). For each
+dispatcher configuration word at +22 (3 for classes 2 and 3);
+`HigherPriority` is +24 (4 for class 4). For each
 visit, including the deferred recheck, pass `CapsuleBoxManager(link,
 currentMotion, fast)` to `ProcessCapsuleBox`. This reads the latest
 velocity and sweep center while retaining `link.Support.Manager`.
@@ -1925,6 +1926,23 @@ After refit and bounds, run the link again at its original quality
 with `Queue.ResponseInterval`. A replacement impact can be selected
 in the **same drain**. The full-cast fixture rejects discrete points
 at the manager to isolate these two visits.
+
+For class 3 or 4 **with** a contact constraint, use `ResolveSupport`
+with `link.Support` and the response threshold (input +80 → +70).
+Set `Microsteps` from the world solver. Keep refreshing the manager
+with the current motion before every query. The class-7 query can
+remove, retain or add points. `B89EE3` processes fresh points even
+when both master request bits are clear. `ContactResponse.IsToi`
+distinguishes this callback from the ordinary discrete solve.
+
+Restitution uses fixed delta. `C24634` limits recovery by the remaining
+duration, while `C24F5F` scales the friction budget by the reciprocal
+microstep count. With default resources, the newly compiled stream
+runs once and then three more times with the same scratch. `AfterPass`
+exposes rows, velocities and impulses. The manager keeps compiler
+edits to history; the solver does not export the iteration impulses.
+This path covers one type-3 capsule, one fixed box, priority 3 or 4,
+uncapped normal and friction rows, and sufficient workspace.
 
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
@@ -4797,6 +4815,7 @@ in memory for comparisons that use several groups together.
 | `104AF64`, `B6E5A5`, `10D4790`, `10D5280`, `10D6D90`, `10D6810` | [Clocked casts](native_toi.py): 512 free capsules, one solver step and four frame markers each, 128 origin shifts. 494 impacts: 31, 112, 101 and 250 dispatched on markers 1–4 respectively. 1,064 pending snapshots, 422 accepted points and 72 rejections. Motion, expanded keys, TOIs, cache and clock exact. Supplied fixed-box link, manager callbacks and solver availability; one moving broadphase handle. |
 | `10D8B10`, `10D95F0`, `10D7820`, `10D63D0`, `10D664C` | [Full-response casts](native_toi.py): 512 class 3–6 links over 2,048 frames. 494 first impacts, 497 class-7 visits and 497 predictive rechecks, including three natural second impacts. Sampled and reintegrated motions, refits, planes, simplexes, offers and clocks exact. Supplied link, scratch and discrete point rejection. |
 | `B7D190`, `B7D3B0`, `B82800`, `B7D840`, `10D6810` | [Managed casts](native_toi.py): 512 class-2 links over 2,048 frames. 494 real contact attachments after freezing, 80 fast initializations and 414 callback requests. 912 attached snapshots. Geometry, properties, process delay, priority, master sizes and island usage exact. Supplied link and reserved constraint storage. |
+| `B89EE3`, `B89F22`, `10D807C`, `10D8144`, `B8A470`, `C1AB60` | [Constrained casts](native_toi.py): 512 class-3/4 links, 494 first, 39 second and four third impacts. 537 contact solves, 548 point callbacks, 2,148 passes. 18 solves with paired normals, five friction blocks and 31 nonzero final normal impulse sets. Rows, callback speeds and flags, scratch impulses, core velocities, manager history, recasts and markers exact. Supplied link, storage and solver allocation. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

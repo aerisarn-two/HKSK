@@ -52,6 +52,7 @@ public sealed class ContactOutput(ManifoldPoint properties, ProxyClosestPoint hi
 /// Only fresh points expose writable separating velocity storage.</summary>
 public sealed class ContactResponse(ManifoldPoint point, int slot, bool full, int count, float? speed)
 {
+    public bool IsToi { get; init; }
     public ManifoldPoint Point { get; } = point;
     public int Slot { get; } = slot;
     public bool Full { get; } = full;

@@ -229,6 +229,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     public Func<T,T,ContactListeners?>? Listeners { get; init; }
     /// <summary>B35320 configuration +22 for predictive classes 2 and 3.</summary>
     public byte SimplePriority { get; init; } = 3;
+    /// <summary>B35320 configuration +24 for predictive class 4.</summary>
+    public byte HigherPriority { get; init; } = 4;
     /// <summary>Exact-size relocation: endpoint, master (true) or slave
     /// (false), previous and new entry capacities, in allocation order.</summary>
     public Action<T,bool,int,int>? Growth { get; init; }
@@ -657,14 +659,14 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             ContactManifold? pending = null;
             if (support != null) support.Manager!.Restart();
-            else if (route is { Slot: 10, Quality: 2 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
+            else if (route is { Slot: 10, Quality: >= 2 and <= 4 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
                 second is { Fixed: true, Shape: 4, Material: { } box })
             {
                 if (capsule.KeyCount != 0 || box.KeyCount != 0 || owner is JointRagdoll ||
                     constraints[a].Owner is not { Bodies.Count: 1 })
                     throw new NotSupportedException("Expected a single registered capsule and an unkeyed fixed box.");
                 var manager = new ContactManifold(capsule,box) { Listeners = Listeners?.Invoke(a,b) ?? new() };
-                support = new(0,SimplePriority,manager) { ObstacleId = second.EntityId };
+                support = new(0,route.Quality == 4 ? HigherPriority : SimplePriority,manager) { ObstacleId = second.EntityId };
             }
             else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&
                 first.Island is JointRagdoll && second.Island is JointRagdoll &&

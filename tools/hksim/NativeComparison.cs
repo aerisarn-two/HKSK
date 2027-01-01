@@ -8160,6 +8160,7 @@ internal static class NativeComparison
             byte q = row.GetProperty("quality").GetByte();
             bool full = row.TryGetProperty("queries",out var visits);
             bool managed = row.TryGetProperty("managed",out var snapshots);
+            bool constrained = full && managed;
             ushort Delay(int i) => managed ? row.GetProperty("delays")[i].GetUInt16() : (ushort)0;
             agents.Register(left,new(island,4,PredictiveBodyClass(q),capsule,() => moving.Frame.Current)
                 { EntityId = 1, Material = managed ? Material(0) : null, ProcessDelay = Delay(0) });
@@ -8232,10 +8233,14 @@ internal static class NativeComparison
                 Values("C99EB0 frame contact",(full ? visits[queries-1] : row).GetProperty("add"),p.Position.X,p.Position.Y,p.Position.Z,
                     p.Normal.X,p.Normal.Y,p.Normal.Z,p.Distance);
                 return bound?.Add(p) ?? row.GetProperty("id").GetInt32();
-            },_ => throw new InvalidDataException("Unexpected point removal."),points =>
+            },id =>
+            {
+                if (bound == null) throw new InvalidDataException("Unexpected point removal.");
+                bound.Remove(id);
+            },points =>
             {
                 processes++;
-                Match("C99EB0 frame contact",points.Single().Id,row.GetProperty("id").GetInt32());
+                if (!constrained) Match("C99EB0 frame contact",points.Single().Id,row.GetProperty("id").GetInt32());
                 bound?.Process(points);
             });
             void CheckManager(JsonElement state)
@@ -8248,18 +8253,69 @@ internal static class NativeComparison
                 Values("B82800 cast storage",state.GetProperty("usage"),u.Peak,u.Schema,u.Results,u.Scratch);
                 bool active = state.TryGetProperty("point",out var point);
                 int count = active ? 1 : 0;
-                if (u.Constraints != count || m.Points.Count != count || agents.Constraints(right).Count != count ||
+                int extra = state.TryGetProperty("extra",out var more) ? more.GetArrayLength() : 0;
+                if (u.Constraints != count || m.Points.Count != count+extra || agents.Constraints(right).Count != count ||
                     link.ConstraintIndex != count-1)
                     throw new InvalidDataException($"Cast attachment {seed}.");
                 if (!active) return;
                 var size = m.MasterSize();
                 int flags = (m.CallbackPending ? 1 : 0) | (patch.RequestFullManifold ? 8 : 0);
                 Values("B82800 cast master",state.GetProperty("master"),flags,patch.Priority,size.Schema,size.Results,size.Scratch);
-                var p = m.Points.Single();
-                var g = p.Geometry;
-                Values("B7D840 cast geometry",point,g.Position.X,g.Position.Y,g.Position.Z,g.Normal.X,g.Normal.Y,g.Normal.Z,g.Distance);
-                Values("B7D3B0 cast properties",state.GetProperty("props"),p.History.Result.Impulse,p.History.Result.Error,
-                    HavokByte.Encode(g.Coefficient),p.Restitution,HavokByte.Encode(g.ImpulseLimit ?? 0),p.Fresh ? 1 : 0,p.History.Offset);
+                for (int i = 0; i < m.Points.Count; i++)
+                {
+                    var p = m.Points[i];
+                    var g = p.Geometry;
+                    Values("B7D840 cast geometry",i == 0 ? point : more[i-1][0],g.Position.X,g.Position.Y,g.Position.Z,
+                        g.Normal.X,g.Normal.Y,g.Normal.Z,g.Distance);
+                    Values("B7D3B0 cast properties",i == 0 ? state.GetProperty("props") : more[i-1][1],
+                        p.History.Result.Impulse,p.History.Result.Error,HavokByte.Encode(g.Coefficient),p.Restitution,
+                        HavokByte.Encode(g.ImpulseLimit ?? 0),(p.Fresh ? 1 : 0) | (p.Paired ? 2 : 0),p.History.Offset);
+                }
+            }
+            int passes = 0, responses = 0;
+            if (constrained)
+                manager.Listeners.World.Add(new(Respond:response =>
+                {
+                    var expected = visits[queries-1].GetProperty("confirm")[responses++];
+                    if (!response.IsToi || response.Source != 2 || response.Slot != expected[0].GetInt32() ||
+                        response.Full != (expected[1].GetInt32() != 0) || response.First != (expected[2].GetInt32() != 0) ||
+                        response.Last != (expected[3].GetInt32() != 0) || response.Speed.HasValue != (expected[4].ValueKind != JsonValueKind.Null))
+                        throw new InvalidDataException($"Impact response flags {seed}:{queries}.");
+                    if (response.Speed is float speed) Match("B89EE3 impact callback",speed,expected[4].GetSingle());
+                }));
+            void Pass(int pass, Vector3 center, ReadOnlySpan<JointRow> rows, SolverVelocities v, ReadOnlySpan<AngularImpulse> impulses)
+            {
+                var solve = visits[queries-1].GetProperty("solve");
+                int n = solve.GetProperty("linear").GetArrayLength();
+                if (pass == 0)
+                {
+                    CheckManager(solve.GetProperty("manager"));
+                    var visit = visits[queries-1];
+                    if (responses != (visit.TryGetProperty("confirm",out var notices) ? notices.GetArrayLength() : 0))
+                        throw new InvalidDataException($"Impact callback count {seed}:{queries}.");
+                    responses = 0;
+                    Values("B89660 impact center",solve.GetProperty("center"),center.X,center.Y,center.Z);
+                    for (int i = 0; i < n; i++)
+                    {
+                        var r = rows[i].Linear;
+                        Values("B89F22 impact normal",solve.GetProperty("linear")[i],r.Linear.X,r.Linear.Y,r.Linear.Z,r.Rhs,
+                            r.First.X,r.First.Y,r.First.Z,r.Mass,r.Second.X,r.Second.Y,r.Second.Z,r.Limit);
+                    }
+                    if (n >= 2) Match("B89F22 impact normal",rows[0].Coupling!.Value,solve.GetProperty("cross").GetSingle());
+                    Match("B89F22 impact normal",rows.Length == n ? 0 : rows[n].Opcode,solve.GetProperty("friction").GetByte());
+                    if (rows.Length > n)
+                    {
+                        var f = rows[n].Friction!;
+                        Values("C24F5F impact friction",solve.GetProperty("gains"),f.Spin.HasValue ?
+                            [f.Coupling,f.Limit,f.Radius] : [f.Coupling,f.Limit]);
+                    }
+                }
+                float[] actual = new float[6+n];
+                v.Linear.CopyTo(actual);
+                v.Angular.CopyTo(actual,3);
+                for (int i = 0; i < n; i++) actual[6+i] = impulses[i].Total;
+                Values("C1AB60 impact pass",solve.GetProperty("passes")[pass],actual);
+                passes++;
             }
             bool Query(ToiInterval interval, GskQuality config)
             {
@@ -8317,7 +8373,9 @@ internal static class NativeComparison
                     Query(interval,new(7,0,.1f));
                     return link.GskContacts.Count != 0;
                 },
-                Invalidate = _ => link.SetSeparation(-1,default)
+                Invalidate = _ => link.SetSeparation(-1,default),
+                AfterPass = Pass,
+                Microsteps = constrained ? row.GetProperty("micro").GetInt32() : 1
             };
             bool Resolve(ToiResolution hit)
             {
@@ -8326,13 +8384,17 @@ internal static class NativeComparison
                     simple.Resolve(hit,Recheck);
                     return true;
                 }
-                return response.ResolveFree(hit,ToiWorkspace.Default(32768),(_,_) => {},
-                    batch =>
-                    {
-                        if (batch.Single() != left) throw new InvalidDataException("Unexpected impact batch.");
-                        Bounds(row.GetProperty("refits")[refits++]);
-                        return true;
-                    },_ => Query(queue.ResponseInterval!.Value,quality),out _);
+                bool Refit(IReadOnlyList<object> batch)
+                {
+                    if (batch.Single() != left) throw new InvalidDataException("Unexpected impact batch.");
+                    Bounds(row.GetProperty("refits")[refits++]);
+                    return true;
+                }
+                void Recast(IReadOnlyList<object> batch) => Query(queue.ResponseInterval!.Value,quality);
+                var workspace = ToiWorkspace.Default(32768);
+                return constrained
+                    ? response.ResolveSupport(hit,workspace,link.Support!,1,(_,_) => {},Refit,Recast,out _)
+                    : response.ResolveFree(hit,workspace,(_,_) => {},Refit,Recast,out _);
             }
             var pass = new ContinuousPass(queue,.25f,
                 (fraction,delta) => Values("104AF64 cast callback",frame.GetProperty("before")[before++],
@@ -8361,7 +8423,10 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Full cast response count {seed}.");
             if (queries != (full ? visits : row.GetProperty("ends")).GetArrayLength() ||
                 adds != (full ? visits.EnumerateArray().Count(v => v.TryGetProperty("add",out _)) : row.TryGetProperty("add",out _) ? 1 : 0) ||
-                processes != (row.TryGetProperty("process",out _) ? 1 : 0))
+                processes != (constrained ? visits.EnumerateArray().Count(v => v.TryGetProperty("process",out _)) :
+                    row.TryGetProperty("process",out _) ? 1 : 0) ||
+                constrained && passes != visits.EnumerateArray().Sum(v => v.TryGetProperty("solve",out var solve) ?
+                    solve.GetProperty("passes").GetArrayLength() : 0))
                 throw new InvalidDataException($"Clocked cast lifecycle {seed}.");
         }
     }
@@ -13080,6 +13145,7 @@ internal static class NativeComparison
         ClockedCastCases(data.GetProperty("clockedCasts"), Check);
         ClockedCastCases(data.GetProperty("fullCasts"), Check);
         ClockedCastCases(data.GetProperty("managedCasts"), Check);
+        ClockedCastCases(data.GetProperty("constrainedCasts"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13605,7 +13671,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1121 : 1099) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1126 : 1104) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

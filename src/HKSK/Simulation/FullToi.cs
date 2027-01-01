@@ -32,16 +32,24 @@ public readonly record struct ToiStep(ToiInterval Remaining, float Delta, float 
     public float HalfTauOverDamping => InverseDelta*.1785714328289032f;
 }
 
-/// <summary>Motion and limits for an unconstrained TOI endpoint.</summary>
+/// <summary>Motion and limits for a TOI endpoint.</summary>
 public readonly record struct ToiEndpoint(ToiMotion Body, FreeMotionSettings Settings);
 
-/// <summary>10D70C0 for a pair without attached constraints or additional
+/// <summary>Optional synchronous diagnostic after one C1AB60 pass.</summary>
+public delegate void ToiSolverPass(int pass, Vector3 center, ReadOnlySpan<JointRow> rows,
+    SolverVelocities velocities, ReadOnlySpan<AngularImpulse> impulses);
+
+/// <summary>10D70C0 for a pair without additional
 /// narrowphase agents. Supply primitive refit and post-solve broadphase
 /// services. Both moving endpoints must belong to the same island.</summary>
 public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<T,FreeMotion> write)
     where T : class
 {
     public Action<ToiEvent,ContactImpact>? Breached { get; init; }
+    public ToiSolverPass? AfterPass { get; init; }
+    /// <summary>World solver +118. Its reciprocal at +11C scales
+    /// the friction budget, independently of the four TOI passes.</summary>
+    public int Microsteps { get; init; } = 1;
     /// <summary>10D8C84 for one moving endpoint against a fixed partner.
     /// Query the link with class 7 at the sampled pose after damping.
     /// Return true if a solver constraint was attached; ResolveFree
@@ -59,7 +67,25 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     /// <summary>Use inside AdvanceUntil. A failed bounds batch interrupts
     /// the drain after notifications, before immediate recollision.</summary>
     public bool ResolveFree(ToiResolution hit, ToiWorkspace workspace, Action<T,FreeMotion> refit,
-        Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result)
+        Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result) =>
+        Resolve(hit,workspace,null,0,refit,bounds,recollide,out result);
+
+    /// <summary>Single class-3/4 capsule link to a fixed box. Pass the
+    /// link's persistent patch and the collision input +80 → +70 threshold.
+    /// ImpactQuery must update the manifold at the sampled pose.</summary>
+    public bool ResolveSupport(ToiResolution hit, ToiWorkspace workspace, RagdollPatch patch, float threshold,
+        Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
+        out ToiImpact result)
+    {
+        if (ImpactQuery == null || patch is not { Body: 0, Partner: null, Priority: 3 or 4, Manager: not null } ||
+            Microsteps < 1 || !(threshold >= 0 && float.IsFinite(threshold)))
+            throw new NotSupportedException("Expected a fixed support with priority 3 or 4 and an impact query.");
+        return Resolve(hit,workspace,patch,threshold,refit,bounds,recollide,out result);
+    }
+
+    private bool Resolve(ToiResolution hit, ToiWorkspace workspace, RagdollPatch? patch, float threshold,
+        Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
+        out ToiImpact result)
     {
         var e = hit.Contact;
         if (e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
@@ -121,8 +147,16 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             if (ImpactQuery != null)
             {
                 write(handle,prepared.Damped);
-                if (ImpactQuery(handle,new(e.Time,e.Time)))
+                bool attached = ImpactQuery(handle,new(e.Time,e.Time));
+                if (attached && patch == null)
                     throw new NotSupportedException("Impact query attached a constraint to the free body.");
+                if (patch != null)
+                {
+                    if (attached != (patch.Manager!.Points.Count != 0))
+                        throw new InvalidDataException("Inconsistent TOI support attachment.");
+                    if (attached)
+                        acc = SolveSupport(prepared,patch,threshold,workspace,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps));
+                }
             }
             var cut = sweep.Shorten(e.Time);
             var input = prepared.Damped with { Frame = new(cut.EndFrame(),cut), Phase = 255 };
@@ -165,5 +199,43 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         {
             foreach (var handle in affected) ReferenceChanged?.Invoke(handle,false);
         }
+    }
+
+    private VelocityAccumulator SolveSupport(SolverMotion prepared, RagdollPatch patch, float threshold,
+        ToiWorkspace workspace, ToiStep timing)
+    {
+        var manager = patch.Manager!;
+        var size = manager.MasterSize();
+        int bytes = patch.Priority == 3 ? workspace.Second-workspace.First : workspace.Third-workspace.Second;
+        if (size.Schema+4 > bytes || size.Scratch*4 > workspace.End-workspace.Results)
+            throw new NotSupportedException("Insufficient TOI schema or result storage.");
+        if (manager.Friction.Rolling.Coefficient != 0 ||
+            manager.Points.Any(p => p.Geometry.Disabled || p.Geometry.ImpulseLimit != null))
+            throw new NotSupportedException("Expected enabled, uncapped contacts without rolling friction.");
+        // B8D310 uses fixed delta for restitution. C24634 instead
+        // caps penetration recovery at the remaining duration.
+        SolverMotion[] bodies = [prepared];
+        patch.Prepare(bodies,timing.Delta,threshold,[],null,toi:true);
+        var acc = bodies[0].Accumulator!.Value;
+        var query = new AngularConstraint(acc,VelocityAccumulator.Fixed,prepared.Damped.Frame.Current,
+            Matrix4x4.Identity,timing.InverseDelta,timing.ScaledDelta,timing.TauOverDamping,timing.Damping,
+            timing.Remaining.Duration,timing.Delta,0);
+        var rows = new JointRow[patch.Points.Length+1];
+        var config = new JointSolver(1,Microsteps,0,0,timing.Damping,0,.5f,default,FrictionGain:.1785714328289032f);
+        int count = patch.Compile(rows,query,config);
+        // There is no C263A0 export. Persist the compiler's property
+        // edits but leave the iteration impulses in local scratch.
+        for (int i = 0; i < patch.History.Length; i++) manager.Points[i].History = patch.History[i];
+        manager.Friction = patch.Friction;
+        var solver = new SolverIsland(new(1,default,0,1,1),[VelocityAccumulator.Fixed,acc],[default,default]);
+        var impulses = new AngularImpulse[count];
+        // 10D807C solves the newly appended stream once. 10D8144
+        // rewinds the stream three times without clearing old results.
+        for (int i = 0; i < 4; i++)
+        {
+            solver.Microstep(rows.AsSpan(0,count),impulses,timing.Damping);
+            AfterPass?.Invoke(i,acc.Center,rows.AsSpan(0,count),solver.States[1],impulses);
+        }
+        return acc with { Linear = solver.States[1].Linear, Angular = solver.States[1].Angular };
     }
 }

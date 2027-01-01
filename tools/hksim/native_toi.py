@@ -940,8 +940,8 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
     with an already attached fixed-box link across four frame markers.
     In full mode the manager rejects discrete points so the real impact
     and immediate recollision passes run without solver constraints.
-    Managed runs use B7D190 and real constraint storage for the simple
-    link, including the deferred point's add and process callbacks."""
+    Managed runs use B7D190 and real constraint storage, including
+    the deferred simple point or full class-3/4 solver passes."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -959,6 +959,20 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
     island = world+0x600
     def cache():
         return dict(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
+    def manager_state():
+        atom = get(mgr+0x68)[0]
+        n = get(atom+4,"H")[0]
+        assert int(n!=0)==get(left+0x108,"H")[0]==get(right+0x118,"I")[0]==get(island+0x28,"I")[0]
+        state = dict(delay=get(mgr+0x22,"H")[0],usage=get(island+0x10,"4I"))
+        if n:
+            assert get(mgr+0xd8)[0]==world+0x3500
+            props = atom+48+32*get(atom+6,"H")[0]
+            state.update(point=get(atom+48,"3f4x4f"),props=get(props,"2f8x4B4xf"),
+                         master=get(world+0x3522,"BB3H"))
+            if n>1:
+                assert full
+                state["extra"] = [[get(atom+48+32*j,"3f4x4f"),get(props+32*j,"2f8x4B4xf")] for j in range(1,n)]
+        return state
     owners = (bodies[0]-32,bodies[1]-32,0)
     def notify(u,at,size,_):
         index = (u.reg_read(x.UC_X86_REG_RCX)-stub-96)//8
@@ -986,7 +1000,9 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
         put(prop+56,"I",0x12340000+index)
         if index==row["reject"]: put(p+60,"I",1)
         if index==row["restore"]: put(p+60,"I",0)
+    solving = None
     def watch(u,at,size,_):
+        nonlocal solving
         if at==stub+1:
             assert get(u.reg_read(x.UC_X86_REG_RDX),"I")[0]==32768
             u.reg_write(x.UC_X86_REG_RAX,world+0x5000)
@@ -999,6 +1015,36 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             row["queries"].append(dict(level=level,step=get(p+96,"4f"),
                 before=cache(),
                 state=motion_state(get,bodies[0]+0x130)))
+        elif at in (base+0xb8d4f4,base+0xb8d7ff):
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            assert get(p+32,"I")[0]==1
+            slot = (get(p+40)[0]-get(mgr+0x68)[0]-48)//32
+            speed = get(p+64)[0]
+            row["queries"][-1].setdefault("confirm",[]).append(
+                [slot,*get(p+56,"3B"),get(speed,"f")[0] if speed else None])
+        elif at==base+0xc1ab60:
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            acc = u.reg_read(x.UC_X86_REG_R8)+128
+            scratch = u.reg_read(x.UC_X86_REG_R9)
+            assert get(p,"B3xHH")== (1,1,0) and solving is None
+            n = get(get(mgr+0x68)[0]+4,"H")[0]
+            visit = row["queries"][-1]
+            if "solve" not in visit:
+                visit["solve"] = dict(manager=manager_state(),passes=[],center=get(acc+112,"3f"),
+                    linear=[get(p+32+48*k+16*(k//2),"12f") for k in range(n)])
+                assert get(p+32,"B")[0]==(17 if n==1 else 21) and n in (1,2,3)
+                if n>=2: visit["solve"]["cross"] = get(p+128,"f")[0]
+                if n==3: assert get(p+144,"B")[0]==17
+                visit["solve"]["friction"] = get(p+32+48*n+16*(n//2),"B")[0]
+                if visit["solve"]["friction"]:
+                    fp = p+32+48*n+16*(n//2)
+                    visit["solve"]["gains"] = get(fp+(96 if n==1 else 128),"2f" if n==1 else "3f")
+            solving = acc,scratch,n
+        elif at==base+0xb8a503:
+            if solving:
+                acc,scratch,n = solving
+                row["queries"][-1]["solve"]["passes"].append(get(acc+16,"3f4x3f")+get(scratch,f"{n}f"))
+                solving = None
         elif at==base+0x10d5be0:
             p = u.reg_read(x.UC_X86_REG_RDX)
             row["offers"].append(get(p+0x3030,"2f")+get(p+0x3010,"3f4x4f"))
@@ -1031,6 +1077,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xb7d840:
             row["process"] = True
+            if full: row["queries"][-1]["process"] = True
             if managed: return
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xc9b230:
@@ -1095,9 +1142,11 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             put(stub+56,"QQ",stub+1,stub)
             put(sim+96,"Q",world+0x4000)
             put(world+0x4000,"Q12xI",base+0x1a97f80,32768)
-            put(world+0x3dc,"f",1)
             for at in (stub+1,base+0xc05d80,base+0x10d5be0):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+            if managed:
+                for at in (base+0xc1ab60,base+0xb8a503,base+0xb8d4f4,base+0xb8d7ff):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         table = dispatcher(native,stack)
         put(inputs,"Q",table)
         put(inputs+16,"f",.05)
@@ -1156,7 +1205,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             native.call(0xb35320,table,table+0x3500)
             quality = 2 if integrated else 2+seed%5
             if full:
-                quality = 3+seed//4%4
+                quality = 3+seed//4%(2 if managed else 4)
                 put(bodies[0]-32+0x4a,"B",(9,4,5,8)[quality-3])
             start = (0,1,33,61.25)[seed%4]
             if clocked and seed%4==3: start = 63
@@ -1235,7 +1284,14 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                         row["settings"] = [*factors,*(get(base+0x19ba8c0+4*j,"f")[0] for j in (128,96))]
                     row["initial"] = motion_state(get,frame-32)
             if managed:
-                assert clocked and not full
+                assert clocked
+                if full:
+                    put(inputs+128,"Q",world+0x3700)
+                    put(world+0x3770,"f",1)
+                    put(world+0x318,"ff",.95,.4)
+                    micro = 1+seed%2
+                    put(world+0x3d8,"If",micro,1/micro)
+                    row["micro"] = micro
                 left,right = owners[:2]
                 put(island,"Q",base+0x19f5e38)
                 put(island+0x10,"4I",0,0,0,0)
@@ -1266,16 +1322,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                             pending=get(sim+72,"I")[0],processed=get(sim+104,"I")[0],points=get(entry+2,"B")[0],
                             motion=motion_state(get,bodies[0]+0x130),**cache()))
                         if managed:
-                            atom = get(mgr+0x68)[0]
-                            n = get(atom+4,"H")[0]
-                            assert n==get(left+0x108,"H")[0]==get(right+0x118,"I")[0]==get(island+0x28,"I")[0]
-                            state = dict(delay=get(mgr+0x22,"H")[0],usage=get(island+0x10,"4I"))
-                            if n:
-                                assert n==1 and get(mgr+0xd8)[0]==world+0x3500
-                                props = atom+48+32*get(atom+6,"H")[0]
-                                state.update(point=get(atom+48,"3f4x4f"),props=get(props,"2f8x4B4xf"),
-                                    master=get(world+0x3522,"BB3H"))
-                            row["managed"].append(state)
+                            row["managed"].append(manager_state())
                 else:
                     put(world+0x2b0,"4f",*get(inputs+96,"4f"))
                     native.call(0x10d5280,sim,island,inputs,limit=500000)
@@ -1289,7 +1336,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                 assert get(sim+104,"I")[0]==(len(row["offers"]) if full else int("hit" in row))
                 row.update(after=cache(),final=motion_state(get,bodies[0]+0x130),points=get(entry+2,"B")[0])
                 assert row["points"]==get(entry+78,"B")[0]
-                if row["points"]:
+                if row["points"] and not (managed and full):
                     assert row["points"]==1 and get(entry+82,"H")[0]==row["id"]
                     ids = entry+88
                     na,nb = get(entry+80,"BB")

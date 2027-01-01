@@ -7,6 +7,7 @@ namespace HKSK.Simulation;
 /// Only new points carry a separating velocity.</summary>
 public readonly record struct ContactNotice(RagdollPatch Patch, int Point, int Source, bool Full, float? Speed)
 {
+    public bool IsToi { get; init; }
     public bool First => Point == 0;
     public bool Last => Point == Patch.Points.Length-1;
 }
@@ -109,7 +110,7 @@ public sealed class RagdollPatch
 
     // B88E08 runs in body order even for deferred-priority constraints.
     internal void Prepare(SolverMotion[] prepared, float iterationDuration, float? threshold,
-        List<(int Body, int Point, ContactImpact Response)> impacts, JointReports? reports)
+        List<(int Body, int Point, ContactImpact Response)> impacts, JointReports? reports, bool toi = false)
     {
         if (Manager is { } manager)
         {
@@ -135,7 +136,9 @@ public sealed class RagdollPatch
                 fresh[j] = p.Fresh ? p.Restitution : null;
             }
         }
-        if (!pending && !RequestFullManifold) return;
+        // B89EE3 visits every TOI contact atom, including fast points
+        // when process delay suppressed both master request bits.
+        if (!toi && !pending && !RequestFullManifold) return;
         ref var motion = ref prepared[Body];
         var body = motion.Damped;
         var accumulator = motion.Accumulator!.Value;
@@ -148,11 +151,11 @@ public sealed class RagdollPatch
             float? speed = fresh[j].HasValue
                 ? SeparatingSpeed(point,body.Linear,body.Angular,accumulator.Center,
                     other.Damped.Linear,other.Damped.Angular,partner.Center) : null;
-            Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
+            Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed) { IsToi = toi });
             if (Manager?.Listeners is { } listeners)
             {
                 var properties = Manager.Points[j];
-                var edit = new ContactResponse(properties,j,RequestFullManifold,Points.Length,speed);
+                var edit = new ContactResponse(properties,j,RequestFullManifold,Points.Length,speed) { IsToi = toi };
                 listeners.Respond(edit);
                 point = Points[j] = properties.Geometry;
                 History[j] = properties.History;
