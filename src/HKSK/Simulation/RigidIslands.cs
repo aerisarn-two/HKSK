@@ -50,8 +50,8 @@ public sealed class RigidIsland<T> where T : class
     }
 }
 
-/// <summary>Serial operation 13 for active, unsuspended islands with
-/// type-2 agent tracks. Register complete body lists before dispatch.
+/// <summary>Serial operation 13 for active islands with type-2 agent
+/// tracks or isolated free islands. Register bodies before dispatch.
 /// For two JointRagdoll instances keep driving the original
 /// rigs; advance the solver at the surviving Key after the merge.</summary>
 public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
@@ -195,7 +195,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         return result;
     }
 
-    private void ChangeActivity(RigidIsland<T> island, IslandActivity<T> step)
+    private void ChangeActivity(RigidIsland<T> island, IslandActivity<T> step, bool allowConsolidation = true)
     {
         bool wake = island.Sleeping;
         var records = new IslandMotion[island.Members.Count];
@@ -223,7 +223,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             if (wake) body.Wake(step.Selection);
             else body.Sleep(step.Time);
         step.Changed?.Invoke(island);
-        if (wake && !Consolidate(island,true)) Promote(island);
+        if (wake && (!allowConsolidation || !Consolidate(island,true))) Promote(island);
     }
 
     // B5EC62 reserves one body and three constraints on wake. B61CF5
@@ -232,7 +232,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     private bool Consolidate(RigidIsland<T> island, bool wake)
     {
         bool merged = false;
-        while (MinimumIslandSize > 0)
+        while (true)
         {
             int size = Math.Max(island.Members.Count+(wake ? 1 : 0),island.Usage.Constraints+(wake ? 3 : 0));
             Searching?.Invoke(island,size,wake);
@@ -289,9 +289,9 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         return budget;
     }
 
-    private void RequireFree()
+    private void RequireFree(bool draining = false)
     {
-        if (pending.Count != 0 || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
+        if ((!draining && pending.Count != 0) || active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
             i.Usage.Schema != 0 || i.Usage.Constraints != 0 || i.Actions.Count != 0 ||
             i.Bodies.Any(b => agents.Links(b).Count != 0)))
             throw new NotSupportedException("Expected isolated free islands without actions or constraints.");
@@ -303,8 +303,6 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     {
         if (!owners.ContainsKey(pair.Moving) || !owners.ContainsKey(pair.Other))
             throw new ArgumentException("Both bodies must belong to this world.");
-        if (owners[pair.Moving].Sleeping || owners[pair.Other].Sleeping)
-            throw new NotSupportedException("Merging sleeping islands requires activation.");
         if (pending.Count == pending.Capacity) pending.Capacity = Math.Max(1,2*pending.Count);
         pending.Add(pair);
         references[pair.Moving] = Retained(pair.Moving)+1;
@@ -312,11 +310,17 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     }
 
     /// <summary>B7F9C0. Sort once, then recheck world membership, motion
-    /// type and current ownership at each pop. Observers must not mutate
-    /// the world or queue during the drain.</summary>
+    /// type and current ownership at each pop. Supply activity when an
+    /// endpoint sleeps. Observers must not mutate the world or queue.</summary>
     public void Drain(Func<T,bool>? stillDynamicHere = null, Action<SweepPair<T>>? visit = null,
-        Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null, IslandActivity<T>? activity = null)
     {
+        if (pending.Any(p => owners[p.Moving].Sleeping || owners[p.Other].Sleeping))
+        {
+            if (activity == null || dirty.Count != 0)
+                throw new NotSupportedException("Sleeping merges require motion records and a clean dirty list.");
+            RequireFree(draining:true);
+        }
         (int,int) Key(SweepPair<T> pair) => (owners[pair.Moving].Slot,owners[pair.Other].Slot);
         Sort(pending,0,pending.Count-1,(a,b) => Key(a).CompareTo(Key(b)));
         while (pending.Count != 0)
@@ -328,7 +332,7 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
             var a = owners[first];
             var b = owners[second];
             if ((stillDynamicHere == null || stillDynamicHere(first) && stillDynamicHere(second)) && a != b)
-                Merge(a,b,merging);
+                Merge(a,b,merging,activity);
             references[first]--;
             references[second]--;
         }
@@ -357,13 +361,21 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
     }
 
     private RigidIsland<T> Merge(RigidIsland<T> a, RigidIsland<T> b,
-        Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
+        Action<RigidIsland<T>,RigidIsland<T>>? merging = null, IslandActivity<T>? activity = null)
     {
         if (a.Members.Count < b.Members.Count ||
             a.Members.Count == b.Members.Count && a.Slot > b.Slot) (a,b) = (b,a);
         merging?.Invoke(a,b);
         if (a.Members.Count+b.Members.Count > ushort.MaxValue)
             throw new NotSupportedException("Island body index exceeds the verified range.");
+        // B5EF92 wakes only a mismatched endpoint. Its promotion can
+        // change both list slots, but the survivor was already selected.
+        if (a.Sleeping != b.Sleeping)
+        {
+            var sleeping = a.Sleeping ? a : b;
+            sleeping.Flags32 |= 4;
+            ChangeActivity(sleeping,activity!.Value,allowConsolidation:false);
+        }
         agents.Absorb(a,b);
         foreach (var body in b.Members) owners[body] = a;
         a.Members.AddRange(b.Members);
@@ -387,11 +399,12 @@ public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
         }
         // B5F1B4 swaps the last island into the vacancy before B5F2A9
         // promotes a strictly larger result to the front.
-        active[b.Slot] = active[^1];
-        active[b.Slot].Slot = b.Slot;
-        active.RemoveAt(active.Count-1);
+        var list = b.Sleeping ? inactive : active;
+        list[b.Slot] = list[^1];
+        list[b.Slot].Slot = b.Slot;
+        list.RemoveAt(list.Count-1);
         b.Slot = -1;
-        Promote(a);
+        if (!a.Sleeping) Promote(a);
         return a;
     }
 

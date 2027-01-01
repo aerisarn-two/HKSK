@@ -7219,6 +7219,28 @@ internal static class NativeComparison
                 n = 0;
                 searches.Clear();
                 merges.Clear();
+                int events = 0;
+                var changes = row.GetProperty("changes");
+                void Changed(RigidIsland<IslandMotion> i)
+                {
+                    var change = changes[events++];
+                    if (change[0].GetInt32() != n || change[1].GetInt32() != Id(i))
+                        throw new InvalidDataException($"Sleep notification {index}:{n}.");
+                    check("B6BC60 live activity",i.Sleeping ? 0 : 1,change[2].GetInt32(),0);
+                }
+                if (row.TryGetProperty("queued",out var queued) && queued.GetArrayLength() > 0)
+                {
+                    var a = bodies[queued[0].GetInt32()];
+                    var b = bodies[queued[1].GetInt32()];
+                    bool sleeping = world.Owner(a).Sleeping && world.Owner(b).Sleeping;
+                    world.Queue(new(a,b));
+                    world.Drain(merging:world.Consolidating,activity:new(clock.Discrete,selection,m => m,Changed));
+                    if (world.Owner(a) != world.Owner(b) || world.Retained(a) != 0 || world.Retained(b) != 0)
+                        throw new InvalidDataException("Sleeping merge ownership.");
+                    int survivor = row.GetProperty("merges")[0][1].GetInt32();
+                    check("B5EF92 sleeping survivor",Id(world.Owner(a)),survivor,0);
+                    if (world.Owner(a).Sleeping != sleeping) throw new InvalidDataException("Sleeping merge activity.");
+                }
                 if (row.TryGetProperty("cancel",out var cancel))
                     foreach (var i in cancel.EnumerateArray())
                     {
@@ -7227,22 +7249,14 @@ internal static class NativeComparison
                     }
                 foreach (var i in row.GetProperty("wake").EnumerateArray())
                     world.RequestActive(islands[i.GetInt32()]);
-                int events = 0;
                 var passes = row.GetProperty("passes");
-                var changes = row.GetProperty("changes");
                 foreach (var step in clock.Advance(row.GetProperty("interval").GetSingle(),fixedStep))
                 {
                     if (step.Delta == 0) continue;
                     var pass = passes[n];
                     var solves = pass.GetProperty("solves");
                     int count = 0;
-                    var budget = world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,i =>
-                    {
-                        var change = changes[events++];
-                        if (change[0].GetInt32() != n || change[1].GetInt32() != Id(i))
-                            throw new InvalidDataException($"Sleep notification {index}:{n}.");
-                        check("B6BC60 live activity",i.Sleeping ? 0 : 1,change[2].GetInt32(),0);
-                    },(i,minimum) =>
+                    var budget = world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,Changed,(i,minimum) =>
                     {
                         var solve = solves[count++];
                         if (Id(i) != solve[0].GetInt32()) throw new InvalidDataException($"Free order {index}:{n}.");
@@ -7269,7 +7283,7 @@ internal static class NativeComparison
                     if (!merges.SequenceEqual(row.GetProperty("merges").EnumerateArray().Select(m =>
                         (m[0].GetInt32(),m[1].GetInt32(),m[2].GetInt32()))) ||
                         searches.Count != expectedSearches.GetArrayLength())
-                        throw new InvalidDataException($"Small island merges {index}: {string.Join(',',merges)} vs {row.GetProperty("merges")}.");
+                        throw new InvalidDataException($"Small island merges {index}: {string.Join(',',merges)} vs {row.GetProperty("merges")}; searches {searches.Count} vs {expectedSearches}.");
                     for (int j = 0; j < searches.Count; j++)
                     {
                         var (id,size,wake) = searches[j];
@@ -11331,6 +11345,7 @@ internal static class NativeComparison
         IslandSleepCases(data.GetProperty("islandSleep"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
+        SleepWorldCases(data.GetProperty("sleepMerges"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11779,7 +11794,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 991 : 969) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 992 : 970) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

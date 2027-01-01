@@ -357,7 +357,7 @@ def sleep(native, cases=768):
             yield row
 
 
-def sleep_world(native, cases=24, consolidate=False):
+def sleep_world(native, cases=24, consolidate=False, migration=False):
     """Serial B6E1B0 with three unconnected free islands. Let B838A0
     produce the inactivity minima. Offer wakes between animation frames."""
     from native_tracks import transform
@@ -380,7 +380,7 @@ def sleep_world(native, cases=24, consolidate=False):
         stack.callback(native.call,0xce0ed0,wrapper+0xc530)
         stack.callback(u.mem_write,base+0x325a808,bytes(u.mem_read(base+0x325a808,8)))
         put(base+0x325a808,"Q",w+0x600)
-        if consolidate:
+        if consolidate or migration:
             stack.callback(u.mem_write,0x121090,bytes(u.mem_read(0x121090,8)))
             put(0x121090,"Q",STUB+8)
         clock = WorldClock(native,stack,wrapper,w,get,integrate=True)
@@ -411,7 +411,7 @@ def sleep_world(native, cases=24, consolidate=False):
 
         for r in (0xb6e286,0xb6e5aa,0xb6bc60,0xb6b930):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
-        if consolidate:
+        if consolidate or migration:
             for r in (0xb5ef36,0xb62160):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for seed in range(cases):
@@ -422,6 +422,10 @@ def sleep_world(native, cases=24, consolidate=False):
             if consolidate:
                 put(w+0x124,"I",3+seed%8)
                 put(w+0x148,"B",1)
+            if migration:
+                queue = w+0x3600
+                put(w+0xe8,"Q",queue)
+                put(queue,"QIIQQII",queue+0x100,0,0x80000001,w,queue+0x200,0,0x80000004)
             put(w+0x3e5,"3B",0,0,0)
             put(w+0x334,"ffHH",10000,10000,0x4180,0x4180)
             counts = [1+(seed+j)%3 for j in range(3)]
@@ -431,7 +435,7 @@ def sleep_world(native, cases=24, consolidate=False):
                 put(p+32,"Q4xHH2xB",w,i,65535,5)
                 put(p+0x60,"QII",p+0x100,count,count)
                 put(p+0x100,"Q"*count,*bodies[first:first+count])
-                if consolidate:
+                if consolidate or migration:
                     put(p,"QH",base+0x19f5e38,0xffff)
                     put(p+0x54,"I",0x80000000)
                     put(p+0x6c,"I",0x80000006)
@@ -458,6 +462,7 @@ def sleep_world(native, cases=24, consolidate=False):
             tolerance = (0,.0001,.00390625)[seed//3%3]
             clock.start(False,0,0,tolerance)
             rows = []
+            offers = 0
             for frame in range(48):
                 passes,changes,wake = [],[],[]
                 merges,searches,cancel = [],[],[]
@@ -466,8 +471,28 @@ def sleep_world(native, cases=24, consolidate=False):
                         native.call(0xb61da0,w,islands[i])
                         native.call(0xb61ea0,w,islands[i])
                         cancel.append(i)
+                queued = []
+                if migration and not ids(96) and offers < 2:
+                    sleeping,active = ids(80),ids(64)
+                    if len(sleeping) >= 2 and (seed%2 or not active):
+                        pair = sleeping[:2]
+                    elif sleeping and active and (not seed%2 or frame >= 16):
+                        pair = [sleeping[0],active[-1]]
+                    else:
+                        pair = []
+                    if pair:
+                        if (seed+offers)%4 >= 2:
+                            pair.reverse()
+                        queued = [bodies.index(get(get(islands[i]+0x60)[0])[0]) for i in pair]
+                        assert not get(w+0xf8,"I")[0]
+                        put(w+0xf8,"I",1)
+                        native.call(0xb5eea0,w,*(bodies[j] for j in queued))
+                        put(w+0xf8,"I",0)
+                        native.call(0xb5c3e0,w)
+                        assert not any(get(w+0xf0,"3I"))
+                        offers += 1
                 for i,p in enumerate(islands):
-                    if consolidate and i not in ids(64)+ids(80):
+                    if (consolidate or migration) and i not in ids(64)+ids(80):
                         continue
                     if (frame+seed+3*i)%19 == 0 or frame in (18,39):
                         wake.append(i)
@@ -479,13 +504,15 @@ def sleep_world(native, cases=24, consolidate=False):
                 rows.append(dict(interval=dt,wake=wake,changes=changes,passes=passes,dirty=ids(96),
                                  flags=[get(p+50,"B")[0] if i in live else -1 for i,p in enumerate(islands)],selection=get(w+0x3e5,"3B"),
                                  states=[motion_state(get,b+0x150) for b in bodies]))
-                if consolidate:
+                if consolidate or migration:
                     ownership = []
                     for b in bodies:
                         p,j = get(b+0x130)[0],get(b+0xfc,"H")[0]
                         assert get(get(p+0x60)[0]+8*j)[0] == b
                         ownership.append([islands.index(p),j,get(p+0x31,"B")[0]])
                     rows[-1].update(merges=merges,searches=searches,cancel=cancel,ownership=ownership)
+                    if migration:
+                        rows[-1]["queued"] = queued
             group = dict(counts=counts,settings=settings,tolerance=tolerance,fixed=fixed,
                          limit=get(base+0x19ba8c0+4*128,"f")[0],rows=rows)
             if consolidate:
