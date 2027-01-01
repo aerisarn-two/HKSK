@@ -1049,9 +1049,15 @@ public sealed class MotionPlayer
             throw new NotSupportedException("Destination fraction seeks require a disjoint tree without machine arms.");
         if (previous != null)
         {
-            if (tree.SavedRoot is not hkbBlenderGenerator || fade is { Timing: not Timing.Independent } ||
-                layers.Any(l => l.Sync != null) || (fade != null && previous == layers[^1]))
-                throw new NotSupportedException("Expected a returning blender during independent effects.");
+            bool independent = (fade == null || fade.Timing == Timing.Independent) && layers.All(l => l.Sync == null);
+            // The new destination seeks the shared tree. The old occurrence
+            // still consumes its pose, without a second clock or seek pass.
+            bool synchronized = fade is { Timing: Timing.Markers, Reentry: Reentry.Default, Live: null } &&
+                layers.All(l => l.Tree is { Machines.Length: 0, Sync.Loop: true } && l.Modifiers == null &&
+                    (l.Fade == null || l.Sync != null));
+            if (tree.SavedRoot is not hkbBlenderGenerator || !(independent || synchronized) ||
+                (fade != null && previous == layers[^1]))
+                throw new NotSupportedException($"Unsupported live blender return: {tree.SavedRoot?.m_name}.");
             // AF1732 stores each effect's child flags after descending into
             // the older effects. The newest edge to the same root wins.
             foreach (var layer in layers)

@@ -1457,7 +1457,7 @@ def collect(native, args, output):
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)
         result["stock"] = stock(native, args.stock)
-    from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
+    from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, synchronized_returns, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
     from native_machine import condition_vectors
@@ -1831,6 +1831,7 @@ def collect(native, args, output):
     result["clips"].extend(native_sparse.interleaved(native))
     write_groups(output, result, ("graphs",))
     result["machineTrees"] = list(tree_machine_vectors(native))
+    result["syncReturns"] = list(synchronized_returns(native))
     from native_modifiers import vectors as modifiers, payload_vectors
     result["modifierPayloads"] = list(payload_vectors(native))
     result["machineModifiers"] = list(modifiers(native))

@@ -44,6 +44,15 @@ class IndexedPoseJob:
         self.native.u.mem_unmap(self.job, 4096)
 
 
+class TreePoseJob(IndexedPoseJob):
+    def begin(self, *inputs):
+        pass
+
+    def snapshot(self):
+        self.generate()
+        return struct.unpack("<f", self.native.u.mem_read(self.output+176, 4))[0]
+
+
 def allocator(native):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
@@ -271,6 +280,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if not seconds and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
+    probe = None
     if payloads:
         assert not (nested or modifiers or overlays)
         probe = NotificationProbe(native, payloads)
@@ -467,8 +477,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         native.call(0xb034e0 if selectors[nodes.index(states[0])] else 0xb018b0, states[0], CONTEXT)
     native.call(0xb29f40, graph, CONTEXT)
     put(CONTEXT + 8, "Q", 0)
+    if tree and tree.get("syncReturn"):
+        probe = TreePoseJob(native, graph, tracks)
     result = machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
-                            probe if modifiers or nested or overlays or payloads else None,
+                            probe,
                             trace_modes or tree and tree.get("returning"), bound_effect, collect=cycle != 4,
                             strings=strings, horizons=horizons)
     if bound_effect:
@@ -924,6 +936,26 @@ def returning_vectors(native):
         yield graph_steps(native, [(.17, 15), (.35, 24), (.52, 10)], frames, [0, .125, .2, .3, .28],
                           seconds=.3125, mode=mode, flags=[0]*4, tree=tree, reentry=reentry, modifiers=spec,
                           sync=shapes if dt == .0625 else None)
+
+
+def synchronized_returns(native):
+    """A -> B -> A before the first synchronized fade retires."""
+    for again, mode, dt, markers, delay, varying, deep in itertools.product(
+            (False, True), (1, 2, 3), (1/30, .0625), (0, 2), (0, 1, 3), (False, True), (False, True)):
+        groups = [[0, -3], [2, 3], [1, 4]] if deep else [[0, 1], [2, 3]]
+        tree = dict(groups=groups, states=[-1, -2, -1, -2], blendFlags=17, initial=[.5]*len(groups),
+                    syncReturn=True)
+        shapes = [(d, r, [(0, .125), (1, .7*d)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (1.7, .85))][:4+deep]
+        events = [3, 3+delay]
+        if again:
+            events.append(4+delay)
+        frames = []
+        for i in range(22):
+            phase = (.25, .75, 0, 1, .5)[i % 5] if varying else .5
+            frames.append(([1]*events.count(i), dt, [phase, .75, .375][:len(groups)]))
+        yield graph_steps(native, [(.17, 15), (.35, 24), (.52, 10)], frames, [0, .125, .2, .3, .28][:4+deep],
+                          seconds=.25, mode=mode, flags=[2]*4, tree=tree, sync=shapes, trace_modes=True)
 
 
 def tree_machine_vectors(native):

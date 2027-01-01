@@ -517,6 +517,7 @@ internal static class NativeComparison
             float[] elapsed = new float[armModifiers ? spec.GetProperty("arms").GetArrayLength() :
                 stacked ? 4 * (spec.GetProperty("depth").GetInt32()-1) : 4];
             bool trees = test.TryGetProperty("tree", out var tree) && tree.ValueKind == JsonValueKind.Object;
+            bool syncReturn = trees && tree.TryGetProperty("syncReturn", out _);
             var selectors = trees && tree.TryGetProperty("selectors", out var kinds) ? kinds.Deserialize<bool[]>() : null;
             if (trees)
             {
@@ -839,7 +840,7 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || sharedOverlay ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
+                var pose = parallel || sharedOverlay || syncReturn ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
                 var clip = new MotionClip(index.ToString(), rig, new()
@@ -2335,7 +2336,10 @@ internal static class NativeComparison
                                 check("59278 returning echoes", sample.Echoes[j].Weight, observed[1][j][1].GetSingle(), 0);
                         }
                     }
-                    string label = cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
+                    if (syncReturn)
+                        check("65198 synchronized return", result.Pose.Local[0].Translation.X, row[14].GetSingle(), 0);
+                    string label = syncReturn ? "synchronized return" :
+                        cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
                         durationInput ? "bound effect" : controlled ? "controlled" : bound ? "bound clip" : interp ? "interpolation ladder" : damping ? "damping ladder" : speed ? "speed ladder"
@@ -14944,6 +14948,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
+        Graphs(data.GetProperty("syncReturns"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("generatedLatches"), rig, Check);
         Graphs(data.GetProperty("modifierPayloads"), rig, Check);
@@ -16163,7 +16168,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1281 : 1259) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1285 : 1263) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

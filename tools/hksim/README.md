@@ -160,6 +160,9 @@ Deferred state publication adds DragonProject and FrostbiteSpiderProject
 stagger. Both return to state 0. Of 186 completed runs, 127 selected
 an immediate transition. Six event names were absent and four executions
 remain unsupported (20,273 validated frames and 29,776 clock samples).
+Synchronized blender returns add BearProject locomotion. The 187
+completed runs include 128 with an immediate transition. Across all
+196 runs the probe validates 20,421 frames and 29,945 clock samples.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -6583,6 +6586,15 @@ leaves with echoes, while a synchronized cyclic root keeps playing.
 `Blend` preserves the wrapper timer and gate state. `Reset` reactivates
 the subtree with current inputs and seeks the new synchronized membership.
 Inspect `machine.controls`, including for nested machines.
+
+With synchronized effects between looping blenders, a return from B to
+the still active A seeks A through the newest edge. The earlier occurrence
+uses the same generated pose. `syncReturns` exercises A → B → A and
+A → B → A → B, including two events in the same pass, varying membership,
+nested ladders and all three event masks. `ADAE70` and `C41730` supply
+288 schedules, 6,336 generated frames, 17,910 clocks and movement entries,
+18,558 clip deltas, 4,467 effect deltas and 3,705 seeks. This case uses
+default re-entry, fixed durations and no state wrappers or machine arms.
 
 Full graph scheduling, general global event routing, interrupting a shared effect
 before its first update, synchronized returns to an active clip,
