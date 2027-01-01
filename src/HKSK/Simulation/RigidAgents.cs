@@ -285,6 +285,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         bodies[handle] = bodies[handle] with { Quality = quality };
     }
     internal RigidCollidable Collidable(T handle) => bodies[handle];
+    internal bool IsFixed(T handle) => bodies.TryGetValue(handle,out var body) && body.Fixed;
     internal void TrackUsage(RigidIsland<T> island)
     {
         if (island.Bodies.Any(b => constraints[b].Owner != null || links[b].Count != 0))

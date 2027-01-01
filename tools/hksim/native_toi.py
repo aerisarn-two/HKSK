@@ -226,7 +226,7 @@ def responses(native, cases=2048, separating=False):
             yield row
 
 
-def simple(native, cases=128, moved=False, nested=False):
+def simple(native, cases=128, moved=False, nested=False, fixed_moves=False):
     """10D4310 with real simple responses, removal notices and both
     recollision passes. Supply C05D80 outputs, retaining native enqueue."""
     from native_linear import dispatcher
@@ -240,6 +240,7 @@ def simple(native, cases=128, moved=False, nested=False):
     sim,inputs,island,stub = w+0x800,w+0xa00,w+0xc00,w+0xe00
     output,records,entries,managers = w+0x1000,w+0x5000,w+0x7000,w+0x9000
     bodies = [w+0xc000+0x400*i for i in range(9)]
+    observers,slots = w+0xf500,w+0xf600
     qualities = [3]*6+[6,0,0]
     def emit(p,j,time):
         put(p+0x3010,"10f",.25*j,-.5,.75,0,0,.6,.8,-.25,time,-2-j*.125)
@@ -292,6 +293,19 @@ def simple(native, cases=128, moved=False, nested=False):
                 # placement while the parent's lock is still held.
                 u.reg_write(x.UC_X86_REG_RCX,bodies[children[len(bounds)-1]])
                 u.reg_write(x.UC_X86_REG_RIP,base+0xb4dcd0)
+        elif fixed_moves and at==stub+5:
+            assert depth==1 and b in bodies[7:]
+            index = (a-observers)//8
+            calls.append(["inactive",bodies.index(b),index])
+            # Remove a not-yet-visited observer and append another. The
+            # new slot is outside this visit's original reverse cursor.
+            if index==3 and get(slots+8)[0]==observers+8:
+                put(slots+8,"Q",0)
+                put(slots+32,"Q",observers+32)
+                put(w+0x210,"I",5)
+            if index==4: put(slots,"Q",0)
+        elif fixed_moves and at==base+0xb4dcd0:
+            if not get(a+16)[0]: calls.append(["detached",bodies.index(a)])
         elif at == base+0xaa26b0:
             if a in bodies:
                 calls.append(["retain",bodies.index(a)])
@@ -356,6 +370,12 @@ def simple(native, cases=128, moved=False, nested=False):
                 put(inputs+48+16*j,"4f",f,f,f,0)
             for at in (stub+3,stub+4,*(base+r for r in (0xaa2af0,0xaa2b50,0xb6da60,0x10d5f40))):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+            if fixed_moves:
+                u.mem_write(stub+5,b"\xc3")
+                put(observers+64+16,"Q",stub+5)
+                for i in range(5): put(observers+8*i,"Q",observers+64)
+                for at in (stub+5,base+0xb4dcd0):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for at in (stub,stub+1,base+0xb6c6b0,base+0xb7f200,base+0xc07070,base+0xaa26b0,
                    base+0xaa2770,base+0xc05d80,base+0x10d70c0):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
@@ -437,6 +457,20 @@ def simple(native, cases=128, moved=False, nested=False):
                 order = [rng.randrange(7) for _ in range(1+seed%5)]
                 locked = seed%2
                 bounds = []
+                if fixed_moves:
+                    order = [7,8,7,8]
+                    detached = 8 if seed%3==0 else -1
+                    keys = [rng.getrandbits(32) for _ in bodies]
+                    if seed%3==1: keys[1:4] = [keys[0]]*3
+                    if seed%3==2: keys = [0]*len(keys)
+                    for b,key in zip(bodies,keys): put(b+0x44,"I",key)
+                    flags = (0,4,0,8)[seed//4%4]
+                    put(island+128+0x32,"B",flags)
+                    put(w+0x156,"B",seed//2%2)
+                    put(w+0x208,"QII",slots,4,0x80000005)
+                    put(slots,"4Q",observers,observers+8,0,observers+24)
+                    extra.update(keys=keys,fixedFlags=flags,autoWake=bool(seed//2%2),detached=detached)
+                    if not locked and detached>=0: put(bodies[detached]+16,"Q",0)
                 if nested:
                     snapshots = []
                     children = [order[0]]+[rng.randrange(7) for _ in range(seed%4)]
@@ -448,6 +482,7 @@ def simple(native, cases=128, moved=False, nested=False):
                 for i in order:
                     native.call(0xb4dcd0,bodies[i],limit=500000)
                 if locked:
+                    if fixed_moves and detached>=0: put(bodies[detached]+16,"Q",0)
                     put(w+0xf8,"I",0)
                     native.call(0xb5c3e0,w,limit=1000000)
                 if nested:
@@ -456,7 +491,14 @@ def simple(native, cases=128, moved=False, nested=False):
                     if extra["residual"]: native.call(0xb5c3e0,w)
                     assert not get(w+0x110,"I")[0]
                 assert not get(queue+8,"I")[0] and not get(w+0xf0,"I")[0]
-                assert len(bounds)==len(order)+(len(children) if nested else 0)
+                if fixed_moves:
+                    n = get(w+0x210,"I")[0]
+                    extra["listeners"] = [(p-observers)//8 if p else -1 for p in get(slots,f"{n}Q")]
+                    assert len(bounds)==len(order)-order.count(detached)
+                    for i in (7,8):
+                        assert [get(p+6,"H")[0] for p,_ in links[i]]==list(range(len(links[i])))
+                else:
+                    assert len(bounds)==len(order)+(len(children) if nested else 0)
                 extra.update(order=order,locked=locked,bounds=bounds,continuous=continuous)
             else:
                 native.call(0x10d4310,sim,limit=500000)

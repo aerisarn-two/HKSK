@@ -9202,6 +9202,25 @@ internal static class NativeComparison
                 bool continuous = scene.GetProperty("continuous").GetBoolean();
                 int batch = 0, child = 0;
                 bool nested = scene.TryGetProperty("children",out var children);
+                bool fixedMoves = scene.TryGetProperty("fixedFlags",out var flags);
+                int detached = fixedMoves ? scene.GetProperty("detached").GetInt32() : -1;
+                var observers = new Action<object>[5];
+                if (fixedMoves)
+                {
+                    foreach (int slot in Enumerable.Range(0,5))
+                        observers[slot] = body =>
+                        {
+                            Visit("inactive",indices[body],slot);
+                            var list = world.InactiveMoved;
+                            if (slot == 3 && list[1] == observers[1])
+                            {
+                                list[1] = null;
+                                list.Add(observers[4]);
+                            }
+                            if (slot == 4) list[0] = null;
+                        };
+                    world.InactiveMoved.AddRange([observers[0],observers[1],null,observers[3]]);
+                }
                 void Queue(object body)
                 {
                     world.QueueBody(new(RigidRequestKind.Moved,body));
@@ -9227,6 +9246,11 @@ internal static class NativeComparison
                 })
                 {
                     Continuous = continuous ? queue : null,
+                    InWorld = b => indices[b] != detached,
+                    FixedFlags32 = fixedMoves ? flags.GetByte() : (byte)0,
+                    SortKey = fixedMoves ? b => scene.GetProperty("keys")[indices[b]].GetUInt32() : null,
+                    AutoWake = fixedMoves && scene.GetProperty("autoWake").GetBoolean() ? new PhysicsSelection() : null,
+                    ActivationRequested = _ => throw new InvalidDataException("Fixed body requested activation."),
                     Invalidated = link => Visit("invalidate",link.TrackIndex),
                     BoundsInvalidated = b => { if (continuous) Visit("cancel",indices[b]); },
                     AtUnlock = nested && !scene.GetProperty("blocked").GetBoolean() ? handlers : null,
@@ -9238,7 +9262,7 @@ internal static class NativeComparison
                 };
                 void Move(object body)
                 {
-                    Visit("reset",indices[body]);
+                    Visit(indices[body] == detached ? "detached" : "reset",indices[body]);
                     if (nested)
                     {
                         var snapshot = scene.GetProperty("snapshots")[batch];
@@ -9264,7 +9288,20 @@ internal static class NativeComparison
                     if (child != children.GetArrayLength() || world.OperationDepth != 0 || world.OperationCount != 0)
                         throw new InvalidDataException("Nested placement completion.");
                 }
-                if (batch != order.GetArrayLength()+child || handles.Any(b => world.Retained(b.Handle) != 0))
+                if (fixedMoves)
+                {
+                    var expected = scene.GetProperty("listeners").Deserialize<int[]>()!;
+                    var actual = world.InactiveMoved.Select(f => f == null ? -1 : Array.IndexOf(observers,f));
+                    if (!actual.SequenceEqual(expected)) throw new InvalidDataException("Fixed placement listener compaction.");
+                    check("B6C626 fixed listeners",world.InactiveMoved.Count,expected.Length,0);
+                    foreach (var b in handles.Skip(7))
+                    {
+                        var links = agents.Links(b.Handle);
+                        for (int j = 0; j < links.Count; j++) check("C03870 fixed slots",links[j].SecondIndex,j,0);
+                    }
+                }
+                if (batch != order.EnumerateArray().Count(i => i.GetInt32() != detached)+child ||
+                    handles.Any(b => world.Retained(b.Handle) != 0))
                     throw new InvalidDataException("Moved body lifetime.");
             }
             else pass.Advance(1.09375f,1.125f,.125f,.25f,(link,early) =>
@@ -14477,6 +14514,7 @@ internal static class NativeComparison
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         SimpleToiCases(data.GetProperty("movedToi"), Check);
         SimpleToiCases(data.GetProperty("nestedMoves"), Check);
+        SimpleToiCases(data.GetProperty("fixedMoves"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
         ToiFrameCases(data.GetProperty("memoryFrames"), Check);
@@ -15032,7 +15070,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1210 : 1188) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1212 : 1190) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

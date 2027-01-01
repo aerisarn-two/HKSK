@@ -16,13 +16,19 @@ public sealed record RigidServices<T>(Func<T,bool> InWorld, Action<RigidRequest<
     public Action<T>? Releasing { get; init; }
 }
 
-/// <summary>Operation 23 on an attached primitive. Supply the continuous
+/// <summary>Operation 23 on a primitive. Supply the continuous
 /// world's queue, or null in discrete simulation. Publish receives the
 /// unexpanded bounds batch before the optional world flush.</summary>
 public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion, Action<T,BodyRefit> Publish)
     where T : class
 {
     public ToiQueue? Continuous { get; init; }
+    /// <summary>Optional body +10 check at B4DCDA, including late detachment.</summary>
+    public Func<T,bool>? InWorld { get; init; }
+    /// <summary>For a fixed body, supply its island's requested activity
+    /// bits and the opposite handles' current broadphase keys.</summary>
+    public byte FixedFlags32 { get; init; }
+    public Func<T,uint>? SortKey { get; init; }
     /// <summary>Share the publishing AxisSweep's Memory across placements.</summary>
     public CollisionMemory? Memory { get; init; }
     public Action<RigidAgent<T>>? Invalidated { get; init; }
@@ -47,19 +53,34 @@ public sealed partial class RigidIslands<T>
     public int OperationCount { get; private set; }
 
     /// <summary>B4DCD0 after the caller has written the transform. For a
-    /// locked world queue Moved and call this at dispatch. Moving bodies
-    /// with slot-10/12 or discrete capsule links. Only change link
+    /// locked world queue Moved and call this at dispatch. Moving primitives
+    /// or fixed boxes with moving partners. Only change link
     /// membership during publication, after both invalidation passes.</summary>
     public void ApplyMoved(T body, MovedServices<T> services)
     {
+        if (services.InWorld?.Invoke(body) == false) return;
         var collidable = agents.Collidable(body);
         var links = agents.Links(body);
-        var island = Owner(body);
+        var island = collidable.Fixed ? null : Owner(body);
         if (collidable.MotionRadius is not float radius ||
             links.Any(link => link.Route.Slot is not (10 or 12) &&
                 link.Route is not { Slot: 1, Child: 36, Quality: 1 }))
-            throw new NotSupportedException("Expected a moving primitive with motion radius and supported links.");
-        if ((island.Flags32&12) == 0 && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
+            throw new NotSupportedException("Expected a primitive with motion radius and supported links.");
+        if (collidable.Fixed)
+        {
+            if (collidable.Shape != 4 || links.Any(e => agents.Collidable(e.Opposite(body)).Fixed))
+                throw new NotSupportedException("Expected a fixed box with moving partners.");
+            if (links.Count > 1)
+            {
+                // C03870 sorts only the temporary copy. Stored indices
+                // must still point to the original link slots afterwards.
+                var key = services.SortKey ?? throw new ArgumentException("Supply fixed partner sort keys.");
+                var copy = links.ToList();
+                Sort(copy,0,copy.Count-1,(a,b) => key(a.Opposite(body)).CompareTo(key(b.Opposite(body))));
+                links = copy;
+            }
+        }
+        else if ((island!.Flags32&12) == 0 && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
             collidable.Body == null || collidable.Shape != 5))
             throw new NotSupportedException("Inactive placement requires a capsule on an intact joint rig.");
         // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
@@ -82,9 +103,9 @@ public sealed partial class RigidIslands<T>
         services.Publish(body,BodyRefit.Create(motion,bounds,radius,services.Tolerance));
         // B4B240 tests requested activity, not the physical list slot.
         // An automatic activation does not suppress this write's notices.
-        if ((island.Flags32&12) == 0)
+        if (((island?.Flags32 ?? services.FixedFlags32)&12) == 0)
         {
-            if (services.AutoWake is { } selection)
+            if (island != null && services.AutoWake is { } selection)
             {
                 ((JointRagdoll)island.Key).ResetCounters(collidable.Body!.Value,selection);
                 RequestActive(island);
@@ -189,7 +210,8 @@ public sealed partial class RigidIslands<T>
     /// references and remain distinct through the drain.</summary>
     public void QueueBody(RigidRequest<T> request)
     {
-        if (!owners.ContainsKey(request.Body)) throw new ArgumentException("Expected a registered body.");
+        if (!owners.ContainsKey(request.Body) && (request.Kind != RigidRequestKind.Moved || !agents.IsFixed(request.Body)))
+            throw new ArgumentException("Expected a registered body.");
         if (request.Kind is not (RigidRequestKind.Motion or RigidRequestKind.Filter or RigidRequestKind.Moved))
             throw new NotSupportedException("Expected operation 4, 19 or 23.");
         ReserveRequest();

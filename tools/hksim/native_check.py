@@ -858,7 +858,7 @@ class Native:
                            (0xb4dd84, 0xb4aff0), (0xb4dd8f, 0xb6c550),
                            (0xb5744a, 0xb7eff0), (0xb7f023, 0xb7ef10),
                            (0x10d4675, 0xb6da60), (0x10d4697, 0x10d5f40), (0xb6da92, 0xb6e8f0),
-                           (0xb6daa3, 0xb67eb0), (0xb6eafa, 0xc07070), (0xb6f2d6, 0xc07070),
+                           (0xb6daa3, 0xb67eb0), (0xb6ea85, 0xc03870), (0xb6eafa, 0xc07070), (0xb6f2d6, 0xc07070),
                            (0xb6d5ef, 0xb67210),
                            (0xc0309e, 0xaa3f40),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
@@ -1485,6 +1485,7 @@ def collect(native, args, output):
     result["simpleToi"] = list(simple_toi(native))
     result["movedToi"] = list(simple_toi(native,moved=True))
     result["nestedMoves"] = list(simple_toi(native,moved=True,nested=True))
+    result["fixedMoves"] = list(simple_toi(native,moved=True,fixed_moves=True))
     from native_full_toi import full
     result["fullToi"] = list(full(native))
     result["detachedToi"] = list(full(native,512,detach=True))

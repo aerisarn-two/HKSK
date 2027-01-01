@@ -3371,6 +3371,17 @@ capsule-pair link twice and invalidate the cached integer box.
 then publishes a one-body batch using the current keys even in a
 continuous world. Handle the optional flush after publication.
 
+For a fixed box with moving partners, supply `FixedFlags32` and
+`SortKey` (normally `sweep.SortKey`). `C03870` sorts a **copy** of
+the links by the opposite unsigned broadphase key. Equal keys can swap.
+The original link slots and track stay intact. Fixed bodies with no
+activity request receive inactive notices but never auto-wake. During
+the reverse traversal, remove a listener by setting its slot to null;
+appended listeners wait for the next traversal. Set `MovedServices.InWorld`
+to check attachment at the terminal call. A detached body returns before
+invalidation and flush, even if the request was queued while attached.
+The fixed-box tests supply the links and a sweep without crossings.
+
 On an unlocked graph reactivation, pass a `moved` callback to
 `RagdollIsland.Apply`. Call `ApplyMoved` for that body immediately:
 the new transform and collapsed sweep are visible with the **old**
@@ -5078,6 +5089,7 @@ in memory for comparisons that use several groups together.
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `B4DD41`, `B6E8F0`, `10D5F40`, `B6D6C0` | [Moved bodies](native_toi.py): 64 discrete and 64 continuous worlds, 381 resets (190 queued), 4,444 invalidations, 424 cancelled events, 1,272 removal callbacks and 602 survivors. Reversing the scan changed removal order in all continuous worlds and survivor order in 59. Supplied links, active boxes and a sweep accepting the encoded bounds without crossings. |
 | `B4DDA5`, `B4DDC6`, `B80126`, `B80139` | [Nested placement flushes](native_toi.py): 128 worlds, 701 resets including 320 child requests, 224 dispatched at unlock and 96 after parent release. Depth up to five, 510 retain/release pairs, 8,192 invalidations and 1,404 removal callbacks. All 32 blocked schedules left a nonzero counter with an empty queue. Supplied flush requests and no crossings. |
+| `B4DCDA`, `B6EA85`, `C039F0`, `B4DD78`, `B6C626` | [Fixed placements](native_toi.py): 426 resets, 5,112 invalidations and 340 inactive callbacks with listener removal, append and compaction. 86 detached calls including 42 after enqueue. Stable sorting would change visits in 85 of 128 worlds. Supplied membership changes, no entity teardown. |
 | `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
 | `10D76F1`, `10D4790`, `C0B130`, `10D4CBF` | Same impacts through 702 broadphase batches. 677 reservation checks, 133 supplied refusals, 1,086 dispatched removals and 861 additions. 121 refusals still reached immediate recollision. Expanded keys, endpoints, pair lists, reservation sizes and dispatch order exact. |
 | `10D7588`, `10D7694`, `10D76B3`, `10D7736` | [Membership at release](native_full_toi.py): 512 drains, 366 retained endpoints, 178 dropped before bounds. 183 surviving batches and 162 immediate queries. Reference counts and order exact. World membership changes injected at workspace release. |
