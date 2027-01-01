@@ -7186,19 +7186,36 @@ internal static class NativeComparison
             var world = new RigidIslands<object>(agents);
             var bodies = new List<object>();
             var keys = new List<object>();
+            var actions = new List<object>();
+            var registered = new List<RigidIsland<object>>();
             foreach (var spec in scene.GetProperty("islands").EnumerateArray())
             {
                 var key = new object();
                 keys.Add(key);
+                bool scheduled = spec.GetArrayLength() > 7;
+                var slots = new List<object?>();
+                if (scheduled)
+                    foreach (var id in spec[9].EnumerateArray())
+                    {
+                        if (id.GetInt32() < 0) slots.Add(null);
+                        else
+                        {
+                            if (id.GetInt32() != actions.Count) throw new InvalidDataException("Action identity.");
+                            actions.Add(new());
+                            slots.Add(actions[^1]);
+                        }
+                    }
                 var members = new object[spec[0].GetInt32()];
                 for (int j = 0; j < members.Length; j++)
                 {
                     var body = members[j] = new object();
                     bodies.Add(body);
-                    agents.Register(body,new(key,(uint)(bodies.Count<<16)|4,2,new(1,.125f,default),() => Matrix4x4.Identity));
+                    agents.Register(body,new(key,(uint)(bodies.Count<<16)|4,2,new(1,.125f,default),() => Matrix4x4.Identity)
+                        { EntityId = scheduled && j == 0 ? spec[8].GetUInt32() : 0 });
                 }
-                world.Add(key,members,new(spec[1].GetInt32(),spec[2].GetInt32(),spec[3].GetInt32(),
-                    spec[4].GetInt32(),members.Length-1),spec[5].GetByte(),spec[6].GetByte());
+                registered.Add(world.Add(key,members,new(spec[1].GetInt32(),spec[2].GetInt32(),spec[3].GetInt32(),
+                    spec[4].GetInt32(),scheduled ? spec[7].GetInt32() : members.Length-1),
+                    spec[5].GetByte(),spec[6].GetByte(),slots));
             }
             SweepPair<object> Pair(JsonElement p) => new(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()]);
             void Match(string label, JsonElement expected, params int[] actual)
@@ -7209,6 +7226,8 @@ internal static class NativeComparison
             agents.Dispatch([],scene.GetProperty("initial").EnumerateArray().Select(Pair),merge:world.Queue);
             foreach (var row in scene.GetProperty("rounds").EnumerateArray())
             {
+                if (row.TryGetProperty("marks",out var marks))
+                    foreach (var mark in marks.EnumerateArray()) world.RequestActive(registered[mark.GetInt32()]);
                 var queued = row.GetProperty("queued");
                 var added = row.GetProperty("added");
                 int offered = 0;
@@ -7255,6 +7274,27 @@ internal static class NativeComparison
                     for (int j = 0; j < fields.Length; j++)
                         check("B7C160 merged accounting",fields[j],expected[j+3].GetInt32(),0);
                 }
+                if (!row.TryGetProperty("budget",out var expectedBudget)) continue;
+                int Id(RigidIsland<object>? island) => island == null ? -1 : registered.IndexOf(island);
+                Match("B61F30 dirty slots",row.GetProperty("dirty"),world.Dirty.Select(Id).ToArray());
+                var dirty = world.Dirty.ToList();
+                foreach (var island in world.Active)
+                {
+                    if (island.DirtySlot != dirty.IndexOf(island)) throw new InvalidDataException("Dirty slot.");
+                    Match("B5F0E2 migrated actions",row.GetProperty("slots")[island.Slot],
+                        [island.ActionCapacity,..island.Actions.Select(a => a == null ? -1 : actions.IndexOf(a))]);
+                }
+                List<int> popped = [];
+                var budget = world.Prepare(i => popped.Add(Id(i)));
+                Match("B61BF3 dirty order",row.GetProperty("cleanup"),popped.ToArray());
+                Match("B58080 serial budget",expectedBudget,budget.PeakBytes,budget.TotalBytes,Id(budget.Largest));
+                if (world.Dirty.Count != 0 || registered.Any(i => i.DirtySlot != -1) ||
+                    world.Active.Any(i => (i.Flags31&48) != 0)) throw new InvalidDataException("Dirty cleanup.");
+                var calls = row.GetProperty("calls");
+                int called = 0;
+                world.DispatchActions(new(1,.125f,0,0,.125f),(i,a,_) =>
+                    Match("B6E857 action order",calls[called++],Id(i),actions.IndexOf(a)));
+                if (called != calls.GetArrayLength()) throw new InvalidDataException("Missing action call.");
             }
         }
     }
@@ -11072,6 +11112,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
+        IslandMergeCases(data.GetProperty("islandActions"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -11520,7 +11561,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 971 : 949) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 976 : 954) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
