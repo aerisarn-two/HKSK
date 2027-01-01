@@ -1,6 +1,10 @@
 namespace HKSK.Simulation;
 
-/// <summary>One world's method-1 socket notifications. Register serial
+/// <summary>One B6C6B0 record. A joint uses Point = -1; a contact
+/// identifies the patch and its dense point slot at dispatch time.</summary>
+public readonly record struct ImpulseBreach(MotorConstraint? Joint, RagdollPatch? Patch, int Point, bool Immediate);
+
+/// <summary>One world's joint and contact notifications. Register serial
 /// observers in native list order; duplicate registrations are distinct.
 /// Observers must not change the lists or the world while dispatching.</summary>
 public sealed class JointReports(float maximumErrorSquared)
@@ -9,7 +13,10 @@ public sealed class JointReports(float maximumErrorSquared)
     public float MaximumErrorSquared { get; } = maximumErrorSquared;
     public int Queued { get; private set; }
     public List<Action<MotorConstraint>?> Violations { get; } = [];
+    /// <summary>Joint-only view of the post-solver batches.</summary>
     public List<Action<IReadOnlyList<MotorConstraint>>?> Breaches { get; } = [];
+    /// <summary>Singleton impact reports and mixed post-solver batches in native order.</summary>
+    public List<Action<IReadOnlyList<ImpulseBreach>>?> Batches { get; } = [];
 
     /// <summary>C23211 increments the count even after the 128 slots
     /// are full. Repeated constraints occupy separate slots.</summary>
@@ -18,8 +25,17 @@ public sealed class JointReports(float maximumErrorSquared)
         if (Queued++ < 128) pending.Add(constraint);
     }
 
+    internal void Impact(RagdollPatch patch, int point) =>
+        Notify(Batches, new ImpulseBreach[] { new(null,patch,point,true) });
+
     // B892A1: one batch per island after writeback and refit.
-    internal void Breach(IReadOnlyList<MotorConstraint> constraints) => Notify(Breaches, constraints);
+    internal void Breach(IReadOnlyList<ImpulseBreach> batch)
+    {
+        Notify(Batches, batch);
+        if (Breaches.Count == 0) return;
+        var joints = batch.Select(b => b.Joint).OfType<MotorConstraint>().ToArray();
+        if (joints.Length != 0) Notify(Breaches, joints);
+    }
 
     /// <summary>B5C350: call once per positive world step after all
     /// islands and collision processing, before the next listener pass.</summary>

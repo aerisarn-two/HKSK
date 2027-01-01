@@ -219,7 +219,7 @@ public sealed class JointRagdoll : RagdollIsland
             {
                 var patch = patches[j-joints.Length];
                 ref var motion = ref prepared[patch.Body];
-                patch.Prepare(ref motion, step.Duration * (1f / solver.Steps),solver.ImpactThreshold,impacts);
+                patch.Prepare(ref motion, step.Duration * (1f / solver.Steps),solver.ImpactThreshold,impacts,Reports);
                 accumulators[patch.Body+1] = motion.Accumulator!.Value;
             }
             if (Priority(j) < 4) Emit(j);
@@ -252,14 +252,19 @@ public sealed class JointRagdoll : RagdollIsland
                 island.Microstep(rows.AsSpan(0,count), impulses, solver.Damping);
             island.EndIteration();
         }
-        List<MotorConstraint>? breaches = null;
+        List<ImpulseBreach>? breaches = null;
         for (int k = 0; k < count; k++)
         {
             var (j, slot) = slots[k];
             if (j >= joints.Length)
             {
-                patches[j-joints.Length].Export(rows.AsSpan(k,slot), impulses.Slice(k,slot),
-                    island.States, step.Duration, solver);
+                var patch = patches[j-joints.Length];
+                patch.Export(rows.AsSpan(k,slot), impulses.Slice(k,slot),
+                    island.States, step.Duration, solver, k == 0);
+                if (Reports != null)
+                    for (int p = 0; p < patch.Points.Length; p++)
+                        if (rows[k+p].Linear.Breached(impulses[k+p].Total))
+                            (breaches ??= []).Add(new(null,patch,p,false));
                 k += slot-1;
                 continue;
             }
@@ -267,7 +272,8 @@ public sealed class JointRagdoll : RagdollIsland
             if (Reports != null && rows[k].Linear.Breached(impulses[k].Total))
             {
                 breaches ??= [];
-                if (breaches.Count == 0 || breaches[^1] != constraints[j]) breaches.Add(constraints[j]);
+                if (breaches.Count == 0 || breaches[^1].Joint != constraints[j])
+                    breaches.Add(new(constraints[j],null,-1,false));
             }
         }
         for (int i = 0; i < motions.Length; i++)

@@ -1459,6 +1459,79 @@ class CallbackRegistration(ContactRegistration):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
 
+class LimitedRegistration(CallbackRegistration):
+    """Interleave immediate point reports and mixed socket/point batches."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        threshold = (0, .25, 1, 4)[seed%4]
+        put(world+0x3070, "f", threshold)
+        table, stub = world+0x3800, world+0x3900
+        put(table+8, "Q", stub)
+        u.mem_write(stub, b"\xc3")
+        for i in range(2):
+            put(world+0x3600+16*i, "Q", table)
+        put(world+0x268, "QI", world+0x3740, 4)
+        put(world+0x3740, "4Q", world+0x3600, 0, world+0x3610, world+0x3610)
+        ids = {}
+        for i, (s, spec) in enumerate(zip(self.states, self.specs)):
+            spec["solver"]["impact"] = threshold
+            put(s+0x8160, "B", 5)
+            for j, entry in enumerate(spec["constraints"]):
+                c = s+0x3000+j*0x500
+                ids[c] = (i,j)
+                bound = (.125, 1, 3, 10)[(seed+i+j)%4]
+                put(c+(0x200 if j == self.hinge else 0x270), "f", bound)
+                entry["bound"] = bound
+            for h,(p,count) in enumerate(self.patches[i]):
+                c = p-0x100
+                ids[c] = (i,h)
+                put(c+0x228, "Q", native.base+0x19f6090)
+                put(c+0x260, "Q", c)
+                patch = spec["patches"][h]
+                patch["properties"] = p+48+32*count
+                for j,point in enumerate(patch["points"]):
+                    k = seed+3*i+5*h+j
+                    cap = (1, 24, 40, 53, 65, 78)[k%6]
+                    if j == 0 and count > 1 and patch["points"][1]["paired"] and (seed+i)%4 < 2:
+                        cap = 0
+                    point["cap"] = cap
+                    point["restitution"] = (38, 39, 64, 96, 128)[k%5]
+                    put(patch["properties"]+32*j+17, "BB", point["restitution"], cap)
+
+        def watch(u, at, size, _):
+            row = self.passes[-1]["callbacks"][-1]
+            reg = u.reg_read
+            if at == native.base+0xb889c0:
+                # Change selected first-point caps after the pair has
+                # survived initial processing, including on retained points.
+                for h,patch in enumerate(self.specs[row["slot"]]["patches"]):
+                    if patch["points"][0]["cap"] == 0 and self.step >= 10 and seed%3:
+                        put(patch["properties"]+18,"B",78)
+                        row.setdefault("caps",[]).append([h,78])
+                return
+            if at == native.base+0xb8ac70:
+                row["impacts"] = row.get("impacts",0)+1
+                return
+            listener = (reg(x.UC_X86_REG_RCX)-world-0x3600)//16
+            batch = []
+            for k in range(reg(x.UC_X86_REG_R8D)):
+                flag, c, props = get(reg(x.UC_X86_REG_RDX)+32*k, "I4xQQ")
+                i,j = ids[c]
+                assert i == row["slot"] and flag in (0,0x10000,0x10001)
+                if flag:
+                    patch = self.specs[i]["patches"][j]
+                    index, remainder = divmod(props-patch["properties"],32)
+                    assert not remainder and 0 <= index < len(patch["points"])
+                else:
+                    assert not props
+                    index = -1
+                batch.append([flag,j,index])
+            row.setdefault("breaches",[]).append([len(row["calls"]),listener,batch])
+        for at in (stub,native.base+0xb8ac70,native.base+0xb889c0):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
+
+
 class ReportRegistration(JointRegistration):
     """Observe impulse-limit callbacks per island and pivot violations
     drained by the world after both solves. Include partially full queues."""

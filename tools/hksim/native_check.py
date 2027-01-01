@@ -1364,6 +1364,7 @@ def collect(native, args, output):
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))
+    result["limitedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="limited"))
     from native_manifold import lifetimes, coefficients, capsule_features, impact_limits
     result["impactLimits"] = list(impact_limits(native))
     result["capsuleFeatures"] = list(capsule_features(native))

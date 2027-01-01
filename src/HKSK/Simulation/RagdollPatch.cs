@@ -26,10 +26,10 @@ public sealed class ContactObservers
     }
 }
 
-/// <summary>One persistent, uncapped contact manifold against the fixed
+/// <summary>One persistent contact manifold against the fixed
 /// accumulator. Body is a zero-based skeleton index. Refresh world-space
 /// Points after drive/placement and before every positive Advance. Keep
-/// point identities and the paired layout stable over the patch lifetime.</summary>
+/// point identities stable. Callback processing can clear a pairing.</summary>
 public sealed class RagdollPatch
 {
     public int Body { get; }
@@ -42,8 +42,13 @@ public sealed class RagdollPatch
     internal int MaximumPoints => Manager == null ? Points.Length : 8;
     public FrictionHistory Friction { get; private set; }
     public ContactObservers? Observers { get; init; }
+    /// <summary>Address of properties slot zero, needed only on a
+    /// leading schema-19 breach. Refresh after atom relocation.</summary>
+    public ulong? PropertiesAddress { get; set; }
     public bool RequestFullManifold { get; set; }
     private readonly bool[] paired;
+    /// <summary>True on the second slot of a coupled pair.</summary>
+    public ReadOnlySpan<bool> Paired => paired.AsSpan(0,Points.Length);
     private readonly byte?[] fresh;
     private bool pending;
 
@@ -91,7 +96,7 @@ public sealed class RagdollPatch
 
     // B88E08 runs in body order even for deferred-priority constraints.
     internal void Prepare(ref SolverMotion motion, float iterationDuration, float? threshold,
-        List<(int Body, int Point, ContactImpact Response)> impacts)
+        List<(int Body, int Point, ContactImpact Response)> impacts, JointReports? reports)
     {
         if (Manager is { } manager)
         {
@@ -117,22 +122,26 @@ public sealed class RagdollPatch
         var accumulator = motion.Accumulator!.Value;
         for (int j = 0; j < Points.Length; j++)
         {
-            if (fresh[j] is not { } code)
-            {
-                if (RequestFullManifold) Observers?.Dispatch(new(this, j, 2, true, null));
-                continue;
-            }
+            if (!fresh[j].HasValue && !RequestFullManifold) continue;
             var point = Points[j];
-            var velocity = body.Linear + Cross(body.Angular, point.Position - accumulator.Center);
-            float speed = Dot(velocity, point.Normal);
+            float? speed = fresh[j].HasValue
+                ? Dot(body.Linear + Cross(body.Angular, point.Position - accumulator.Center), point.Normal) : null;
             Observers?.Dispatch(new(this, j, 2, RequestFullManifold, speed));
-            History[j] = InitializePoint(accumulator,point,History[j],speed,iterationDuration,code,threshold,out var impact);
+            // B8D53D and B8D85A test the preceding cap only on notified slots.
+            if (j > 0 && Points[j-1].ImpulseLimit != null)
+            {
+                paired[j] = false;
+                if (Manager != null) Manager.Points[j].Paired = false;
+            }
+            if (fresh[j] is not { } code) continue;
+            History[j] = InitializePoint(accumulator,point,History[j],speed!.Value,iterationDuration,code,threshold,out var impact);
             if (impact is { } response)
             {
                 impacts.Add((Body,j,response));
                 body = body with { Linear = response.Linear, Angular = response.Angular };
                 accumulator = accumulator with { Linear = response.Linear, Angular = response.CoreAngular };
                 motion = new(body,accumulator);
+                if (response.Breached) reports?.Impact(this,j);
             }
             if (Manager != null) Manager.Points[j].Fresh = false;
             fresh[j] = null;
@@ -168,12 +177,14 @@ public sealed class RagdollPatch
     }
 
     /// <summary>B8D671 before C243C0 updates the offset. The fixed
-    /// partner contributes zero inverse mass and zero velocity.</summary>
+    /// partner contributes zero inverse mass and zero velocity. Use
+    /// InitializePoint instead when the separate impact branch is possible.</summary>
     public static ContactHistory InitialResponse(ContactNormal point, float speed, float inverseMass,
-        float iterationDuration, byte restitution)
+        float iterationDuration, byte restitution, float? threshold = null)
     {
         if (point.Disabled) return default;
-        if (restitution > 38) throw new NotSupportedException("High restitution requires an impact threshold.");
+        if (restitution > 38 && !(threshold is >= 0 and < float.PositiveInfinity && speed >= -threshold))
+            throw new NotSupportedException("Use InitializePoint with the impact threshold and accumulator.");
         return OrdinaryResponse(point,speed,inverseMass,iterationDuration,restitution);
     }
 
@@ -189,9 +200,6 @@ public sealed class RagdollPatch
 
     internal int Compile(Span<JointRow> rows, AngularConstraint query, JointSolver solver)
     {
-        foreach (var point in Points)
-            if (point.ImpulseLimit != null)
-                throw new NotSupportedException("Live patches require uncapped point impulses.");
         int a = Body+1;
         for (int j = 0; j < Points.Length; j++)
         {
@@ -214,12 +222,13 @@ public sealed class RagdollPatch
     }
 
     internal void Export(ReadOnlySpan<JointRow> rows, ReadOnlySpan<AngularImpulse> scratch,
-        SolverVelocities[] states, float duration, JointSolver solver)
+        SolverVelocities[] states, float duration, JointSolver solver, bool firstInStream)
     {
         for (int j = 0; j < Points.Length; j++)
             History[j] = History[j] with
             {
-                Result = rows[j].Export(scratch[j], states, duration, solver.Steps, solver.ExportScale)
+                Result = rows[j].Export(scratch[j], states, duration, solver.Steps, solver.ExportScale,
+                    firstInStream && j == 0, PropertiesAddress)
             };
         int next = Points.Length;
         if (next < rows.Length)

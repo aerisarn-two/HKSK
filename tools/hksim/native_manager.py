@@ -180,6 +180,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     if config.get("patches"):
                         from native_registration import ContactRegistration, CallbackRegistration
                         cls = CallbackRegistration if config.get("callbacks") else ContactRegistration
+                        if config.get("limited"):
+                            from native_registration import LimitedRegistration
+                            cls = LimitedRegistration
                         if config.get("changing"):
                             from native_registration import ChangingRegistration, RefitRegistration
                             cls = RefitRegistration if config.get("refit") else ChangingRegistration
