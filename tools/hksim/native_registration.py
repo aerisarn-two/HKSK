@@ -1256,6 +1256,7 @@ class ClusterRegistration(SphereRegistration):
         bodies = [s+0x1000+0x300*j for j in range(4)]
         if self.joined and get(s+0x5068,"I")[0] == 8:
             assert i == 0
+            self.patches[1] = []
             bodies.extend(self.states[1]+0x1000+0x300*j for j in range(4))
         partners = bodies if self.internal_contacts else [self.obstacle(s,h) for h in range(self.obstacles)]
         order, reverse, attached = [], [], {}
@@ -1592,6 +1593,49 @@ class MixedRegistration(InternalRegistration):
 
 class JoinedMixedRegistration(JoinedRegistration, MixedRegistration):
     """Keep the original track owner when C055D0 puts the sphere first."""
+
+
+class WarmRegistration(JoinedMixedRegistration):
+    """Enable both internal layers, but only one inter-rig pair. Its
+    crossing occurs after both islands have already solved contacts."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put, world = native.movement.put,self.physics
+        spec = self.specs[0]["sweep"]
+        # Body 0 on the first rig and 2 on the second are the bridge.
+        spec["layers"] = [0x50,0xa0,0xd0,0xe0]
+        for layer,mask in enumerate(spec["layers"],4):
+            native.call(0x107cb70,world+0x7000,layer,mask)
+        for i,j in ((0,0),(1,2)):
+            body = self.states[i]+0x1000+0x300*j
+            spec["filters"][4*i+j] += 2
+            put(body+0x4c,"I",spec["filters"][4*i+j])
+
+        def watch(u,at,size,_):
+            row = self.passes[-1]
+            island = self.states[0]+0x5000
+            if "drained" not in row or u.reg_read(x.UC_X86_REG_RDX) != island+0x98:
+                return
+            # After C05AA0, before any agent can refresh its points.
+            records = row["retained"] = []
+            ptr,count = get(island+0x60,"QI")
+            assert count == 8
+            for j,body in enumerate(get(ptr,"8Q")):
+                assert get(body+0x130)[0] == island and get(body+0xfc,"H")[0] == j
+                first,n = get(body+0x100,"QH")
+                for k in range(n):
+                    entry = first+64*k
+                    c,a,b,atom = get(entry,"4Q")
+                    assert a == body and get(c+0x10)[0] == island and get(c+0x60)[0] == entry
+                    if get(atom,"H")[0] != 25:
+                        continue
+                    size,capacity = get(atom+4,"HH")
+                    props = atom+48+32*capacity
+                    records.append(dict(pair=[j,get(b+0xfc,"H")[0]],manifold=get(atom+16,"HHf4H4f"),
+                        history=[get(props+32*t,"2f16xf") for t in range(size)]))
+            assert len(records)+6 == get(island+0x28,"I")[0]
+        at = native.base+0xc066e0
+        stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class StorageRegistration(MixedRegistration):

@@ -34,9 +34,17 @@ public sealed class ContactObservers
 /// point identities stable. Callback processing can clear a pairing.</summary>
 public sealed class RagdollPatch
 {
-    public int Body { get; }
+    public int Body { get; private set; }
+    private int? partner;
     /// <summary>Null selects the fixed accumulator.</summary>
-    public int? Partner { get; init; }
+    public int? Partner { get => partner; init => partner = value; }
+    // B5F064 appends the absorbed rig. Existing dynamic pairs stay
+    // together, including agents currently between two contacts.
+    internal void Rebase(int offset)
+    {
+        Body += offset;
+        partner += offset;
+    }
     internal int PartnerSlot => (Partner ?? -1)+1;
     public int Priority { get; }
     /// <summary>Second entity +13C when inserted by the discrete dispatcher.</summary>

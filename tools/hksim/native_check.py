@@ -1403,6 +1403,7 @@ def collect(native, args, output):
     result["islandMerges"] = list(merges(native))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
+    result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))
     result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))

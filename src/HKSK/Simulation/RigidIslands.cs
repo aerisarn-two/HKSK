@@ -33,7 +33,7 @@ public sealed class RigidIsland<T> where T : class
 
 /// <summary>Serial operation 13 for active, unsuspended islands with
 /// type-2 agent tracks. Register complete body lists before dispatch.
-/// For two contact-free JointRagdoll instances keep driving the original
+/// For two JointRagdoll instances keep driving the original
 /// rigs; advance the solver at the surviving Key after the merge.</summary>
 public sealed class RigidIslands<T>(RigidAgents<T> agents) where T : class
 {

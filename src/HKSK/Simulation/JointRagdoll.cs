@@ -113,8 +113,8 @@ public sealed class JointRagdoll : RagdollIsland
     internal static JointRagdoll Join(JointRagdoll a, JointRagdoll b)
     {
         if (a.rigs != null || b.rigs != null || a.solver != b.solver ||
-            a.Reports != b.Reports || a.patches.Length != 0 || b.patches.Length != 0)
-            throw new NotSupportedException("Expected two independent, contact-free skeletons with common solver settings.");
+            a.Reports != b.Reports || a.patches.Concat(b.patches).Any(p => !p.ObstacleId.HasValue || !p.Partner.HasValue))
+            throw new NotSupportedException("Expected two independent skeletons with common solver settings and automatic dynamic contacts.");
         return new(a,b);
     }
 
@@ -130,7 +130,10 @@ public sealed class JointRagdoll : RagdollIsland
         joints = [..a.joints,..b.joints.Select(j => j with { Parent = j.Parent+offset })];
         children = [..a.children,..b.children.Select(child => child+offset)];
         parentJoint = [..a.parentJoint,..b.parentJoint.Select(j => j < 0 ? -1 : j+a.joints.Length)];
-        SetPatches([]);
+        foreach (var patch in b.patches) patch.Rebase(offset);
+        SetPatches([..a.patches,..b.patches]);
+        a.SetPatches([]);
+        b.SetPatches([]);
         prepared = new SolverMotion[motions.Length];
         accumulators = new VelocityAccumulator[motions.Length+1];
         accumulators[0] = VelocityAccumulator.Fixed;

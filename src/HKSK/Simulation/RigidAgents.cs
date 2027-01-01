@@ -237,13 +237,18 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             {
                 var left = bodies[e.First].Island;
                 var right = bodies[e.Second].Island;
+                if (left == right) return e.Support is { Partner: not null, ObstacleId: not null };
                 return e.PendingManager != null && ((left == survivor && right == retired) ||
                     (left == retired && right == survivor));
             }
             if (survivor is not JointRagdoll first || retired is not JointRagdoll second ||
                 !target.All(Joins) || !source.All(Joins))
-                throw new NotSupportedException("Expected only pending inter-rig agents on the joining tracks.");
+                throw new NotSupportedException("Expected internal or pending inter-rig agents on the joining tracks.");
             joined = JointRagdoll.Join(first,second);
+            // Join moves the attached constraints. A miss can still
+            // leave a live agent whose next hit must use the new slots.
+            foreach (var entry in source)
+                if (entry.ConstraintIndex < 0) entry.Support?.Rebase(a.Bodies.Count);
         }
         int remaining = source.Count;
         while (target.Count%6 != 0 && remaining > 0) Append(source[--remaining]);
@@ -268,6 +273,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         foreach (var e in target)
         {
             e.Island = joined;
+            if (e.Support != null) continue;
             var firstBody = bodies[e.First];
             var secondBody = bodies[e.Second];
             e.Support = new(firstBody.Body!.Value,1,e.PendingManager!)

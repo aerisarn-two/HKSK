@@ -8036,8 +8036,16 @@ internal static class NativeComparison
                 {
                     fast = immediate.GetBoolean();
                     tolerance = rigs[0].GetProperty("refit").GetProperty("tolerance").GetSingle();
-                    filter.SetLayer(4,1UL << (join ? 5 : internalContacts ? 4 : 6));
-                    filter.SetLayer(5,1UL << (join ? 4 : internalContacts ? 5 : 7));
+                    if (spec.TryGetProperty("layers",out var layers))
+                    {
+                        int layer = 4;
+                        foreach (var mask in layers.EnumerateArray()) filter.SetLayer(layer++,mask.GetUInt64());
+                    }
+                    else
+                    {
+                        filter.SetLayer(4,1UL << (join ? 5 : internalContacts ? 4 : 6));
+                        filter.SetLayer(5,1UL << (join ? 4 : internalContacts ? 5 : 7));
+                    }
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
                 {
@@ -8167,6 +8175,29 @@ internal static class NativeComparison
                     Match("B6DF68 live merge",pass.GetProperty("drained")[drained++],Id(current.Moving),Id(current.Other)));
                 if (drained != Count("drained") || topology.Active.Count != Count("agents"))
                     throw new InvalidDataException("Live island drain.");
+                if (pass.TryGetProperty("retained",out var retained))
+                {
+                    if (Joined == null || Joined.Patches.Length != retained.GetArrayLength())
+                        throw new InvalidDataException("Lost contact constraints at merge.");
+                    for (int k = 0; k < Joined.Patches.Length; k++)
+                    {
+                        var patch = Joined.Patches[k];
+                        var manager = patch.Manager!;
+                        Match("B5F16B retained contact",retained[k].GetProperty("pair"),patch.Body,patch.Partner!.Value);
+                        var history = retained[k].GetProperty("history");
+                        if (manager.Friction != ReadManifold(retained[k].GetProperty("manifold")) ||
+                            manager.Points.Count != history.GetArrayLength())
+                            throw new InvalidDataException("Changed manifold at merge.");
+                        for (int t = 0; t < manager.Points.Count; t++)
+                        {
+                            var h = history[t];
+                            var point = manager.Points[t].History;
+                            if (point != new ContactHistory(new(h[0].GetSingle(),h[1].GetSingle()),h[2].GetSingle()))
+                                throw new InvalidDataException("Changed point at merge.");
+                            check("C066E0 retained history",point.Result.Impulse,h[0].GetSingle(),0);
+                        }
+                    }
+                }
             }
             if (responses.Count != Count("responses")) throw new InvalidDataException("Response count.");
             for (int k = 0; k < responses.Count; k++)
@@ -11043,6 +11074,7 @@ internal static class NativeComparison
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
+        RagdollManagerCases(data.GetProperty("warmIslands"), Check);
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
@@ -11488,7 +11520,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 969 : 947) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 971 : 949) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
