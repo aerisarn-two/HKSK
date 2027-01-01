@@ -7178,6 +7178,87 @@ internal static class NativeComparison
         }
     }
 
+    private static void IslandMergeCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var scene in cases.EnumerateArray())
+        {
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false);
+            var world = new RigidIslands<object>(agents);
+            var bodies = new List<object>();
+            var keys = new List<object>();
+            foreach (var spec in scene.GetProperty("islands").EnumerateArray())
+            {
+                var key = new object();
+                keys.Add(key);
+                var members = new object[spec[0].GetInt32()];
+                for (int j = 0; j < members.Length; j++)
+                {
+                    var body = members[j] = new object();
+                    bodies.Add(body);
+                    agents.Register(body,new(key,(uint)(bodies.Count<<16)|4,2,new(1,.125f,default),() => Matrix4x4.Identity));
+                }
+                world.Add(key,members,new(spec[1].GetInt32(),spec[2].GetInt32(),spec[3].GetInt32(),
+                    spec[4].GetInt32(),members.Length-1),spec[5].GetByte(),spec[6].GetByte());
+            }
+            SweepPair<object> Pair(JsonElement p) => new(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()]);
+            void Match(string label, JsonElement expected, params int[] actual)
+            {
+                if (actual.Length != expected.GetArrayLength()) throw new InvalidDataException(label);
+                for (int k = 0; k < actual.Length; k++) check(label,actual[k],expected[k].GetInt32(),0);
+            }
+            agents.Dispatch([],scene.GetProperty("initial").EnumerateArray().Select(Pair),merge:world.Queue);
+            foreach (var row in scene.GetProperty("rounds").EnumerateArray())
+            {
+                var queued = row.GetProperty("queued");
+                var added = row.GetProperty("added");
+                int offered = 0;
+                agents.Dispatch([],added.EnumerateArray().Select(Pair),merge:pair =>
+                {
+                    if (pair != Pair(queued[offered++])) throw new InvalidDataException("Agent merge order.");
+                    world.Queue(pair);
+                });
+                if (offered != added.GetArrayLength()) throw new InvalidDataException("Missing agent merge.");
+                while (offered < queued.GetArrayLength()) world.Queue(Pair(queued[offered++]));
+                check("B7F71D operation capacity",world.Capacity,row.GetProperty("capacity").GetInt32(),0);
+                Match("B7F6BB retained endpoints",row.GetProperty("refs"),bodies.Select(world.Retained).ToArray());
+                var blocked = row.GetProperty("blocked").EnumerateArray().Select(e => bodies[e.GetInt32()]).ToHashSet();
+                var visits = row.GetProperty("visits");
+                var merges = row.GetProperty("merges");
+                int v = 0, m = 0;
+                world.Drain(body => !blocked.Contains(body),
+                    p => Match("B7FA83 operation order",visits[v++],bodies.IndexOf(p.Moving),bodies.IndexOf(p.Other)),
+                    (a,b) => Match("B5EF36 merge choice",merges[m++],keys.IndexOf(a.Key),keys.IndexOf(b.Key)));
+                var active = row.GetProperty("active");
+                if (v != visits.GetArrayLength() || m != merges.GetArrayLength() || world.Pending != 0 ||
+                    bodies.Any(b => world.Retained(b) != 0) || world.Active.Count != active.GetArrayLength())
+                    throw new InvalidDataException("Island drain count.");
+                for (int i = 0; i < world.Active.Count; i++)
+                {
+                    var island = world.Active[i];
+                    var expected = active[i];
+                    if (island.Slot != i || island.Bodies.Any(b => world.Owner(b) != island))
+                        throw new InvalidDataException("Stale island slot.");
+                    check("B5F2BB active island order",keys.IndexOf(island.Key),expected[0].GetInt32(),0);
+                    Match("B5F064 island body order",expected[1],island.Bodies.Select(b => bodies.IndexOf(b)).ToArray());
+                    var track = agents.Track(island.Key);
+                    if (track.Count != expected[2].GetArrayLength()) throw new InvalidDataException("Agent count.");
+                    for (int j = 0; j < track.Count; j++)
+                    {
+                        var e = track[j];
+                        if (e.Island != island.Key || e.TrackIndex != j || agents.Links(e.First)[e.FirstIndex] != e ||
+                            agents.Links(e.Second)[e.SecondIndex] != e) throw new InvalidDataException("Stale agent slot.");
+                        Match("C05AA0 migrated track",expected[2][j],bodies.IndexOf(e.First),bodies.IndexOf(e.Second),
+                            e.FirstIndex,e.SecondIndex);
+                    }
+                    var usage = island.Usage;
+                    int[] fields = [usage.Peak,usage.Schema,usage.Results,usage.Scratch,usage.Constraints,island.Flags31,island.Flags32];
+                    for (int j = 0; j < fields.Length; j++)
+                        check("B7C160 merged accounting",fields[j],expected[j+3].GetInt32(),0);
+                }
+            }
+        }
+    }
+
     private static void WorldClockCases(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var group in cases.EnumerateArray())
@@ -10922,6 +11003,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
+        IslandMergeCases(data.GetProperty("islandMerges"), Check);
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
@@ -11367,7 +11449,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 958 : 936) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 966 : 944) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

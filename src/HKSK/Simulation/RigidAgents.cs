@@ -64,8 +64,8 @@ public readonly record struct RigidSupport(int First, int Second, int Dimensions
 /// joint pointers in Slaves.</summary>
 public readonly record struct ConstraintCapacity(int Masters, int Slaves);
 
-/// <summary>Primitive collidable. Island identity stays fixed
-/// until queued merge requests are serviced outside this dispatcher.</summary>
+/// <summary>Primitive collidable. The registered copy follows its
+/// active island when a queued merge is serviced.</summary>
 public readonly record struct RigidCollidable(object Island, uint Filter, byte Quality, RigidPrimitive Geometry,
     Func<Matrix4x4> Frame)
 {
@@ -133,7 +133,7 @@ public sealed class RigidAgent<T> where T : class
 {
     public T First { get; }
     public T Second { get; }
-    public object Island { get; }
+    public object Island { get; internal set; }
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
     public RagdollPatch? Support { get; internal init; }
@@ -219,6 +219,28 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
+    internal RigidCollidable Collidable(T handle) => bodies[handle];
+
+    // C05AA0: fill the partial 960-byte sector from the other track's
+    // tail. Only then append whole sectors in their original order.
+    internal void Absorb(object survivor, object retired, IReadOnlyList<T> moved)
+    {
+        var target = tracks[survivor];
+        var source = tracks[retired];
+        int remaining = source.Count;
+        while (target.Count%6 != 0 && remaining > 0) Append(source[--remaining]);
+        for (int i = 0; i < remaining; i++) Append(source[i]);
+        source.Clear();
+        tracks.Remove(retired);
+        foreach (var handle in moved) bodies[handle] = bodies[handle] with { Island = survivor };
+
+        void Append(RigidAgent<T> entry)
+        {
+            entry.Island = survivor;
+            entry.TrackIndex = target.Count;
+            target.Add(entry);
+        }
+    }
     /// <summary>Initial child joints at +110, before the contact pointers.</summary>
     public ReadOnlySpan<int> JointSlaves(T handle) => constraints[handle].Children;
     /// <summary>Contact portion of the slave list, in +110 order.</summary>

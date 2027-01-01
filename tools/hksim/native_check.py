@@ -140,6 +140,7 @@ class Native:
                                             ("hkpEntityEntityBroadPhaseListener", 0x19f5e18, 2, 0xb7b4f0),
                                             ("hkpLimitedHingeConstraintData", 0x19f2d88, 11, 0xb64d70),
                                             ("Factory@hkpSimpleConstraintContactMgr", 0x19f6140, 3, 0xb7de60),
+                                            ("hkpSimulationIsland", 0x19f5e38, 0, 0xb7c190),
                                             ("hkpSimulationIsland", 0x19f5e38, 3, 0xb7bd50),
                                             ("hkpSimulationIsland", 0x19f5e38, 4, 0xb7bd70),
                                             ("hkpSimulationIsland", 0x19f5e38, 5, 0xb7bd90),
@@ -639,6 +640,11 @@ class Native:
                            (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
                            (0xb6d8f7, 0xc04200), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
                            (0xb5448e, 0xb35320), (0xb7b50b, 0xc07010), (0xb7ed9c, 0xb5eea0),
+                           (0xb5eecf, 0xb5c280), (0xb7f6bb, 0xaa26b0), (0xb7f6e8, 0xaa3780),
+                           (0xb7f9fa, 0xb809d0), (0xb7fa30, 0xb80560), (0xb7faba, 0xb5eea0),
+                           (0xb7fac2, 0xaa2770), (0xb5efc7, 0xc05aa0), (0xb5efd4, 0xc05aa0),
+                           (0xc05afe, 0xc06f60), (0xc05be7, 0xc07540), (0xb5f184, 0xb7c160),
+                           (0xb5f27f, 0xb61f30), (0xb7c19f, 0xb7bb50),
                            (0xb7ee5a, 0xc055d0), (0xb7eedd, 0xc056d0), (0xc0570b, 0xc07630),
                            (0xb7ef7a, 0xb7f030), (0xb7efc1, 0xc058e0),
                            (0xb7d92a, 0xb6cb10), (0xb7e09f, 0xb7d2c0), (0xb7d30c, 0xb63740),
@@ -923,8 +929,8 @@ class Native:
                        (0xb61000, 0xb62000), (0xc1a000, 0xc1b000), (0xabf000, 0xac0000),
                        (0xb82000, 0xb87000), (0xb88000, 0xb8c000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
-                       (0xb63000, 0xb64000), (0xb7d000, 0xb80000), (0xb8c000, 0xb8d000),
-                       (0x1809000, 0x180a000), (0xb5e000, 0xb5f000),
+                       (0xb63000, 0xb64000), (0xb7d000, 0xb81000), (0xb8c000, 0xb8d000),
+                       (0x1809000, 0x180a000), (0xb5e000, 0xb60000),
                        (0xb6f000, 0xb71000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
@@ -1392,6 +1398,8 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
+    from native_islands import merges
+    result["islandMerges"] = list(merges(native))
     result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))

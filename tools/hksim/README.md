@@ -1435,6 +1435,27 @@ This path observes merge requests without servicing them. `linkedIslands`
 uses two dynamic rigs, supplied material manager tokens and no
 narrowphase processing of the newly created agents.
 
+For **active islands**, [`RigidIslands<T>`](../../src/HKSK/Simulation/RigidIslands.cs)
+services the separate operation-13 queue. Register the complete moving
+body lists with `Add` in world slot order. Pass `world.Queue` as the
+`merge` callback to `RigidAgents.Dispatch`. In the serial discrete path
+`B6DF68` drains once after all broadphase batches, before `B6E01C`
+traverses the resulting tracks. Supply `stillDynamicHere` if world
+membership or motion type changed after queuing.
+
+`B80560` sorts by the two current island slots in offer order, swapping
+equal keys too. `B7FA50` pops from the end and rechecks ownership.
+`B5EEF0` keeps the larger island (lower current slot on a tie), appends
+the other bodies, combines solver counts and removes the retired island
+by tail swap. A strictly larger result moves to slot zero. Reacquire
+the active list and use `Owner(handle)` after each drain.
+`C05AA0` fills a partial six-entry sector from the other track's tail,
+then transfers its remaining sectors in order. Endpoint link indices
+survive migration. The `islandMerges` comparison uses supplied type-2
+entries, counted bodies, constraint headers and an exact-size heap.
+It covers topology and accounting, not combining skeleton-local solvers,
+sleeping islands, splitting or concurrent queue mutation.
+
 `sphereDiscovery` continues through the contact manager factory and
 discrete narrowphase. For this path, put an empty manager-backed
 `RagdollPatch` in the `JointRagdoll` for each potential support pair.
@@ -2616,7 +2637,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
-`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
 `listenerSupport`, `responseSupport`
@@ -4344,6 +4365,7 @@ in memory for comparisons that use several groups together.
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
+| `B5EEA0`, `B7F6B6`, `B7F9C0`, `B5EEF0`, `C05AA0` | [Active island merges](native_islands.py): 128 worlds, 256 drains, 2,533 offers including 75 duplicates, 498 merges including 98 size ties, 4,680 body slots and 8,496 agent snapshots exact. Late world or motion changes invalidate 300 offers. Stable descending slot order disagrees in 101 drains. |
 | `B7DE60`, `C066E0`, `C813F0`, `C86710`, `C82B70`, `B7D840` | [Sphere discovery](native_registration.py): 480 frames, 619 positive steps, 800 agent visits, 309 misses and 491 contacts (140 sphere, 168 box, 183 capsule). 54 new points, 437 refreshes, 37 narrowphase removals, nine removals during agent destruction and 483 solved histories exact. Clearing only the obstacle masks reproduces the `jointLive` clocks, poses, worlds, events and deliveries. Enabling them changes 373 frames of locals, 56 world tracks, 62 transform events and 23 Actor transforms with identical clocks. |
 | `B82800`, `B82A45`, `B83330`, `B82CC0` | [Simultaneous support](native_registration.py): 2,071 visits, 131 attachments, 118 detachments, 989 active entries and 976 solved histories. Of 1,238 island passes, 304 had multiple contacts, 53 had equal entity IDs and 167 differed from agent order. Setting only the obstacle IDs to 20 changes 70 frames of constraint order, 184 poses, 17 world tracks, 23 transform events and nine Actor transforms with identical clocks. |
 | `B82A45`, `B82D80`, `B82DEF` | [Articulated support](native_registration.py): four moving spheres against three fixed obstacles per rig, 7,065 visits, 438 attachments, 389 detachments, 6,638 ordered joint/contact entries, 2,924 reverse links and 2,875 solved histories. 481 contacts tied their joint's priority, of which 210 preceded it. Disabling only child collision masks reproduces the root-only replay. Enabling them changes 402 of 480 poses, 113 world tracks, 120 transform events and 50 Actor transforms at identical times. |
