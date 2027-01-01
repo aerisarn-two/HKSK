@@ -7595,6 +7595,8 @@ internal static class NativeComparison
         private readonly object[] handles;
         private readonly RagdollIsland[] islands;
         private readonly RigidAgents<object>? agents;
+        private readonly bool fast;
+        private readonly float? tolerance;
         public readonly int[][] Keys;
 
         public LiveBodySweep(JsonElement spec, JsonElement rigs, RagdollIsland[] islands, Action<string, double, double, double> check)
@@ -7606,7 +7608,15 @@ internal static class NativeComparison
             Keys = new int[handles.Length][];
             if (spec.TryGetProperty("matrix",out var matrix))
             {
-                agents = new(new(),spec.GetProperty("continuous").GetBoolean());
+                SkyrimCollisionFilter filter = new();
+                if (spec.TryGetProperty("fast",out var immediate))
+                {
+                    fast = immediate.GetBoolean();
+                    tolerance = rigs[0].GetProperty("refit").GetProperty("tolerance").GetSingle();
+                    filter.SetLayer(4,1UL << 6);
+                    filter.SetLayer(5,1UL << 7);
+                }
+                agents = new(filter,spec.GetProperty("continuous").GetBoolean());
                 for (int k = 0; k < 100; k++)
                     check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
             }
@@ -7614,12 +7624,28 @@ internal static class NativeComparison
             {
                 handles[j] = new();
                 Keys[j] = new int[6];
+                if (j >= 4*islands.Length)
+                {
+                    int i = j-4*islands.Length;
+                    var target = rigs[i].GetProperty("obstacle");
+                    var frame = BodyMatrix(target.GetProperty("frame"));
+                    var shape = ReadPrimitive(target.GetProperty("shape"));
+                    var bounds = shape.Bounds(frame,tolerance!.Value*.5f);
+                    if (bounds != SweepBox(boxes[j])) throw new InvalidDataException("Fixed obstacle bounds.");
+                    sweep.Add(handles[j],bounds);
+                    agents!.Register(handles[j],new(new(),spec.GetProperty("filters")[j].GetUInt32(),
+                        spec.GetProperty("qualities")[j].GetByte(),shape,() => frame)
+                        { Fixed = true, ProcessDelay = rigs[i].GetProperty("processDelay")[1].GetUInt16() });
+                    agents.BindSupport(handles[4*i],handles[j],((JointRagdoll)islands[i]).Patches[0]);
+                    continue;
+                }
                 sweep.Add(handles[j],SweepBox(boxes[j]));
                 var island = islands[j/4];
                 int bone = j%4;
                 agents?.Register(handles[j],new(island,spec.GetProperty("filters")[j].GetUInt32(),
                     spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
-                    () => island.Motions[bone].Frame.Current));
+                    () => island.Motions[bone].Frame.Current)
+                    { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].GetProperty("processDelay")[0].GetUInt16() });
             }
         }
 
@@ -7631,7 +7657,8 @@ internal static class NativeComparison
             {
                 if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
                 if (e.Route.Slot == 12) return new int[11];
-                return e.Route.Child == 36 ? [36,65535,65535,65535] : [e.Route.Child,65535];
+                int id = e.Support?.Manager?.Points.SingleOrDefault()?.Id ?? ushort.MaxValue;
+                return e.Route.Child == 36 ? [36,65535,65535,65535] : [e.Route.Child,id];
             }
             void Match(string label, JsonElement expected, params int[] actual)
             {
@@ -7671,7 +7698,7 @@ internal static class NativeComparison
                     (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
                         [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
             }
-            if (j != handles.Length) throw new InvalidDataException("Missing body sweep.");
+            if (j != 4*islands.Length) throw new InvalidDataException("Missing body sweep.");
             if (agents == null) return;
             int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
             if (listeners != Count("listeners") || merges != Count("merges") || lifetimes != Count("lifetimes"))
@@ -7689,6 +7716,35 @@ internal static class NativeComparison
                     Match("C06DE0 agent tracks",expected[k],Id(e.First),Id(e.Second),e.FirstIndex,e.SecondIndex,
                         e.Route.Command,e.Route.Slot,e.Route.Quality);
                 }
+                if (tolerance is not { } margin) continue;
+                var island = (JointRagdoll)islands[i];
+                agents.Process(island,margin,fast);
+                var record = pass.GetProperty("discovery")[i];
+                var patch = island.Patches[0];
+                var manager = patch.Manager!;
+                if (record.ValueKind == JsonValueKind.Null)
+                {
+                    if (track.Count != 0 || manager.Points.Count != 0 || manager.CallbackPending || patch.RequestFullManifold)
+                        throw new InvalidDataException("Orphan support.");
+                    continue;
+                }
+                var properties = record.GetProperty("properties");
+                var point = manager.Points.SingleOrDefault();
+                check("C066E0 processed point ID",point?.Id ?? ushort.MaxValue,record.GetProperty("id").GetInt32(),0);
+                check("B7D982 process delay",track.Single().ProcessCountdown,record.GetProperty("delay").GetInt32(),0);
+                int request = (manager.CallbackPending ? 1 : 0) | (patch.RequestFullManifold ? 8 : 0);
+                check("B7D977 solver requests",request,properties.GetProperty("request").GetInt32(),0);
+                CheckProperties(manager,properties,check);
+                var geometry = record.GetProperty("point");
+                if (point == null)
+                {
+                    if (geometry.ValueKind != JsonValueKind.Null) throw new InvalidDataException("Missing contact.");
+                    continue;
+                }
+                var actual = point.Geometry;
+                if (actual.Position != SweepVector(geometry) || actual.Normal != SweepVector(geometry,3))
+                    throw new InvalidDataException($"Discovered contact {actual} vs {geometry}.");
+                check($"B7D9C8 sphere vs {track[0].Route.Child}",actual.Distance,geometry[6].GetSingle(),0);
             }
         }
     }
@@ -7725,7 +7781,7 @@ internal static class NativeComparison
         Action<string, double, double, double> check)
     {
         var points = expected.GetProperty("points");
-        if (manager.CallbackPending != (expected.GetProperty("request").GetByte() != 0) ||
+        if (manager.CallbackPending != ((expected.GetProperty("request").GetByte() & 1) != 0) ||
             manager.Points.Count != points.GetArrayLength())
             throw new InvalidDataException($"Live contact request {manager.CallbackPending} vs {expected}.");
         for (int j = 0; j < manager.Points.Count; j++)
@@ -8280,7 +8336,7 @@ internal static class NativeComparison
                             {
                                 var expected = solved[islands.Length-1-i];
                                 check("B6E530 live island", i, expected.GetProperty("slot").GetInt32(), 0);
-                                if (changes.ValueKind == JsonValueKind.Undefined && rigs[i].TryGetProperty("patches", out var patches))
+                                if (bodySweep == null && changes.ValueKind == JsonValueKind.Undefined && rigs[i].TryGetProperty("patches", out var patches))
                                     PlacePatches((JointRagdoll)islands[i], patches);
                                 var requests = callbacks == null ? default : pass.GetProperty("callbacks")[islands.Length-1-i];
                                 callbacks?.Request((JointRagdoll)islands[i], rigs[i], requests);
@@ -10359,6 +10415,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
+        RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10790,7 +10847,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 917 : 895) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 923 : 901) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -26,6 +26,23 @@ public readonly record struct RigidPrimitive(byte Kind, float Radius, Vector3 Ve
 
     internal Vector3 Vertex(int id) => Kind == 4 ? CapsuleBoxFeatures.Corner(Vertex0,id) :
         id == 0 ? Vertex0 : End;
+
+    internal ProxyClosestPoint? AgainstSphere(Vector3 center, float radius, Matrix4x4 frame, float tolerance)
+    {
+        if (Kind == 4) // C86710
+            return ProxyClosestPoint.SphereBox(center,radius,new(frame,Vertex0,Radius),tolerance);
+        if (Kind == 5) // C82B70
+            return new ProxyCapsule(Vertex0,End,Radius).Sphere(center,radius,frame,tolerance);
+        // C813F0 uses division by sqrt, not the refined reciprocal
+        // used by the other agents. Equality at the threshold is a miss.
+        var delta = center - frame.Translation;
+        float square = RagdollMapper.Dot(delta,delta);
+        float radii = radius + Radius, limit = radii + tolerance;
+        if (square >= limit*limit) return null;
+        float inverse = square > 0 ? 1f/MathF.Sqrt(square) : 0;
+        var normal = square > 0 ? delta*inverse : Vector3.UnitX;
+        return new(frame.Translation + normal*Radius, normal, square*inverse-radii);
+    }
 }
 
 /// <summary>C2F390 → C95760 initialization, before any narrowphase query.</summary>
@@ -42,12 +59,14 @@ public readonly record struct RigidSupport(int First, int Second, int Dimensions
     }
 }
 
-/// <summary>Dynamic primitive collidable. Island identity stays fixed
+/// <summary>Primitive collidable. Island identity stays fixed
 /// until queued merge requests are serviced outside this dispatcher.</summary>
 public readonly record struct RigidCollidable(object Island, uint Filter, byte Quality, RigidPrimitive Geometry,
     Func<Matrix4x4> Frame)
 {
     public byte Shape => Geometry.Kind;
+    public bool Fixed { get; init; }
+    public ushort ProcessDelay { get; init; }
 }
 
 /// <summary>B35320 quality matrix and C055D0 agent selection for the
@@ -104,6 +123,8 @@ public sealed class RigidAgent<T> where T : class
     public object Island { get; }
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
+    public RagdollPatch? Support { get; internal init; }
+    public ushort ProcessCountdown { get; internal set; }
     public int FirstIndex { get; internal set; }
     public int SecondIndex { get; internal set; }
     public int TrackIndex { get; internal set; }
@@ -120,7 +141,7 @@ public sealed class RigidAgent<T> where T : class
         ReferenceEquals(body,Second) ? First : throw new ArgumentException("Unrelated body.");
 }
 
-/// <summary>Serial entity/entity dispatcher for registered dynamic
+/// <summary>Serial entity/entity dispatcher for registered
 /// primitives. Tracks are dense; each endpoint has a separate link list.
 /// Observers must not change the dispatcher during delivery.</summary>
 public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuousQualities) where T : class
@@ -128,6 +149,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     private readonly Dictionary<T, RigidCollidable> bodies = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, List<RigidAgent<T>>> links = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, List<RigidAgent<T>>> tracks = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<T, Dictionary<T,RagdollPatch>> supports = new(ReferenceEqualityComparer.Instance);
 
     public void Register(T handle, RigidCollidable body)
     {
@@ -141,6 +163,67 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
+
+    /// <summary>Reserve an island patch for one moving sphere against a
+    /// fixed primitive. Bind before the first overlap. The patch manager
+    /// supplies the pair's materials and must not be shared.</summary>
+    public void BindSupport(T moving, T obstacle, RagdollPatch patch)
+    {
+        var a = bodies[moving];
+        var b = bodies[obstacle];
+        if (a.Fixed || !b.Fixed || a.Shape != 1 || a.Island is not JointRagdoll island ||
+            RigidAgentRoute.Select(a,b,continuousQualities) is not { Slot: 1, Quality: 1 })
+            throw new NotSupportedException("Expected a dynamic sphere and an ordinary fixed primitive.");
+        if (!island.Owns(patch) ||
+            patch.Manager == null || patch.Manager.Points.Count != 0 || Find(moving,obstacle) != null ||
+            supports.Values.Any(list => list.Values.Any(p => p.Manager == patch.Manager)))
+            throw new ArgumentException("Expected a dedicated, empty island patch before agent creation.");
+        if (!supports.TryGetValue(moving,out var map))
+            supports.Add(moving,map = new(ReferenceEqualityComparer.Instance));
+        map.Add(obstacle,patch);
+    }
+
+    /// <summary>C066E0. Process the dense track after all islands have
+    /// moved their bounds. The next positive solve consumes the results.</summary>
+    public void Process(JointRagdoll island, float tolerance, bool fast = false)
+    {
+        if (!(tolerance >= 0 && float.IsFinite(tolerance))) throw new ArgumentOutOfRangeException(nameof(tolerance));
+        foreach (var e in tracks[island])
+        {
+            var patch = e.Support ?? throw new NotSupportedException("Unbound narrowphase entry.");
+            var a = bodies[e.First];
+            var b = bodies[e.Second];
+            var hit = b.Geometry.AgainstSphere(a.Frame().Translation,a.Geometry.Radius,b.Frame(),tolerance);
+            var manager = patch.Manager!;
+            if (hit is not { } p)
+            {
+                RemovePoint(patch);
+                continue;
+            }
+            if (manager.Points.Count == 0)
+                manager.Add(new(p.Position,p.Normal,p.Distance),island.ContactBody(patch.Body),default,false,fast);
+            else
+            {
+                var point = manager.Points[0];
+                point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
+            }
+            // B7D840 counts nonempty outputs only. A narrowphase miss
+            // preserves the countdown; destroying the agent discards it.
+            if (e.ProcessCountdown == 0)
+            {
+                patch.RequestFullManifold = true;
+                e.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
+            }
+            else e.ProcessCountdown--;
+        }
+    }
+
+    private static void RemovePoint(RagdollPatch patch)
+    {
+        var manager = patch.Manager!;
+        if (manager.Points.Count != 0) manager.Remove(manager.Points[0].Id);
+        patch.RequestFullManifold = false;
+    }
 
     // C07010 scans the shorter list; equal counts select the first body.
     private RigidAgent<T>? Find(T a, T b)
@@ -163,6 +246,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             listener?.Invoke(false,pair);
             if (Find(pair.Moving,pair.Other) is not { } entry) continue;
             lifetime?.Invoke(false,entry);
+            if (entry.Support != null) RemovePoint(entry.Support);
             Unlink(entry.First,entry.FirstIndex);
             Unlink(entry.Second,entry.SecondIndex);
             var track = tracks[entry.Island];
@@ -180,12 +264,16 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             if (RigidAgentRoute.Select(first,second,continuousQualities) is not { } route) continue;
             if (ReferenceEquals(a,b) || Find(a,b) != null)
                 throw new InvalidDataException("Expected a new pair of distinct bodies.");
-            if (!ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
+            if (first.Fixed) throw new NotSupportedException("Expected the moving body first.");
+            if (!second.Fixed && !ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
+            var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
+            support?.Manager!.Restart();
             if (route.Flip) (a,b) = (b,a);
             var track = tracks[first.Island];
             RigidAgent<T> entry = new(a,b,first.Island,route)
             {
                 FirstIndex = links[a].Count, SecondIndex = links[b].Count, TrackIndex = track.Count,
+                Support = support,
                 InitialSupport = route.Slot == 10 ? RigidSupport.Seed(bodies[a],bodies[b]) : null
             };
             links[a].Add(entry);

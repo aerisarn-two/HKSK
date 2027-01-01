@@ -1431,9 +1431,37 @@ the selected agent's orientation; the original first body determines
 the owning track before any flip. Slot 1 constructs an ordinary child,
 slot 10 initializes a two-vertex support cache and slot 12 initializes
 an empty box manifold. These are initial states, not contact points.
-This path observes merge requests without servicing them. The fixture
+This path observes merge requests without servicing them. `linkedIslands`
 uses two dynamic rigs, supplied material manager tokens and no
 narrowphase processing of the newly created agents.
+
+`sphereDiscovery` continues through the contact manager factory and
+discrete narrowphase. For this path, put an empty manager-backed
+`RagdollPatch` in the `JointRagdoll` for each potential support pair.
+Register the moving sphere with that island and the obstacle with
+`Fixed = true`. Call `BindSupport(moving, obstacle, patch)` before
+the first overlap. Use ordinary quality 1 for the pair and unkeyed
+materials. The verified configuration has one root sphere and one
+fixed sphere, oriented box or capsule per rig.
+
+After **all** `Dispatch` calls, call `Process(island, tolerance, fast)`
+in forward island order, once per positive step. Use the full collision
+tolerance here and half for bounds. `fast` selects input byte `+89`
+with no body listeners. Read current geometry from `patch.Manager`;
+`patch.History` describes the preceding solve. The new contact enters
+the **next positive solve**, possibly within the same animation frame.
+An agent can survive a miss. Only nonempty outputs advance its process
+countdown, which reloads the smaller `ProcessDelay` of the two bodies.
+The full-manifold request (8) and new-point initialization (1) are
+independent. Destroying the agent removes any remaining point, and
+re-entry starts with fresh manifold state.
+
+The native fixture reserves one master entry on the root and one
+slave pointer on the obstacle. `B7BD50` → `B5E900` → `B82800` inserts
+the constraint on first contact. `B7BD90` ORs requests into the entry.
+`B7BD70` → `B5E940` → `B82CC0` removes it on separation. The fixture
+checks the links, active counts and solver storage against the three
+skeletal joints alone; storage growth and island merges are separate paths.
 
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
@@ -2447,7 +2475,8 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`,
-`changingContacts`, `refitContacts`, `sweptIslands` and `linkedIslands` carry the initial bodies
+`changingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`
+and `sphereDiscovery` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4167,6 +4196,7 @@ in memory for comparisons that use several groups together.
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `C04200`, `B7B480`, `B35320`, `C055D0`, `C056D0`, `C058E0`, `C06DE0` | [Linked islands](native_registration.py): 1,271 listener calls, 436 merge requests, 438 creations (237 ordinary, 186 support caches and 15 box manifolds), 373 destructions and 3,552 retained entries with both link indices exact. Includes 69 orientation flips and up to nine entries per track across two sectors. Without the additional observations the trace matches `sweptIslands` byte for byte. |
+| `B7DE60`, `C066E0`, `C813F0`, `C86710`, `C82B70`, `B7D840` | [Sphere discovery](native_registration.py): 480 frames, 619 positive steps, 800 agent visits, 309 misses and 491 contacts (140 sphere, 168 box, 183 capsule). 54 new points, 437 refreshes, 37 narrowphase removals, nine removals during agent destruction and 483 solved histories exact. Clearing only the obstacle masks reproduces the `jointLive` clocks, poses, worlds, events and deliveries. Enabling them changes 373 frames of locals, 56 world tracks, 62 transform events and 23 Actor transforms with identical clocks. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

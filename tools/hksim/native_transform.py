@@ -463,7 +463,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         reports = powered == "reports"
         callbacks = powered == "callbacks"
-        body_links = powered == "links"
+        discover = powered == "discovery"
+        body_links = powered == "links" or discover
         sweep = powered == "sweep" or body_links
         refit = powered == "refit" or sweep
         changing = powered == "changing" or refit
@@ -499,6 +500,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["refit"] = refit
                         config["sweep"] = sweep
                         config["bodyLinks"] = body_links
+                        config["discovery"] = discover
                     config["rigid"][1] = "release"
                     config["rigid"][3] = "release"
                     # Longer than the first active interval. With a retained

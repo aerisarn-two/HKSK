@@ -709,7 +709,7 @@ class FreeRegistration(TimedRegistration):
             if self.constrained:
                 solved["runtime"] = [get(s+0x3400+j*0x500, "16fB3xf" if j == self.hinge else "24f3Bx4f")
                                      for j in range(3)]
-                if "patches" in self.specs[i]:
+                if "patches" in self.specs[i] and self.patches[i]:
                     solved["patches"] = [dict(manifold=get(p+16, "HHf4H4f"),
                         history=[get(p+48+32*(get(p+6, "H")[0]+j), "2f16xf") for j in range(count)])
                         for p, count in self.patches[i]]
@@ -792,6 +792,8 @@ class JointRegistration(FreeRegistration):
 class ChangingRegistration(JointRegistration):
     """Run real contact-manager virtuals before each world marker.
     Keep the manager and its atom across graph drives and solver calls."""
+    discover = False
+
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         u, put, world = native.u, native.movement.put, self.physics
@@ -805,20 +807,34 @@ class ChangingRegistration(JointRegistration):
         for i,(s,spec) in enumerate(zip(self.states,self.specs)):
             body, fixed, mgr = s+0x1000, s+0x8000, s+0x8400
             owner, entry = s+0x8600, s+0x8700
-            put(owner, "Q", owner+0x40)
-            put(owner+0x58, "3Q", owner+0x80, owner+0x90, owner+0xa0)
-            put(s+0x8908, "Q", owner)
             for ptr in (body, fixed):
                 put(ptr+0x40, "b", -32)
                 put(ptr+0xd2, "Hff", bits(.125 if seed%2 else 0)>>16, .6, .125 if (seed+i)%3 else 0)
-            priority = (seed+4*i)%7
+            priority = 1 if self.discover else (seed+4*i)%7
+            if self.discover:
+                delay = [(seed+i)%4, (seed+2*i+1)%5]
+                for ptr, frames in zip((body,fixed),delay):
+                    put(ptr+0xfe,"H",frames)
+                spec["processDelay"] = delay
+            spec["solver"]["friction"] = get(world+0x318, "ff")
+            spec["patches"] = [dict(priority=priority, material=get(body+0xd2,"Hff"))]
+            if self.discover:
+                # B82800 inserts the master entry and slave pointer itself.
+                # Reserve storage only; begin with three skeletal joints.
+                put(s+0x5000,"Q",native.base+0x19f5e38)
+                put(s+0x5028,"I",3)
+                put(body+0x100,"QHH",entry,0,1)
+                put(fixed+0x110,"Qii",s+0x8800,0,1)
+                put(fixed+0x10,"Q",world)
+                continue
+            put(owner, "Q", owner+0x40)
+            put(owner+0x58, "3Q", owner+0x80, owner+0x90, owner+0xa0)
+            put(s+0x8908, "Q", owner)
             put(dispatcher+0x278c, "H", priority)
             native.call(0xb7d190, mgr, world, body, fixed)
             assert get(mgr+0xb0, "B") == (priority,)
             put(entry, "3Q", mgr+0x78, body, fixed)
             put(entry+0x23, "B", priority)
-            spec["solver"]["friction"] = get(world+0x318, "ff")
-            spec["patches"] = [dict(priority=priority, material=get(body+0xd2,"Hff"))]
 
             def service(u, at, size, _, mgr=mgr, entry=entry, owner=owner, body=body):
                 assert u.reg_read(x.UC_X86_REG_RDX) == mgr+0x78
@@ -838,6 +854,8 @@ class ChangingRegistration(JointRegistration):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, service, begin=at, end=at))
 
     def before(self, dt, extra):
+        if self.discover:
+            return super().before(dt,extra)
         native, get, put = self.native, self.get, self.native.movement.put
         extra["changes"] = []
         for i,s in enumerate(self.states):
@@ -899,11 +917,13 @@ class RefitRegistration(ChangingRegistration):
                 k = seed+3*i+j
                 body, shape = s+0x1000+0x300*j, s+0x9000+0x100*j
                 kind, vt = ((1,0x19e7178),(4,0x19e6e00),(5,0x19e7248))[k%3]
+                if self.discover and not j:
+                    kind, vt = 1,0x19e7178
                 put(body+0x20, "Q", shape)
                 put(body+0x210, "f", (.0625,.25,.625,1.5)[k%4])
                 put(shape, "Q", native.base+vt)
                 put(shape+0x18,"I",kind)
-                put(shape+0x20,"f", .03125*(1+k%4))
+                put(shape+0x20,"f", .1875 if self.discover and not j else .03125*(1+k%4))
                 put(shape+0x30,"3f4x3f", .125,.1875,.25, -.1875,.25,-.3125)
                 shapes.append([kind,get(body+0x210,"f")[0],get(shape+0x20,"f")[0],
                                *get(shape+0x30,"3f4x3f")])
@@ -927,11 +947,32 @@ class SweepRegistration(RefitRegistration):
         put(world+0x41c, "I", 64)
         put(world+0x2a40, "Q", world+0x2810)
         handles = [s+0x1044+0x300*j for s in self.states for j in range(4)]
+        if self.discover:
+            handles.extend(s+0x8044 for s in self.states)
         p, plus = a+0x200, a+0x3000
         initial = []
         for j,h in enumerate(handles):
             put(plus, "Qii", plus+16, 0, 64)
             put(p,"8f",j*.125,0,-.25,0,j*.125+.125,.25,.25,0)
+            if self.discover:
+                if j < 8:
+                    put(p,"8f",-.9,-.9,-.9,0,-.8,-.8,-.8,0)
+                else:
+                    s = self.states[j-8]
+                    fixed,shape = s+0x8000,s+0x9400
+                    put(fixed+0x20,"Q",shape)
+                    put(fixed+0x130,"Q",s+0x9800)
+                    put(s+0x982c,"H",0xffff)
+                    put(fixed+0x160,"B",5)
+                    center = (.3125,.125+.125*(seed%4),(-.25,0,.1875)[seed%3])
+                    put(fixed+0x170,"16f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0,*center,0)
+                    kind,vt,radius = ((1,0x19e7178,.375),(4,0x19e6e00,.0625),
+                                      (5,0x19e7248,.25))[(seed//2+j-8)%3]
+                    put(shape,"Q16xI4xf",base+vt,kind,radius)
+                    put(shape+0x30,"3f4x3f",.3125,.25,.1875,-.3125,-.25,-.1875)
+                    native.call(get(base+vt+56)[0]-base,shape,fixed+0x170,r9=p,xmm2=get(world+0x2210,"f")[0]*.5)
+                    self.specs[j-8]["obstacle"] = dict(frame=get(fixed+0x170,"16f"),
+                        shape=[kind,0,radius,*get(shape+0x30,"3f4x3f")])
             initial.append(get(p,"3f4x3f"))
             native.call(0xc08250, a, h, p, plus)
         self.specs[0]["sweep"] = dict(bounds=bounds,grid=grid,initial=initial)
@@ -982,13 +1023,22 @@ class LinkedRegistration(SweepRegistration):
         put(listeners+8*9,"Q",instance)
         put(instance,"QQ",base+0x19f5e18,world)
         put(table+0x18,"Q",factory)
-        put(factory,"Q",factory+0x20)
-        put(factory+0x38,"Q",factory+0x80)
-        put(factory+0x68,"Q",world+0x2800)
-        u.mem_write(factory+0x80,b"\x48\xb8"+struct.pack("<Q",factory)+b"\xc3")
+        if self.discover:
+            put(factory,"Q8xQ",base+0x19f6140,world)
+        else:
+            put(factory,"Q",factory+0x20)
+            put(factory+0x38,"Q",factory+0x80)
+            put(factory+0x68,"Q",world+0x2800)
+            u.mem_write(factory+0x80,b"\x48\xb8"+struct.pack("<Q",factory)+b"\xc3")
         native.call(0x107cbd0,group,limit=120000)
         put(group+0x10,"Q",base+0x1a82618)
         continuous = self.seed % 3 != 0
+        if self.discover:
+            for layer in (4,5):
+                native.call(0x107cb70,group,layer,1<<(layer+2))
+            spec = self.specs[0]["sweep"]
+            spec["fast"] = self.seed % 2 == 1
+            put(world+0x2289,"B",spec["fast"])
         put(table+0x3500,"8f4H4B",.02,.1,9.81,30,3,4,5,6,1,3,4,5,continuous,0,0,0)
         native.call(0xb35320,table,table+0x3500)
         spec = self.specs[0]["sweep"]
@@ -1002,6 +1052,9 @@ class LinkedRegistration(SweepRegistration):
             k = j+3*self.seed
             quality = (j*3+self.seed)%10
             word = (1+j//4)<<16 | (8,32,1,4,5,0x4001,44,3,8,2)[k%10] | ((j+1)<<8)
+            if self.discover:
+                quality = 2 if j < 8 else 0
+                word = {0:0x10004,4:0x10005,8:0x20006,9:0x20007}.get(j,0x14001)
             spec["filters"].append(word)
             spec["qualities"].append(quality)
             put(h+4,"BbBxI",1,-36,quality,word)
@@ -1015,6 +1068,38 @@ class LinkedRegistration(SweepRegistration):
             if at == base+0xb5eea0:
                 row.setdefault("merges",[]).append([handles.index(reg(r)+0x44) for r in
                     (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
+            elif at == base+0xb6e021:
+                i = tracks.index(reg(x.UC_X86_REG_RBP)+0x98)
+                s = self.states[i]
+                record = None
+                self.patches[i] = []
+                if get(tracks[i]+16,"I")[0]:
+                    assert get(tracks[i],"H")[0] == 160
+                    agent = get(get(tracks[i]+8)[0])[0]
+                    mgr = get(agent+8)[0]
+                    atom = get(mgr+0x68)[0]
+                    n = get(atom+4,"H")[0]
+                    assert n <= 1 and get(s+0x1108,"H")[0] == n
+                    if n:
+                        assert get(mgr+0xd8)[0] == s+0x8700 and get(mgr+0x88)[0] == s+0x5000
+                        assert get(s+0x8700,"4Q") == (mgr+0x78,s+0x1000,s+0x8000,atom)
+                        assert get(s+0x8723,"B")[0] == 1 and get(s+0x8800)[0] == mgr+0x78
+                    self.patches[i] = [(atom,n)]
+                    self.ids[i] = [0] if n else []
+                    record = dict(point=get(atom+48,"3f4x4f") if n else None,
+                                  delay=get(mgr+0x22,"H")[0],properties=self.properties(i),
+                                  id=get(get(agent+48)[0]+24,"H")[0])
+                else:
+                    assert not get(s+0x1108,"H")[0]
+                count = get(s+0x1108,"H")[0]
+                assert get(s+0x8118,"I")[0] == count and get(s+0x5028,"I")[0] == 3+count
+                rolling = int(self.specs[i]["patches"][0]["material"][0] != 0)
+                sizes = (192+96*rolling, 3+2*rolling, 4+3*rolling)
+                if count:
+                    assert get(s+0x8724,"3H") == sizes
+                assert get(s+0x5014,"3I") == tuple(b+count*d for b,d in zip((0x900,0,128),sizes))
+                row.setdefault("discovery",[]).append(record)
+                return
             elif at == base+0xc066e0:
                 track = reg(x.UC_X86_REG_RDX)
                 if track in tracks:
@@ -1031,6 +1116,8 @@ class LinkedRegistration(SweepRegistration):
                                 assert slot<n and get(links+16*slot,"QQ") == (p,other)
                             agents.append([bodies.index(first),bodies.index(second),*indices,*get(p,"BB14xB")])
                     row.setdefault("agents",[]).append(agents)
+                if self.discover:
+                    return
             elif at == base+0xb7b480 or at == base+0xb7b4f0:
                 pair = get(reg(x.UC_X86_REG_RDX),"QQ")
                 row.setdefault("listeners",[]).append([int(at == base+0xb7b480),*[handles.index(h) for h in pair]])
@@ -1040,7 +1127,7 @@ class LinkedRegistration(SweepRegistration):
                 op, slot, quality = get(entry,"BB14xB")
                 if slot == 1:
                     agent = get(entry+48)[0]
-                    assert get(agent+16)[0] == factory
+                    assert get(agent+16)[0] == get(entry+8)[0]
                     kind = {0x1a1a2e8:29,0x1a1a370:31,0x1a1a708:35,0x1a1a570:36}[get(agent)[0]-base]
                     state = [kind,*get(agent+24,"3H" if kind==36 else "H")]
                 elif slot == 10:
@@ -1054,6 +1141,13 @@ class LinkedRegistration(SweepRegistration):
             u.reg_write(x.UC_X86_REG_RIP,world+0x2800)
         for r in (0xb5eea0,0xc066e0,0xb7b480,0xb7b4f0,0xc0589e,0xc0594a):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if self.discover:
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+0xb6e021,end=base+0xb6e021))
+
+
+class SphereRegistration(LinkedRegistration):
+    """Unscripted sphere support, from the broadphase to the next solve."""
+    discover = True
 
 
 class ContactRegistration(JointRegistration):

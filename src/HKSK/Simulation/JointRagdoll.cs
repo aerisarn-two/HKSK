@@ -36,6 +36,12 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly RagdollPatch[] patches;
     private readonly RagdollPatch[] callbackOrder;
     public ReadOnlySpan<RagdollPatch> Patches => patches;
+    internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
+    internal ContactBody ContactBody(int index)
+    {
+        var m = motions[index];
+        return new(m.Frame.Sweep!.Value.End, m.Linear, m.Angular, inverseMass[index], default);
+    }
     public JointReports? Reports { get; init; }
 
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,

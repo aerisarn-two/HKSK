@@ -64,6 +64,19 @@ public sealed class ContactManifold
         restitution = (byte)(128*MathF.Sqrt(a.Restitution*b.Restitution));
     }
 
+    // B7DE60 constructs a fresh manager on broadphase re-entry. Losing
+    // only the last point within an existing agent does not reset it.
+    internal void Restart()
+    {
+        if (points.Count != 0 || firstKeys != 0 || secondKeys != 0)
+            throw new InvalidOperationException("Expected an empty, unkeyed contact manager.");
+        slots.Clear();
+        Capacity = 1;
+        PeakSchemaBytes = SchemaBytes = 0;
+        CallbackPending = false;
+        Friction = new(0,3,0,0,0,0,0) { Rolling = new(Friction.Rolling.Coefficient,0,0,0) };
+    }
+
     private static void CopyKeys(ReadOnlySpan<uint> source, Span<uint> destination)
     {
         if (source.Length > 1 && source[0] == uint.MaxValue) source = source[1..];

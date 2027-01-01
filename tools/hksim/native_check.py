@@ -139,8 +139,15 @@ class Native:
                                             ("hkpEntityEntityBroadPhaseListener", 0x19f5e18, 1, 0xb7b480),
                                             ("hkpEntityEntityBroadPhaseListener", 0x19f5e18, 2, 0xb7b4f0),
                                             ("hkpLimitedHingeConstraintData", 0x19f2d88, 11, 0xb64d70),
+                                            ("Factory@hkpSimpleConstraintContactMgr", 0x19f6140, 3, 0xb7de60),
+                                            ("hkpSimulationIsland", 0x19f5e38, 3, 0xb7bd50),
+                                            ("hkpSimulationIsland", 0x19f5e38, 4, 0xb7bd70),
+                                            ("hkpSimulationIsland", 0x19f5e38, 5, 0xb7bd90),
+                                            ("hkpSimpleContactConstraintData", 0x19f6090, 18, 0xb8ced0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 3, 0xb7d3b0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 6, 0xb7d840),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 9, 0xb7e190),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
@@ -160,6 +167,9 @@ class Native:
                                             ("hkpSphereBoxAgent", 0x1a1a708, 4, 0xc86a90),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
                                             ("hkpSphereSphereAgent", 0x1a1a2e8, 7, 0xc81a90),
+                                            ("hkpSphereSphereAgent", 0x1a1a2e8, 6, 0xc813f0),
+                                            ("hkpSphereBoxAgent", 0x1a1a708, 6, 0xc86710),
+                                            ("hkpSphereCapsuleAgent", 0x1a1a370, 6, 0xc82b70),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 7, 0xc87240),
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 7, 0xc82520),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 7, 0xc849b0),
@@ -626,6 +636,9 @@ class Native:
                            (0xb5448e, 0xb35320), (0xb7b50b, 0xc07010), (0xb7ed9c, 0xb5eea0),
                            (0xb7ee5a, 0xc055d0), (0xb7eedd, 0xc056d0), (0xc0570b, 0xc07630),
                            (0xb7ef7a, 0xb7f030), (0xb7efc1, 0xc058e0),
+                           (0xb7d92a, 0xb6cb10), (0xb7e09f, 0xb7d2c0), (0xb7d30c, 0xb63740),
+                           (0xb6375d, 0xb82400), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
+                           (0xb5e910, 0xb82800), (0xb5e91b, 0xb6a9a0), (0xb82ab9, 0xb83330),
                            (0xc2e791, 0xc90140), (0xc2f3c2, 0xc95760), (0xc2f9b2, 0xc9a310),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
@@ -889,11 +902,11 @@ class Native:
                        (0xb9d000, 0xba2000), (0x19fa000, 0x19fb000), (0x1a7f000, 0x1a80000),
                        (0xb64000, 0xb68000), (0xb3a000, 0xb3c000), (0x19f2000, 0x19f6000),
                        (0xb61000, 0xb62000), (0xc1a000, 0xc1b000), (0xabf000, 0xac0000),
-                       (0xb83000, 0xb87000), (0xb88000, 0xb8a000),
+                       (0xb82000, 0xb87000), (0xb88000, 0xb8a000),
                        (0xb8d000, 0xb8e000), (0xb53000, 0xb54000), (0xb68000, 0xb69000),
                        (0xb63000, 0xb64000), (0xb7d000, 0xb80000), (0xb8c000, 0xb8d000),
                        (0x1809000, 0x180a000), (0xb5e000, 0xb5f000),
-                       (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
+                       (0xb6f000, 0xb71000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
@@ -1350,6 +1363,7 @@ def collect(native, args, output):
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))
+    result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
