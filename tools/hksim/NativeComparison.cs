@@ -3553,14 +3553,19 @@ internal static class NativeComparison
     private static void HardDriveCases(JsonElement cases, Action<string, double, double, double> check)
     {
         RagdollMapper mapper = null!;
+        bool[] locks = [];
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
-            if (row.TryGetProperty("mapper", out var spec)) mapper = ReadMapper(spec);
+            if (row.TryGetProperty("mapper", out var spec))
+            {
+                mapper = ReadMapper(spec);
+                locks = spec.GetProperty("locks").EnumerateArray().Select(v => v.GetInt32() != 0).ToArray();
+            }
             var sweeps = row.GetProperty("sweeps").EnumerateArray().Select(v =>
                 new SweptBody(default, 0, SweepVector(v), 0, default, new(SweepVector(v, 3), v[6].GetSingle()),
                     SweepVector(v, 7))).ToArray();
-            var controls = RagdollControls.Generate(sweeps.Length, row.GetProperty("group").EnumerateArray().Select(s =>
+            var controls = RagdollControls.Generate(mapper.TargetCount, row.GetProperty("group").EnumerateArray().Select(s =>
             {
                 var writer = DriveSample.Writer(s);
                 writer.m_enable = true;
@@ -3568,9 +3573,30 @@ internal static class NativeComparison
             }));
             var pose = new RagdollPose(Read(row.GetProperty("root")),
                 row.GetProperty("locals").EnumerateArray().Select(Read).ToArray(), false) { Controls = controls };
-            var drive = RagdollHardDrive.Apply(mapper, pose, row.GetProperty("scale").GetSingle(),
-                row.GetProperty("dt").GetSingle(), sweeps,
-                Enumerable.Range(0, sweeps.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray(), default);
+            float scale = row.GetProperty("scale").GetSingle(), dt = row.GetProperty("dt").GetSingle();
+            var skip = Enumerable.Range(0, sweeps.Length).Select(i => i == row.GetProperty("protected").GetInt32()).ToArray();
+            RagdollHardDrive drive;
+            if (row.TryGetProperty("mapping", out var map))
+            {
+                var links = new RagdollLinks(row.GetProperty("kinds").EnumerateArray().Select(k => k.GetByte()).ToArray(),
+                    skip, map.Deserialize<int[]>()!, locks, row.GetProperty("links").EnumerateArray().Select(l =>
+                        new RagdollConstraint(l[0].GetInt32(), l[1].GetInt32(), l[2].GetInt32() != 0)).ToArray());
+                var mask = row.GetProperty("mask").GetInt32();
+                drive = RagdollHardDrive.Locked(mapper, pose, scale, dt, sweeps, links,
+                    skip.Select((_, i) => (mask & (1 << i)) != 0).ToArray(), default);
+                var qualities = Enumerable.Repeat(3, sweeps.Length).ToArray();
+                foreach (var op in drive.Operations)
+                    if (op.MotionType == null) qualities[op.Body] = 9;
+                if (!qualities.SequenceEqual(row.GetProperty("qualities").Deserialize<int[]>()!) ||
+                    !drive.Operations.SequenceEqual(row.GetProperty("operations").EnumerateArray().Select(op =>
+                        new BodyOperation(op[1].GetInt32(), op[0].GetInt32() == 19 ? null : op[2].GetByte()))) ||
+                    !drive.Changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c =>
+                        (c[0].GetInt32(), c[1].GetInt32() != 0))))
+                    throw new InvalidDataException($"Locked drive {index}.");
+                check("AC7942 locked operations", drive.Operations.Length, row.GetProperty("operations").GetArrayLength(), 0);
+                check("AC7A70 locked constraints", drive.Changes.Length, row.GetProperty("changes").GetArrayLength(), 0);
+            }
+            else drive = RagdollHardDrive.Apply(mapper, pose, scale, dt, sweeps, skip, default);
             if (drive.State != DriveState(row.GetProperty("flags")) ||
                 drive.Commands.Length != row.GetProperty("commands").GetArrayLength())
                 throw new InvalidDataException($"Hard drive state {index}.");
@@ -3579,10 +3605,11 @@ internal static class NativeComparison
             foreach (var command in drive.Commands)
             {
                 var expected = row.GetProperty("commands")[j++];
-                if (command.Bone != expected[0].GetInt32() || command.Origin != SweepVector(expected[1]) ||
+                if (command.Bone != expected[expected.GetArrayLength() == 4 ? 3 : 0].GetInt32() ||
+                    command.Body != expected[0].GetInt32() || command.Origin != SweepVector(expected[1]) ||
                     command.Rotation != new Quaternion(SweepVector(expected[2]), expected[2][3].GetSingle()))
                     throw new InvalidDataException($"Hard drive {index}:{j}: {command} vs {expected}.");
-                velocities[command.Bone] = (command.Linear, command.Angular);
+                velocities[command.Body] = (command.Linear, command.Angular);
                 check("AC81F5 hard target", command.Origin.Z, expected[1][2].GetSingle(), 0);
             }
             for (int i = 0; i < velocities.Length; i++)
@@ -8744,6 +8771,7 @@ internal static class NativeComparison
         HingeCases(data.GetProperty("hinges"), Check);
         KeyframeVelocityCases(data.GetProperty("keyframeVelocities"), Check);
         HardDriveCases(data.GetProperty("hardDrive"), Check);
+        HardDriveCases(data.GetProperty("lockedDrive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9175,7 +9203,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 818 : 796) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 820 : 798) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -17,6 +17,11 @@ public sealed record RagdollLinks(byte[] MotionTypes, bool[] Protected, int[] Bo
         List<int> dynamicBodies = [];
         for (int i = 0; i < MotionTypes.Length; i++)
             if (MotionTypes[i] == 4 && !Protected[i]) dynamicBodies.Add(i);
+        return (dynamicBodies.ToArray(), ConstraintChanges());
+    }
+
+    internal (int Constraint, bool Enable)[] ConstraintChanges()
+    {
         List<(int, bool)> changes = [];
         for (int i = 0; i < Constraints.Length; i++)
         {
@@ -32,7 +37,7 @@ public sealed record RagdollLinks(byte[] MotionTypes, bool[] Protected, int[] Bo
                 if (bone >= 0 && TranslationLocked[bone]) changes.Add((i, true));
             }
         }
-        return (dynamicBodies.ToArray(), changes.ToArray());
+        return changes.ToArray();
     }
 }
 

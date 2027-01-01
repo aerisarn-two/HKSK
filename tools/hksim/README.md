@@ -2217,6 +2217,14 @@ bodies receive no command. `SweptBody.Keyframe` computes linear velocity
 at the center of mass and shortest-arc angular velocity using the new
 inverse step. Body motion types are assumed to match the assignments.
 
+Use `RagdollHardDrive.Locked` for an attached, locked world with an
+explicit bone-to-body map. `AC7942` reads the keyframe flag by **body
+slot** when requesting a change of motion type. `AC8140` instead
+visits **bones**, resolves the mapped body and sends velocity writes
+in that order. Apply every write, including repeats. `Operations` are
+queue requests; a refresh request follows an immediate quality-9 write.
+`Changes` uses the original motion types, before queue execution.
+
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
 Use `null` for a missing older output; for a cleared one pass empty
@@ -3814,6 +3822,7 @@ when `/tmp` is a RAM filesystem.
 | `AC6FB0`, `AC9350`, `BF07E0` | [Positive powered steps](native_registration.py): 429 full steps (218 interpolated, 67 empty prefixes), 75 passive steps, 1,716 physical locals, 3,840 joint bases and 11,520 motor records exact. Includes 42 still-enabled joints on the passive path. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
+| `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

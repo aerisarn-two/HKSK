@@ -7,29 +7,51 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def hard_drive(native):
+def hard_drive(native, locked=False):
     """AC6FB0: missing powered assignments and sparse explicit targets."""
     from native_capture import game_units
+    from native_machine import STUB
     from native_ragdoll import commands, sample
     u, base, put = native.u, native.base, native.movement.put
     driver = 0x1f40000
     instance, character, setup, source, rig, mapper, pairs, indices, world, output = (
         driver+j for j in (0x100, 0x200, 0x300, 0x400, 0x500, 0x600, 0x700, 0x800, 0x1000, 0x2000))
     bodies = [driver+0x3000+0x300*j for j in range(4)]
+    joints = [driver+0x4000+0x300*j for j in range(3)]
 
     def get(p, fmt):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
 
     def watch(u, at, size, _):
+        if at == base+0xb5c280:
+            assert u.reg_read(x.UC_X86_REG_RCX) == world
+            op, body, kind, a, b = get(u.reg_read(x.UC_X86_REG_RDX), "B7xQ3B")
+            assert (op == 4 and (a, b) == (1, 0)) or (op, kind, a) == (19, 0, 1)
+            row["operations"].append((op, bodies.index(body), kind))
+            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+            return
+        if at == base+0xb64290:
+            row["changes"].append((joints.index(u.reg_read(x.UC_X86_REG_RCX)), u.reg_read(x.UC_X86_REG_DL)))
+            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+            return
         assert at == base+0xb9a9c0, "Unexpected body conversion"
-        row["commands"].append([bodies.index(u.reg_read(x.UC_X86_REG_R9)),
-                                get(u.reg_read(x.UC_X86_REG_RCX), "3f"), get(u.reg_read(x.UC_X86_REG_RDX), "4f")])
+        command = [bodies.index(u.reg_read(x.UC_X86_REG_R9)),
+                   get(u.reg_read(x.UC_X86_REG_RCX), "3f"), get(u.reg_read(x.UC_X86_REG_RDX), "4f")]
+        if locked:
+            command.append(u.reg_read(x.UC_X86_REG_EBX))
+        row["commands"].append(command)
 
     with ExitStack() as stack:
         stack.enter_context(game_units(native))
-        u.mem_map(driver, 0x4000)
-        stack.callback(u.mem_unmap, driver, 0x4000)
-        for r in (0xb4d3f0, 0xb9a9c0):
+        u.mem_map(driver, 0x5000)
+        stack.callback(u.mem_unmap, driver, 0x5000)
+        if locked:
+            stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+            u.reg_write(x.UC_X86_REG_GS_BASE, world+0x800)
+            put(world+0x810, "Q", 0x100000)
+            put(world+0xf8, "I", 1)
+            put(driver+0x58, "Q", world+0x200)
+        for r in ((0xb5c280, 0xb64290, 0xb9a9c0) if locked else (0xb4d3f0, 0xb9a9c0)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         put(driver+0x80, "QQ", character, instance)
         put(character+0x50, "Q", setup)
@@ -38,6 +60,14 @@ def hard_drive(native):
         put(instance+0x10, "QI4xQI4xQI4xQ", indices, 4, indices+32, 0, indices+64, 4, rig)
         put(indices, "4Q", *bodies)
         put(indices+64, "4i", 0, 1, 2, 3)
+        if locked:
+            put(instance+0x28, "I", 3)
+            put(indices+32, "3Q", *joints)
+            for j, c in enumerate(joints):
+                put(c+0x10, "QQ", world, c+0x100)
+                put(c+0x28, "QQ", bodies[j+1], bodies[j])
+                put(c+0x80, "H", 30)
+                put(c+0x100, "Q", base+0x19f33d8)
         put(mapper+16, "QQQI", source, rig, pairs, 3)
         put(mapper+64, "QI", indices+80, 1)
         put(indices+80, "h", 3)
@@ -54,6 +84,10 @@ def hard_drive(native):
         spec = dict(parents=[-1, 0, 1], target=[-1, 0, 0, 2], locks=[0]*4, keep=True, chains=[], missing=[3],
                     pairs=[(j,j,get(pairs+64*j+16, "12f")) for j in range(3)],
                     reference=[get(indices+0x300+48*j, "12f") for j in range(4)])
+        if locked:
+            spec["locks"] = [0, 1, 0, 1]
+            for j, value in enumerate(spec["locks"]):
+                put(indices+0x2a8+16*j, "B", value)
         put(output, "Q", output+16)
         put(world+0x32, "B", 4)
         for i in range(512):
@@ -61,6 +95,8 @@ def hard_drive(native):
             explicit = [j for j in range(4) if (i//7)%16 & (1 << j)]
             protected = i//3%6
             group = [commands(4, 1)[1] | dict(indices=assigned)]
+            if locked:
+                group[0]["values"][0] = 0
             if explicit or i%2:
                 group.append(dict(kind="key", enable=True, indices=[i%4],
                                   targets=[[j, True, *transform(i*.01+j, .12*i, j%3)[:8]] for j in explicit]))
@@ -83,8 +119,28 @@ def hard_drive(native):
                        locals=[get(local+48*j, "12f") for j in range(3)], sweeps=[], commands=[])
             if not i:
                 row["mapper"] = spec
-            for j, b in enumerate(bodies):
+            count = 4
+            if locked:
+                count = 4-i//32%3
+                put(instance+0x18, "I", count)
+                put(instance+0x28, "I", count-1)
+                mapping = [(j+i)%count if (j+i//4)%6 else -1 for j in range(4)]
+                if i%7 == 0:
+                    mapping[3] = mapping[0]
+                put(indices+64, "4i", *mapping)
+                mask = i//5%16
+                put(world+0x200, "I", mask)
+                row.update(mapping=mapping, mask=mask, kinds=[], operations=[], changes=[], links=[])
+                for j, c in enumerate(joints[:count-1]):
+                    enabled = (i//8+j)%2
+                    put(c+0x20, "Q", 0 if enabled else c+0x80)
+                    row["links"].append((j+1, j, enabled))
+            for j, b in enumerate(bodies[:count]):
                 keyed = j not in assigned or j in explicit
+                if locked:
+                    keyed = bool((i//2) & (1 << j))
+                    row["kinds"].append(4 if keyed else 1)
+                    put(b+0x4a, "B", 3)
                 put(b+16, "Q", world)
                 put(b+0x130, "Q", world)
                 put(b+0x150, "Q", base+(0x19eb528 if keyed else 0x19eb900))
@@ -94,7 +150,10 @@ def hard_drive(native):
                 put(b+0x230, "8f", *([0]*8))
                 row["sweeps"].append(get(b+0x1c0, "3f20x7f"))
             native.call(0xac6fb0, driver, r8=setup, r9=output, xmm1=dt, limit=500000)
-            row.update(velocities=[get(b+0x230, "3f4x3f") for b in bodies], flags=get(driver+0xc7, "5B"))
+            if locked:
+                row["qualities"] = [get(b+0x4a, "B")[0] for b in bodies[:count]]
+                assert row["kinds"] == [get(b+0x160, "B")[0] for b in bodies[:count]]
+            row.update(velocities=[get(b+0x230, "3f4x3f") for b in bodies[:count]], flags=get(driver+0xc7, "5B"))
             yield row
 
 
