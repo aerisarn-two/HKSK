@@ -3550,6 +3550,54 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static void MotorCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static PoweredDrive Settings(JsonElement a, int i = 0) => new(a[i].GetSingle(), a[i+1].GetSingle(),
+            a[i+2].GetSingle(), a[i+3].GetSingle(), a[i+4].GetSingle());
+        RagdollMotors motors = null!;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("layout", out var layout))
+                motors = new(row.GetProperty("order").Deserialize<int[]>()!,
+                    layout.EnumerateArray().Select(c => new MotorConstraint(c.GetProperty("live").GetBoolean(),
+                        c.GetProperty("enabled").GetInt32() != 0, c.GetProperty("friction").GetInt32() != 0,
+                        c.GetProperty("types").EnumerateArray().Select(t => t.GetByte() == 0 ? null :
+                            new RagdollMotor(t.GetByte(), -10, new(10, .25f, 1, 2, .5f))).ToArray(),
+                        c.GetProperty("runtime").GetBoolean() ? new byte[64] : null)).ToArray());
+            foreach (var c in motors.Constraints) c!.Runtime?.AsSpan().Fill(0x7f);
+            var palette = row.GetProperty("palette").EnumerateArray().Select(p => Settings(p)).ToArray();
+            var powered = row.GetProperty("ids").Deserialize<int[]>()!.Select(id => id < 0 ? null : palette[id]).ToArray();
+            var update = motors.Apply(powered, row.GetProperty("weights").Deserialize<float[]>()!);
+            if (!update.Changes.SequenceEqual(row.GetProperty("changes").EnumerateArray().Select(c =>
+                    (c[0].GetInt32(), c[1].GetInt32() != 0))) ||
+                !update.Visits.Select(v => motors.Constraints[v.Constraint]!.Motors[v.Axis] == null ? -1 :
+                    v.Constraint*3 + v.Axis).SequenceEqual(row.GetProperty("writes").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Motor order {index}.");
+            check("AC90E0 enabled joints", update.Active, row.GetProperty("count").GetInt32(), 0);
+            int j = 0;
+            foreach (var expected in row.GetProperty("result").EnumerateArray())
+            {
+                var c = motors.Constraints[j++]!;
+                int clear = expected[2].GetInt32();
+                if (c.Enabled != (expected[0].GetInt32() != 0) || c.Friction != (expected[1].GetInt32() != 0) ||
+                    (c.Runtime == null ? clear != 0 : c.Runtime.Take(clear).Any(b => b != 0) ||
+                        c.Runtime.Skip(clear).Any(b => b != 0x7f)))
+                    throw new InvalidDataException($"Motor state {index}:{j}.");
+                check("B65880 runtime reset", c.Runtime?.Count(b => b == 0) ?? 0, clear, 0);
+                for (int k = 0; k < c.Motors.Length; k++)
+                    if (c.Motors[k] is { } motor)
+                    {
+                        var fields = expected[3][k];
+                        if (motor.Settings != Settings(fields, 1) || motor.MinForce != fields[0].GetSingle())
+                            throw new InvalidDataException($"Motor fields {index}:{j}:{k}.");
+                        check("AC9310 motor force", motor.Settings.MaxForce, fields[1].GetSingle(), 0);
+                    }
+            }
+            index++;
+        }
+    }
+
     private static void DriveRouteCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -8549,6 +8597,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
+        MotorCases(data.GetProperty("motors"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8980,7 +9029,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 807 : 785) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 810 : 788) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
