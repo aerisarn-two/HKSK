@@ -2506,9 +2506,18 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   slots compact stably. Read `Slots` again after each operation.
   Supply the fast-path gate including absence of body listeners.
   `HavokByte` encodes friction and decodes the common 256-value table.
+  `TryReserve` checks the proposed count against `Limit-2`; `Add`
+  checks the existing count including reservations, without consuming
+  them. Capacity failure returns `65535` **before** attachment or notices.
+  Release reservations with a matching negative delta. With no keys or
+  reservations, 255 points fit (slot 255 is the vacant-ID sentinel).
+  `IdCapacity` starts at eight and doubles under the exact-size allocator.
+  `Capacity` belongs to the atom and can shrink while the ID array stays
+  external. `AllocationBytes` includes the TLS heap bucket rounding.
   The manager comparison supplies collision candidates, heap blocks,
-  owner callbacks and one world observer. It covers the eight inline
-  IDs, up to three shape keys per side and no impulse caps.
+  owner callbacks and one world observer. It covers up to three shape
+  keys per side. Setting a cap during the add notice also prevents
+  pairing of the next point at `B8CDA7`.
 * For changing support use `new RagdollPatch(body, priority, manager)`
   with one `ContactManifold` per dynamic/fixed pair. Insert and remove
   points on the manager between steps. Refresh retained `Geometry`
@@ -2536,7 +2545,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`,
-`changingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
+`changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`
 and `impactSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
@@ -4255,6 +4264,8 @@ in memory for comparisons that use several groups together.
 | `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |
 | `B7D190`, `B7D3B0`, `B7D730`, `B8D890`, `AA4190` | [Manifold lifetime](native_manifold.py): 64 managers, 2,754 operations, 1,473 additions including 192 rejected, 1,473 removals, 535 capacity changes and 11,835 retained point records exact. Includes 311 immediate initializations and 970 owner requests. All 256 compact values and 768 neighboring encodings exact. |
+| `B7D6F0`, `B8D8DB`, `AA3780`, `B8CC40`, `B7DED0` | [External ID tables](native_manifold.py): four managers up to 255, 239, 203 and 185 simultaneous points. 1,877 operations, 28 reservation attempts, 21 capacity rejections, 12 observer rejections and 221,114 retained slots exact. Includes external table relocation, atom shrinkage and release of both allocations. |
+| `B8C8B0`, `B832E0`, `B889C0` | [Growing live support](native_registration.py): 1,500 insertions and 1,270 removals across 480 paired frames. 622 of 1,238 island solves exceed eight points, reaching 19. All 10,894 solved point histories exact; atom and ID capacities differ in 748 of 960 manager snapshots. |
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
 | `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |

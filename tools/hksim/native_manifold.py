@@ -135,7 +135,7 @@ def coefficients(native):
         yield [value, *codes]
 
 
-def lifetimes(native):
+def lifetimes(native, *, growth=False):
     """Execute the constructor and add/remove virtuals. Supply the atom
     heap, constraint owner services, one world listener and collision input."""
     u, put, base = native.u, native.movement.put, native.base
@@ -148,9 +148,11 @@ def lifetimes(native):
     config, output, point, entry = arena+0x1800, arena+0x1900, arena+0x1a00, arena+0x1b00
     heap, listener, dispatcher = arena+0x800, arena+0x900, arena+0x3000
     alloc, free, attach, detach, request, added, removed = range(arena, arena+112, 16)
+    id_alloc, id_resize, id_free = arena+112,arena+128,arena+144
     with ExitStack() as stack:
-        u.mem_map(arena, 0x7000)
-        stack.callback(u.mem_unmap, arena, 0x7000)
+        size = 0x11000 if growth else 0x7000
+        u.mem_map(arena, size)
+        stack.callback(u.mem_unmap, arena, size)
         stack.callback(u.mem_write, native.tls+0x58, bytes(u.mem_read(native.tls+0x58, 8)))
         put(native.tls+0x58, "Q", heap)
         put(heap, "3Q", heap, alloc, free)
@@ -163,11 +165,35 @@ def lifetimes(native):
         put(world+0xd8, "Q", dispatcher)
         put(output+8, "Q", owner)
         blocks = {}
+        if growth:
+            allocator = base+0x20bce08
+            stack.callback(u.mem_write,allocator,bytes(u.mem_read(allocator,8)))
+            put(allocator,"Q",heap+64)
+            put(heap+88,"3Q",id_alloc,id_free,id_resize)
+            def ids_heap(u, at, size, _):
+                reg = u.reg_read
+                old, length = get(manager+0x40,"Q4xI")
+                if at == id_free:
+                    assert (reg(x.UC_X86_REG_RDX),reg(x.UC_X86_REG_R8D)) == (old,length)
+                    return
+                initial = at == id_alloc
+                arg = reg(x.UC_X86_REG_RDX if initial else x.UC_X86_REG_R9)
+                assert initial == (length == 0x80000008)
+                assert get(arg,"I")[0] == 2*(length & 0x3fffffff) <= 256
+                ptr = arena+(0x1d00 if old == arena+0x1c00 else 0x1c00)
+                if not initial:
+                    assert (reg(x.UC_X86_REG_RDX),reg(x.UC_X86_REG_R8D)) == (old,length)
+                    u.mem_write(ptr,bytes(u.mem_read(old,length)))
+                u.reg_write(x.UC_X86_REG_RAX,ptr)
+            for at in (id_alloc,id_resize,id_free):
+                u.mem_write(at,b"\xc3")
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,ids_heap,begin=at,end=at))
         def watch(u, at, size, _):
             arg = u.reg_read(x.UC_X86_REG_RDX)
             if at == alloc:
-                ptr = next(arena+i*4096 for i in (2,6) if arena+i*4096 not in blocks)
-                assert 0 < arg <= 4096
+                pages = (7,12) if growth else (2,6)
+                ptr = next(arena+i*4096 for i in pages if arena+i*4096 not in blocks)
+                assert 0 < arg <= (0x5000 if growth else 4096)
                 blocks[ptr] = arg
                 u.mem_write(ptr, b"\xcd"*arg)
                 u.reg_write(x.UC_X86_REG_RAX, ptr)
@@ -175,6 +201,8 @@ def lifetimes(native):
                 assert blocks.pop(arg) == u.reg_read(x.UC_X86_REG_R8D)
             elif at == added:
                 events.append(["add", get(arg+88,"H")[0], get(arg+56,"f")[0]])
+                if growth:
+                    put(get(arg+48)[0]+18,"B",cap)
                 if reject:
                     put(arg+60, "I", 1)
             elif at == removed:
@@ -197,7 +225,7 @@ def lifetimes(native):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
         rng = random.Random(0xb7d3b0)
-        for seed in range(64):
+        for seed in ((0,1,7,15) if growth else range(64)):
             blocks.clear()
             u.mem_write(manager, bytes(0x100))
             u.mem_write(owner+16, bytes(16))
@@ -215,10 +243,17 @@ def lifetimes(native):
             native.call(0xb7d190, manager, world, first, second)
             assert get(manager+0xb0, "B") == (priority,)
             rows, live = [], []
-            for k in range(48):
+            limit = get(get(manager+0x68)[0]+12,"H")[0]
+            depth = limit+2 if growth else 8
+            offers = {0:(limit-2,1), 2:(-1,), 3:(3-limit,), 17:(3,-2,-1)} if growth else {}
+            for k in range(2*depth+32):
                 events = []
-                if k < 8 or (k < 40 and (not live or len(live) < 8 and rng.random() < .5)):
-                    reject = k >= 8 and rng.random() < .2
+                reservations = []
+                for delta in offers.get(k,()):
+                    native.call(0xb7d6f0,manager,delta & 0xffffffff)
+                    reservations.append([delta,u.reg_read(x.UC_X86_REG_EAX),get(manager+32,"H")[0]])
+                if k < depth or (k < depth+32 and (not live or len(live) < depth and rng.random() < .5)):
+                    reject = k >= depth and rng.random() < .2
                     flip = rng.randrange(2)
                     fast = rng.randrange(2)
                     put(config+0x89, "B", fast)
@@ -235,12 +270,15 @@ def lifetimes(native):
                     put(point, "8f", k, rng.random(), rng.random(), 0, 0, .6, .8, rng.uniform(-.1,.1))
                     put(native.stack+40, "3Q", output, 0, point)
                     a,b = (second,first) if flip else (first,second)
+                    cap = 40 if k%5 == 0 else 0
                     native.call(0xb7d3b0, manager, a+0x300, b+0x300, config)
                     result = u.reg_read(x.UC_X86_REG_EAX) & 0xffff
-                    if not reject:
+                    if result != 65535:
                         live.append(result)
                     op = dict(add=get(point, "8f"), fast=fast, reject=reject, flip=flip,
                               inputs=inputs, keys=keys, result=result)
+                    if growth:
+                        op["cap"] = cap
                 elif live:
                     ident = live.pop(rng.randrange(len(live)))
                     native.call(0xb7d730, manager, ident, owner)
@@ -259,4 +297,11 @@ def lifetimes(native):
                 rows.append(dict(**op, events=events, ids=ids, slots=slots, capacity=capacity,
                     size=get(p+2,"H")[0], limit=limit, stats=get(owner+16,"4I"),
                     manifold=get(p+16,"HHfH")))
+                if growth:
+                    rows[-1].update(reservations=reservations,idCapacity=get(manager+0x4c,"I")[0],
+                        allocation=blocks[p])
+            if growth:
+                assert not live
+                native.call(0xb7ded0,manager+0x28)
+                assert not blocks and get(manager+0x40,"QII") == (0,0,0x80000000)
             yield dict(materials=materials, rows=rows)

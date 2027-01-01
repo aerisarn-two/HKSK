@@ -7527,12 +7527,30 @@ internal static class NativeComparison
             static ContactMaterial Material(JsonElement m) => new(m[0].GetUInt16(),m[1].GetSingle(),
                 m[2].GetSingle(),m[3].GetByte());
             List<ContactOperation> calls = [];
-            ContactManifold manager = new(Material(materials[0]),Material(materials[1])) { Observe = calls.Add };
+            byte cap = 0;
+            ContactManifold manager = null!;
+            manager = new(Material(materials[0]),Material(materials[1])) { Observe = op =>
+            {
+                calls.Add(op);
+                if (cap != 0 && op.Change == ContactChange.Add)
+                {
+                    var point = manager.Points[manager.Slots[op.Id]];
+                    point.Geometry = point.Geometry with { ImpulseLimit = HavokByte.Decode(cap) };
+                }
+            }};
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
                 calls.Clear();
+                if (row.TryGetProperty("reservations",out var reservations))
+                    foreach (var request in reservations.EnumerateArray())
+                    {
+                        bool ok = manager.TryReserve(request[0].GetInt32());
+                        if (ok != (request[1].GetInt32() == 0)) throw new InvalidDataException("Reservation outcome.");
+                        check("B7D6F0 reserved points",manager.Reserved,request[2].GetInt32(),0);
+                    }
                 if (row.TryGetProperty("add", out var point))
                 {
+                    cap = row.TryGetProperty("cap",out var code) ? code.GetByte() : (byte)0;
                     ContactBody Body(int i)
                     {
                         var input = row.GetProperty("inputs")[i];
@@ -7558,6 +7576,12 @@ internal static class NativeComparison
                 var stats = row.GetProperty("stats");
                 var m = row.GetProperty("manifold");
                 var slots = row.GetProperty("slots");
+                if (row.TryGetProperty("idCapacity",out var idCapacity))
+                {
+                    uint capacity = manager.IdCapacity == 8 ? 0x80000008 : (uint)manager.IdCapacity;
+                    check("B8D8DB ID capacity",capacity,idCapacity.GetUInt32(),0);
+                    check("B8CC40 atom allocation",manager.AllocationBytes,row.GetProperty("allocation").GetInt32(),0);
+                }
                 if (manager.PeakSchemaBytes != stats[0].GetInt32() || manager.SchemaBytes != stats[1].GetInt32() ||
                     manager.ResultCount != stats[2].GetInt32() || manager.ResultCount != stats[3].GetInt32() ||
                     manager.Capacity != row.GetProperty("capacity").GetInt32() || manager.Limit != row.GetProperty("limit").GetInt32() ||
@@ -7575,7 +7599,8 @@ internal static class NativeComparison
                     if (manager.Slots[p.Id] != j || p.Geometry.Position.X != r[0].GetSingle() ||
                         p.History != new ContactHistory(new(r[1].GetSingle(),r[2].GetSingle()),r[7].GetSingle()) ||
                         HavokByte.Encode(p.Geometry.Coefficient) != r[3].GetByte() || p.Restitution != r[4].GetByte() ||
-                        r[5].GetByte() != 0 || (p.Fresh ? 1 : 0)+(p.Paired ? 2 : 0) != r[6].GetByte() ||
+                        (p.Geometry.ImpulseLimit ?? 0) != HavokByte.Decode(r[5].GetByte()) ||
+                        (p.Fresh ? 1 : 0)+(p.Paired ? 2 : 0) != r[6].GetByte() ||
                         !p.Keys.SequenceEqual(r.EnumerateArray().Skip(8).Select(v => v.GetUInt32())))
                         throw new InvalidDataException($"Contact slot {j}: {p.Geometry} {p.History} vs {r}.");
                     check("B7E2B0 retained point",p.Geometry.Position.X,r[0].GetSingle(),0);
@@ -7990,6 +8015,11 @@ internal static class NativeComparison
     private static void CheckProperties(ContactManifold manager, JsonElement expected,
         Action<string, double, double, double> check)
     {
+        if (expected.TryGetProperty("idCapacity",out var capacity))
+        {
+            check("AA3780 live ID table",manager.IdCapacity,capacity.GetInt32(),0);
+            check("B8C8B0 live atom capacity",manager.Capacity,expected.GetProperty("atomCapacity").GetInt32(),0);
+        }
         var points = expected.GetProperty("points");
         if (manager.CallbackPending != ((expected.GetProperty("request").GetByte() & 1) != 0) ||
             manager.Points.Count != points.GetArrayLength())
@@ -10643,7 +10673,9 @@ internal static class NativeComparison
         CoefficientCases(data.GetProperty("contactCoefficients"), Check);
         CapsuleFeatureCases(data.GetProperty("capsuleFeatures"), Check);
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
+        ContactLifetimeCases(data.GetProperty("contactGrowth"), Check);
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
+        RagdollManagerCases(data.GetProperty("growingContacts"), Check);
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
         RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
@@ -11085,7 +11117,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 938 : 916) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 943 : 921) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

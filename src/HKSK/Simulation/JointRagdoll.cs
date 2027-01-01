@@ -117,7 +117,13 @@ public sealed class JointRagdoll : RagdollIsland
         entries = Enumerable.Range(0,n+patches.Length).OrderBy(Body).ThenBy(Rank).ToArray();
         masters = entries.Select(j => (Body(j),j < n ? null : patches[j-n])).ToArray();
         deferred = entries.Where(j => Priority(j) >= 4).ToArray();
-        int size = 12*n + patches.Sum(p => p.MaximumPoints+2);
+        EnsureStorage();
+    }
+
+    private void EnsureStorage()
+    {
+        int size = 12*joints.Length;
+        foreach (var patch in patches) size += patch.PointCapacity+2;
         if (size <= rows.Length) return;
         rows = new JointRow[size];
         scratch = new AngularImpulse[size];
@@ -203,6 +209,8 @@ public sealed class JointRagdoll : RagdollIsland
 
     public override void Advance(PhysicsSubstep step, Vector3 gravity)
     {
+        // A persistent manager can grow without another attachment.
+        EnsureStorage();
         for (int i = 0; i < motions.Length; i++)
         {
             prepared[i] = SolverMotion.Prepare(motions[i], settings[i], step, inverseMass[i], 0);

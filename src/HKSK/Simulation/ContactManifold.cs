@@ -31,7 +31,7 @@ public sealed class ManifoldPoint
 
 /// <summary>B7D190, B7D3B0 and B7D730 for one pair of collidables.
 /// Supply discovered points, material data, the owner and world observer
-/// decisions. The inline ID table holds up to eight simultaneous points.</summary>
+/// decisions. The ID table starts inline and grows independently of the atom.</summary>
 public sealed class ContactManifold
 {
     private readonly List<ManifoldPoint> points = [];
@@ -44,9 +44,20 @@ public sealed class ContactManifold
     public FrictionHistory Friction { get; internal set; }
     public bool CallbackPending { get; internal set; }
     public int Capacity { get; private set; } = 1;
+    /// <summary>AA3780 with an exact-size hkArray allocator. Removal
+    /// leaves the ID table at its high-water size.</summary>
+    public int IdCapacity { get; private set; } = 8;
+    public int Reserved { get; private set; }
     private int Stride => 64+4*(firstKeys+secondKeys);
     public int Limit => 16384/Stride;
     public int AtomBytes => (63+Capacity*Stride) & ~15;
+    /// <summary>B8CC40 bucket for the TLS heap, including the header.</summary>
+    public int AllocationBytes => AtomBytes switch
+    {
+        <= 128 => 128, <= 160 => 160, <= 192 => 192, <= 256 => 256,
+        <= 320 => 320, <= 512 => 512, <= 640 => 640, <= 1024 => 1024,
+        <= 2048 => 2048, <= 4096 => 4096, <= 8192 => 8192, var bytes => bytes
+    };
     public int PeakSchemaBytes { get; private set; }
     public int SchemaBytes { get; private set; }
     public int ResultCount => points.Count + (points.Count > 1 ? 1 : 0);
@@ -72,6 +83,8 @@ public sealed class ContactManifold
             throw new InvalidOperationException("Expected an empty, unkeyed contact manager.");
         slots.Clear();
         Capacity = 1;
+        IdCapacity = 8;
+        Reserved = 0;
         PeakSchemaBytes = SchemaBytes = 0;
         CallbackPending = false;
         Friction = new(0,3,0,0,0,0,0) { Rolling = new(Friction.Rolling.Coefficient,0,0,0) };
@@ -86,21 +99,33 @@ public sealed class ContactManifold
     // B8CDF8: the second point reserves an extra 48 bytes for spin.
     private static int SchemaDelta(int n) => (n%2 == 0 ? 64 : 48) + (n == 2 ? 48 : 0);
 
+    /// <summary>B7D6F0. A positive delta reserves slots; release with
+    /// a negative delta. Add checks the count but does not consume it.</summary>
+    public bool TryReserve(int delta)
+    {
+        if (delta < -Reserved) throw new ArgumentOutOfRangeException(nameof(delta));
+        if (delta > Limit-2-points.Count-Reserved) return false;
+        Reserved += delta;
+        return true;
+    }
+
     /// <summary>Supply bodies in manager order. Flipped means the
     /// collision agent passed B first. Fast initialization requires
     /// collision input +89, no body listeners and zero restitution.</summary>
     public int Add(ContactNormal point, ContactBody a, ContactBody b, bool flipped, bool fast,
         bool reject = false)
     {
-        if (point.Disabled || point.ImpulseLimit != null || points.Count >= 8)
-            throw new NotSupportedException("Expected an enabled uncapped point and an available inline ID.");
         int n = points.Count;
+        if (n+Reserved > Limit-2) return ushort.MaxValue;
+        if (point.Disabled || point.ImpulseLimit != null)
+            throw new NotSupportedException("Expected an enabled uncapped point.");
         if (n == 0) Observe?.Invoke(new(ContactChange.Attach));
         if (n == Capacity) Capacity = Math.Min(Limit, 2*Math.Max(2,n));
         int id = slots.LastIndexOf(255);
         if (id < 0)
         {
             id = slots.Count;
+            if (id == IdCapacity) IdCapacity *= 2;
             slots.Add((byte)n);
         }
         else slots[id] = (byte)n;
@@ -110,7 +135,7 @@ public sealed class ContactManifold
         var entry = new ManifoldPoint
         {
             Id = id, Keys = keys, Geometry = point with { Coefficient = friction },
-            Restitution = restitution, Paired = n > 0 && !points[^1].Paired
+            Restitution = restitution, Paired = n > 0 && !points[^1].Paired && points[^1].Geometry.ImpulseLimit == null
         };
         points.Add(entry);
         Friction = Friction with { Flags = (ushort)(Friction.Flags | 4) };

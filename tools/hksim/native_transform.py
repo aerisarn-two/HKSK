@@ -472,7 +472,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         body_links = powered == "links" or discover
         sweep = powered == "sweep" or body_links
         refit = powered == "refit" or sweep
-        changing = powered == "changing" or refit
+        growing = powered == "growing"
+        changing = powered == "changing" or growing or refit
         patches = powered == "patches" or callbacks or changing
         if reports or patches:
             powered = "joint"
@@ -503,6 +504,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["callbacks"] = callbacks
                         config["limited"] = limited
                         config["changing"] = changing
+                        config["growing"] = growing
                         config["refit"] = refit
                         config["sweep"] = sweep
                         config["bodyLinks"] = body_links

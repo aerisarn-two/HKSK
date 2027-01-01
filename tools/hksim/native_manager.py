@@ -186,6 +186,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         if config.get("changing"):
                             from native_registration import ChangingRegistration, RefitRegistration
                             cls = RefitRegistration if config.get("refit") else ChangingRegistration
+                            if config.get("growing"):
+                                from native_registration import GrowingRegistration
+                                cls = GrowingRegistration
                             if config.get("sweep"):
                                 from native_registration import SweepRegistration, LinkedRegistration
                                 cls = LinkedRegistration if config.get("bodyLinks") else SweepRegistration

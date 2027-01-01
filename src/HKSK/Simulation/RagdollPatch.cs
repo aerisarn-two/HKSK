@@ -39,17 +39,17 @@ public sealed class RagdollPatch
     public ContactNormal[] Points { get; private set; }
     public ContactHistory[] History { get; private set; }
     public ContactManifold? Manager { get; }
-    internal int MaximumPoints => Manager == null ? Points.Length : 8;
+    internal int PointCapacity => Manager == null ? Points.Length : Manager.IdCapacity;
     public FrictionHistory Friction { get; private set; }
     public ContactObservers? Observers { get; init; }
     /// <summary>Address of properties slot zero, needed only on a
     /// leading schema-19 breach. Refresh after atom relocation.</summary>
     public ulong? PropertiesAddress { get; set; }
     public bool RequestFullManifold { get; set; }
-    private readonly bool[] paired;
+    private bool[] paired;
     /// <summary>True on the second slot of a coupled pair.</summary>
     public ReadOnlySpan<bool> Paired => paired.AsSpan(0,Points.Length);
-    private readonly byte?[] fresh;
+    private byte?[] fresh;
     private bool pending;
 
     /// <summary>Dynamic support. Change the manager between steps.
@@ -62,8 +62,8 @@ public sealed class RagdollPatch
         Priority = priority;
         Points = [];
         History = [];
-        paired = new bool[MaximumPoints];
-        fresh = new byte?[MaximumPoints];
+        paired = new bool[PointCapacity];
+        fresh = new byte?[PointCapacity];
         Friction = manager.Friction;
     }
 
@@ -101,6 +101,11 @@ public sealed class RagdollPatch
         if (Manager is { } manager)
         {
             int count = manager.Points.Count;
+            if (count > paired.Length)
+            {
+                paired = new bool[PointCapacity];
+                fresh = new byte?[PointCapacity];
+            }
             if (Points.Length != count)
             {
                 Points = new ContactNormal[count];

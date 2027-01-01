@@ -147,6 +147,7 @@ class Native:
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 19, 0xb8cf20),
                                             ("hkpSimpleContactConstraintData", 0x19f6090, 20, 0xb8d030),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 3, 0xb7d3b0),
+                                            ("hkpSimpleConstraintContactMgr", 0x19f6168, 4, 0xb7d6f0),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 5, 0xb7d730),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 6, 0xb7d840),
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 9, 0xb7e190),
@@ -657,6 +658,7 @@ class Native:
                            (0xc27d37, 0xc27ab0), (0xc28003, 0xc27bc0),
                            (0xb7d1d9, 0xb8d230), (0xb7d44a, 0xb8cd10), (0xb7d481, 0xb7e370),
                            (0xb7e3ca, 0xaa4190), (0xb8cd50, 0xb8c8b0), (0xb8ce9b, 0xb8d890),
+                           (0xb8d8db, 0xaa3780), (0xb8cab5, 0xb8cc40), (0xb7def9, 0xb8cc40),
                            (0xb7d7ff, 0xb7d010), (0xb7d092, 0xb7e2b0), (0xb7d0c9, 0xb8c9b0),
                            (0xb8d512, 0xb68940), (0xb8d530, 0xb68940), (0xb8d7ff, 0xb6b0a0),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
@@ -1370,7 +1372,9 @@ def collect(native, args, output):
     result["capsuleFeatures"] = list(capsule_features(native))
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))
+    result["contactGrowth"] = list(lifetimes(native,growth=True))
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
+    result["growingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="growing"))
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
     result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     result["linkedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="links"))

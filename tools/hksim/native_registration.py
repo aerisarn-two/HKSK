@@ -799,6 +799,7 @@ class ChangingRegistration(JointRegistration):
     discover = False
     capsules = False
     moving = 1
+    targets = (1,2,3,4,5,4,3,4,3,2,1,0)
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
@@ -884,7 +885,7 @@ class ChangingRegistration(JointRegistration):
             owner, config, point = s+0x8600, s+0x8800, s+0x8a00
             ids = self.ids[i]
             k = self.step+3*i+self.seed
-            target = (1,2,3,4,5,4,3,4,3,2,1,0)[k%12]
+            target = self.targets[k%len(self.targets)]
             ops = []
             while len(ids) > target:
                 ident = ids.pop(k%len(ids))
@@ -898,7 +899,7 @@ class ChangingRegistration(JointRegistration):
                 put(config+0x89, "B", k%2)
                 native.call(0xb7d3b0, mgr, body+32, fixed+32, config)
                 ident = native.u.reg_read(x.UC_X86_REG_EAX) & 0xffff
-                assert ident not in ids and ident < 8
+                assert ident not in ids and ident < max(self.targets)
                 ids.append(ident)
                 ops.append(dict(add=get(point,"8f"), fast=k%2, result=ident))
             p = get(mgr+0x68)[0]
@@ -915,6 +916,23 @@ class ChangingRegistration(JointRegistration):
         first = p+48+32*self.get(p+6,"H")[0]
         return dict(request=self.get(s+0x8722,"B")[0], ids=self.ids[i].copy(),
             points=[self.get(first+32*j,"2f11xB4xf") for j in range(count)])
+
+
+class GrowingRegistration(ChangingRegistration):
+    """Keep the original root patch and grow its ID array twice."""
+    targets = (1,4,8,9,13,16,19,17,14,9,7,5,2,0)
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        for s in self.states:
+            native.movement.put(s+0x5014,"I",0x1300)
+
+    def properties(self, i):
+        row = super().properties(i)
+        p = self.patches[i][0][0]
+        row.update(idCapacity=self.get(self.states[i]+0x844c,"I")[0] & 0x3fffffff,
+                   atomCapacity=self.get(p+6,"H")[0])
+        return row
 
 
 class RefitRegistration(ChangingRegistration):
